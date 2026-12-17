@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows.Media.Imaging;
 using Microsoft.Extensions.Logging;
+using MyCapture.App.Editing;
 using MyCapture.Core.Annotations;
 using MyCapture.Core.Diagnostics;
 using MyCapture.Core.Primitives;
@@ -51,6 +52,9 @@ internal sealed class GalleryReeditContext
 
     /// <summary>The restored, editable annotation layer.</summary>
     internal AnnotationDocument Document { get; }
+
+    /// <summary>The gallery can open surviving layers, but they cannot reproduce the pinned picture.</summary>
+    internal bool IsPartialRecovery { get; init; }
 
     /// <summary>
     /// Decoded, frozen pixels for every <see cref="ImageAnnotation.AssetFileName"/> the
@@ -124,8 +128,10 @@ internal sealed class GalleryReeditLoader
             return null;
         }
 
-        AnnotationDocument document = LoadDocument(directory, original);
-        IReadOnlyDictionary<string, BitmapSource> assets = LoadAssets(directory, document);
+        AnnotationDocument? stored = LoadDocument(directory);
+        AnnotationDocument document = stored ?? AnnotationDocument.CreateFor(original.PixelWidth, original.PixelHeight);
+        int storedCount = document.Items.Count;
+        IReadOnlyDictionary<string, BitmapSource> assets = LoadAssets(record, directory, document);
 
         // Synthesise a frame that is the original itself: full bounds, no monitor, so the
         // editor's crop origin is (0,0) and its DIP-per-pixel mapping is 1:1.
@@ -136,10 +142,14 @@ internal sealed class GalleryReeditLoader
             ElapsedMilliseconds: 0);
         var cropRegion = new RectD(0, 0, original.PixelWidth, original.PixelHeight);
 
-        return new GalleryReeditContext(record, frame, cropRegion, original, document, assets);
+        return new GalleryReeditContext(record, frame, cropRegion, original, document, assets)
+        {
+            IsPartialRecovery = stored is null || storedCount != document.Items.Count
+                || (record.HasAnnotations && document.IsEmpty),
+        };
     }
 
-    private AnnotationDocument LoadDocument(string directory, BitmapSource original)
+    private AnnotationDocument? LoadDocument(string directory)
     {
         string layersPath = Path.Combine(directory, CaptureFileNames.Layers);
 
@@ -151,7 +161,7 @@ internal sealed class GalleryReeditLoader
                 json = File.ReadAllText(layersPath);
             }
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _log.LogWarning(
                 ex,
@@ -159,13 +169,11 @@ internal sealed class GalleryReeditLoader
                 LogText.SingleLine(directory));
         }
 
-        // A missing or corrupt layer file is treated as "no annotations": the original is
-        // intact and re-editing from a clean layer is better than refusing to open.
-        AnnotationDocument? document = AnnotationDocument.TryFromJson(json);
-        return document ?? AnnotationDocument.CreateFor(original.PixelWidth, original.PixelHeight);
+        return AnnotationDocument.TryFromJson(json);
     }
 
     private IReadOnlyDictionary<string, BitmapSource> LoadAssets(
+        CaptureRecord record,
         string directory,
         AnnotationDocument document)
     {
@@ -189,7 +197,7 @@ internal sealed class GalleryReeditLoader
                 continue;
             }
 
-            BitmapSource? bitmap = ImageCodec.TryLoad(Path.Combine(directory, name));
+            BitmapSource? bitmap = CaptureAssetPng.TryLoad(record, directory, name);
             if (bitmap is null)
             {
                 // The sidecar is gone or unreadable: drop just this image so the rest of the

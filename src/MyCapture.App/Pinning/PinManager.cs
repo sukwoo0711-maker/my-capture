@@ -430,19 +430,19 @@ internal sealed partial class PinManager
     }
 
     /// <summary>Opens a new pin for an already-decoded, frozen image.</summary>
-    internal PinWindow PinImage(BitmapSource image, CaptureProvenance? provenance = null)
+    internal PinWindow PinImage(BitmapSource image, CaptureProvenance? provenance = null, PinCaptureLink? link = null)
     {
         ArgumentNullException.ThrowIfNull(image);
-        return OpenPin(PinContent.FromImage(image, provenance: provenance), activate: true);
+        return OpenPin(PinContent.FromImage(image, provenance: provenance) with { CaptureLink = link }, activate: true);
     }
 
     /// <summary>Places the captured pixels back at their physical screen origin, at 100%.</summary>
-    internal PinWindow PinImageAtRegion(BitmapSource image, CaptureProvenance provenance, RectD region)
+    internal PinWindow PinImageAtRegion(BitmapSource image, CaptureProvenance provenance, RectD region, PinCaptureLink? link = null)
     {
         MonitorInfo monitor = MonitorWindowPlacement.MonitorFor(
             ReadRestoreMonitorsForTest?.Invoke() ?? MonitorEnumerator.GetAll(), region)
             ?? ReadPlacementMonitorForTest?.Invoke() ?? MonitorEnumerator.GetFromCursor();
-        return OpenPin(PinContent.FromImage(image, provenance: provenance), activate: true,
+        return OpenPin(PinContent.FromImage(image, provenance: provenance) with { CaptureLink = link }, activate: true,
             screenOrigin: region, captureMonitor: monitor);
     }
 
@@ -738,6 +738,8 @@ internal sealed partial class PinManager
 
     internal Func<IPinDragInput>? CreateDragInputForTest { get; set; }
 
+    internal event Action<PinWindow>? EditRequested;
+
     private void AttachAndShow(PinWindow pin, bool activate, bool landing = true)
     {
         pin.CloseAllRequested += (_, _) => CloseAll();
@@ -755,6 +757,7 @@ internal sealed partial class PinManager
         pin.OriginalTextCopyRequested += OnPinOriginalTextCopyRequested;
         pin.OcrRequested += (_, source) => OcrRequested?.Invoke(pin, source);
         pin.SaveRequested += OnPinSaveRequested;
+        pin.EditRequested += () => EditRequested?.Invoke(pin);
         pin.RestoreClosedRequested += (_, _) => LastRestoreOperationForTest = RestoreClosedFromMenuAsync();
         pin.CanRestoreClosedPin = () => CanRestoreClosed;
         // The history, the session and the lists change when a close starts; a user close only

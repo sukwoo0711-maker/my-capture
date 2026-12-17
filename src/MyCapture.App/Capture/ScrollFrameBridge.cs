@@ -1,4 +1,3 @@
-using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.Core.Capture;
@@ -15,9 +14,40 @@ namespace MyCapture.App.Capture;
 /// captured region becomes a <see cref="ScrollFrame"/> on the way in and the stitched result
 /// becomes a frozen <see cref="BitmapSource"/> on the way out.
 /// </remarks>
-internal static class ScrollFrameBridge
+internal sealed class ScrollFrameBridge(ScrollStitcher stitcher, bool background)
 {
-    internal static ScrollFrame ToScrollFrame(BitmapSource source)
+    private ScrollFrame? _buffer;
+
+    internal ScrollFrame LastFrame => _buffer ?? throw new InvalidOperationException("No frame captured.");
+
+    internal Task<ScrollAppendResult> AppendAsync(BitmapSource shot, CancellationToken cancellation) =>
+        ProcessAsync(shot, frame => stitcher.Append(frame, cancellation), cancellation);
+
+    internal Task<ScrollAppendResult?> TryAppendAsync(BitmapSource shot, ScrollRepaintProbe probe,
+        int expectedShift, CancellationToken cancellation) =>
+        ProcessAsync(shot, frame => probe.Matches(frame)
+            ? stitcher.TryAppendShift(frame, expectedShift, cancellation) : null, cancellation);
+
+    internal Task<BitmapSource> FinishAsync(CancellationToken cancellation) =>
+        background ? Task.Run(() => ToBitmap(stitcher), cancellation) : Task.FromResult(ToBitmap(stitcher));
+
+    // The caller awaits every operation before issuing the next input. The stitcher copies
+    // accepted rows into its own canvas, so a single viewport buffer serves the whole capture.
+    private Task<T> ProcessAsync<T>(BitmapSource shot, Func<ScrollFrame, T> process, CancellationToken cancellation)
+    {
+        if (background && !shot.IsFrozen) shot = (BitmapSource)shot.GetAsFrozen();
+        T Process()
+        {
+            cancellation.ThrowIfCancellationRequested();
+            _buffer = ToScrollFrame(shot, _buffer);
+            cancellation.ThrowIfCancellationRequested();
+            return process(_buffer);
+        }
+
+        return background ? Task.Run(Process, cancellation) : Task.FromResult(Process());
+    }
+
+    internal static ScrollFrame ToScrollFrame(BitmapSource source, ScrollFrame? reusable = null)
     {
         ArgumentNullException.ThrowIfNull(source);
 
@@ -34,23 +64,24 @@ internal static class ScrollFrameBridge
             throw new InvalidOperationException("The scrolling frame exceeds managed-array limits.");
         }
 
-        byte[] pixels = new byte[(int)byteCount];
-        bgra.CopyPixels(pixels, stride, 0);
-
-        return new ScrollFrame(width, height, pixels);
+        ScrollFrame frame = reusable is not null && reusable.Width == width && reusable.Height == height
+            ? reusable
+            : new ScrollFrame(width, height, GC.AllocateUninitializedArray<byte>((int)byteCount));
+        bgra.CopyPixels(frame.Pixels, stride, 0);
+        return frame;
     }
 
-    internal static BitmapSource ToBitmap(ScrollFrame frame)
+    internal static unsafe BitmapSource ToBitmap(ScrollStitcher stitcher)
     {
-        ArgumentNullException.ThrowIfNull(frame);
-
-        var bitmap = new WriteableBitmap(
-            frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32, null);
-        bitmap.WritePixels(
-            new Int32Rect(0, 0, frame.Width, frame.Height),
-            frame.Pixels,
-            frame.Stride,
-            0);
+        // BitmapSource.Create owns its copy. Pin only for that call, without an intermediate
+        // canvas-sized managed snapshot or a WriteableBitmap on the worker's dispatcher.
+        ReadOnlySpan<byte> pixels = stitcher.GetImagePixels();
+        BitmapSource bitmap;
+        fixed (byte* address = pixels)
+        {
+            bitmap = BitmapSource.Create(stitcher.Width, stitcher.Height, 96, 96, PixelFormats.Bgra32,
+                null, (IntPtr)address, pixels.Length, checked(stitcher.Width * ScrollFrame.BytesPerPixel));
+        }
         bitmap.Freeze();
         return bitmap;
     }

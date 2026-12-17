@@ -80,6 +80,26 @@ public sealed class CaptureModeBarActionTests(ITestOutputHelper output)
     });
 
     [Fact]
+    public void BlockedRecordSwitchDoesNotEndTheStillView() => StaTestHost.Run(() =>
+    {
+        CaptureOverlayView view = BarView(offers: true);
+        view.CanSwitchToRecording = () => false;
+        view.ActionRequested += (_, _) => Assert.Fail("A blocked switch must stay in this selector.");
+        try
+        {
+            Render(view);
+            CaptureModeBar bar = view.ModeBarForTest!;
+            bar.RecordKindButton.IsChecked = true;
+            Assert.True(bar.CaptureKindButton.IsChecked);
+            bar.ScrollButton.IsChecked = true;
+            Assert.Equal(CaptureSelectorMode.Scroll, view.Mode);
+            bar.ActivateButton(bar.CaptureButton);
+            Assert.Equal(CaptureSelectorMode.Capture, view.Mode);
+        }
+        finally { view.ReleaseResources(); }
+    });
+
+    [Fact]
     public void DelayArmsAndScrollSwitchesModeWhileMoreMenuRunsRepeat() => StaTestHost.Run(() =>
     {
         using var language = UiText.UseLanguage("ko-KR");

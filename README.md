@@ -30,12 +30,13 @@ Windows 10 버전 22H2의 32비트(x86) 호환판은 Windows 기본 OCR을 사�
 |---|---|
 | `Ctrl+C` | 원문이 있는 핀은 원문 텍스트와 이미지, 그림 핀은 이미지 복사 |
 | `Ctrl+더블클릭` | 원문 텍스트만 복사. 이미지 핀은 이 PC에서 인식한 글자를 복사 |
+| `Ctrl+E` | 이미지 핀을 편집기로 열기. 편집기에서 `Ctrl+S`로 저장하면 같은 핀에 반영 |
 | `Shift+더블클릭` | 작은 미리 보기로 접기·펼치기 |
 | 접힌 핀 더블클릭 | 원래 크기로 펼치기 |
 | `Ctrl+휠` | 투명도 20–100% |
 | 휠, `+`·`-` | 확대·축소 10–800%, 100%에서 한 번 정지 |
 | 드래그 | 화면 가장자리와 다른 핀에 붙여 이동. `Shift`를 누르면 붙이기 해제 |
-| 오른쪽 클릭 | 접기·펼치기, 뒤 창 클릭 허용, 원문 텍스트 복사, 닫은 핀 다시 열기, 저장, 모두 닫기 |
+| 오른쪽 클릭 | 이미지 편집, 접기·펼치기, 뒤 창 클릭 허용, 원문 텍스트 복사, 닫은 핀 다시 열기, 저장, 모두 닫기 |
 | `Esc` | 닫기 |
 
 뒤 창 클릭을 허용한 핀은 클릭을 받지 않으므로 `Shift+F3`을 두 번 누르거나 트레이 메뉴의 '모든 핀 클릭 허용 해제'로 되돌립니다.
@@ -68,7 +69,7 @@ Windows 10 버전 22H2의 32비트(x86) 호환판은 Windows 기본 OCR을 사�
 - [기능과 화면](docs/features.md): 전체 기능 목록과 화면
 - [설치와 배포](docs/install.md): Store 설치본과 GitHub 릴리스의 설치 파일·포터블 ZIP, `SHA256SUMS.txt` 확인, 설치 로그와 종료 코드, 사용자 데이터 위치, 개인정보와 네트워크
 - [소스에서 빌드](docs/build.md): .NET 10 SDK 준비, 빌드와 테스트, 자체 진단(self-test)
-- [6.0.0 릴리스 노트](docs/releases/6.0.0-release-notes.md)와 [이전 릴리스 노트](docs/releases/)
+- [6.0.1 릴리스 노트](docs/releases/6.0.1-release-notes.md)와 [이전 릴리스 노트](docs/releases/)
 - [지원](https://github.com/sukwoo0711-maker/mycapture-support)과 [개인정보처리방침](https://mimiloaf.com/mycapture/privacy/)
 - [소개 페이지](https://mimiloaf.com/mycapture/)와 게시자 [Mimiloaf](https://mimiloaf.com/). 메일 문의는 [support@mimiloaf.com](mailto:support@mimiloaf.com)으로 보내 주십시오.
 

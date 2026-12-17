@@ -17,6 +17,40 @@ namespace MyCapture.App.Tests;
 
 public sealed class RecordingSelectorRoutingTests
 {
+    [Fact]
+    public void FailedBarHandoffRestoresCaptureOnceAndOrdinaryEscapeDoesNot() => StaTestHost.Run(() =>
+    {
+        string root = OwnedTestDirectory.Create("mc-record-return-");
+        AppPaths paths = AppPaths.CreateForRoot(root);
+        var queue = new CaptureQueue(paths, new QueueSettings(), NullLogger<CaptureQueue>.Instance);
+        var library = new VideoLibraryService(queue, paths, NullLogger<VideoLibraryService>.Instance);
+        var coordinator = new RegionRecordingCoordinator(new ScreenCaptureEngine(NullLogger<ScreenCaptureEngine>.Instance),
+            paths, () => new RecordingSettings(), NullLoggerFactory.Instance, library)
+        {
+            UseNativeDibSelector = false,
+            AcquireSelectionFrame = () => throw new IOException("Test frame unavailable"),
+            SelectionDesktopBounds = () => new RectD(0, 0, 128, 80),
+            ExcludeSelectionWindow = _ => true,
+        };
+        int restored = 0;
+        try
+        {
+            coordinator.SwitchFromCapture(() => restored++);
+            PinHistoryTestSupport.Await(coordinator.LastSelectionPreparation);
+            WindowDetectOverlayTests.PumpUntil(() => restored == 1);
+            Assert.True(coordinator.CanStartSelection);
+            coordinator.SwitchFromCapture(() => restored++);
+            coordinator.CancelRegionSelection();
+            PinHistoryTestSupport.Await(coordinator.LastSelectionPreparation);
+            Assert.Equal(1, restored);
+        }
+        finally
+        {
+            coordinator.CancelRegionSelection();
+            OwnedTestDirectory.Delete(root);
+        }
+    });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

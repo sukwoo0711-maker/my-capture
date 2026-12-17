@@ -106,6 +106,7 @@ public partial class App
         Dispatcher.VerifyAccess();
         if (_preparingExit) return false;
         _preparingExit = true;
+        _overlay?.CancelQueuedRegion();
         bool? galleryEnabled = _galleryWindow?.IsEnabled;
         var settingsStates = new List<(Settings.SettingsWindow Window, bool Enabled)>();
         if (_galleryWindow is not null) _galleryWindow.IsEnabled = false;

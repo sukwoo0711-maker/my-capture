@@ -1,9 +1,21 @@
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using MyCapture.App.Editing;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Pin;
+using MyCapture.Core.Queue;
 
 namespace MyCapture.App.Pinning;
+
+/// <summary>The library generation the picture came from. A live draft can only be resumed in its editor.</summary>
+internal readonly record struct PinCaptureLink(Guid Id, long Revision, WeakReference<AnnotationEditorControl>? Draft = null)
+{
+    internal static PinCaptureLink From(CaptureRecord record, AnnotationEditorControl? editor = null) =>
+        new(record.Id, record.ContentRevision, editor is { HasUnsavedChanges: true } ? new(editor) : null);
+
+    internal bool CanResume(AnnotationEditorControl editor) =>
+        Draft is null || Draft.TryGetTarget(out var original) && ReferenceEquals(original, editor);
+}
 
 /// <summary>The semantic kind retained behind a visually rendered pinned bitmap.</summary>
 internal enum PinContentKind
@@ -114,6 +126,8 @@ internal sealed record PinContent
     /// <summary>The exact PNG used to decode this image, when already available.</summary>
     internal byte[]? EncodedPng { get; init; }
 
+    internal PinCaptureLink? CaptureLink { get; init; }
+
     // PNG's integer pixels-per-meter resolution rounds the original DPI. Keep the precise
     // raster scale so a same-monitor reopen does not mistake that rounding for a DPI change.
     internal double RasterDpiX { get; init; }
@@ -148,6 +162,7 @@ internal sealed record PinContent
             BorderlessText = BorderlessText,
             MermaidResults = MermaidResults,
             EncodedPng = EncodedPng,
+            CaptureLink = CaptureLink,
             RasterDpiX = RasterDpiX,
             RasterDpiY = RasterDpiY,
             Overlay = Overlay,

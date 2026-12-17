@@ -134,9 +134,12 @@ public sealed class FeatureTutorialTests
             UniformGrid[] rows = tabs.Items.Cast<TabItem>().SelectMany(tab =>
                 ((StackPanel)((ScrollViewer)tab.Content).Content).Children.OfType<UniformGrid>()).ToArray();
             SaveHelpEvidence(help, tabs, language);
-            // 112: the eraser (Shift+E) has its own row after the highlighter, and the selector tab gained
-            // the S (scrolling capture) and D (delay) rows.
-            Assert.Equal(112, rows.Length);
+            // The image pin editor adds one command to the previous 112 rows.
+            Assert.Equal(113, rows.Length);
+            var pins = tabs.Items.Cast<TabItem>().Single(tab => Equals(tab.Header, UiText.Get("Text_33EFD44366A7")));
+            var pinRows = ((StackPanel)((ScrollViewer)pins.Content).Content).Children.OfType<UniformGrid>();
+            var editPin = Assert.Single(pinRows, row => ShortcutHelpRowAssertions.Title(row) == UiText.Get("QuickAccess.Edit"));
+            Assert.Equal("Ctrl+E", AutomationProperties.GetName(Assert.Single(editPin.Children.OfType<WrapPanel>())));
             foreach (var (label, shortcut) in new[]
             {
                 ("Shortcuts.Parent", "Alt+↑"),

@@ -1,5 +1,6 @@
 ﻿using System.Threading;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
@@ -87,6 +88,7 @@ internal sealed class AdvancedCaptureService
 {
     private static readonly TimeSpan DefaultSettleDelay = TimeSpan.FromMilliseconds(160);
     private static readonly TimeSpan SlowSettleRetry = TimeSpan.FromMilliseconds(220);
+    private static readonly TimeSpan SampleInterval = TimeSpan.FromMilliseconds(30);
 
     private readonly IAdvancedCaptureEnvironment _environment;
     private readonly LastRegionStore _lastRegions;
@@ -246,12 +248,29 @@ internal sealed class AdvancedCaptureService
     /// Captures and verifies a scrolling client area asynchronously. The delay seam lets the
     /// target repaint and keeps the WPF dispatcher responsive so the tray command can cancel.
     /// </summary>
-    public async Task<CaptureOutcome> CaptureScrollingAsync(
+    public Task<CaptureOutcome> CaptureScrollingAsync(
         IntPtr targetWindow,
         RectD screenRegion,
         ScrollStitchOptions options,
         int maxFrames = 40,
         CancellationToken cancellation = default)
+    {
+        // A native callback can arrive on the STA without a synchronization context. Enter
+        // the live dispatcher's context before awaiting any frame work. Scripted captures
+        // (including the synchronous startup self-test) do not require a dispatcher pump.
+        Task<CaptureOutcome> Run() =>
+            CaptureScrollingCoreAsync(targetWindow, screenRegion, options, maxFrames, cancellation);
+        if (_environment is ILiveScrollSurface live &&
+            (!live.ScrollDispatcher.CheckAccess() || SynchronizationContext.Current is not DispatcherSynchronizationContext))
+        {
+            return live.ScrollDispatcher.InvokeAsync(Run).Task.Unwrap();
+        }
+
+        return Run();
+    }
+
+    private async Task<CaptureOutcome> CaptureScrollingCoreAsync(
+        IntPtr targetWindow, RectD screenRegion, ScrollStitchOptions options, int maxFrames, CancellationToken cancellation)
     {
         RectD region = screenRegion.Normalized().ToPixelBounds();
         if (region.IsEmpty)
@@ -279,14 +298,16 @@ internal sealed class AdvancedCaptureService
             cancellation.ThrowIfCancellationRequested();
 
             int width = checked((int)region.Width);
-            var stitcher = new ScrollStitcher(width, options);
+            var live = _environment as ILiveScrollSurface;
+            var probe = live is null ? null : ScrollRepaintProbe.Create(live, region);
+            var frames = new ScrollFrameBridge(new ScrollStitcher(width, options), background: live is not null);
             WindowUnderCursor? window;
             try { window = _environment.WindowAt(region.Center); }
             catch (Exception ex) when (ex is not OutOfMemoryException) { window = null; }
             var source = new ScrollingSource(this, window?.Handle == targetWindow ? window : null, region);
             source.Start();
-            ScrollFrame seed = ScrollFrameBridge.ToScrollFrame(CaptureScrollingFrame(region, source, cancellation));
-            ScrollAppendResult seeded = stitcher.Append(seed);
+            ScrollAppendResult seeded = await frames.AppendAsync(CaptureScrollingFrame(region, source, cancellation), cancellation);
+            cancellation.ThrowIfCancellationRequested();
             if (seeded.Kind == ScrollAppendKind.LimitReached)
             {
                 return CaptureOutcome.Failed(UiText.Get("Text_9E479FEB720B"));
@@ -298,31 +319,24 @@ internal sealed class AdvancedCaptureService
 
             for (int transition = 1; transition < maxFrames; transition++)
             {
+                // Give a pending Esc or tray cancellation priority over another wheel input,
+                // even if work on a small frame completed before the await could yield.
+                if (live is not null) await Dispatcher.Yield(DispatcherPriority.Background);
                 cancellation.ThrowIfCancellationRequested();
 
                 if (!_scrollInput.ScrollDown(targetWindow, region.Center, notches: 3))
                 {
                     return verifiedTransitions == 0
                         ? CaptureOutcome.Failed(UiText.Get("Text_B3B047802E13"))
-                        : OpenVerifiedPartial(
-                            stitcher,
+                        : await OpenVerifiedPartialAsync(
+                            frames,
                             UiText.Get("Text_257BE22416F8"),
                             cancellation,
                             source);
                 }
 
-                await _delay(DefaultSettleDelay, cancellation);
+                ScrollAppendResult appended = await AppendAfterScrollAsync(frames, probe, region, source, cancellation);
                 cancellation.ThrowIfCancellationRequested();
-
-                ScrollAppendResult appended = AppendCurrentFrame(stitcher, region, source, cancellation);
-                if (appended.Kind == ScrollAppendKind.NoNewContent)
-                {
-                    // Slow applications can repaint after the normal settle interval. Retry
-                    // once without another scroll before declaring end-of-content.
-                    await _delay(SlowSettleRetry, cancellation);
-                    cancellation.ThrowIfCancellationRequested();
-                    appended = AppendCurrentFrame(stitcher, region, source, cancellation);
-                }
 
                 switch (appended.Kind)
                 {
@@ -382,7 +396,7 @@ internal sealed class AdvancedCaptureService
             }
 
             cancellation.ThrowIfCancellationRequested();
-            return OpenVerifiedPartial(stitcher, completionMessage, cancellation, source);
+            return await OpenVerifiedPartialAsync(frames, completionMessage, cancellation, source);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -395,15 +409,73 @@ internal sealed class AdvancedCaptureService
         }
     }
 
-    private ScrollAppendResult AppendCurrentFrame(ScrollStitcher stitcher, RectD region,
-        ScrollingSource source, CancellationToken cancellation)
+    private async Task<ScrollAppendResult> AppendAfterScrollAsync(ScrollFrameBridge frames,
+        ScrollRepaintProbe? probe, RectD region, ScrollingSource source, CancellationToken cancellation)
     {
-        BitmapSource shot = CaptureScrollingFrame(region, source, cancellation);
-        return stitcher.Append(ScrollFrameBridge.ToScrollFrame(shot));
+        TimeSpan remaining = DefaultSettleDelay;
+        if (probe is { Available: true })
+        {
+            int shift;
+            (shift, remaining) = await WaitForRepaintAsync(probe, frames.LastFrame, cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            if (shift > 0)
+            {
+                BitmapSource candidate = CaptureScrollingFrame(region, source, cancellation);
+                ScrollAppendResult? verified = await frames.TryAppendAsync(candidate, probe, shift, cancellation);
+                if (verified.HasValue) return verified.Value;
+            }
+        }
+
+        // A failed early match, an absent sample or an ambiguous shift takes the normal path.
+        if (remaining > TimeSpan.Zero)
+        {
+            await _delay(remaining, cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            BitmapSource normal = CaptureScrollingFrame(region, source, cancellation);
+            ScrollAppendResult appended = await frames.AppendAsync(normal, cancellation);
+            if (appended.Kind != ScrollAppendKind.NoNewContent) return appended;
+        }
+
+        // A moving or unchanged viewport gets the original retry before declaring an endpoint.
+        await _delay(SlowSettleRetry, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        return await frames.AppendAsync(CaptureScrollingFrame(region, source, cancellation), cancellation);
     }
 
-    private CaptureOutcome OpenVerifiedPartial(
-        ScrollStitcher stitcher,
+    private async Task<(int Shift, TimeSpan Remaining)> WaitForRepaintAsync(
+        ScrollRepaintProbe probe, ScrollFrame previous, CancellationToken cancellation)
+    {
+        TimeSpan remaining = DefaultSettleDelay;
+        async Task WaitAsync(TimeSpan interval)
+        {
+            await _delay(interval, cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            remaining -= interval;
+        }
+
+        // Require movement, then two quiet intervals before attempting an early grab.
+        await WaitAsync(SampleInterval);
+        int shift = probe.ReadShift(previous);
+        if (shift == 0) return (0, remaining);
+        for (int check = 0; check < 2; check++)
+        {
+            await WaitAsync(SampleInterval);
+            if (probe.IsStill()) continue;
+            if (!probe.Available) return (0, remaining);
+
+            // Motion was visible. Check again just before the normal grab. A frame
+            // still moving at 160 ms can use the slow retry without appending.
+            await WaitAsync(remaining - SampleInterval);
+            shift = probe.ReadShift(previous);
+            if (shift > 0) await WaitAsync(SampleInterval);
+            break;
+        }
+
+        return (shift, remaining);
+    }
+
+    private async Task<CaptureOutcome> OpenVerifiedPartialAsync(
+        ScrollFrameBridge frames,
         string completionMessage,
         CancellationToken cancellation,
         ScrollingSource source)
@@ -411,8 +483,7 @@ internal sealed class AdvancedCaptureService
         cancellation.ThrowIfCancellationRequested();
         // The reads confirming the last frame start now and run beside the stitching.
         Task<CaptureSelectionSource>? lateSource = source.Finish();
-        ScrollFrame image = stitcher.ToImage();
-        BitmapSource stitched = ScrollFrameBridge.ToBitmap(image);
+        BitmapSource stitched = await frames.FinishAsync(cancellation);
         cancellation.ThrowIfCancellationRequested();
 
         var resultFrame = new FrozenFrame(

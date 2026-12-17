@@ -68,6 +68,41 @@ public partial class App
     /// </summary>
     private Task WaitForEditorFinishedAsync() => _overlay?.WaitForEditorFinishedAsync() ?? Task.CompletedTask;
 
+    private bool CanSwitchToRecording()
+    {
+        var state = ReadCaptureGuardState() with { Selecting = false };
+        CaptureBlock block = CaptureGuard.Find(state, GlobalHotkeyCommand.RecordRegion);
+        if (block == CaptureBlock.None && _recorder?.CanStartSelection == true) return true;
+        // Do not toggle an existing recording off or activate a different window behind the bar.
+        ShowCommandNotice(UiText.Get("Text_4F5AF20FAA6E"), UiText.Get("Text_90290F46A7D5"));
+        return false;
+    }
+
+    private void SwitchToRecording()
+    {
+        void Restore()
+        {
+            if (_preparingExit || _storeInstallationPending || Dispatcher.HasShutdownStarted
+                || _overlay?.IsSelecting == true || _recorder?.HasRecordingSession == true) return;
+            Diagnostics.SelectorTimeline.Mark?.Invoke("record-selector-restore");
+            HandleCaptureRequested();
+        }
+
+        if (_recorder is null || _overlay?.IsSelecting == true || !CanSwitchToRecording()) { Restore(); return; }
+        try
+        {
+            DismissQuickAccessForCapture();
+            _shellPresenter?.DismissForCapture();
+            _tray?.SetState(TrayIconState.Capturing);
+            _recorder.SwitchFromCapture(Restore);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _log?.LogError(ex, "Could not switch to recording");
+            Restore();
+        }
+    }
+
     /// <summary>Shows why a capture command did not start.</summary>
     /// <param name="mode">The command's name, the title of a notice.</param>
     /// <param name="recording">The command was the screen recording, not a still capture.</param>

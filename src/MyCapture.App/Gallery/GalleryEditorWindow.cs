@@ -31,6 +31,7 @@ internal sealed class GalleryEditorWindow : AnnotationEditorWindow
             pointerMonitor: pointerMonitor,
             provenance: MyCapture.Core.Capture.CaptureProvenance.FromRecord(context.Record))
     {
+        Editor.RestoreSavedGeometry();
         if (record is null || Content is not UIElement editor)
         {
             return;

@@ -153,6 +153,48 @@ public sealed class NativeSelectorFocusTests
         finally { owner.Close(); NativeSelectorChromeCache.Trim(); }
     });
 
+    [Fact]
+    public void TransientFocusAndOwnedToolbarDoNotAbortButExternalActivationDoes() => StaTestHost.Run(() =>
+    {
+        using var owner = Owner(otherActions: true);
+        using var external = new HwndSource(new HwndSourceParameters("focus-test") { Width = 10, Height = 10 });
+        try
+        {
+            Show(owner);
+            var bar = owner.ModeBar;
+            var toolbar = new WindowInteropHelper(Window.GetWindow(bar)).Handle;
+            Assert.False(SelectorFocus.IsExternal(IntPtr.Zero, owner.Handle, bar));
+            Assert.False(SelectorFocus.IsExternal(toolbar, owner.Handle, bar));
+            Assert.True(SelectorFocus.IsExternal(external.Handle, owner.Handle, bar));
+            int reads = 0, cancels = 0;
+            var focus = new SelectorFocus();
+            focus.CheckLater(bar.Dispatcher, () => true, () => ++reads == 1 ? IntPtr.Zero : external.Handle,
+                owner.Handle, bar, () => cancels++);
+            focus.CheckLater(bar.Dispatcher, () => true, () => external.Handle, owner.Handle, bar, () => cancels++);
+            PumpUntil(() => cancels > 0);
+            Assert.Equal(2, reads);
+            Assert.Equal(1, cancels);
+        }
+        finally { owner.Close(); NativeSelectorChromeCache.Trim(); }
+    });
+
+    [Fact]
+    public void BlockedRecordingAndFastDragKeepTheOriginalPointerDownPixel() => StaTestHost.Run(() =>
+    {
+        using var owner = Owner(otherActions: true);
+        owner.CanSwitchToRecording = () => false;
+        int requests = 0;
+        owner.ActionRequested += (_, _) => requests++;
+        owner.ModeBar.RecordKindButton.IsChecked = true;
+        Assert.False(owner.IsClosed);
+        Assert.Equal(0, requests);
+        Assert.True(owner.ModeBar.CaptureKindButton.IsChecked);
+        owner.ModeBar.ScrollButton.IsChecked = true;
+        Assert.Equal(CaptureSelectorMode.Scroll, owner.Mode);
+        Assert.Equal(new PointD(120, 40), owner.ButtonPoint(new IntPtr((40 << 16) | 120)));
+        Assert.Equal(new PointD(0, 64), owner.ButtonPoint(new IntPtr((64 << 16) | 0xffff)));
+    });
+
     private static void Press(ButtonBase source, Key key)
     {
         KeyEventArgs args = KeyArgs(key);

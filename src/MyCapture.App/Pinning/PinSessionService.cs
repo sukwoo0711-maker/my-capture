@@ -139,7 +139,12 @@ internal sealed class PinSessionService : IDisposable
                             pin.SourcePageUrl, pin.UsesDeviceIndependentPixels, pin.TextStyle,
                             pin.CodeDocument, CaptureProvenance.Create(pin.SourceUrl ?? pin.SourcePageUrl,
                                 pin.SourceDocumentPath, pin.SourceAppName, pin.SourceAppExecutablePath,
-                                pin.SourceWindowTitle)), bytes.LongLength));
+                                pin.SourceWindowTitle)) with
+                        {
+                            CaptureLink = pin.Kind == PinSessionContentKind.Image && pin.CaptureId is Guid id
+                                && id != Guid.Empty && pin.CaptureRevision is >= 0
+                                ? new PinCaptureLink(id, pin.CaptureRevision.Value) : null,
+                        }, bytes.LongLength));
                     }
                     catch (Exception ex)
                     {
@@ -269,13 +274,14 @@ internal sealed class PinSessionService : IDisposable
                 BitmapSource? image = pin.Content.HasOverlay || !pin.Content.Picture.IsBitmapDropped ? pin.Content.Image : null;
                 if (image is { IsFrozen: false }) image = (BitmapSource)image.GetAsFrozen();
                 ContentIdentity identity = _identities.GetValue(pin.Content, _ => new ContentIdentity(Guid.NewGuid()));
+                PinCaptureLink? link = pin.Content.CaptureLink is { Draft: null } saved ? saved : null;
                 var record = new PinSessionPin(identity.Id, ToStoredKind(pin.Content.Kind), pin.Content.OriginalText,
                     pin.Content.SourcePageUrl, pin.Content.UsesDeviceIndependentPixels, pin.ImageWidthDip,
                     pin.ImageHeightDip, pin.Zoom, pin.Opacity, pin.Placement, pin.OpenedOrder,
                     pin.Content.TextStyle, pin.Content.CodeDocument, pin.Content.Provenance.Url,
                     pin.Content.Provenance.DocumentPath, pin.Content.Provenance.AppName,
                     pin.Content.Provenance.AppExecutablePath, pin.Content.Provenance.WindowTitle,
-                    pin.IsCollapsed, pin.CollapsedOpacity, pin.IsClickThrough);
+                    pin.IsCollapsed, pin.CollapsedOpacity, pin.IsClickThrough, link?.Id, link?.Revision);
                 captured.Add(new CapturedPin(record, image, pin.Content, identity));
             }
         }

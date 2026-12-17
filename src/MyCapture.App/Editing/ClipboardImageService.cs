@@ -39,6 +39,24 @@ internal static class ClipboardImageService
         Task<CaptureProvenance>? pendingProvenance = null) =>
         CopyImageWithTextAsync(bitmap, sourceUrl, originalText: null, writeData, provenance, pendingProvenance);
 
+    /// <summary>Reserve the capture's place before its optional title finishes rendering.</summary>
+    internal static Task<bool> CopyCaptureAsync(Task<BitmapSource> rendering, string? sourceUrl,
+        CaptureProvenance? provenance, Task<CaptureProvenance>? pendingProvenance, CapturePng? png)
+    {
+        // A direct copy can still belong to the caller's dispatcher until frozen.
+        if (rendering.IsCompletedSuccessfully && !rendering.Result.IsFrozen)
+            rendering = Task.FromResult(Freeze(rendering.Result));
+        return RunCopySerializedAsync(async () =>
+        {
+            // Earlier copies by this app have finished. Preserve a newer external copy
+            // made while the image or legacy fallback is being prepared.
+            uint version = ClipboardWriter.GetVersion();
+            BitmapSource image = await rendering.ConfigureAwait(false);
+            return await CopyFrozenAsync(image, sourceUrl, null, null, provenance, pendingProvenance,
+                png is null ? null : png.Encode, null, version).ConfigureAwait(false);
+        });
+    }
+
     /// <summary>Copies the image and any exact retained source in one clipboard data object.</summary>
     internal static Task<bool> CopyImageWithTextAsync(BitmapSource bitmap, string? sourceUrl, string? originalText) =>
         CopyImageWithTextAsync(bitmap, sourceUrl, originalText, writeData: null);
@@ -82,7 +100,7 @@ internal static class ClipboardImageService
 
     private static async Task<bool> CopyFrozenAsync(BitmapSource frozen, string? sourceUrl, string? originalText, Action<IDataObject>? writeData,
         CaptureProvenance? provenance, Task<CaptureProvenance>? pendingProvenance,
-        Func<BitmapSource, string?, byte[]>? encodePng, PngCache? pngCache)
+        Func<BitmapSource, string?, byte[]>? encodePng, PngCache? pngCache, uint? expectedVersion = null)
     {
         byte[] pngBytes;
         try
@@ -105,7 +123,7 @@ internal static class ClipboardImageService
             // can synchronously sleep, so run the single operation on an isolated STA instead
             // of stacking another retry loop on the UI dispatcher.
             return await StaThreadTask.RunAsync(
-                () => TrySetOnce(frozen, pngBytes, originalText, writeData, provenance, pendingProvenance),
+                () => TrySetOnce(frozen, pngBytes, originalText, writeData, provenance, pendingProvenance, expectedVersion),
                 "MyCapture clipboard writer").ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is COMException or ExternalException)
@@ -129,7 +147,7 @@ internal static class ClipboardImageService
     }
 
     private static bool TrySetOnce(BitmapSource frozen, byte[] pngBytes, string? originalText, Action<IDataObject>? writeData,
-        CaptureProvenance? provenance, Task<CaptureProvenance>? pendingProvenance)
+        CaptureProvenance? provenance, Task<CaptureProvenance>? pendingProvenance, uint? expectedVersion)
     {
         try
         {
@@ -149,6 +167,7 @@ internal static class ClipboardImageService
 
             // copy:true materialises the delayed formats before this method and the stream
             // return, so clipboard content remains after MyCapture exits.
+            if (expectedVersion is { } version && ClipboardWriter.GetVersion() != version) return false;
             if (writeData is null) ClipboardWriter.SetDataObject(data, copy: true);
             else writeData(data);
             if (sourceToken is not null)

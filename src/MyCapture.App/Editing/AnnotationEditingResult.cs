@@ -5,6 +5,9 @@ using MyCapture.Platform.Capture;
 
 namespace MyCapture.App.Editing;
 
+/// <summary>The exact pixels and library generation produced by one save.</summary>
+internal sealed record SavedCaptureImage(BitmapSource Image, Guid Id, long Revision);
+
 /// <summary>
 /// Everything the annotation editor produces when the user commits an edit.
 /// </summary>
@@ -131,6 +134,9 @@ internal sealed class AnnotationEditingResult
     /// separate from the commit's return value, which also includes clipboard success.
     /// </summary>
     internal bool SaveCompleted { get; set; }
+
+    /// <summary>For consumers of the editor's successful Committed event, including a pin being edited.</summary>
+    internal SavedCaptureImage? SavedImage { get; set; }
 
     /// <summary>The copy failed after it was attempted, including a thrown clipboard error.</summary>
     internal bool ClipboardCopyFailed { get; set; }

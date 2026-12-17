@@ -24,9 +24,13 @@ public partial class App
                 // This capture has no edit session. Protect it while the copy or the posted
                 // receipt waits, including when persistence releases its own lease on return.
                 pendingReceipt = _queue?.AcquireEvictionLease(delivery.Pending.Id);
-                record = await _persistence.PersistPendingOriginalAsync(delivery.Pending, selection.SelectedBitmap);
+                record = await _persistence.PersistPendingOriginalAsync(delivery.Pending, selection.SelectedBitmap, png: delivery.Png);
             }
-            catch (Exception error) { ReportCaptureSaveFailure(delivery.First, error, preserveEditor: true); }
+            catch (Exception error)
+            {
+                _overlay?.FailSelectionWrite();
+                ReportCaptureSaveFailure(delivery.First, error, preserveEditor: true);
+            }
 
             bool receiptTaken = delivery.First is { } first && record is not null && BindQuickAccessFirst(first, record);
             if (delivery.LateSource is { } lateSource)
@@ -55,6 +59,7 @@ public partial class App
                 {
                     try
                     {
+                        if (_latestReceipt != record.Id || _preparingAdvancedCapture || _overlay?.IsSelecting == true) return;
                         ShowQuickAccess(record, selection.SelectedBitmap, monitor, copied, preserveEditor: true,
                             practice: selection.PracticeTarget is not null);
                     }

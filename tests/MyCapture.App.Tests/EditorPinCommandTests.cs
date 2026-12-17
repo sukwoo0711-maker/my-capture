@@ -55,9 +55,11 @@ public sealed class EditorPinCommandTests(Xunit.Abstractions.ITestOutputHelper o
                     return Task.FromResult(failure != "copy");
                 });
             int pinCount = 0, noticeCount = 0;
-            commit.PinImage = (bitmap, provenance) =>
+            commit.PinImage = (saved, provenance) =>
             {
-                Assert.Same(copied, bitmap);
+                Assert.Same(copied, saved.Image);
+                Assert.Equal(record.Id, saved.Id);
+                Assert.Equal(record.ContentRevision, saved.Revision);
                 Assert.Equal(CaptureProvenance.FromRecord(record), provenance);
                 Assert.True(File.Exists(queue.GetFilePath(record, CaptureFileNames.Rendered)));
                 events.Add("pin");
@@ -184,7 +186,7 @@ public sealed class EditorPinCommandTests(Xunit.Abstractions.ITestOutputHelper o
         catch (Exception error) { output.WriteLine("Body failure: " + error); throw; }
         finally
         {
-            (Field<IDisposable?>(app, "_currentEditSession"))?.Dispose();
+            app.EditorWrite?.Lease?.Dispose();
             pin?.Close();
             SynchronizationContext.SetSynchronizationContext(previous);
             OwnedTestDirectory.Delete(root);

@@ -24,13 +24,15 @@ public partial class App
             initialRenderShowsSourceWindowTitle: _settings?.Export.ShowSourceWindowTitle == true,
             sourcePageUrl: source.PageUrl, sourceDetails: source.Details);
         if (pending.SourcePageUrl.Length > 0) pending.Tags = UiText.Get("Capture.WebpageTag");
+        var png = new CapturePng(selection.SelectedBitmap, pending.SourcePageUrl,
+            pending.InitialRenderShowsSourceWindowTitle == true ? pending.SourceWindowTitle : null);
         // Start before persistence; a failed disk write must not discard the clipboard result.
         Task<bool>? copy = _commit?.CopyCapturedRegionAsync(selection.SelectedBitmap, selection.SourceTitle,
             pending.InitialRenderShowsSourceWindowTitle, pending.SourcePageUrl,
-            CaptureProvenance.FromRecord(pending), CaptureSelectionProvenance.Pending(selection));
+            CaptureProvenance.FromRecord(pending), CaptureSelectionProvenance.Pending(selection), png);
         // A selector F3 pin shows the pin instead of the card.
         QuickAccessFirst? first = copy is not null && !selection.PinRequested ? ShowQuickAccessFirst(selection, copy, preserveEditor) : null;
-        return new CaptureDelivery(pending, lateSource, copy, first);
+        return new CaptureDelivery(pending, lateSource, copy, first, png);
     }
 
     private void ReportCaptureSaveFailure(QuickAccessFirst? first, Exception error, bool preserveEditor = false)
@@ -98,5 +100,5 @@ public partial class App
     }
 
     private sealed record CaptureDelivery(CaptureRecord Pending, Task<CaptureSelectionSource>? LateSource,
-        Task<bool>? Copy, QuickAccessFirst? First);
+        Task<bool>? Copy, QuickAccessFirst? First, CapturePng Png);
 }

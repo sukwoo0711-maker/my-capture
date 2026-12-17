@@ -36,6 +36,7 @@ internal sealed class CaptureCommitService
     private readonly CapturePersistenceService _persistence;
     private readonly Func<AppSettings> _settings;
     private readonly ILogger<CaptureCommitService> _log;
+    private readonly Func<BitmapSource, string?, Task<bool>>? _copyOverride;
     private readonly Func<BitmapSource, string?, CaptureProvenance?, Task<CaptureProvenance>?, Task<bool>> _copyImageAsync;
 
     internal CaptureCommitService(
@@ -50,6 +51,7 @@ internal sealed class CaptureCommitService
         ArgumentNullException.ThrowIfNull(paths);
         _log = log ?? throw new ArgumentNullException(nameof(log));
         ExportLocation = new ImageExportLocation(settings, paths, log, () => PersistExportSettings?.Invoke());
+        _copyOverride = copyImageAsync;
         _copyImageAsync = copyImageAsync is null
             ? (image, url, provenance, pending) => ClipboardImageService.CopyImageWithProvenanceAsync(image, url, provenance, pendingProvenance: pending)
             : (image, url, _, _) => copyImageAsync(image, url);
@@ -82,7 +84,7 @@ internal sealed class CaptureCommitService
         action is EditorCommitAction.Done or EditorCommitAction.Pin or EditorCommitAction.QuickSave or EditorCommitAction.SaveAs;
 
     internal Action? PersistExportSettings { get; set; }
-    internal Action<BitmapSource, CaptureProvenance>? PinImage { get; set; }
+    internal Action<SavedCaptureImage, CaptureProvenance>? PinImage { get; set; }
     internal Action? PinFailed { get; set; }
     internal ImageExportLocation ExportLocation { get; }
     internal ImageExportOptions LastExportOptions => _settings().Export.LastImageExport;
@@ -123,14 +125,16 @@ internal sealed class CaptureCommitService
     /// </summary>
     internal async Task<bool> CopyCapturedRegionAsync(BitmapSource capturedBitmap, string? sourceWindowTitle = null,
         bool? showSourceWindowTitle = null, string? sourcePageUrl = null, CaptureProvenance? provenance = null,
-        Task<CaptureProvenance>? pendingProvenance = null)
+        Task<CaptureProvenance>? pendingProvenance = null, CapturePng? png = null)
     {
         ArgumentNullException.ThrowIfNull(capturedBitmap);
 
         try
         {
-            BitmapSource result = await RenderCapturedImageAsync(capturedBitmap, sourceWindowTitle, showSourceWindowTitle);
-            bool copied = await _copyImageAsync(result, sourcePageUrl, provenance, pendingProvenance);
+            Task<BitmapSource> rendering = RenderCapturedImageAsync(capturedBitmap, sourceWindowTitle, showSourceWindowTitle, png);
+            bool copied = _copyOverride is null
+                ? await ClipboardImageService.CopyCaptureAsync(rendering, sourcePageUrl, provenance, pendingProvenance, png)
+                : await _copyOverride(await rendering, sourcePageUrl);
             if (!copied)
             {
                 _log.LogWarning("Automatic captured-region clipboard copy failed");
@@ -153,14 +157,13 @@ internal sealed class CaptureCommitService
     }
 
     internal Task<BitmapSource> RenderCapturedImageAsync(BitmapSource original, string? sourceWindowTitle,
-        bool? showSourceWindowTitle = null)
+        bool? showSourceWindowTitle = null, CapturePng? png = null)
     {
         if (!(showSourceWindowTitle ?? _settings().Export.ShowSourceWindowTitle) || string.IsNullOrWhiteSpace(sourceWindowTitle))
             return Task.FromResult(original);
 
-        return StaThreadTask.RunAsync(() => Flatten(original,
-            AnnotationDocument.CreateFor(original.PixelWidth, original.PixelHeight),
-            new Dictionary<string, BitmapSource>(), sourceWindowTitle), "MyCapture capture title renderer");
+        return StaThreadTask.RunAsync(() => CapturePng.RenderTitle(original, sourceWindowTitle, png),
+            "MyCapture capture title renderer");
     }
 
     /// <summary>
@@ -187,6 +190,7 @@ internal sealed class CaptureCommitService
         }
         editSession?.ThrowIfDisposed();
         result.SaveCompleted = false;
+        result.SavedImage = null;
         result.ClipboardCopyFailed = false;
 
         // A failed first publication still has valid capture provenance. Use it only for
@@ -194,6 +198,9 @@ internal sealed class CaptureCommitService
         CaptureRecord? exportRecord = record ?? namingRecord;
 
         AnnotationDocument snapshot = CreatePersistenceSnapshot(result.Document);
+        // A replaced original already contains the transform. Ordinary edits keep original.png intact.
+        snapshot.SourceQuarterTurns = replaceOriginal ? 0 : result.RotationTurns;
+        snapshot.SourceCropOrigin = replaceOriginal ? default : result.CropOrigin;
         // An open editor keeps the option it previews; re-opening a library capture reads
         // the current preference again. Always draw over original pixels, never a prior result.
         string? sourceWindowTitle = (result.ShowSourceWindowTitle ?? _settings().Export.ShowSourceWindowTitle)
@@ -208,14 +215,14 @@ internal sealed class CaptureCommitService
             case EditorCommitAction.Pin:
                 if (record is null && createRecordAsync is null) return false;
                 record = await PersistFinalIfAvailableAsync(
-                    record, result.Action, flattened, snapshot, result.ImageAssetBitmaps, editSession, createRecordAsync,
+                    record, result, flattened, snapshot, result.ImageAssetBitmaps, editSession, createRecordAsync,
                     replaceOriginal ? result.SelectedBitmap : null);
                 result.SaveCompleted = record is not null;
                 if (record is null || !await CopyEditedImageAsync(flattened, "Pin", result, record)) return false;
                 try
                 {
                     if (PinImage is null) throw new InvalidOperationException("Pinning is unavailable.");
-                    PinImage(flattened, CaptureProvenance.FromRecord(record));
+                    PinImage(result.SavedImage!, CaptureProvenance.FromRecord(record));
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
@@ -259,13 +266,13 @@ internal sealed class CaptureCommitService
                 result.SaveCompleted = true;
 
                 record = await PersistFinalIfAvailableAsync(
-                    record, result.Action, flattened, snapshot, result.ImageAssetBitmaps, editSession, createRecordAsync,
+                    record, result, flattened, snapshot, result.ImageAssetBitmaps, editSession, createRecordAsync,
                     replaceOriginal ? result.SelectedBitmap : null);
                 return CompleteCommit(record, result.Action, await CopyEditedImageAsync(flattened, "Save As", result, record ?? exportRecord));
 
             case EditorCommitAction.QuickSave:
                 record = await PersistFinalIfAvailableAsync(
-                    record, result.Action, flattened, snapshot, result.ImageAssetBitmaps, editSession, createRecordAsync,
+                    record, result, flattened, snapshot, result.ImageAssetBitmaps, editSession, createRecordAsync,
                     replaceOriginal ? result.SelectedBitmap : null);
                 result.SaveCompleted = record is not null;
                 string? quickSavedPath = await ImageExportTransaction.RunAsync(() => QuickSaveAsync(flattened, record ?? exportRecord));
@@ -314,7 +321,7 @@ internal sealed class CaptureCommitService
                 // completes only when both have, with the save's failure first.
                 var admitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 Task<CaptureRecord?> persisting = PersistFinalIfAvailableAsync(
-                    record, result.Action, flattened, snapshot, result.ImageAssetBitmaps, editSession, createRecordAsync,
+                    record, result, flattened, snapshot, result.ImageAssetBitmaps, editSession, createRecordAsync,
                     replaceOriginal ? result.SelectedBitmap : null, () => admitted.TrySetResult());
                 if (await Task.WhenAny(admitted.Task, persisting) != admitted.Task)
                 {
@@ -395,7 +402,7 @@ internal sealed class CaptureCommitService
 
     private async Task<CaptureRecord?> PersistFinalIfAvailableAsync(
         CaptureRecord? record,
-        EditorCommitAction action,
+        AnnotationEditingResult result,
         BitmapSource flattened,
         AnnotationDocument snapshot,
         IReadOnlyDictionary<string, BitmapSource> imageAssetBitmaps,
@@ -407,7 +414,7 @@ internal sealed class CaptureCommitService
         if (record is null && createRecordAsync is not null) (record, editSession) = await createRecordAsync();
         if (record is null)
         {
-            _log.LogWarning("Queue persistence is unavailable; running {Action} in recovery-export mode", action);
+            _log.LogWarning("Queue persistence is unavailable; running {Action} in recovery-export mode", result.Action);
             return null;
         }
 
@@ -420,6 +427,7 @@ internal sealed class CaptureCommitService
             replacementOriginal,
             admitted);
         editSession?.AdvanceTo(record.ContentRevision);
+        result.SavedImage = new SavedCaptureImage(flattened, record.Id, record.ContentRevision);
         return record;
     }
 

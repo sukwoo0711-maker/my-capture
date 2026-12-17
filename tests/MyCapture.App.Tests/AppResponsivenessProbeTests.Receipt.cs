@@ -1033,16 +1033,14 @@ internal sealed partial class AppResponsivenessProbe
                     TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 return task;
             };
-            _coordinator.OpenEditorAfterCapture = () => AfterCaptureBehavior.Resolve(settings.General.AfterCapture, Get("_currentRecord") is not null) == AfterCaptureAction.Editor;
-            _coordinator.OriginalNeedsRecovery = () => Get("_currentRecord") is null && Get("_pendingRecord") is not null;
+            _coordinator.OpenEditorAfterCapture = () => AfterCaptureBehavior.Resolve(settings.General.AfterCapture, _app.EditorWrite?.Saved is not null) == AfterCaptureAction.Editor;
+            _coordinator.OriginalNeedsRecovery = () => _app.EditorWrite?.Saved is null && _app.EditorWrite?.Pending is not null;
             // App.InitializeShell's OverlayClosed: the tray, welcome notice and library recovery parts
             // do nothing without a shell.
             _coordinator.OverlayClosed += (_, _) =>
             {
-                (Get("_currentEditSession") as IDisposable)?.Dispose();
-                Set("_currentRecord", null);
-                Set("_currentEditSession", null);
-                Set("_pendingRecord", null);
+                _app.EditorWrite?.Lease?.Dispose();
+                _app.EditorWrite = null;
             };
             Set("_overlay", _coordinator);
         }

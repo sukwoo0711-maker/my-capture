@@ -469,7 +469,7 @@ public sealed class PinManagerTests : KoreanCaptionTest
     }
 
     [Fact]
-    public void PinContextMenu_BeginsWithSaveCommandsAndDocumentedGestures()
+    public void PinContextMenu_BeginsWithEditAndSaveCommandsAndDocumentedGestures()
     {
         RunSta(() =>
         {
@@ -477,16 +477,20 @@ public sealed class PinManagerTests : KoreanCaptionTest
             PinWindow pin = manager.PinImage(SolidImage());
             ContextMenu menu = Assert.IsType<ContextMenu>(pin.ContextMenu);
 
-            MenuItem saveAs = Assert.IsType<MenuItem>(menu.Items[0]);
+            MenuItem edit = Assert.IsType<MenuItem>(menu.Items[0]);
+            Assert.Equal("편집", edit.Header);
+            Assert.Equal("Ctrl+E", edit.InputGestureText);
+
+            MenuItem saveAs = Assert.IsType<MenuItem>(menu.Items[1]);
             Assert.Equal("다른 이름으로 저장…", saveAs.Header);
             Assert.Equal("Ctrl+Shift+S", saveAs.InputGestureText);
 
-            MenuItem quickSave = Assert.IsType<MenuItem>(menu.Items[1]);
+            MenuItem quickSave = Assert.IsType<MenuItem>(menu.Items[2]);
             Assert.Equal("빠른 저장", quickSave.Header);
             Assert.Equal("Ctrl+S", quickSave.InputGestureText);
 
             // The shared theme contract separately verifies Icon.SaveAs and Icon.Save are
-            // shipped geometries. These first two commands intentionally consume those
+            // shipped geometries. Both save commands intentionally consume those
             // existing vector assets instead of adding bitmap artwork.
             manager.CloseAll();
         });
@@ -544,7 +548,7 @@ public sealed class PinManagerTests : KoreanCaptionTest
             PinWindow pin = manager.PinImage(SolidImage(37, 23));
             ContextMenu menu = Assert.IsType<ContextMenu>(pin.ContextMenu);
 
-            MenuItem saveAs = Assert.IsType<MenuItem>(menu.Items[0]);
+            MenuItem saveAs = Assert.Single(menu.Items.OfType<MenuItem>(), item => item.InputGestureText == "Ctrl+Shift+S");
             saveAs.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Task<PinSaveResult>? saveAsOperation = manager.LastSaveOperationForTest;
             Assert.NotNull(saveAsOperation);
@@ -555,7 +559,7 @@ public sealed class PinManagerTests : KoreanCaptionTest
             Assert.Same(pin, saveAsOwner);
             AssertPngDimensions(saveAsPath, 37, 23);
 
-            MenuItem quickSave = Assert.IsType<MenuItem>(menu.Items[1]);
+            MenuItem quickSave = Assert.Single(menu.Items.OfType<MenuItem>(), item => item.InputGestureText == "Ctrl+S");
             quickSave.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Task<PinSaveResult>? quickSaveOperation = manager.LastSaveOperationForTest;
             Assert.NotNull(quickSaveOperation);

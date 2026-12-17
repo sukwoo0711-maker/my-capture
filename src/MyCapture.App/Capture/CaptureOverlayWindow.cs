@@ -19,6 +19,7 @@ internal sealed class CaptureOverlayWindow : Window
     private FrozenFrame? _frame;
     private readonly RectD _screenBounds;
     private readonly CaptureOverlayView _view;
+    private readonly SelectorFocus _selectorFocus = new();
     private readonly bool _abortOnFocusLoss;
     private bool _completed;
     private Task<IReadOnlyList<WindowCandidate>>? _pendingSourceWindows;
@@ -49,6 +50,7 @@ internal sealed class CaptureOverlayWindow : Window
         }
 
         _frame = frame;
+        SelectorTimeline.Begin("wpf");
         _abortOnFocusLoss = abortOnFocusLoss;
         _view = frame is null
             ? new CaptureOverlayView(_screenBounds, frame: null, showMagnifier, showSelectionGrid)
@@ -313,6 +315,7 @@ internal sealed class CaptureOverlayWindow : Window
     /// Raised when the record switch or a ⋯ command was chosen. The selector then closes without a
     /// capture, like a cancel, and the owner starts the command once it is gone.
     /// </summary>
+    internal Func<bool>? CanSwitchToRecording { set => _view.CanSwitchToRecording = value; }
     internal event EventHandler<CaptureSelectorRequest>? ActionRequested;
 
     /// <summary>The recording region selector's wording and colour.</summary>
@@ -475,6 +478,7 @@ internal sealed class CaptureOverlayWindow : Window
         }
 
         _completed = true;
+        SelectorTimeline.Mark?.Invoke("selector-exit-confirmed");
         _view.EndSelection();
         _view.EndPointerInteraction();
         if (GeometrySelectionCompleted is { } geometryCompleted)
@@ -572,7 +576,11 @@ internal sealed class CaptureOverlayWindow : Window
         return ResolveSelectionSource(windows, selectedScreenRegion, detectedWindow, wholeMonitor);
     }
 
-    private void OnCancelRequested(object? sender, EventArgs e) => Cancel();
+    private void OnCancelRequested(object? sender, EventArgs e)
+    {
+        SelectorTimeline.Mark?.Invoke("selector-exit-cancel");
+        Cancel();
+    }
 
     private void OnActionRequested(object? sender, CaptureSelectorRequest request)
     {
@@ -589,7 +597,8 @@ internal sealed class CaptureOverlayWindow : Window
         _view.EndPointerInteraction();
         if (_abortOnFocusLoss && IsVisible && !_completed)
         {
-            Cancel();
+            _selectorFocus.CheckLater(Dispatcher, () => !_completed && IsVisible, GetForegroundWindow,
+                new WindowInteropHelper(this).Handle, _view.ActiveModeBar, Cancel);
         }
     }
 

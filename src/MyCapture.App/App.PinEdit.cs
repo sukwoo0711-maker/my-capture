@@ -1,0 +1,98 @@
+using Microsoft.Extensions.Logging;
+using MyCapture.App.Editing;
+using MyCapture.App.Gallery;
+using MyCapture.App.Pinning;
+using MyCapture.Core.Queue;
+using MyCapture.Platform.Shell;
+
+namespace MyCapture.App;
+
+public partial class App
+{
+    private readonly HashSet<PinWindow> _openingPinEditors = [];
+
+    private PinCaptureLink CurrentPinLink(CaptureRecord record) => PinCaptureLink.From(record,
+        ReferenceEquals(_currentRecord, record) ? _overlay?.CurrentEditor : null);
+
+    private async void EditPin(PinWindow pin)
+    {
+        if (_preparingExit || _storeInstallationPending || pin.IsClosed || _queue is null || _commit is null
+            || _pins is null || _persistence is null || _reeditLoader is null || !_openingPinEditors.Add(pin)) return;
+        PinImageEdit? edit = null;
+        try
+        {
+            if (_pins.EditorFor(pin) is { } existing)
+            {
+                WindowForeground.BringForward(existing);
+                return;
+            }
+            PinContent source = pin.PinnedContent;
+            if (source.CaptureLink is { } link && _queue.Find(link.Id) is { } record
+                && GalleryImageEdit.Matches(_queue, record, link.Revision))
+            {
+                if (GalleryImageEdit.FindEditor(link.Id, link.Revision) is { } open && link.CanResume(open.Editor))
+                {
+                    _pins.BindEditor(open, pin);
+                    WindowForeground.BringForward(open);
+                    return;
+                }
+                if (link.Draft is null && _commit.IsRecordBusy(link.Id))
+                {
+                    ShowCommandNotice(UiText.Get("QuickAccess.Edit"), UiText.Get(
+                        _commit.IsRecordBeingWritten(link.Id) ? "Text_E20E28D53DCE" : "Text_63F240FA482C"));
+                    return;
+                }
+            }
+            edit = await PinImageEdit.OpenAsync(source, _queue, _commit, _persistence, _reeditLoader);
+            if (pin.IsClosed || !ReferenceEquals(pin.PinnedContent.Picture, source.Picture)
+                || _preparingExit || Dispatcher.HasShutdownStarted) return;
+
+            var session = edit;
+            var editor = session.CreateEditor(_privacyRedactionService, () => _settings!.Queue.ImageRetentionHours);
+            editor.DraftRecordSource = () => session.DraftRecord;
+            editor.CommitRequested = async result =>
+            {
+                try { return await session.CommitAsync(result); }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    _log?.LogError(error, "Could not save a pin edit");
+                    ShowCommandNotice(UiText.Get("QuickAccess.Edit"), UiText.Get("Text_5F310F33AB12"), TrayBalloonKind.Error);
+                    return false;
+                }
+            };
+            editor.Closed += (_, _) =>
+            {
+                session.Dispose();
+                RequestLibraryMaintenance();
+                ScheduleIdleMemoryReclamation();
+            };
+            _pins.BindEditor(editor, pin);
+            editor.ImageSaved += OnPinEditorCommitted;
+            try { editor.Show(); }
+            catch { editor.Close(); throw; }
+            edit = null; // the editor now owns the lease
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            _log?.LogWarning(error, "Could not open a pin editor");
+            ShowCommandNotice(UiText.Get("QuickAccess.Edit"), UiText.Get("Text_BCA2A41F7456"), TrayBalloonKind.Error);
+        }
+        finally
+        {
+            edit?.Dispose();
+            _openingPinEditors.Remove(pin);
+        }
+    }
+
+    private void OnPinEditorCommitted(object? sender, AnnotationEditingResult result)
+    {
+        if (result.SavedImage is not { } saved) return;
+        try
+        {
+            _galleryWindow?.RefreshFromQueue(saved.Id);
+            _tray?.SetCaptureCount(_queue?.Count ?? 0);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { _log?.LogWarning(error, "Could not refresh the gallery after a pin edit"); }
+    }
+}

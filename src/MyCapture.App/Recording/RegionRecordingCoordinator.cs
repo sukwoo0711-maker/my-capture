@@ -77,6 +77,7 @@ internal sealed class RegionRecordingCoordinator
 
     private sealed class SelectionPreparation
     {
+        internal Action? RestoreCapture { get; init; }
         internal volatile bool Cancelled;
         internal Stopwatch Elapsed { get; } = Stopwatch.StartNew();
         internal RectD DesktopBounds { get; set; }
@@ -167,6 +168,8 @@ internal sealed class RegionRecordingCoordinator
         || _editor is not null
         || _writeSession is not null
         || _finishing;
+
+    internal bool CanStartSelection => !HasRecordingSession && _editor is not { IsCaptureBusy: true };
 
     internal bool IsSelecting => _selectionPreparation is not null || _selectionOverlay is not null || _nativeSelectionOverlay is not null;
 
@@ -281,9 +284,18 @@ internal sealed class RegionRecordingCoordinator
         _ = active.Activate();
     }
 
-    private void StartRegionSelection()
+    // Only a hand-off from the capture bar should return to capture on preparation failure.
+    internal void SwitchFromCapture(Action restore)
     {
-        var preparation = new SelectionPreparation();
+        _dispatcher.VerifyAccess();
+        if (!CanStartSelection) { restore(); return; }
+        PreserveCompletedEditor();
+        StartRegionSelection(restore);
+    }
+
+    private void StartRegionSelection(Action? restore = null)
+    {
+        var preparation = new SelectionPreparation { RestoreCapture = restore };
         _selectionPreparation = preparation;
         try
         {
@@ -311,7 +323,7 @@ internal sealed class RegionRecordingCoordinator
             _selectionPreparation = null;
             EndSessionIfIdle();
             if (cancelled) return;
-            if (preparation.NativeFallbackAttempted) { ReportSelectionFailure(error); return; }
+            if (preparation.NativeFallbackAttempted || restore is not null) { ReportSelectionFailure(error, preparation); return; }
             throw;
         }
     }
@@ -444,6 +456,7 @@ internal sealed class RegionRecordingCoordinator
                         catch (Exception error) when (!preparation.Cancelled) { FallBackToWpfSelection(preparation, error); }
                     }
                     else ShowWpfSelection(frame!);
+                    MyCapture.App.Diagnostics.SelectorTimeline.Mark?.Invoke("record-selector-ready");
                     _log.LogInformation("Recording selection frame attached after {Elapsed:0.0}ms",
                         preparation.Elapsed.Elapsed.TotalMilliseconds);
                 }
@@ -452,7 +465,7 @@ internal sealed class RegionRecordingCoordinator
                     bool cancelled = preparation.Cancelled;
                     _nativeSelectionOverlay?.Close();
                     _selectionOverlay?.Close();
-                    if (!cancelled) ReportSelectionFailure(ex);
+                    if (!cancelled) ReportSelectionFailure(ex, preparation);
                 }
                 finally
                 {
@@ -540,7 +553,7 @@ internal sealed class RegionRecordingCoordinator
         {
             bool cancelled = preparation.Cancelled;
             _selectionOverlay?.Close();
-            if (!cancelled) ReportSelectionFailure(fallbackError);
+            if (!cancelled) ReportSelectionFailure(fallbackError, preparation);
         }
         finally
         {
@@ -552,8 +565,14 @@ internal sealed class RegionRecordingCoordinator
         }
     }
 
-    private void ReportSelectionFailure(Exception error)
+    private void ReportSelectionFailure(Exception error, SelectionPreparation preparation)
     {
+        if (preparation.RestoreCapture is { } restore)
+        {
+            _log.LogError(error, "Recording selection failed during capture hand-off");
+            _ = _dispatcher.InvokeAsync(restore);
+            return;
+        }
         _log.LogError(error, "Recording selection preparation failed");
         if (SelectionPreparationFailed is { } reportFailure) reportFailure(error);
         else MyCapture.App.Themes.ThemedDialog.Error(null, UiText.Get("Text_25E15E06C2EA"), error);

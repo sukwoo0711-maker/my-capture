@@ -61,6 +61,7 @@ internal sealed partial class AnnotationEditorControl : Grid
     private readonly AnnotationSourceMetadata _frame;
     private readonly BitmapSource _selectedBitmap;
     private readonly AnnotationImageStore _imageStore = new();
+    private readonly InsertedImagePng _insertedPng = new();
     private readonly AnnotationBlurCache _blurCache;
     private readonly AnnotationEditorController _controller;
     private readonly AnnotationEditorSurface _surface;
@@ -358,6 +359,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             _imageInsertCts?.Cancel();
             _imageInsertCts?.Dispose();
             _imageInsertCts = null;
+            _insertedPng.Clear();
             _hangulNoticeTimer?.Stop();
             RememberStampPlacement();
             _blurCache.Clear();
@@ -2059,6 +2061,7 @@ internal sealed partial class AnnotationEditorControl : Grid
 
         var rect = new RectD(image.X - (width / 2), image.Y - (height / 2), width, height);
         _controller.AddImageAnnotation(loaded.AssetFileName, sourceWidth, sourceHeight, rect);
+        _insertedPng.Schedule(loaded.AssetFileName, bitmap, Dispatcher);
         SyncToolButtons();
         SetStatus(UiText.Format("EditorFlow_Added", UiText.Get("Text_302BAE127938")));
     }
@@ -3548,6 +3551,8 @@ internal sealed partial class AnnotationEditorControl : Grid
         ForgetDiscardedMosaics();
         _autoTrimCts?.Cancel();
         _imageStore.PruneToReachable(_controller.Document, _controller.Undo);
+        _insertedPng.KeepOnly(name => _controller.Document.Items.OfType<ImageAnnotation>()
+            .Any(item => item.AssetFileName == name));
         BitmapSource previousBase = _surface.Frame.Bitmap;
         SyncBaseBitmapWithDocument();
         RefreshDimensionsText();
@@ -3606,6 +3611,22 @@ internal sealed partial class AnnotationEditorControl : Grid
         }
 
         ApplyCropFromOriginal(width, height, rotated);
+    }
+
+    /// <summary>Apply saved crop and rotation to the original before a library editor's first frame.</summary>
+    internal void RestoreSavedGeometry()
+    {
+        AnnotationDocument document = _controller.Document;
+        int turns = document.SourceQuarterTurns;
+        PointD origin = document.SourceCropOrigin;
+        if (turns is < 0 or > 3 || !double.IsFinite(origin.X) || !double.IsFinite(origin.Y)
+            || origin.X < 0 || origin.Y < 0 || document.CanvasWidth <= 0 || document.CanvasHeight <= 0
+            || origin.X + document.CanvasWidth > (turns % 2 == 0 ? _selectedBitmap.PixelWidth : _selectedBitmap.PixelHeight)
+            || origin.Y + document.CanvasHeight > (turns % 2 == 0 ? _selectedBitmap.PixelHeight : _selectedBitmap.PixelWidth))
+            return;
+        _controller.RestoreDraftGeometry(turns, origin);
+        SyncBaseBitmapWithDocument();
+        RefreshDimensionsText();
     }
 
     private void ApplyCropFromOriginal(int width, int height, BitmapSource baseBitmap)

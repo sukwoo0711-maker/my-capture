@@ -672,7 +672,7 @@ internal sealed partial class GalleryWindow : Window
         }
 
         FloatRequested?.Invoke(this, new GalleryFloatRequestedEventArgs(rendered,
-            MyCapture.Core.Capture.CaptureProvenance.FromRecord(record)));
+            MyCapture.Core.Capture.CaptureProvenance.FromRecord(record), Pinning.PinCaptureLink.From(record)));
     }
 
     private async void OnCopyClick(object sender, RoutedEventArgs e)
@@ -1196,6 +1196,11 @@ internal sealed partial class GalleryWindow : Window
 
     private async void OpenReedit(GalleryItemViewModel tile)
     {
+        if (GalleryImageEdit.FindEditor(tile.Id) is { } open)
+        {
+            WindowForeground.BringForward(open);
+            return;
+        }
         if (_imagePreparationInProgress) return;
         if (!EnsureRecordReady(tile.Id))
         {
@@ -1225,14 +1230,9 @@ internal sealed partial class GalleryWindow : Window
         try
         {
             using CaptureEditSession editSession = _commitService.BeginEditSession(record);
-            var loaded = await Task.Run(() =>
-            {
-                GalleryReeditContext? result = _reeditLoader.TryLoad(record, out GalleryReeditLoader.LoadFailure loadFailure);
-                return (Context: result, Failure: loadFailure);
-            });
+            var loaded = await GalleryImageEdit.LoadAsync(_queue, _commitService, _reeditLoader, record, editSession);
             if (!IsVisible || visibilityGeneration != _visibilityGeneration) return;
-            if (!ReferenceEquals(_controller.Find(record.Id), record) || _commitService.IsRecordBeingWritten(record.Id)
-                || record.ContentRevision != editSession.ExpectedContentRevision)
+            if (loaded.Changed)
             {
                 ShowStatus(UiText.Get("GalleryImageChanged"));
                 return;

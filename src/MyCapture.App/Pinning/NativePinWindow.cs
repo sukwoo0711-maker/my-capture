@@ -788,6 +788,30 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         UpdateOutline();
     }
 
+    /// <summary>Replace the immutable pixel source without replacing the HWND or its presentation state.</summary>
+    internal void ReplacePicture(BitmapSource image, RectD? workArea)
+    {
+        VerifyOpen();
+        EndGesture();
+        FinishZoomMotion(present: false);
+        var replacement = NativePinPixelSource.FromBitmap(image);
+        // A background settle may still hold a lease on the previous source. Its frame must never win.
+        InvalidateSettle();
+        Source?.Dispose();
+        Source = replacement;
+        if (workArea is { } work)
+        {
+            var (left, top) = PinWindow.FitEditedPicture(_left, _top, DesiredWidth, DesiredHeight, work);
+            _left = Coordinate(left);
+            _top = Coordinate(top);
+        }
+        Render(highQuality: false);
+        if (IsVisible) Present();
+        else PlaceHidden("SetWindowPos(edit)");
+        ForceSettle();
+        BoundsChanged?.Invoke();
+    }
+
     internal void SetDpiScale(double scale)
     {
         VerifyOpen(); ValidateScale(scale);

@@ -158,6 +158,7 @@ internal sealed class NativePinHost : IDisposable
             Key.O when modifiers == ModifierKeys.None => NativePinKeyAction.Handle,
             Key.Left or Key.Right or Key.Up or Key.Down => NativePinKeyAction.Handle,
             Key.C or Key.S when ctrl => NativePinKeyAction.Handle,
+            Key.E when modifiers == ModifierKeys.Control => NativePinKeyAction.Handle,
             _ => NativePinKeyAction.None,
         };
     }
