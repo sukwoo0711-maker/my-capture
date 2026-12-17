@@ -141,6 +141,7 @@ internal static class ShortcutCatalog
         Add(ShortcutScope.Library, "Parent", Key.Up, "Alt+↑", ModifierKeys.Alt);
         Add(ShortcutScope.Library, "SelectAll", Key.A, "Ctrl+A", ModifierKeys.Control);
         Add(ShortcutScope.Pin, "Copy", Key.C, "Ctrl+C", ModifierKeys.Control);
+        Add(ShortcutScope.Pin, "Edit", Key.E, "Ctrl+E", ModifierKeys.Control);
         Add(ShortcutScope.Pin, "Save", Key.S, "Ctrl+S", ModifierKeys.Control);
         Add(ShortcutScope.Pin, "SelectText", Key.F2, "F2");
         Add(ShortcutScope.Pin, "Close", Key.Escape, "Esc");

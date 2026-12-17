@@ -187,8 +187,37 @@ public sealed class ScrollStitcher
     /// <summary>The most recent append's search, or zeroes when no search ran.</summary>
     internal ScrollOverlapSearchStatistics LastOverlapSearch { get; private set; }
 
-    public ScrollAppendResult Append(ScrollFrame frame)
+    public ScrollAppendResult Append(ScrollFrame frame) => Append(frame, CancellationToken.None);
+
+    public ScrollAppendResult Append(ScrollFrame frame, CancellationToken cancellation) =>
+        AppendCore(frame, expectedShift: null, cancellation);
+
+    /// <summary>
+    /// A repaint sample suggests a particular movement. Commit it only if the normal whole-frame
+    /// overlap search agrees. A discarded early frame must not fix the header for the real one.
+    /// </summary>
+    public ScrollAppendResult? TryAppendShift(ScrollFrame frame, int expectedShift, CancellationToken cancellation)
     {
+        if (!_seeded) throw new InvalidOperationException("Seed the stitcher before checking a shift.");
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(expectedShift);
+
+        (bool resolved, int header) = (_headerResolved, _effectiveHeader);
+        bool accepted = false;
+        try
+        {
+            ScrollAppendResult result = AppendCore(frame, expectedShift, cancellation);
+            accepted = result.Kind == ScrollAppendKind.Appended;
+            return accepted ? result : null;
+        }
+        finally
+        {
+            if (!accepted) (_headerResolved, _effectiveHeader) = (resolved, header);
+        }
+    }
+
+    private ScrollAppendResult AppendCore(ScrollFrame frame, int? expectedShift, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
         LastOverlapSearch = default;
         ArgumentNullException.ThrowIfNull(frame);
         if (frame.Width != _width)
@@ -211,7 +240,7 @@ public sealed class ScrollStitcher
 
         int headerRowComparisons = ResolveHeaderIfNeeded(frame, out int unchangedFrameRowComparisons);
         int header = Math.Min(_effectiveHeader, Math.Max(0, frame.Height - _options.MinOverlapRows));
-        int overlap = FindOverlap(frame, header, headerRowComparisons, unchangedFrameRowComparisons);
+        int overlap = FindOverlap(frame, header, headerRowComparisons, unchangedFrameRowComparisons, cancellation);
         if (overlap < 0)
         {
             return new ScrollAppendResult(ScrollAppendKind.NoOverlap, 0, 0);
@@ -219,6 +248,11 @@ public sealed class ScrollStitcher
 
         int firstNewRow = header + overlap;
         int newRows = frame.Height - firstNewRow;
+        if (expectedShift.HasValue && newRows != expectedShift.Value)
+        {
+            return new ScrollAppendResult(ScrollAppendKind.NoOverlap, 0, 0);
+        }
+
         if (newRows <= 0)
         {
             return new ScrollAppendResult(ScrollAppendKind.NoNewContent, overlap, 0);
@@ -229,18 +263,22 @@ public sealed class ScrollStitcher
             return new ScrollAppendResult(ScrollAppendKind.LimitReached, overlap, 0);
         }
 
+        cancellation.ThrowIfCancellationRequested();
         AppendRows(frame, firstNewRow, newRows);
         return new ScrollAppendResult(ScrollAppendKind.Appended, overlap, newRows);
     }
 
-    public ScrollFrame ToImage()
+    public ScrollFrame ToImage() => new(_width, _canvasHeight, GetImagePixels().ToArray());
+
+    /// <summary>Borrow the packed BGRA pixels until the next append. Use ToImage for a snapshot.</summary>
+    public ReadOnlySpan<byte> GetImagePixels()
     {
         if (!HasContent)
         {
             throw new InvalidOperationException("No frames have been stitched yet.");
         }
 
-        return new ScrollFrame(_width, _canvasHeight, _canvas.ToArray());
+        return _canvas.GetBuffer().AsSpan(0, checked(_canvasHeight * _stride));
     }
 
     private bool CanGrowTo(int height)
@@ -335,7 +373,7 @@ public sealed class ScrollStitcher
     /// header detection and direct verification of a successful candidate are separate.
     /// </summary>
     private int FindOverlap(ScrollFrame frame, int header, int headerRowComparisons,
-        int unchangedFrameRowComparisons)
+        int unchangedFrameRowComparisons, CancellationToken cancellation)
     {
         int frameContent = frame.Height - header;
         int maxOverlap = Math.Min(frameContent, _canvasHeight - header);
@@ -347,7 +385,7 @@ public sealed class ScrollStitcher
         ReadOnlySpan<byte> frameRows = frame.Pixels.AsSpan(header * _stride, maxOverlap * _stride);
         ReadOnlySpan<byte> canvasRows = _canvas.GetBuffer().AsSpan(
             (_canvasHeight - maxOverlap) * _stride, maxOverlap * _stride);
-        int classCount = BuildRowClasses(frameRows, canvasRows, maxOverlap);
+        int classCount = BuildRowClasses(frameRows, canvasRows, maxOverlap, cancellation);
         _sparseMemo.Clear();
         if (classCount <= DenseMemoMaxClasses)
         {
@@ -376,6 +414,7 @@ public sealed class ScrollStitcher
         // duplicating content. Killers change comparison order only, never acceptance.
         for (int start = 0; start <= maxOverlap - _options.MinOverlapRows; start++)
         {
+            cancellation.ThrowIfCancellationRequested();
             int overlap = maxOverlap - start;
             counters.CandidatesConsidered++;
             if (CandidateMatches(frameRows, canvasRows, maxOverlap, start,
@@ -459,7 +498,8 @@ public sealed class ScrollStitcher
         killers[0] = row;
     }
 
-    private int BuildRowClasses(ReadOnlySpan<byte> frameRows, ReadOnlySpan<byte> canvasRows, int rowCount)
+    private int BuildRowClasses(ReadOnlySpan<byte> frameRows, ReadOnlySpan<byte> canvasRows,
+        int rowCount, CancellationToken cancellation)
     {
         int totalRows = rowCount * 2;
         if (_rowClasses.Length < totalRows)
@@ -474,6 +514,7 @@ public sealed class ScrollStitcher
         int classCount = 0;
         for (int row = 0; row < totalRows; row++)
         {
+            cancellation.ThrowIfCancellationRequested();
             ReadOnlySpan<byte> pixels = SearchRow(frameRows, canvasRows, rowCount, row);
             ulong hash = HashRow(pixels);
             int firstClass = _firstClassByHash.TryGetValue(hash, out int first) ? first : -1;

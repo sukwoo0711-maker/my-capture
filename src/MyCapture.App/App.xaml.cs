@@ -89,9 +89,20 @@ public partial class App : Application
     private bool _gitHubUploadInFlight;
     private GitHubIssueImageUploadService? _gitHubUpload;
 
-    /// <summary>The record persisted for the capture currently being edited, if any.</summary>
-    private CaptureRecord? _currentRecord;
-    private CaptureEditSession? _currentEditSession;
+    // Own the identity, recovery target and lease together. An additional capture taken
+    // over this editor writes its own delivery and never replaces this state.
+    internal sealed class CaptureWrite(CaptureRecord pending)
+    {
+        internal CaptureRecord Pending { get; } = pending;
+        internal CaptureRecord? Saved { get; set; }
+        internal System.Windows.Media.Imaging.BitmapSource? RecoveryOriginal { get; set; }
+        internal CaptureEditSession? Lease { get; set; }
+    }
+
+    internal CaptureWrite? EditorWrite { get; set; }
+    private CaptureRecord? _pendingRecord => EditorWrite?.Pending;
+    private CaptureRecord? _currentRecord => EditorWrite?.Saved;
+    private CaptureEditSession? _currentEditSession => EditorWrite?.Lease;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -303,6 +314,7 @@ public partial class App : Application
         _pins.AttachScreenReader(_screenReader);
         _pins.PinCreated += ShowFirstPinTip;
         _pins.PinCreated += OnPinCreatedForStoreRating;
+        _pins.EditRequested += EditPin;
         // No Markdown warm-up at startup: it kept the document text stack and its fonts resident
         // (+20 MB idle, +80 MB after a capture in the 4.11.0 gate) for users who never pin Markdown.
         // The first Markdown pin pays its layout cost instead.
@@ -468,9 +480,7 @@ public partial class App : Application
         _overlay.OverlayClosed += (_, _) =>
         {
             _currentEditSession?.Dispose();
-            _currentRecord = null;
-            _currentEditSession = null;
-            _pendingRecord = null;
+            EditorWrite = null;
             RestoreTrayAfterCapture();
             CompleteWelcomeCaptureAnnouncement();
             _storeRating?.NotifyFlowEnded();
@@ -481,11 +491,12 @@ public partial class App : Application
         _overlay.CommitRequested = HandleCommitAsync;
         // The selector's record switch and ⋯ menu run the same commands as the tray and the hotkeys.
         _overlay.CanRepeatLastRegion = () => _lastRegions?.Count > 0;
+        _overlay.CanSwitchToRecording = CanSwitchToRecording;
         _overlay.SelectorActionRequested = request =>
         {
             switch (request.Action)
             {
-                case CaptureSelectorAction.Record: HandleRecordRegion(); break;
+                case CaptureSelectorAction.Record: SwitchToRecording(); break;
                 case CaptureSelectorAction.ScrollingCapture when request.ScreenPoint is { } point: _ = RunScrollingCaptureAsync(point); break;
                 case CaptureSelectorAction.ScrollingCapture: HandleScrollingCapture(); break;
                 case CaptureSelectorAction.RepeatLastRegion: HandleRepeatLastRegion(); break;
@@ -960,6 +971,16 @@ public partial class App : Application
 
         try
         {
+            if (mode == CaptureSelectorMode.Capture && delaySeconds == 0 && practiceTarget is null
+                && _overlay.IsPersistingSelection && !_preparingExit && !_storeInstallationPending)
+            {
+                if (_overlay.QueueAfterPersistence() is not { } next) return;
+                // The same temporary Esc claim used for scrolling. It cancels only the
+                // waiting command. The confirmed original continues to disk.
+                using var escape = ScrollCaptureEscape.TryClaim(_services?.GetService<NativeMessageWindow>(), _overlay.CancelQueuedRegion);
+                if (!await next || _preparingExit || Dispatcher.HasShutdownStarted) return;
+                SelectorTimeline.Mark?.Invoke("next-region-resumed");
+            }
             bool allowed = await GuardStillCaptureAsync(GlobalHotkeyCommand.CaptureRegion);
             practiceTarget ??= PracticeCaptureTarget();
             if (!allowed)
@@ -1229,7 +1250,6 @@ public partial class App : Application
         CompleteWelcomeCaptureAnnouncement();
     }
 
-    private CaptureRecord? _pendingRecord;
     private Task _capturePersistenceTask = Task.CompletedTask;
     private Task _initialEditRecoveryTask = Task.CompletedTask;
 
@@ -1255,8 +1275,7 @@ public partial class App : Application
     private void DismissQuickAccessForCapture()
     {
         CancelIdleMemoryReclamation();
-        // The capture command will be refused while this capture's card is in front and its save
-        // still runs; that card is the answer (ReportCaptureBlock), so it stays.
+        // Keep the pending card until its save finishes. A queued region checks again then.
         if (IsQuickAccessFirstAnsweringCapture()) return;
         _latestReceipt = null;
         CancelQuickAccessFirst();
@@ -1318,7 +1337,8 @@ public partial class App : Application
         // Page and application details still being read never hold back the save: they are added
         // to this same capture once read (BackfillSourceAsync).
         CaptureDelivery delivery = BeginCaptureDelivery(e);
-        _pendingRecord = delivery.Pending;
+        var write = new CaptureWrite(delivery.Pending);
+        EditorWrite = write;
         Task<CaptureSelectionSource>? lateSource = delivery.LateSource;
         QuickAccessFirst? first = delivery.First;
         try
@@ -1329,16 +1349,16 @@ public partial class App : Application
             // Persistence releases its own temporary eviction lease before returning.
             // Protect the editor's record across that boundary even when all older items
             // are pinned or this image alone exceeds the configured capacity.
-            _currentEditSession = _commit.BeginEditSession(_pendingRecord);
+            write.Lease = _commit.BeginEditSession(write.Pending);
             ReceiptTimeline.Mark?.Invoke("save-start");
-            _currentRecord = await _persistence.PersistPendingOriginalAsync(_pendingRecord, e.SelectedBitmap);
+            write.Saved = await _persistence.PersistPendingOriginalAsync(write.Pending, e.SelectedBitmap, png: delivery.Png);
             ReceiptTimeline.Mark?.Invoke("save-resumed");
         }
         catch (Exception ex)
         {
-            _currentEditSession?.Dispose();
-            _currentRecord = null;
-            _currentEditSession = null;
+            write.Lease?.Dispose();
+            write.Lease = null;
+            write.RecoveryOriginal = e.SelectedBitmap;
             ReportCaptureSaveFailure(first, ex);
         }
 
@@ -1346,7 +1366,8 @@ public partial class App : Application
         bool receiptTaken = first is not null && _currentRecord is { } saved && BindQuickAccessFirst(first, saved);
 
         if (lateSource is not null)
-            _sourceBackfillTask = BackfillLateSourceAsync(_pendingRecord, published: _currentRecord is not null, lateSource);
+            _sourceBackfillTask = Task.WhenAll(_sourceBackfillTask ?? Task.CompletedTask,
+                BackfillLateSourceAsync(write.Pending, published: write.Saved is not null, lateSource));
 
         RecordManualCaptureRegion(e);
         try { _tray?.SetCaptureCount(_queue?.Count ?? 0); }
@@ -1373,7 +1394,7 @@ public partial class App : Application
                 var region = new Core.Primitives.RectD(e.Frame.ScreenBounds.Left + e.BitmapRegion.Left,
                     e.Frame.ScreenBounds.Top + e.BitmapRegion.Top, e.BitmapRegion.Width, e.BitmapRegion.Height);
                 (_pins ?? throw new InvalidOperationException("Pinning is unavailable.")).PinImageAtRegion(
-                    image, Core.Capture.CaptureProvenance.FromRecord(pinRecord), region);
+                    image, Core.Capture.CaptureProvenance.FromRecord(pinRecord), region, PinCaptureLink.From(pinRecord));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -1586,19 +1607,20 @@ public partial class App : Application
             if (card() is { IsVisible: true } shown) shown.UpdatePreview(rendered);
             return rendered;
         }
-        var actions = new QuickAccessImageActions(Render,
+        QuickAccessImageActions CreateActions(PinCaptureLink link) => new(Render,
             bitmap => ClipboardImageService.CopyImageWithProvenanceAsync(bitmap, record.SourcePageUrl,
                 Core.Capture.CaptureProvenance.FromRecord(record)),
-            bitmap => _pins?.PinImage(bitmap, Core.Capture.CaptureProvenance.FromRecord(record)),
+            bitmap => _pins?.PinImage(bitmap, Core.Capture.CaptureProvenance.FromRecord(record), link),
             async bitmap => (await saver.QuickSaveAsync(bitmap, record.SourcePageUrl)).Status == PinSaveStatus.Saved,
             record.SourcePageUrl, new GalleryDragExportService(queue));
+        var actions = CreateActions(PinCaptureLink.From(record));
         return new QuickAccessCardActions(actions.CopyAsync,
             () =>
             {
                 if (ReferenceEquals(_currentRecord, record) && _overlay?.ActivateCurrent() == true) return;
                 EnsureGalleryWindow()?.OpenCapture(record.Id, edit: true);
             },
-            actions.PinAsync,
+            () => CreateActions(CurrentPinLink(record)).PinAsync(),
             actions.SaveAsync,
             () => EnsureGalleryWindow()?.OpenCapture(record.Id, edit: false),
             actions.ExportAsync,
@@ -1634,18 +1656,20 @@ public partial class App : Application
             bool shouldClose = await _commit.CommitAsync(_currentRecord, result, _currentEditSession, async () =>
             {
                 if (_currentRecord is not null) return (_currentRecord, _currentEditSession);
-                if (_persistence is null || _pendingRecord is null)
+                if (_persistence is null || EditorWrite is not { } write)
                     throw new InvalidOperationException("Capture draft persistence is unavailable.");
-                _currentEditSession = _commit.BeginEditSession(_pendingRecord);
+                write.Lease = _commit.BeginEditSession(write.Pending);
                 try
                 {
-                    _currentRecord = await _persistence.PersistPendingOriginalAsync(_pendingRecord, result.SelectedBitmap);
-                    return (_currentRecord, _currentEditSession);
+                    write.Saved = await _persistence.PersistPendingOriginalAsync(write.Pending,
+                        write.RecoveryOriginal ?? throw new InvalidOperationException("Original capture pixels are unavailable."));
+                    write.RecoveryOriginal = null;
+                    return (write.Saved, write.Lease);
                 }
                 catch
                 {
-                    _currentEditSession.Dispose();
-                    _currentEditSession = null;
+                    write.Lease.Dispose();
+                    write.Lease = null;
                     throw;
                 }
             }, namingRecord: _pendingRecord);
@@ -1712,8 +1736,7 @@ public partial class App : Application
         // The commit itself (flatten/persist/clipboard/export) completed before the editor
         // closed. Nothing remains except to release the in-flight record.
         _currentEditSession?.Dispose();
-        _currentRecord = null;
-        _currentEditSession = null;
+        EditorWrite = null;
     }
 
     /// <summary>
@@ -1885,11 +1908,9 @@ public partial class App : Application
             () => _settings!,
             () => paths,
             _services.GetRequiredService<ILogger<CaptureCommitService>>());
-        _commit.PinImage = (image, provenance) =>
-        {
-            var pin = (_pins ?? throw new InvalidOperationException("Pinning is unavailable.")).PinImage(image, provenance);
-
-        };
+        _commit.PinImage = (saved, provenance) =>
+            (_pins ?? throw new InvalidOperationException("Pinning is unavailable.")).PinImage(
+                saved.Image, provenance, new PinCaptureLink(saved.Id, saved.Revision));
         _commit.PinFailed = NotifyPinFailed;
         _commit.PersistExportSettings = () => _services.GetRequiredService<SettingsStore>().SaveInBackground(
             _settings!.DeepClone(), "Could not persist image export preferences");
@@ -2129,7 +2150,7 @@ public partial class App : Application
         ConfigureEngagementWindow(window);
         window.Activated += (_, _) => _onboardingWindow?.NotifyLibraryOpened();
         window.CaptureChanged += (_, _) => _tray?.SetCaptureCount(_queue?.Count ?? 0);
-        window.FloatRequested += (_, source) => _pins?.PinImage(source.Image, source.Provenance);
+        window.FloatRequested += (_, source) => _pins?.PinImage(source.Image, source.Provenance, source.Link);
         // Header toolbar commands mirror the tray entries so capture/recording are reachable
         // without the global hotkeys or the tray icon.
         window.CaptureRegionRequested = () => HandleCaptureRequested();

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
 using MyCapture.Platform.Capture;
@@ -8,7 +9,7 @@ using MyCapture.Platform.Display;
 namespace MyCapture.App.Capture;
 
 /// <summary>Production binding for advanced capture platform and editor seams.</summary>
-internal sealed class OverlayAdvancedCaptureEnvironment : IAdvancedCaptureEnvironment
+internal sealed class OverlayAdvancedCaptureEnvironment : IAdvancedCaptureEnvironment, ILiveScrollSurface
 {
     private readonly CaptureOverlayCoordinator _coordinator;
     private readonly WindowTitleService _windowTitles;
@@ -54,6 +55,11 @@ internal sealed class OverlayAdvancedCaptureEnvironment : IAdvancedCaptureEnviro
 
     public BitmapSource CaptureRegion(RectD screenBounds) =>
         _coordinator.Engine.CaptureRegion(screenBounds, _includeCursor());
+
+    public Dispatcher ScrollDispatcher { get; } = System.Windows.Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
+
+    public void CaptureScrollSample(RectD bounds, byte[] pixels, int stride) =>
+        _coordinator.Engine.CaptureRegionInto(bounds, includeCursor: false, pixels, stride);
 
     public PointD CursorPosition => CursorLocator.GetPosition();
 

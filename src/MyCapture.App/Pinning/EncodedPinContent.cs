@@ -26,6 +26,7 @@ internal sealed record EncodedPinContent(
 
     /// <summary>A translation view fills the pin frame without its own border.</summary>
     internal bool BorderlessText { get; init; }
+    internal PinCaptureLink? CaptureLink { get; init; }
 
     // Diagram bitmaps are not kept: the PNG already shows them, and a reopened pin renders them again.
     internal static EncodedPinContent Encode(PinContent content, byte[]? existingPng = null) => new(
@@ -37,6 +38,7 @@ internal sealed record EncodedPinContent(
         content.EstimatedRetainedBytes - content.MermaidPixelBytes - content.ImagePixelBytes)
     {
         BorderlessText = content.BorderlessText,
+        CaptureLink = content.CaptureLink,
     };
 
     internal PinContent Decode()
@@ -47,6 +49,7 @@ internal sealed record EncodedPinContent(
             with
             {
                 EncodedPng = Png, PendingProvenance = PendingProvenance,
+                CaptureLink = CaptureLink,
                 RasterDpiX = RasterDpiX, RasterDpiY = RasterDpiY, BorderlessText = BorderlessText,
             };
     }

@@ -562,6 +562,9 @@ internal partial class AnnotationEditorWindow : Window
                     // the original editor even when only the clipboard operation throws.
                     result.SaveCompleted = still.SaveCompleted;
                     result.ClipboardCopyFailed = still.ClipboardCopyFailed;
+                    // A durable save can succeed while the following clipboard publication
+                    // fails. Retry Copy keeps this window open and never commits a second time.
+                    if (still.SaveCompleted && still.SavedImage is not null) ImageSaved?.Invoke(this, still);
                 }
                 if (!saved || result.Action == EditorCommitAction.CopyToClipboard) return saved;
                 closing = await RetireDraftBeforeCloseAsync();
@@ -647,6 +650,7 @@ internal partial class AnnotationEditorWindow : Window
     }
 
     internal event EventHandler<AnnotationEditingResult>? Committed;
+    internal event EventHandler<AnnotationEditingResult>? ImageSaved;
 
     /// <summary>Raised once when the window closes without a successful commit.</summary>
     internal event EventHandler? Cancelled;

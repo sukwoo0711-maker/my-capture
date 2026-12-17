@@ -84,6 +84,7 @@ internal sealed partial class NativeCaptureOverlay
     /// <summary>Window selection before a drag: a press still counts as a click on the highlighted window.</summary>
     private bool AwaitsWindowClick => UsesWindowDetection && Selection is null && (!_dragging || _hoverRegion.HasValue);
     internal Func<bool> CanRepeatLastRegion { get; set; } = () => true;
+    internal Func<bool>? CanSwitchToRecording { get; set; }
     internal event EventHandler<CaptureSelectorRequest>? ActionRequested;
     internal bool DetectWindows
     {
@@ -298,7 +299,9 @@ internal sealed partial class NativeCaptureOverlay
         {
             case Key.Tab when modifiers is ModifierKeys.None or ModifierKeys.Shift:
                 FocusChrome(modifiers == ModifierKeys.Shift); return true;
-            case Key.Escape: if (!DiscardFreeformStroke()) Close(); return true;
+            case Key.Escape:
+                if (!DiscardFreeformStroke()) { Diagnostics.SelectorTimeline.Mark?.Invoke("selector-exit-escape"); Close(); }
+                return true;
             case Key.Enter: ConfirmCurrent(); return true;
             case Key.F when modifiers is ModifierKeys.None or ModifierKeys.Shift:
                 SelectMode(Mode == CaptureSelectorMode.Freeform ? CaptureSelectorMode.Capture : CaptureSelectorMode.Freeform); return true;
@@ -490,6 +493,7 @@ internal sealed partial class NativeCaptureOverlay
     private void RequestAction(CaptureSelectorRequest request)
     {
         if (_closed || _copyingColor || !OffersOtherActions || (RecordingSelection && request.Action != CaptureSelectorAction.Capture)) return;
+        if (!request.CanLeave(CanSwitchToRecording)) return;
         try { ActionRequested?.Invoke(this, request); }
         finally { Close(); }
     }

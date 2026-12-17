@@ -319,24 +319,25 @@ internal static class HotfixUxSelfTest
                     Check("Alt+Q activates an automatic card", keyboardCard.IsActive && keyboardCard.IsKeyboardFocusWithin);
                     SendKey(cardHandle, 0x53); Pump(80);
                     Check("focused card S invokes save", saves == 2);
-                    // Observe real pointer-triggered tooltips on this owned foreground HWND.
+                    // Alt+Q focuses Pin. WPF can already be showing its keyboard tooltip,
+                    // so entering Pin first would not raise a new pointer opening event.
+                    // Start over the preview and measure the focused button last.
                     var tooltipTargets = keyboardCard.ActionButtonsForTest.Cast<ButtonBase>()
-                        .Append(keyboardCard.KeepToggleForTest).ToArray();
+                        .Append(keyboardCard.KeepToggleForTest).OrderBy(button => button.IsKeyboardFocusWithin).ToArray();
+                    Point start = preview.PointToScreen(new Point(preview.ActualWidth / 2, preview.ActualHeight / 2));
+                    MoveCursor(cardHandle, (int)start.X, (int)start.Y);
+                    Pump(120);
                     foreach (ButtonBase target in tooltipTargets)
                     {
+                        Check($"card tooltip {target.ToolTip}: fresh pointer entry", !target.IsMouseOver && !ToolTipVisible(target));
                         Point center = target.PointToScreen(new Point(target.ActualWidth / 2, target.ActualHeight / 2));
                         var latency = Stopwatch.StartNew();
                         double? openedAt = null;
                         ToolTipEventHandler opened = (_, _) => openedAt = latency.Elapsed.TotalMilliseconds;
                         target.ToolTipOpening += opened;
-                        MoveCursor(cardHandle, (int)center.X, (int)center.Y); Pump(300);
-                        target.ToolTipOpening -= opened;
-                        // The service creates a ToolTip popup for a string-valued tooltip;
-                        // IsOpen lives on that ToolTip, not on the owner button.
-                        bool visible = PresentationSource.CurrentSources.OfType<HwndSource>()
-                            .Where(source => source.RootVisual is not null)
-                            .SelectMany(source => Ux402VisualMetrics.Descendants(source.RootVisual))
-                            .OfType<ToolTip>().Any(tooltip => tooltip.IsOpen && Equals(tooltip.Content, target.ToolTip));
+                        try { MoveCursor(cardHandle, (int)center.X, (int)center.Y); Pump(300); }
+                        finally { target.ToolTipOpening -= opened; }
+                        bool visible = target.IsMouseOver && ToolTipVisible(target);
                         Check($"card tooltip {target.ToolTip}: visible={visible}, latency={openedAt:0}ms",
                             visible && openedAt is >= 0 and <= 300);
                     }
@@ -646,6 +647,12 @@ internal static class HotfixUxSelfTest
             throw new InvalidOperationException("The dialog's sole cancel action must be the default, visible, enabled Close button.");
         return button;
     }
+
+    // WPF creates a popup for a string-valued tooltip. IsOpen lives on that popup.
+    private static bool ToolTipVisible(ButtonBase target) => PresentationSource.CurrentSources.OfType<HwndSource>()
+        .Where(source => source.RootVisual is not null)
+        .SelectMany(source => Ux402VisualMetrics.Descendants(source.RootVisual))
+        .OfType<ToolTip>().Any(tooltip => tooltip.IsOpen && Equals(tooltip.Content, target.ToolTip));
 
     private static object? CommandContent(ButtonBase button) => button.Content is Grid { Name: "CommandButtonFace" } face
         && face.Children.Count > 0 ? face.Children[0] : button.Content;

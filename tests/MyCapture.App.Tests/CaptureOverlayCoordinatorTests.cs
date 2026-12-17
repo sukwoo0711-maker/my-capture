@@ -894,6 +894,56 @@ public sealed class CaptureOverlayCoordinatorTests
 
     private static FrozenFrame Frame() => new(Solid(32, 20), new RectD(0, 0, 32, 20), null, 0);
 
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public void QueuedRegionResumesOnlyAfterOneSuccessfulWrite(bool cancel, bool fail, bool escape) => RunSta(() =>
+    {
+        using var coordinator = Coordinator(_ => Frame());
+        var write = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        coordinator.SelectionPersistRequested = _ => write.Task;
+        coordinator.OriginalNeedsRecovery = () => fail;
+        coordinator.OpenEditorAfterCapture = () => false;
+        Assert.Null(coordinator.QueueAfterPersistence());
+        Assert.True(coordinator.StartWithSelection(Frame(), new RectD(0, 0, 18, 11)));
+        Assert.True(coordinator.IsPersistingSelection);
+        Task<bool> next = Assert.IsType<Task<bool>>(coordinator.QueueAfterPersistence());
+        Assert.Null(coordinator.QueueAfterPersistence());
+        Assert.False(next.IsCompleted);
+        if (cancel) coordinator.Cancel();
+        if (escape) coordinator.CancelQueuedRegion();
+        write.SetResult();
+        PumpUntil(() => coordinator.LastTransitionForTest.IsCompleted);
+        Assert.False(coordinator.IsActive);
+        Assert.False(coordinator.IsPersistingSelection);
+        Assert.True(next.IsCompletedSuccessfully);
+        Assert.Equal(!cancel && !fail && !escape, next.GetAwaiter().GetResult());
+        Assert.Null(coordinator.QueueAfterPersistence());
+    });
+
+    [Fact]
+    public void FollowUpDuringNestedWriteKeepsTheSameDraft() => RunSta(() =>
+    {
+        using var coordinator = Coordinator(_ => Frame());
+        var write = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        coordinator.SelectionPersistRequested = _ => Task.CompletedTask;
+        coordinator.EditorScreenCaptureRequested = _ => write.Task;
+        Assert.True(coordinator.StartWithSelection(Frame(), new RectD(0, 0, 18, 11)));
+        PumpUntil(() => coordinator.CurrentEditor?.IsLoaded == true);
+        var original = coordinator.CurrentEditor;
+        Assert.True(coordinator.StartWithSelection(Frame(), new RectD(1, 1, 12, 10), "", false, preserveEditor: true));
+        Assert.True(coordinator.IsPersistingSelection);
+        Task<bool> next = Assert.IsType<Task<bool>>(coordinator.QueueAfterPersistence());
+        Assert.Null(coordinator.QueueAfterPersistence());
+        write.SetResult();
+        PumpUntil(() => next.IsCompleted);
+        Assert.True(next.GetAwaiter().GetResult());
+        Assert.Same(original, coordinator.CurrentEditor);
+        Assert.True(coordinator.CanRetake);
+    });
+
     [Fact]
     public void PendingPersistence_RejectsSecondCaptureAndCanBeCancelled() => RunSta(() =>
     {

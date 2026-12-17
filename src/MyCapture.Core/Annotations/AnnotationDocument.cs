@@ -57,6 +57,13 @@ public sealed class AnnotationDocument
 
     public int CanvasHeight { get; set; }
 
+    // Optional transform from the unmodified original to the layer canvas. Old layers have none.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int SourceQuarterTurns { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public PointD SourceCropOrigin { get; set; }
+
     /// <summary>
     /// Items in paint order. Index order is authoritative; <see cref="AnnotationItem.ZIndex"/>
     /// is a persisted mirror used to restore order across a load.
@@ -317,6 +324,8 @@ public sealed class AnnotationDocument
             SchemaVersion = SchemaVersion,
             CanvasWidth = CanvasWidth,
             CanvasHeight = CanvasHeight,
+            SourceQuarterTurns = SourceQuarterTurns,
+            SourceCropOrigin = SourceCropOrigin,
         };
 
         foreach (AnnotationItem item in Items)

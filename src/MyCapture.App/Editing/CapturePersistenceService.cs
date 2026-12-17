@@ -72,6 +72,8 @@ internal sealed class CapturePersistenceService
 
     internal Func<CaptureRecord, Task>? BeforeOriginalRewriteForTest { get; set; }
 
+    internal Func<BitmapSource, byte[]> EncodeAssetPng { get; set; } = ImageCodec.EncodePng;
+
     /// <summary>
     /// Test-only observer invoked at the start of each file-system step of
     /// <see cref="FinalizeAsync"/> ("scan", "pending", "commit", "rollback", "cleanup"), on the
@@ -142,7 +144,7 @@ internal sealed class CapturePersistenceService
     }
 
     internal async Task<CaptureRecord> PersistPendingOriginalAsync(CaptureRecord record, BitmapSource original,
-        BitmapSource? initialRendered = null)
+        BitmapSource? initialRendered = null, CapturePng? png = null)
     {
         _queue.PrepareNewCaptureFolder(record);
         using IDisposable evictionLease = _queue.AcquireEvictionLease(record.Id);
@@ -154,7 +156,7 @@ internal sealed class CapturePersistenceService
             using IDisposable? originalChange = _queue.Find(record.Id) is not null
                 ? await _queue.BeginOriginalChangeAsync(record) : null;
             long bytes = await StaThreadTask.RunAsync(
-                () => WriteOriginalFiles(record, original, initialRendered: initialRendered),
+                () => WriteOriginalFiles(record, original, initialRendered: initialRendered, png: png),
                 "MyCapture original persistence");
             using CaptureWriteReservation reservation = await _queue.ReservePublicationAsync();
             PrepareOriginalPublication(record, bytes);
@@ -405,7 +407,8 @@ internal sealed class CapturePersistenceService
         bool createPendingJournal = true,
         bool rewriteOriginal = true,
         BitmapSource? initialRendered = null,
-        bool preserveRendered = false)
+        bool preserveRendered = false,
+        CapturePng? png = null)
     {
         string directory = _queue.GetDirectory(record);
         Directory.CreateDirectory(directory);
@@ -424,11 +427,12 @@ internal sealed class CapturePersistenceService
         // original.png — the unmodified capture.
         string originalPath = Path.Combine(directory, CaptureFileNames.Original);
         bytes += rewriteOriginal
-            ? ImageCodec.SavePng(original, originalPath, record.SourcePageUrl)
+            ? png?.Save(original, originalPath, record.SourcePageUrl)
+                ?? ImageCodec.SavePng(original, originalPath, record.SourcePageUrl)
             : SafeFileLength(originalPath);
 
         // rendered.png may include the optional title; original.png remains untouched.
-        initialRendered ??= RenderInitialImage(record, original);
+        initialRendered ??= RenderInitialImage(record, original, png);
         string renderedPath = Path.Combine(directory, CaptureFileNames.Rendered);
         if (preserveRendered)
         {
@@ -436,7 +440,8 @@ internal sealed class CapturePersistenceService
         }
         else if (initialRendered is not null && !ReferenceEquals(initialRendered, original))
         {
-            bytes += ImageCodec.SavePng(initialRendered, renderedPath, record.SourcePageUrl);
+            bytes += png?.Save(initialRendered, renderedPath, record.SourcePageUrl)
+                ?? ImageCodec.SavePng(initialRendered, renderedPath, record.SourcePageUrl);
         }
         else if (rewriteOriginal)
         {
@@ -461,14 +466,12 @@ internal sealed class CapturePersistenceService
         return bytes;
     }
 
-    private static BitmapSource RenderInitialImage(CaptureRecord record, BitmapSource original)
+    private static BitmapSource RenderInitialImage(CaptureRecord record, BitmapSource original, CapturePng? png)
     {
         if (record.InitialRenderShowsSourceWindowTitle != true || string.IsNullOrWhiteSpace(record.SourceWindowTitle))
             return original;
 
-        return AnnotationFlattener.Flatten(original,
-            AnnotationDocument.CreateFor(original.PixelWidth, original.PixelHeight),
-            new AnnotationRenderer(new AnnotationImageStore()), record.SourceWindowTitle);
+        return CapturePng.RenderTitle(original, record.SourceWindowTitle, png);
     }
 
     private void CompleteOriginal(CaptureRecord record, long bytes)
@@ -537,8 +540,8 @@ internal sealed class CapturePersistenceService
     /// <param name="document">The annotation layer to persist.</param>
     /// <param name="assetBitmaps">
     /// Decoded, in-memory bitmaps for the image assets used by <paramref name="document"/>,
-    /// keyed by their in-session asset name. The bytes are written from these, never from
-    /// the source file, so a deleted or moved original cannot lose the asset.
+    /// keyed by their in-session asset name. Only verified library sidecars can be reused.
+    /// A moved or missing file never prevents writing the decoded pixels.
     /// </param>
     internal void Finalize(
         CaptureRecord record,
@@ -680,7 +683,7 @@ internal sealed class CapturePersistenceService
 
             // Encode and flush every new generation into a private same-volume directory. The
             // UI thread later swaps these staged files as one non-interleavable commit window.
-            CanonicalizeAssets(stageDirectory, document, assetBitmaps, ref bytes);
+            CaptureAssetPng assets = CanonicalizeAssets(record, directory, stageDirectory, document, assetBitmaps, ref bytes);
 
             bytes += ImageCodec.SavePng(
                 flattened,
@@ -696,6 +699,7 @@ internal sealed class CapturePersistenceService
             return new FinalizeFiles(
                 directory,
                 stageDirectory,
+                assets,
                 bytes,
                 !document.IsEmpty,
                 document.Items.Count,
@@ -939,6 +943,7 @@ internal sealed class CapturePersistenceService
         record.HasAnnotations = files.HasAnnotations;
         record.UpdatedAt = commit.CommittedAt;
         record.ContentRevision = commit.CommittedContentRevision;
+        files.Assets.Publish(record);
         record.OcrText = null;
         record.OcrLanguage = null;
         record.OcrContentRevision = null;
@@ -2039,6 +2044,7 @@ internal sealed class CapturePersistenceService
     private readonly record struct FinalizeFiles(
         string TargetDirectory,
         string StageDirectory,
+        CaptureAssetPng Assets,
         long Bytes,
         bool HasAnnotations,
         int ItemCount,
@@ -2153,12 +2159,15 @@ internal sealed class CapturePersistenceService
     /// Copies each used asset's decoded pixels into the capture directory as
     /// <c>asset-XX.png</c> and rewrites the document's references to match.
     /// </summary>
-    private void CanonicalizeAssets(
+    private CaptureAssetPng CanonicalizeAssets(
+        CaptureRecord record,
         string directory,
+        string stageDirectory,
         AnnotationDocument document,
         IReadOnlyDictionary<string, BitmapSource> assetBitmaps,
         ref long bytes)
     {
+        var assets = new CaptureAssetPng();
         var remap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         int index = 1;
 
@@ -2189,12 +2198,12 @@ internal sealed class CapturePersistenceService
                 $"{CaptureFileNames.AssetPrefix}{index.ToString("D2", System.Globalization.CultureInfo.InvariantCulture)}.png";
             index++;
 
-            long assetBytes = ImageCodec.SavePng(bitmap, Path.Combine(directory, canonicalName));
-            bytes += assetBytes;
+            bytes += assets.Stage(record, directory, stageDirectory, canonicalName, bitmap, EncodeAssetPng);
 
             remap[sessionName] = canonicalName;
             image.AssetFileName = canonicalName;
         }
+        return assets;
     }
 
     private long WriteThumbnail(BitmapSource source, string directory)

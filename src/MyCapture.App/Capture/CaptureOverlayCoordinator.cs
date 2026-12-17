@@ -39,6 +39,37 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
     private bool _practiceCancellationIssued;
     private AnnotationEditorWindow? _activeEditor;
     private CaptureOverlayCoordinator? _editorScreenCapture;
+
+    // One slot per transition. Never enter a second persistence callback with the editor's
+    // record still in flight. A nested capture owns its slot until it detaches from the editor.
+    private bool _persistingSelection;
+    private TaskCompletionSource<bool>? _afterPersistence;
+    internal bool IsPersistingSelection => _editorScreenCapture?.IsPersistingSelection ?? _persistingSelection;
+
+    internal Task<bool>? QueueAfterPersistence()
+    {
+        VerifyDispatcherAccess();
+        if (_editorScreenCapture is { } nested) return nested.QueueAfterPersistence();
+        if (_disposed || !_persistingSelection || _openingEditorCts?.IsCancellationRequested != false
+            || _persistingPracticeCapture is not null || _afterPersistence is not null) return null;
+        _afterPersistence = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        SelectorTimeline.Mark?.Invoke("next-region-queued");
+        return _afterPersistence.Task;
+    }
+
+    internal void FailSelectionWrite()
+    {
+        if (_editorScreenCapture is { } nested) { nested.FailSelectionWrite(); return; }
+        _persistingSelection = false;
+        CancelQueuedRegion();
+    }
+
+    internal void CancelQueuedRegion()
+    {
+        _editorScreenCapture?.CancelQueuedRegion();
+        _afterPersistence?.TrySetResult(false);
+        _afterPersistence = null;
+    }
     private bool _isOpeningEditor;
     private CancellationTokenSource? _openingEditorCts;
 
@@ -157,6 +188,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
     /// Null hides the switch and the menu.
     /// </summary>
     internal Action<CaptureSelectorRequest>? SelectorActionRequested { get; set; }
+    internal Func<bool>? CanSwitchToRecording { get; set; }
 
     /// <summary>Whether a previous region exists, for the ⋯ menu's previous-region entry.</summary>
     internal Func<bool> CanRepeatLastRegion { get; set; } = () => true;
@@ -462,6 +494,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             ShowNativeSelector = ShowNativeSelector,
             TextCaptureRequested = TextCaptureRequested,
             SelectorActionRequested = SelectorActionRequested,
+            CanSwitchToRecording = CanSwitchToRecording,
             CanRepeatLastRegion = CanRepeatLastRegion,
             CopyColorText = CopyColorText,
             ColorCopied = ColorCopied,
@@ -782,6 +815,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             overlay.ArmedDelaySeconds = presentation.DelaySeconds;
             if (presentation.Mode == CaptureSelectorMode.Scroll) overlay.SelectMode(CaptureSelectorMode.Scroll);
             overlay.SelectionCompleted += OnOverlaySelectionCompleted;
+            overlay.CanSwitchToRecording = CanSwitchToRecording;
             overlay.ActionRequested += OnOverlayActionRequested;
             overlay.ContentRendered += OnFirstRendered;
 
@@ -844,6 +878,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
         native.PinSelectionAvailable = _editorScreenCapture is null && _activeEditor is null;
         native.SelectionCompleted += OnOverlaySelectionCompleted;
         native.InputReady += OnNativeInputReady;
+        native.CanSwitchToRecording = CanSwitchToRecording;
         native.ActionRequested += OnOverlayActionRequested;
         native.Failed += OnNativeFailed;
         native.ChromePlacementMissed = error =>
@@ -1041,6 +1076,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             nested.Cancel();
             return;
         }
+        CancelQueuedRegion();
         if (_preparation is { } preparation) preparation.Cancelled = true;
         _openingEditorCts?.Cancel();
         if (_nativeOverlay is not null)
@@ -1203,7 +1239,9 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
 
             if (SelectionPersistRequested is not null)
             {
+                _persistingSelection = true;
                 await SelectionPersistRequested(selection);
+                _persistingSelection = false;
             }
 
             if (transition.IsCancellationRequested)
@@ -1212,7 +1250,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
                 return;
             }
 
-            if (selection.PinRequested || !OpenEditorAfterCapture()) return;
+            if ((selection.PinRequested && !OriginalNeedsRecovery()) || !OpenEditorAfterCapture()) return;
 
             var editor = new AnnotationEditorWindow(
                 selection.Frame,
@@ -1242,6 +1280,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             // The app-level persistence handler normally catches storage failures and enters
             // recovery-export mode. An unexpected transition/window failure must still release
             // the single-session guard instead of leaving capture permanently wedged.
+            CancelQueuedRegion();
             _log.LogError(ex, "Could not complete the selection-to-editor transition");
             CancelPractice(selection.PracticeTarget);
             TransitionFailed?.Invoke(ex);
@@ -1271,8 +1310,15 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
                 _persistingPracticeCapture = null;
             }
 
+            _persistingSelection = false;
+            var next = _afterPersistence;
+            bool resume = next is not null && !transition.IsCancellationRequested && !_disposed && !OriginalNeedsRecovery();
+            _afterPersistence = null;
             transition.Dispose();
-            EndSessionIfIdle();
+            // EndSessionIfIdle detaches and disposes the nested selector. Only then can
+            // the shell check the guards again (including exit and editor dialogs).
+            try { EndSessionIfIdle(); }
+            finally { next?.TrySetResult(resume); }
         }
     }
 

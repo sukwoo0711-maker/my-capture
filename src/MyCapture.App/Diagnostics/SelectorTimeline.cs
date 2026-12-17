@@ -13,4 +13,8 @@ namespace MyCapture.App.Diagnostics;
 internal static class SelectorTimeline
 {
     internal static Action<string>? Mark { get; set; }
+
+    private static int s_session;
+    internal static void Begin(string host) =>
+        Mark?.Invoke($"selector-session-{Interlocked.Increment(ref s_session)}-{host}");
 }

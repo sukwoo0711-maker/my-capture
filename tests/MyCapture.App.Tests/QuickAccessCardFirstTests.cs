@@ -402,18 +402,24 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
     public void TheCardHoldsTheSavedCaptureInTheLibraryUntilItCloses() => StaTestHost.Run(() =>
     {
         using var shell = new Shell(new QueueSettings { MaxItems = 1 });
+        // This test controls the close boundary. Slow disk I/O can outlast the card's countdown.
+        shell.CardFirstShown = shown => shown.IsKept = true;
         shell.Wait(shell.Select());
         CaptureRecord saved = Assert.IsType<CaptureRecord>(shell.CurrentRecord);
         QuickAccessWindow card = Assert.IsType<QuickAccessWindow>(shell.Card);
         Assert.False(card.IsPending);
+        Assert.True(card.IsKept);
         var evicted = new List<Guid>();
         shell.Queue.Evicted += (_, e) => evicted.Add(e.Record.Id);
         // As the capture session's end does.
         shell.ReleaseEditSession();
 
         shell.Wait(shell.Persistence.PersistOriginalAsync(shell.Frame.Bitmap, 1, "next capture", string.Empty));
+        Assert.True(card.IsOpen);
         Assert.DoesNotContain(saved.Id, evicted);
+        card.IsKept = false;
         card.Close();
+        Assert.False(card.IsOpen);
         shell.Wait(shell.Persistence.PersistOriginalAsync(shell.Frame.Bitmap, 1, "later capture", string.Empty));
         Assert.Contains(saved.Id, evicted);
     });
@@ -614,7 +620,7 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void ACaptureCommandWhileTheCaptureIsSavedIsRefusedAndKeepsItsCard(bool native) => StaTestHost.Run(() =>
+    public void RepeatedRegionRequestsKeepThePendingCardThenOpenOneSelector(bool native) => StaTestHost.Run(() =>
     {
         using var shell = new Shell();
         using CaptureOverlayCoordinator coordinator = shell.UseCoordinator(native);
@@ -625,6 +631,7 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
             // Mid-save, the card already in front: the region capture command arrives.
             atCommand = shell.Card;
             shell.RequestRegionCapture();
+            shell.RequestRegionCapture();
             refusedWithItsCard = atCommand is { IsOpen: true, IsPending: true } && ReferenceEquals(shell.Card, atCommand)
                 && !coordinator.IsSelecting;
         };
@@ -633,18 +640,17 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
         shell.Wait(handler);
 
         Assert.True(refusedWithItsCard);
-        QuickAccessWindow card = Assert.IsType<QuickAccessWindow>(shell.Card);
-        Assert.Same(atCommand, card);
-        Assert.False(card.IsPending);
+        Assert.NotNull(atCommand);
+        shell.PumpUntil(() => coordinator.IsSelecting);
+        shell.Wait(coordinator.LastPreparationForTest);
         Assert.Single(shell.Queue.Records);
-        Assert.False(coordinator.IsActive);
-
-        // Once saved and copied, the next capture command closes it at once, as before.
-        shell.Dismiss();
-        Assert.False(card.IsVisible);
+        Assert.False(atCommand.IsVisible);
         Assert.Null(shell.Card);
         Assert.Null(shell.LatestReceipt);
-        output.WriteLine($"Body assertions completed before fixture cleanup: {nameof(ACaptureCommandWhileTheCaptureIsSavedIsRefusedAndKeepsItsCard)} native={native}");
+        coordinator.Cancel();
+        shell.RunIdleTurns();
+        Assert.False(coordinator.IsActive);
+        output.WriteLine($"Body assertions completed before fixture cleanup: {nameof(RepeatedRegionRequestsKeepThePendingCardThenOpenOneSelector)} native={native}");
     });
 
     [Fact]
@@ -1051,8 +1057,8 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
         internal QuickAccessWindow? Card => (QuickAccessWindow?)Get("_quickAccess");
         internal object? CardFirstState => Get("_quickAccessFirst");
         internal CaptureFlight? Flight => (CaptureFlight?)Get("_captureFlight");
-        internal CaptureRecord? CurrentRecord => (CaptureRecord?)Get("_currentRecord");
-        internal CaptureRecord? PendingRecord => (CaptureRecord?)Get("_pendingRecord");
+        internal CaptureRecord? CurrentRecord => _app.EditorWrite?.Saved;
+        internal CaptureRecord? PendingRecord => _app.EditorWrite?.Pending;
         internal Guid? LatestReceipt => (Guid?)Get("_latestReceipt");
 
         internal bool ShowsCardAfterSave
@@ -1180,8 +1186,8 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
 
         internal void ReleaseEditSession()
         {
-            (Get("_currentEditSession") as IDisposable)?.Dispose();
-            Set("_currentEditSession", null);
+            _app.EditorWrite?.Lease?.Dispose();
+            if (_app.EditorWrite is { } write) write.Lease = null;
         }
 
         public void Dispose()

@@ -450,11 +450,12 @@ public partial class App
         try
         {
             using IDisposable lease = _queue.AcquireEvictionLease(record.Id);
+            var link = CurrentPinLink(record);
             var rendered = ReferenceEquals(_currentRecord, record) && _overlay?.CurrentEditor is { } editor
                 ? await editor.RenderCurrentImageAsync()
                 : await Task.Run(() => MyCapture.Platform.Imaging.ImageCodec.TryLoad(_queue.GetFilePath(record, Core.Queue.CaptureFileNames.Rendered))
                     ?? throw new IOException("The rendered capture is unavailable."));
-            _pins.PinImage(rendered, Core.Capture.CaptureProvenance.FromRecord(record));
+            _pins.PinImage(rendered, Core.Capture.CaptureProvenance.FromRecord(record), link);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

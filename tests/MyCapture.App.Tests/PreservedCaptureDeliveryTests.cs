@@ -60,8 +60,8 @@ public sealed class PreservedCaptureDeliveryTests : KoreanCaptionTest
         Assert.Equal(1, shell.CopyCalls);
         Assert.Equal(1, shell.CardsShown);
         Assert.Null(shell.Get("_latestReceipt"));
-        Assert.Null(shell.Get("_currentRecord"));
-        Assert.Null(shell.Get("_currentEditSession"));
+        Assert.Null(shell.App.EditorWrite?.Saved);
+        Assert.Null(shell.App.EditorWrite?.Lease);
         Assert.Contains("라이브러리", card.DetailForTest.Text);
         if (beforeCardTurn) Assert.Single(shell.Notices);
         else Assert.Empty(shell.Notices);
@@ -92,9 +92,9 @@ public sealed class PreservedCaptureDeliveryTests : KoreanCaptionTest
             EditorKeysTests.Field<System.Windows.Controls.TextBox>(editor.Editor, "_activeTextBox").Text = "Keep image A";
             EditorKeysTests.Invoke(editor.Editor, "CommitActiveText");
             string document = editor.Editor.CreateCurrentImageSnapshot().ToJson();
-            CaptureRecord original = Assert.IsType<CaptureRecord>(shell.Get("_currentRecord"));
-            object session = Assert.IsAssignableFrom<IDisposable>(shell.Get("_currentEditSession"));
-            object pending = shell.Get("_pendingRecord")!;
+            CaptureRecord original = Assert.IsType<CaptureRecord>(shell.App.EditorWrite?.Saved);
+            object session = Assert.IsAssignableFrom<IDisposable>(shell.App.EditorWrite?.Lease);
+            object pending = shell.App.EditorWrite?.Pending!;
             byte[] originalBytes = File.ReadAllBytes(shell.Queue.GetFilePath(original, CaptureFileNames.Original));
             int asked = 0;
             editor.ConfirmClose = () => { asked++; return EditorCloseChoice.Cancel; };
@@ -120,9 +120,9 @@ public sealed class PreservedCaptureDeliveryTests : KoreanCaptionTest
             Assert.True(editor.IsVisible && editor.Editor.HasUnsavedChanges);
             Assert.Equal(0, asked);
             Assert.Equal(document, editor.Editor.CreateCurrentImageSnapshot().ToJson());
-            Assert.Same(original, shell.Get("_currentRecord"));
-            Assert.Same(session, shell.Get("_currentEditSession"));
-            Assert.Same(pending, shell.Get("_pendingRecord"));
+            Assert.Same(original, shell.App.EditorWrite?.Saved);
+            Assert.Same(session, shell.App.EditorWrite?.Lease);
+            Assert.Same(pending, shell.App.EditorWrite?.Pending);
             Assert.True(shell.Persistence.IsBusy(original.Id));
             Assert.Equal(originalBytes, File.ReadAllBytes(shell.Queue.GetFilePath(original, CaptureFileNames.Original)));
             CaptureRecord failed = Assert.Single(shell.Queue.Records, record => record.Id != original.Id);
@@ -154,7 +154,7 @@ public sealed class PreservedCaptureDeliveryTests : KoreanCaptionTest
         if (!saveSucceeds)
             shell.Persistence.BeforeRecordMetadataCommit = _ => throw new IOException("synthetic original save failure");
         shell.Wait(shell.SelectNormal(shell.Selection(new RectD(0, 0, 64, 48))));
-        Assert.Equal(saveSucceeds, shell.Get("_currentRecord") is not null);
+        Assert.Equal(saveSucceeds, shell.App.EditorWrite?.Saved is not null);
         Assert.Equal((UiText.Get("Text_422F61DDCB7C"), UiText.Get(noticeKey)),
             Assert.Single(shell.Notices, notice => notice.Title == UiText.Get("Text_422F61DDCB7C")));
         Assert.Equal(1, shell.CopyCalls);
@@ -170,11 +170,11 @@ public sealed class PreservedCaptureDeliveryTests : KoreanCaptionTest
         CaptureSelectionCompletedEventArgs selection = shell.Selection(new RectD(10, 20, 64, 48));
         shell.Wait(preserveEditor ? shell.SelectSeparate(selection) : shell.SelectNormal(selection));
         CaptureRecord pending = AssertRecoverableOriginal(shell);
-        Assert.Null(shell.Get("_currentRecord"));
-        Assert.Null(shell.Get("_currentEditSession"));
+        Assert.Null(shell.App.EditorWrite?.Saved);
+        Assert.Null(shell.App.EditorWrite?.Lease);
         Assert.Null(shell.Get("_latestReceipt"));
         Assert.Equal(1, shell.CopyCalls);
-        if (!preserveEditor) Assert.Same(pending, shell.Get("_pendingRecord"));
+        if (!preserveEditor) Assert.Same(pending, shell.App.EditorWrite?.Pending);
         byte[] original = File.ReadAllBytes(shell.Queue.GetFilePath(pending, CaptureFileNames.Original));
 
         // The normal capture path retains this identity for recovery; a separate capture
@@ -222,9 +222,9 @@ public sealed class PreservedCaptureDeliveryTests : KoreanCaptionTest
     {
         using var shell = new Shell();
         shell.Wait(shell.SelectNormal(shell.Selection(new RectD(0, 0, 64, 48))));
-        CaptureRecord original = Assert.IsType<CaptureRecord>(shell.Get("_currentRecord"));
-        object session = Assert.IsAssignableFrom<IDisposable>(shell.Get("_currentEditSession"));
-        object pending = shell.Get("_pendingRecord")!;
+        CaptureRecord original = Assert.IsType<CaptureRecord>(shell.App.EditorWrite?.Saved);
+        object session = Assert.IsAssignableFrom<IDisposable>(shell.App.EditorWrite?.Lease);
+        object pending = shell.App.EditorWrite?.Pending!;
         byte[] originalBytes = File.ReadAllBytes(shell.Queue.GetFilePath(original, CaptureFileNames.Original));
         shell.CopyResult = Task.FromResult(copySucceeds);
         shell.Wait(shell.SelectSeparate(shell.Selection(new RectD(30, 40, 64, 48))));
@@ -237,9 +237,9 @@ public sealed class PreservedCaptureDeliveryTests : KoreanCaptionTest
         Assert.Equal(saved.Id, shell.Get("_latestReceipt"));
         Assert.Equal(1, shell.CardsShown);
         Assert.Equal(2, shell.CopyCalls);
-        Assert.Same(original, shell.Get("_currentRecord"));
-        Assert.Same(session, shell.Get("_currentEditSession"));
-        Assert.Same(pending, shell.Get("_pendingRecord"));
+        Assert.Same(original, shell.App.EditorWrite?.Saved);
+        Assert.Same(session, shell.App.EditorWrite?.Lease);
+        Assert.Same(pending, shell.App.EditorWrite?.Pending);
         Assert.Equal(originalBytes, File.ReadAllBytes(shell.Queue.GetFilePath(original, CaptureFileNames.Original)));
         Assert.True(File.Exists(shell.Queue.GetFilePath(saved, CaptureFileNames.Original)));
         Assert.Equal(copySucceeds ? UiText.Get("QuickAccess.Copied") : QuickAccessWindow.FailureText("Copy"), card.StatusForTest.Text);
@@ -295,8 +295,8 @@ public sealed class PreservedCaptureDeliveryTests : KoreanCaptionTest
         var a = new RectD(10, 20, 64, 48);
         var b = new RectD(70, 80, 96, 64);
         shell.Wait(shell.SelectNormal(shell.Selection(a)));
-        CaptureRecord original = Assert.IsType<CaptureRecord>(shell.Get("_currentRecord"));
-        object session = shell.Get("_currentEditSession")!;
+        CaptureRecord original = Assert.IsType<CaptureRecord>(shell.App.EditorWrite?.Saved);
+        object session = shell.App.EditorWrite?.Lease!;
         Window preserved = surface == "library" ? new Window { Width = 300, Height = 200 }
             : new GalleryEditorWindow(new GalleryReeditContext(original, shell.Frame,
                 new RectD(0, 0, 320, 200), shell.Frame.Bitmap, AnnotationDocument.CreateFor(320, 200),
@@ -320,8 +320,8 @@ public sealed class PreservedCaptureDeliveryTests : KoreanCaptionTest
             shell.Wait(coordinator.LastTransitionForTest);
             shell.Pump();
             Assert.True(preserved.IsVisible);
-            Assert.Same(original, shell.Get("_currentRecord"));
-            Assert.Same(session, shell.Get("_currentEditSession"));
+            Assert.Same(original, shell.App.EditorWrite?.Saved);
+            Assert.Same(session, shell.App.EditorWrite?.Lease);
             var expected = new RectD(shell.Frame.ScreenBounds.Left + b.Left, shell.Frame.ScreenBounds.Top + b.Top, b.Width, b.Height);
             RegionHistoryEntry entry = Assert.IsType<RegionHistoryEntry>(shell.History.LastEntry);
             Assert.Equal(expected, entry.ScreenRegion);
@@ -452,7 +452,7 @@ public sealed class PreservedCaptureDeliveryTests : KoreanCaptionTest
         public void Dispose()
         {
             Card?.CloseNow();
-            (Get("_currentEditSession") as IDisposable)?.Dispose();
+            App.EditorWrite?.Lease?.Dispose();
             _router.Dispose();
             _services.Dispose();
             FluidMotion.AnimationsEnabledOverrideForTest = _previousMotion;

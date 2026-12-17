@@ -109,6 +109,7 @@ internal sealed class ShortcutHelpWindow : Window
                     ("QuickAccess.Copy", ShortcutCatalog.Hints(ShortcutScope.Pin, "Copy")),
                     ("Text_976A6C92B870", UiText.Get("Text_C7011B8D345C")),
                     ("Pin_SelectText", ShortcutCatalog.Hints(ShortcutScope.Pin, "SelectText")),
+                    ("QuickAccess.Edit", ShortcutCatalog.Hints(ShortcutScope.Pin, "Edit")),
                     ("Pin_CollapseToggle", UiText.Get("Pin_CollapseGesture")),
                     ("Pin_ExpandCollapsed", UiText.Get("Pin_DoubleClickGesture")),
                     ("Pin_SnapBypass", UiText.Get("Pin_ShiftDragGesture")),

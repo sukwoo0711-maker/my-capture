@@ -100,9 +100,9 @@ finally {
     foreach ($name in @('MyCapture.exe', 'MyCapture.dll')) {
         Remove-TestItem -Path (Join-Path (Join-Path $root 'publish-win-x64') $name)
     }
-    [IO.Directory]::Delete((Join-Path $root 'publish-win-x64'), $false)
+    [MyCapture.Core.Storage.RecoverableFileRemoval]::DeleteDirectory((Join-Path $root 'publish-win-x64'), $false)
     foreach ($name in @('MyCapture-1.8.0-win-x64-setup.exe', 'MyCapture-1.8.0-win-x64-portable.zip', 'installer-manifest.json', 'release-manifest.json', 'SHA256SUMS.txt')) {
         Remove-TestItem -Path (Join-Path $root $name)
     }
-    [IO.Directory]::Delete($root, $false)
+    [MyCapture.Core.Storage.RecoverableFileRemoval]::DeleteDirectory($root, $false)
 }

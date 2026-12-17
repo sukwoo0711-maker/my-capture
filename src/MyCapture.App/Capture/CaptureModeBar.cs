@@ -69,7 +69,15 @@ internal enum CaptureSelectorAction
 /// One request from the selector's switch, its ⋯ menu or a click in the scroll mode; the app runs its
 /// existing command for it. A scrolling capture carries the clicked point in virtual-desktop pixels.
 /// </summary>
-internal sealed record CaptureSelectorRequest(CaptureSelectorAction Action, MyCapture.Core.Primitives.PointD? ScreenPoint = null);
+internal sealed record CaptureSelectorRequest(CaptureSelectorAction Action, MyCapture.Core.Primitives.PointD? ScreenPoint = null)
+{
+    internal bool CanLeave(Func<bool>? canSwitchToRecording)
+    {
+        bool accepted = Action != CaptureSelectorAction.Record || canSwitchToRecording?.Invoke() != false;
+        Diagnostics.SelectorTimeline.Mark?.Invoke($"selector-{(accepted ? "exit" : "blocked")}-{Action}");
+        return accepted;
+    }
+}
 
 /// <summary>
 /// An icon-first mode bar at the top of the pointer's monitor. A capture/record switch sits beside
@@ -435,6 +443,9 @@ internal sealed class CaptureModeBar : Border
     /// <summary>Fills in the current mode without raising <see cref="ModeRequested"/>.</summary>
     internal void ShowMode(CaptureSelectorMode mode, bool windowSelected = false)
     {
+        windowSelected &= mode == CaptureSelectorMode.Capture;
+        if (Diagnostics.SelectorTimeline.Mark is { } mark && (mode != _mode || windowSelected != (_window.IsChecked == true)))
+            mark($"tool-{(windowSelected ? "Window" : mode.ToString())}-{(InputManager.Current.MostRecentInputDevice is MouseDevice ? "pointer" : "key")}");
         _syncing = true;
         try
         {
@@ -460,6 +471,7 @@ internal sealed class CaptureModeBar : Border
     /// <summary>Fills in the armed delay (0 for none), without raising <see cref="DelayRequested"/>.</summary>
     internal void ShowDelay(int seconds)
     {
+        if (_delayChoice != seconds) Diagnostics.SelectorTimeline.Mark?.Invoke($"tool-delay-{seconds}");
         _delayChoice = Math.Max(0, seconds);
         _delay.IsChecked = _delayChoice > 0;
         _delayIcon.Visibility = _delayChoice > 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -671,6 +683,14 @@ internal sealed class CaptureModeBar : Border
         menu.Closed += (_, _) => { if (ReferenceEquals(_ratioMenu, menu)) _ratioMenu = null; };
         _ratioMenu = menu;
         menu.IsOpen = true;
+    }
+
+    internal bool ContainsForeground(IntPtr handle)
+    {
+        bool Owns(FrameworkElement? element) => element is { IsVisible: true }
+            && PresentationSource.FromVisual(element) is System.Windows.Interop.HwndSource source
+            && source.Handle == handle;
+        return Owns(this) || Owns(_moreMenu) || Owns(_delayMenu) || Owns(_ratioMenu);
     }
 
     internal void DismissMenus()

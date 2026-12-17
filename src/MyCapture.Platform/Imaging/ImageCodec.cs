@@ -594,14 +594,7 @@ public static class ImageCodec
             // Read the current file rather than WPF's URI cache: an edited capture can
             // replace this path while an older bitmap is still displayed in the gallery.
             using var stream = new FileStream(Path.GetFullPath(path), FileMode.Open, FileAccess.Read, FileShare.Read);
-            var bitmap = new BitmapImage();
-            bitmap.BeginInit();
-            bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
-            bitmap.StreamSource = stream;
-            bitmap.EndInit();
-            bitmap.Freeze();
-            return bitmap;
+            return Load(stream);
         }
         catch (NotSupportedException)
         {
@@ -616,6 +609,19 @@ public static class ImageCodec
         {
             return null;
         }
+    }
+
+    /// <summary>Decodes and freezes the image while the caller still owns its open stream.</summary>
+    public static BitmapSource Load(Stream stream)
+    {
+        var bitmap = new BitmapImage();
+        bitmap.BeginInit();
+        bitmap.CacheOption = BitmapCacheOption.OnLoad;
+        bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
+        bitmap.StreamSource = stream;
+        bitmap.EndInit();
+        bitmap.Freeze();
+        return bitmap;
     }
 
     /// <summary>

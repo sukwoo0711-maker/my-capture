@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using MyCapture.App.Diagnostics;
@@ -22,6 +23,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
     private const string ClassName = "MyCapture.Diagnostic.NativeSelector";
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
     private readonly RectD _bounds;
+    private readonly SelectorFocus _selectorFocus = new();
     private readonly bool _abortOnFocusLoss, _showMagnifier;
     private readonly IReadOnlyDictionary<string, Brush> _palette;
     private NativeSelectorDib? _dib;
@@ -41,6 +43,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
     {
         _bounds = bounds.ToPixelBounds();
         if (_bounds.IsEmpty) throw new ArgumentException("A non-empty desktop is required.", nameof(bounds));
+        SelectorTimeline.Begin("native");
         _abortOnFocusLoss = abortOnFocusLoss;
         _showMagnifier = showMagnifier;
         ShowSelectionGrid = showSelectionGrid;
@@ -448,6 +451,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         region = region.ClampTo(new RectD(0, 0, frame.PixelWidth, frame.PixelHeight)).ToPixelBounds();
         if (region.IsEmpty) return;
         _completing = true;
+        SelectorTimeline.Mark?.Invoke("selector-exit-confirmed");
         try
         {
             if (GeometrySelectionCompleted is { } geometryCompleted)
@@ -480,12 +484,8 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
     internal void CheckFocusLater()
     {
         if (!_abortOnFocusLoss || _closed || _showing || !IsVisible) return;
-        _ = _dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
-        {
-            if (_closed || _showing || !IsVisible) return;
-            IntPtr foreground = NativeSelectorInterop.GetForegroundWindow();
-            if (foreground != Handle && NativeSelectorInterop.GetAncestor(foreground, 3) != Handle) Close();
-        }));
+        _selectorFocus.CheckLater(_dispatcher, () => !_closed && !_showing && IsVisible,
+            ReadForegroundWindow, Handle, _modeBar, Close);
     }
 
     private void Hide()
@@ -624,7 +624,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 break;
             case 0x0201: // WM_LBUTTONDOWN
                 KeyboardFocusCue.NotifyPointerInput();
-                BeginSelection(Pointer());
+                BeginSelection(ButtonPoint(lParam));
                 _ = NativeSelectorInterop.SetCapture(hwnd);
                 return IntPtr.Zero;
             case 0x0200:
@@ -637,7 +637,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 if (!DiscardFreeformStroke()) Close();
                 return IntPtr.Zero;
             case 0x0202:
-                EndSelection(Pointer());
+                EndSelection(ButtonPoint(lParam));
                 if (NativeSelectorInterop.GetCapture() == hwnd) _ = NativeSelectorInterop.ReleaseCapture();
                 return IntPtr.Zero;
             case 0x0215: // WM_CAPTURECHANGED: an interrupted drag must not complete later.
@@ -705,6 +705,21 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
     {
         IntPtr cursor = NativeSelectorInterop.LoadCursor(IntPtr.Zero, new IntPtr(32652));
         return cursor != IntPtr.Zero ? cursor : NativeSelectorInterop.LoadCursor(IntPtr.Zero, new IntPtr(32645));
+    }
+
+    // A busy dispatcher may process a button message after the mouse has already moved.
+    // Preserve the exact client pixel carried by that message. Shift precision uses the
+    // live (warped) cursor, as do desktops outside the signed 16-bit mouse message range.
+    internal PointD ButtonPoint(IntPtr coordinates)
+    {
+        if (PrecisionActive || (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ||
+            _bounds.Width > short.MaxValue || _bounds.Height > short.MaxValue) return Pointer();
+
+        long packed = coordinates.ToInt64();
+        var pixel = new PointD(unchecked((short)packed), unchecked((short)(packed >> 16)));
+        _effectivePointer = pixel.Offset(_bounds.Left, _bounds.Top);
+        _pointerInitialized = true;
+        return Clamp(pixel);
     }
 
     private PointD Pointer()

@@ -546,6 +546,27 @@ public sealed class CaptureLibraryFirstTests
     });
 
     [Fact]
+    public void RetryAfterCropKeepsUncroppedOriginalAndGeometry() => StaTestHost.Run(() =>
+    {
+        using var fixture = new Fixture();
+        fixture.Persistence.BeforeRecordMetadataCommit = _ => throw new IOException("initial failure");
+        fixture.Wait(fixture.Select(fixture.Selection));
+        Assert.Null(fixture.CurrentRecord);
+        fixture.Persistence.BeforeRecordMetadataCommit = null;
+        var cropped = new CroppedBitmap(fixture.Frame.Bitmap, new Int32Rect(6, 4, 20, 18));
+        cropped.Freeze();
+        var edit = new AnnotationEditingResult(fixture.Frame, fixture.Region, cropped,
+            AnnotationDocument.CreateFor(20, 18), EditorCommitAction.Done,
+            new Dictionary<string, BitmapSource>(), new Dictionary<string, string>(), cropOrigin: new PointD(6, 4));
+        Assert.True(fixture.Wait(fixture.Commit(edit)));
+        var saved = Assert.Single(fixture.Queue.Records);
+        using var original = File.OpenRead(fixture.Queue.GetFilePath(saved, CaptureFileNames.Original));
+        using var rendered = File.OpenRead(fixture.Queue.GetFilePath(saved, CaptureFileNames.Rendered));
+        Assert.Equal(64, ImageCodec.Load(original).PixelWidth);
+        Assert.Equal(20, ImageCodec.Load(rendered).PixelWidth);
+    });
+
+    [Fact]
     public void FirstQuickSaveRetry_UsesRecoveredRecordTitleAndOriginalCaptureTime() => StaTestHost.Run(() =>
     {
         using var fixture = new Fixture();
@@ -670,9 +691,9 @@ public sealed class CaptureLibraryFirstTests
         internal RectD Region { get; } = new(0, 0, 64, 48);
         internal CaptureSelectionCompletedEventArgs Selection => new(Frame, Region, Frame.Bitmap,
             "CaptureService.cs - my-capture - Visual Studio Code", recordForRepeat: false);
-        internal CaptureRecord? CurrentRecord => (CaptureRecord?)Get("_currentRecord");
-        internal CaptureRecord PendingRecord => (CaptureRecord)Get("_pendingRecord")!;
-        internal IDisposable? CurrentEditSession => (IDisposable?)Get("_currentEditSession");
+        internal CaptureRecord? CurrentRecord => _app.EditorWrite?.Saved;
+        internal CaptureRecord PendingRecord => _app.EditorWrite!.Pending;
+        internal IDisposable? CurrentEditSession => _app.EditorWrite?.Lease;
         internal Guid? LatestReceipt => (Guid?)Get("_latestReceipt");
 
         internal Fixture(QueueSettings? queueSettings = null)
@@ -713,7 +734,7 @@ public sealed class CaptureLibraryFirstTests
         internal void ReleaseEditSession()
         {
             CurrentEditSession?.Dispose();
-            typeof(App).GetField("_currentEditSession", Flags)!.SetValue(_app, null);
+            if (_app.EditorWrite is { } write) write.Lease = null;
         }
 
         public void Dispose()

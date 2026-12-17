@@ -255,6 +255,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     internal Rect? ActiveCueSegmentForTest => _activeCueSegment;
     internal IReadOnlyList<string> StatusTextsForTest { get; private set; } = [];
     internal CaptureModeBar? ModeBarForTest => _modeBar;
+    internal CaptureModeBar? ActiveModeBar => _modeBar;
     internal CaptureStartGuideCard? StartGuideCardForTest => _startGuide;
     internal Rect? ModeBarBoundsForTest => _modeBarBounds;
     internal bool PointerOverModeBarForTest => _pointerOverBar;
@@ -1077,10 +1078,13 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     }
 
     /// <summary>The record switch or a ⋯ command: the selector ends without a capture and the owner runs it.</summary>
+    internal Func<bool>? CanSwitchToRecording { get; set; }
+
     private void OnBarActionRequested(CaptureSelectorRequest request)
     {
         if (_ended || _copyingColor || !OffersOtherActions) return;
         if (RecordingSelection && request.Action != CaptureSelectorAction.Capture) return;
+        if (!request.CanLeave(CanSwitchToRecording)) return;
         DismissStartGuide();
         EndSelection();
         EndPointerInteraction();

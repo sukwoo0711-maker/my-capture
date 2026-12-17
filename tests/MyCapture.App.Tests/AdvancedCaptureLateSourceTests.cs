@@ -426,8 +426,8 @@ public sealed class AdvancedCaptureLateSourceTests
 
         internal void ReleaseEditSession()
         {
-            ((IDisposable?)typeof(App).GetField("_currentEditSession", Flags)!.GetValue(_app))?.Dispose();
-            Set("_currentEditSession", null);
+            _app.EditorWrite?.Lease?.Dispose();
+            if (_app.EditorWrite is { } write) write.Lease = null;
         }
 
         internal CaptureQueue Reload()

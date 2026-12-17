@@ -11,6 +11,37 @@ public sealed class ScrollStitcherHeaderDeferralTests(ITestOutputHelper output)
     private const int Stride = Width * ScrollFrame.BytesPerPixel;
     private const int StickyHeaderHeight = 40;
 
+    [Fact]
+    public void SampleShift_MustAgreeWithWholeFrameAndLeavesRejectedHeaderUnresolved()
+    {
+        var stitcher = NewStitcher();
+        ScrollFrame seed = StickyFrame(0);
+        stitcher.Append(seed);
+        ScrollFrame snapshot = stitcher.ToImage();
+        Assert.Null(stitcher.TryAppendShift(StickyFrame(80), 81, CancellationToken.None));
+        Assert.Null(stitcher.TryAppendShift(Frame(1000), 80, CancellationToken.None));
+        Assert.Equal(0, stitcher.EffectiveHeaderHeight);
+        Assert.True(stitcher.GetImagePixels().SequenceEqual(seed.Pixels));
+
+        Assert.Equal(new ScrollAppendResult(ScrollAppendKind.Appended, 280, 80),
+            stitcher.TryAppendShift(StickyFrame(80), 80, CancellationToken.None));
+        Assert.Equal(StickyHeaderHeight, stitcher.EffectiveHeaderHeight);
+        Assert.True(stitcher.GetImagePixels().SequenceEqual(StickyFrame(0, 480).Pixels));
+        Assert.Equal(seed.Pixels, snapshot.Pixels);
+    }
+
+    [Fact]
+    public void SampleShift_CancelOrOutputLimitDoesNotExtendTheCanvas()
+    {
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default with { MaxOutputHeight = 460 });
+        ScrollFrame seed = Frame(0);
+        stitcher.Append(seed);
+        Assert.Throws<OperationCanceledException>(() => stitcher.TryAppendShift(Frame(30), 30, new CancellationToken(true)));
+        Assert.Null(stitcher.TryAppendShift(Frame(80), 80, CancellationToken.None));
+        Assert.True(stitcher.GetImagePixels().SequenceEqual(seed.Pixels));
+        Assert.Equal(ScrollAppendKind.LimitReached, stitcher.Append(Frame(80)).Kind);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(8)]

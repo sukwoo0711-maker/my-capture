@@ -286,8 +286,8 @@ public sealed class SavedLocationCommitTests
         typeof(App).GetField("_settings", flags)!.SetValue(app, fixture.Settings);
         typeof(App).GetField("_shellPresenter", flags)!.SetValue(app, presenter);
         typeof(App).GetField("_commit", flags)!.SetValue(app, fixture.Commit);
-        typeof(App).GetField("_currentRecord", flags)!.SetValue(app, record);
-        typeof(App).GetField("_currentEditSession", flags)!.SetValue(app, session);
+        app.EditorWrite = new App.CaptureWrite(record) { Saved = record, Lease = session };
+
         typeof(App).GetMethod("SubscribeSavedLocationReceipt", flags)!.Invoke(app, [fixture.Commit]);
         return app;
     }

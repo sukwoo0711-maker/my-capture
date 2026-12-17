@@ -1656,6 +1656,10 @@ internal sealed partial class PinWindow : Window, IPinAnchor
                 ToggleTextSelection();
                 return true;
 
+            case Key.E when modifiers == ModifierKeys.Control && CanEditImage:
+                EditRequested?.Invoke();
+                return true;
+
             case Key.Escape when IsTextSelectionMode || IsRecognizingSelection:
                 LeaveTextSelection();
                 return true;
@@ -2561,6 +2565,15 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         AddTranslationMenuItem(menu);
         AddMarkdownViewMenuItem(menu);
 
+        MenuItem? edit = null;
+        if (_contentKind == PinContentKind.Image)
+        {
+            edit = MenuItemFor(UiText.Get("QuickAccess.Edit"),
+                (_, _) => { if (CanEditImage) EditRequested?.Invoke(); },
+                inputGestureText: ShortcutCatalog.Hints(ShortcutScope.Pin, "Edit"));
+            menu.Items.Add(edit);
+        }
+
         menu.Items.Add(MenuItemFor(
             UiText.Get("Text_A81F975C401F"),
             (_, _) => RequestSave(PinSaveMode.SaveAs),
@@ -2641,6 +2654,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         _refreshContextMenu = () =>
         {
             // A selection made since the menu was built changes what the first copy item copies.
+            if (edit is not null) edit.IsEnabled = CanEditImage;
             copyItem.Header = CopyActionName;
             AutomationProperties.SetName(copyItem, CopyActionName);
             RefreshTextSelectionMenuItem(menu, selectTextIndex);
