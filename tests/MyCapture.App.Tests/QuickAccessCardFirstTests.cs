@@ -402,18 +402,24 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
     public void TheCardHoldsTheSavedCaptureInTheLibraryUntilItCloses() => StaTestHost.Run(() =>
     {
         using var shell = new Shell(new QueueSettings { MaxItems = 1 });
+        // This test controls the close boundary. Slow disk I/O can outlast the card's countdown.
+        shell.CardFirstShown = shown => shown.IsKept = true;
         shell.Wait(shell.Select());
         CaptureRecord saved = Assert.IsType<CaptureRecord>(shell.CurrentRecord);
         QuickAccessWindow card = Assert.IsType<QuickAccessWindow>(shell.Card);
         Assert.False(card.IsPending);
+        Assert.True(card.IsKept);
         var evicted = new List<Guid>();
         shell.Queue.Evicted += (_, e) => evicted.Add(e.Record.Id);
         // As the capture session's end does.
         shell.ReleaseEditSession();
 
         shell.Wait(shell.Persistence.PersistOriginalAsync(shell.Frame.Bitmap, 1, "next capture", string.Empty));
+        Assert.True(card.IsOpen);
         Assert.DoesNotContain(saved.Id, evicted);
+        card.IsKept = false;
         card.Close();
+        Assert.False(card.IsOpen);
         shell.Wait(shell.Persistence.PersistOriginalAsync(shell.Frame.Bitmap, 1, "later capture", string.Empty));
         Assert.Contains(saved.Id, evicted);
     });
