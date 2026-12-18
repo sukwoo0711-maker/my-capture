@@ -1,17 +1,17 @@
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using MyCapture.Core.Annotations;
+using MyCapture.Core.Primitives;
 
 namespace MyCapture.App.Editing;
 
 /// <summary>
-/// Whole-capture blurred frames for the live editor surface, computed off the UI thread.
+/// Bounded blur previews for the live editor surface, computed off the UI thread.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The surface draws a blur layer by clipping a fully blurred copy of the base capture to the
-/// layer's pixel rectangle. Moving or resizing a layer is then only a new clip, so dragging a
-/// large blur over a 4K capture never recomputes pixels on the UI thread. A frame is computed
-/// once per base bitmap and strength, in the background; until it arrives the renderer shows
+/// Large captures use padded, grid-aligned patches so small movements need just a new clip.
+/// A patch is computed once per base bitmap and strength; until it arrives the renderer shows
 /// the nearest strength already available, or an opaque cover, never the sharp pixels.
 /// </para>
 /// <para>
@@ -21,10 +21,18 @@ namespace MyCapture.App.Editing;
 /// </remarks>
 internal sealed class AnnotationBlurCache
 {
+    // The kernel already uses Parallel.For. Queue successive previews instead of
+    // running a full set of large scratch buffers per strength, even across editors.
+    private static readonly SemaphoreSlim Worker = new(1, 1);
+    internal const long MaxPreviewBytes = 128L * 1024 * 1024;
     private readonly Dispatcher _dispatcher;
     private readonly List<Entry> _entries = [];
+    private readonly HashSet<Patch> _requested = [];
+    private readonly record struct Patch(int Radius, RectD Bounds);
     private BitmapSource? _source;
     private int _pass;
+    private int _sampleStep;
+    private long _spareBytes;
 
     internal AnnotationBlurCache(Dispatcher dispatcher)
     {
@@ -38,7 +46,7 @@ internal sealed class AnnotationBlurCache
     internal Task Pending => Task.WhenAll(_entries.Select(static entry => entry.Work));
 
     /// <summary>Starts a paint pass over <paramref name="source"/>.</summary>
-    internal void BeginPass(BitmapSource source)
+    internal void BeginPass(BitmapSource source, AnnotationDocument? document = null)
     {
         _dispatcher.VerifyAccess();
         if (!ReferenceEquals(_source, source))
@@ -53,24 +61,82 @@ internal sealed class AnnotationBlurCache
         }
 
         _pass++;
+        _requested.Clear();
+        if (document is not null)
+        {
+            foreach (AnnotationItem item in document.Items)
+            {
+                if (item is not BlurAnnotation blur) continue;
+                RectD region = blur.PixelRegionWithin(source.PixelWidth, source.PixelHeight);
+                if (!region.IsEmpty) _requested.Add(new Patch(blur.Radius, PatchBounds(source, region)));
+            }
+        }
+        // Only exceptionally large combined previews need sampling. Apply the full
+        // blur first and subsample the result, so no sharp pixels enter a preview.
+        _sampleStep = 1;
+        while (true)
+        {
+            _spareBytes = MaxPreviewBytes;
+            foreach (Patch requested in _requested) _spareBytes -= Bytes(requested.Bounds, _sampleStep);
+            if (_spareBytes >= 0) break;
+            _sampleStep *= 2;
+        }
+    }
+
+    private static long Bytes(RectD bounds, int step) =>
+        (long)Math.Ceiling(bounds.Width / step) * (long)Math.Ceiling(bounds.Height / step) * 4;
+
+    internal long ReservedBytes => _entries.Sum(entry => Bytes(entry.Patch.Bounds, entry.Step));
+
+    private static RectD PatchBounds(BitmapSource source, RectD region)
+    {
+        int width = source.PixelWidth, height = source.PixelHeight;
+        if ((long)width * height <= 1024 * 1024) return new RectD(0, 0, width, height);
+        const int grid = 256, margin = 64;
+        double left = Math.Max(0, Math.Floor((region.Left - margin) / grid) * grid);
+        double top = Math.Max(0, Math.Floor((region.Top - margin) / grid) * grid);
+        double right = Math.Min(width, Math.Ceiling((region.Right + margin) / grid) * grid);
+        double bottom = Math.Min(height, Math.Ceiling((region.Bottom + margin) / grid) * grid);
+        return new RectD(left, top, right - left, bottom - top);
     }
 
     /// <summary>
     /// The base blurred at <paramref name="radius"/>, the closest strength available while it
     /// is being computed, or <see langword="null"/> when nothing is ready yet.
     /// </summary>
-    internal BitmapSource? Frame(int radius)
+    internal BitmapSource? Frame(int radius) => _source is null ? null :
+        Frame(radius, new RectD(0, 0, _source.PixelWidth, _source.PixelHeight), out _);
+
+    internal BitmapSource? Frame(int radius, RectD region, out RectD bounds)
     {
         _dispatcher.VerifyAccess();
+        bounds = default;
         if (_source is null)
         {
             return null;
         }
 
-        Entry? exact = _entries.Find(entry => entry.Radius == radius);
+        bounds = PatchBounds(_source, region);
+        var patch = new Patch(radius, bounds);
+        if (!_requested.Contains(patch))
+        {
+            long bytes = Bytes(bounds, _sampleStep);
+            if (bytes > _spareBytes) return null;
+            _requested.Add(patch);
+            _spareBytes -= bytes;
+        }
+        Entry? exact = null, nearest = null;
+        foreach (Entry candidate in _entries)
+        {
+            if (candidate.Patch.Bounds != bounds || candidate.Step != _sampleStep) continue;
+            if (candidate.Patch.Radius == radius) exact = candidate;
+            else if (candidate.Frame is not null && (nearest is null ||
+                Math.Abs(candidate.Patch.Radius - radius) < Math.Abs(nearest.Patch.Radius - radius)))
+                nearest = candidate;
+        }
         if (exact is null)
         {
-            exact = Start(_source, radius);
+            exact = Start(_source, patch, _sampleStep);
             _entries.Add(exact);
         }
 
@@ -80,15 +146,17 @@ internal sealed class AnnotationBlurCache
             return exact.Frame;
         }
 
-        Entry? nearest = _entries
-            .Where(static entry => entry.Frame is not null)
-            .OrderBy(entry => Math.Abs(entry.Radius - radius))
-            .FirstOrDefault();
         if (nearest is null)
         {
             return null;
         }
 
+        if (nearest.UsedInPass != _pass && !_requested.Contains(nearest.Patch))
+        {
+            long bytes = Bytes(bounds, _sampleStep);
+            if (bytes > _spareBytes) return null;
+            _spareBytes -= bytes;
+        }
         nearest.UsedInPass = _pass;
         return nearest.Frame;
     }
@@ -122,17 +190,23 @@ internal sealed class AnnotationBlurCache
         }
 
         _entries.Clear();
+        _requested.Clear();
         _source = null;
     }
 
-    private Entry Start(BitmapSource source, int radius)
+    private Entry Start(BitmapSource source, Patch patch, int step)
     {
         // A FrozenFrame bitmap is frozen by contract; freeze a copy otherwise so the worker
         // thread can read it.
         BitmapSource readable = source.IsFrozen ? source : (BitmapSource)source.GetAsFrozen();
-        var entry = new Entry(radius);
+        var entry = new Entry(patch, step);
         CancellationToken token = entry.Token;
-        entry.Work = Task.Run(() => AnnotationBlurPixels.BlurWhole(readable, radius, token), token)
+        entry.Work = Task.Run(async () =>
+            {
+                await Worker.WaitAsync(token).ConfigureAwait(false);
+                try { return AnnotationBlurPixels.BlurRegion(readable, patch.Bounds, patch.Radius, token, step); }
+                finally { Worker.Release(); }
+            }, token)
             .ContinueWith(
                 task => _dispatcher.InvokeAsync(() => Complete(entry, task)),
                 CancellationToken.None,
@@ -164,11 +238,12 @@ internal sealed class AnnotationBlurCache
         }
     }
 
-    private sealed class Entry(int radius)
+    private sealed class Entry(Patch patch, int step)
     {
         private readonly CancellationTokenSource _cancellation = new();
 
-        internal int Radius { get; } = radius;
+        internal Patch Patch { get; } = patch;
+        internal int Step { get; } = step;
 
         internal BitmapSource? Frame { get; set; }
 

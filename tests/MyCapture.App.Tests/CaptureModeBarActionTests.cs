@@ -121,7 +121,9 @@ public sealed class CaptureModeBarActionTests(ITestOutputHelper output)
             Assert.Equal([true, false, false, false], items.Select(item => item.IsChecked));
             ContextMenu more = bar.CreateMoreMenu();
             Assert.Same(bar.MoreButton, more.PlacementTarget);
-            MenuItem repeat = Assert.IsType<MenuItem>(Assert.Single(more.Items));
+            Assert.Equal(["다중 영역 캡처", "연속 캡처", "이전 영역 반복"],
+                more.Items.Cast<MenuItem>().Select(item => (string)item.Header));
+            MenuItem repeat = Assert.IsType<MenuItem>(more.Items[2]);
             Assert.Equal("이전 영역 반복", repeat.Header);
             // Without a previous region the entry stays visible but cannot run.
             Assert.False(repeat.IsEnabled);

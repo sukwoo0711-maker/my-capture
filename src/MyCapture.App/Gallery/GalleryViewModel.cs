@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Threading;
+using MyCapture.App.Editing;
 using MyCapture.Core.Queue;
 
 namespace MyCapture.App.Gallery;
@@ -336,9 +337,12 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
     internal bool IsRefreshingFolderTree { get; private set; }
 
     /// <summary>Rebuilds the grouped, filtered view from the current queue state.</summary>
-    public void Refresh()
+    public void Refresh() => Refresh(null);
+
+    private void Refresh(GalleryController.SearchResults? prepared)
     {
         if (IsRefreshingFolderTree) return;
+        _projectionVersion++;
         // Moving a selected node can raise WPF selection events while it is
         // temporarily attached to both its old and new parent collections.
         IsRefreshingFolderTree = true;
@@ -352,8 +356,8 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
         // directly in it. A search or media filter cuts across folders instead and shows matching
         // captures only, each naming the folder it lives in (see GalleryController.RecordsInView).
         bool showFolders = string.IsNullOrWhiteSpace(_searchQuery) && _filter == GalleryFilter.All && _selectedTag is null;
-        var searchMatchFields = new Dictionary<Guid, CaptureMatchField>();
-        IReadOnlyList<GalleryGroupedRecords> grouped = _controller.BuildGroups(_searchQuery, _clock(), _scope, _sortOrder,
+        var searchMatchFields = prepared?.MatchFields ?? new Dictionary<Guid, CaptureMatchField>();
+        IReadOnlyList<GalleryGroupedRecords> grouped = prepared?.Groups ?? _controller.BuildGroups(_searchQuery, _clock(), _scope, _sortOrder,
             showFolders, searchMatchFields);
 
         var seenTiles = new HashSet<Guid>();
@@ -372,6 +376,7 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
             {
                 if (_leaving.Contains(record.Id) || !MatchesMediaFilter(record) || !MatchesTagFilter(record)) continue;
                 GalleryItemViewModel tile = GetOrCreateTile(record);
+                tile.IsOnClipboard = MatchesClipboard(record);
                 tile.SetSearchMatch(HasSearchQuery, searchMatchFields.GetValueOrDefault(record.Id));
                 // Only a capture listed outside its own folder carries the badge; while browsing
                 // every listed capture is in the location shown, so none does.
@@ -544,6 +549,22 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
             (GalleryTileRow a, GalleryTileRow b) => a.Tiles.SequenceEqual(b.Tiles),
             _ => false,
         };
+
+    private ClipboardCapture? _clipboard;
+
+    private bool MatchesClipboard(CaptureRecord record) =>
+        record.IsImage && _clipboard is { } image && record.Id == image.Id && record.ContentRevision == image.Revision;
+
+    internal void SetClipboardCapture(ClipboardCapture? image)
+    {
+        ClipboardCapture? previous = _clipboard;
+        _clipboard = image;
+        if (previous is not null && previous.Id != image?.Id && FindTile(previous.Id) is { } old)
+            old.IsOnClipboard = false;
+        if (image is not null && FindTile(image.Id) is { } current)
+            current.IsOnClipboard = MatchesClipboard(current.Record);
+        Raise(nameof(CanLocateClipboard));
+    }
 
     public GalleryItemViewModel? FindTile(Guid id) =>
         _tileCache.TryGetValue(id, out GalleryItemViewModel? tile) ? tile : null;

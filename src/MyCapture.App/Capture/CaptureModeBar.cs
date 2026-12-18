@@ -63,6 +63,8 @@ internal enum CaptureSelectorAction
 
     /// <summary>The previous region again, without a selector.</summary>
     RepeatLastRegion,
+    MultipleRegions,
+    Continuous,
 }
 
 /// <summary>
@@ -71,6 +73,9 @@ internal enum CaptureSelectorAction
 /// </summary>
 internal sealed record CaptureSelectorRequest(CaptureSelectorAction Action, MyCapture.Core.Primitives.PointD? ScreenPoint = null)
 {
+    internal MyCapture.Platform.Capture.FrozenFrame? BatchFrame { get; init; }
+    internal ScrollCaptureTarget? ScrollTarget { get; init; }
+
     internal bool CanLeave(Func<bool>? canSwitchToRecording)
     {
         bool accepted = Action != CaptureSelectorAction.Record || canSwitchToRecording?.Invoke() != false;
@@ -593,6 +598,11 @@ internal sealed class CaptureModeBar : Border
             AddDelayItems(delay.Items, menu);
             menu.Items.Add(delay);
             menu.Items.Add(new Separator());
+        }
+        if (!_recording && _otherActions)
+        {
+            menu.Items.Add(MenuItemFor(menu, UiText.Get("Batch.Many"), new(CaptureSelectorAction.MultipleRegions)));
+            menu.Items.Add(MenuItemFor(menu, UiText.Get("Batch.Series"), new(CaptureSelectorAction.Continuous)));
         }
         MenuItem repeat = MenuItemFor(menu, UiText.Get("Text_878A28AF568C"), new CaptureSelectorRequest(CaptureSelectorAction.RepeatLastRegion));
         repeat.IsEnabled = _canRepeatLastRegion;

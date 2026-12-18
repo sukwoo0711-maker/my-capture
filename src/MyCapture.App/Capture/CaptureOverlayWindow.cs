@@ -97,6 +97,8 @@ internal sealed class CaptureOverlayWindow : Window
         Height = Math.Max(1, screenBounds.Height / scale);
     }
 
+    internal FrozenFrame? CurrentFrame => _frame;
+
     internal void AttachFrame(FrozenFrame frame)
     {
         ArgumentNullException.ThrowIfNull(frame);

@@ -64,7 +64,14 @@ internal sealed class CaptureKeyPanel : Border
         if (context.Expanded)
         {
             if (context.Freeform) Add("F", "CaptureFreeform_KeyHelp");
-            if (context.CanDrag && !context.FreeformMode) Add(UiText.Get("CaptureKeyPanel.Drag"), "CaptureKeyPanel.Region");
+            if (context.FreeformMode)
+            {
+                Add("E · P", "CaptureFreeform_EditKeys");
+                Add("X · G", "CaptureFreeform_StrokeKeys");
+                Add("Ctrl+Z · ← ↑ → ↓", "CaptureFreeform_UndoMoveKeys");
+            }
+            if (context.ScrollMode || (context.CanDrag && !context.FreeformMode))
+                Add(UiText.Get("CaptureKeyPanel.Drag"), context.ScrollMode ? "CaptureScroll_Pane" : "CaptureKeyPanel.Region");
             if (context.WindowDetection) Add(UiText.Get("CaptureKeyPanel.Click"), "CaptureKeyPanel.Window");
             if (context.ScrollMode) Add(UiText.Get("CaptureKeyPanel.Click") + " · Enter", "CaptureKeyPanel.ScrollWindow");
             if (context.ColorMode)
@@ -74,21 +81,21 @@ internal sealed class CaptureKeyPanel : Border
             }
             if (context.WindowDetection && !context.HasSelection)
                 Add(UiText.Get("CaptureKeyPanel.ElementKeys"), "CaptureKeyPanel.ElementDepth");
-            if (context.HasSelection && !context.FreeformMode && !context.ColorMode)
+            if (context.HasSelection && !context.FreeformMode && !context.ColorMode && !context.ScrollMode)
             {
                 Add("← ↑ → ↓", "CaptureKeyPanel.Move");
                 Add("Shift + ← ↑ → ↓", "CaptureKeyPanel.Resize");
             }
             if (!context.FreeformMode && !context.ScrollMode && !context.ColorMode) Add("Ctrl + A", "CaptureKeyPanel.All");
-            if (context.Ratio) Add("R", "CaptureKeyPanel.Ratio");
+            if (context.Ratio && !context.ScrollMode) Add("R", "CaptureKeyPanel.Ratio");
             if (context.Color) Add("C", context.ColorMode ? "CaptureKeyPanel.Image" : "CaptureKeyPanel.Color");
             // One row for both, like "Enter · Esc", so the panel still fits short work areas.
             if (context.Scroll && context.Delay) Add("S · D", "CaptureKeyPanel.ScrollDelay");
             else if (context.Scroll) Add("S", context.ScrollMode ? "CaptureKeyPanel.Image" : "CaptureKeyPanel.Scroll");
             else if (context.Delay) Add("D", "CaptureKeyPanel.Delay");
             if (context.Text) Add("T", context.TextMode ? "CaptureKeyPanel.Image" : "CaptureKeyPanel.Text");
-            if (context.HasSelection && context.PinAvailable && context.PinKey.IsAssigned) Add(context.PinKey.ToString(), "CaptureKeyPanel.Pin");
-            if (context.FreeformMode && context.HasSelection) Add("Esc", "CaptureFreeform_Discard");
+            if (context.HasSelection && !context.ScrollMode && context.PinAvailable && context.PinKey.IsAssigned) Add(context.PinKey.ToString(), "CaptureKeyPanel.Pin");
+            if (context.FreeformMode && context.HasSelection) Add("Enter · Esc", "CaptureFreeform_ConfirmDiscard");
             else Add(context.HasSelection ? "Enter · Esc" : "Esc",
                 context.HasSelection ? "CaptureKeyPanel.ConfirmCancel" : "CaptureKeyPanel.Cancel");
         }

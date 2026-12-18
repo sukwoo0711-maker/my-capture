@@ -30,6 +30,48 @@ public sealed class GalleryNavigationTests
     }
 
     [Fact]
+    public async Task ClipboardJump_ReturnsToOriginalSearchSelectionAndOffset_WhenImageIsInAnotherFolder()
+    {
+        var (queue, vm) = Create();
+        var folder = await queue.CreateFolderAsync("Folder");
+        var target = new CaptureRecord { Title = "다른 캡처" };
+        var one = new CaptureRecord { Title = "검토 하나" };
+        var two = new CaptureRecord { Title = "검토 둘" };
+        foreach (var item in new[] { target, one, two }) queue.Add(item);
+        await queue.MoveCapturesAsync([target.Id], folder.Id);
+        vm.ShowView(GalleryFilter.Images);
+        vm.SearchQuery = "검토";
+        vm.Select(one.Id);
+        vm.Select(two.Id, control: true);
+        Guid[] before = vm.Selection.SelectedIds.ToArray();
+        vm.SetClipboardCapture(Editing.ClipboardCapture.From(target));
+        Assert.True(vm.CanLocateClipboard);
+        Assert.Equal(target.Id, vm.LocateClipboard(375));
+        Assert.Equal(folder.Id, vm.SelectedScope.FolderId);
+        Assert.True(vm.FindTile(target.Id)!.IsOnClipboard);
+        Assert.False(vm.FindTile(target.Id)!.IsSelected);
+        Assert.True(vm.CanReturnFromClipboard);
+        vm.SetClipboardCapture(null);
+        Assert.True(vm.NavigateBack(91));
+        Assert.True(vm.IsImagesView);
+        Assert.Equal("검토", vm.SearchQuery);
+        Assert.Equal(before, vm.Selection.SelectedIds);
+        Assert.Equal(two.Id, vm.Selection.Anchor);
+        Assert.Equal(375d, vm.RestoredClipboardOffset);
+        Assert.False(vm.CanLocateClipboard);
+        Assert.True(vm.NavigateForward(400));
+        Assert.Equal(91d, vm.RestoredClipboardOffset);
+        Assert.Equal(folder.Id, vm.SelectedScope.FolderId);
+        Assert.False(vm.FindTile(target.Id)!.IsOnClipboard);
+        Assert.True(vm.NavigateBack());
+        Assert.Equal(400d, vm.RestoredClipboardOffset);
+        vm.SetClipboardCapture(Editing.ClipboardCapture.From(target));
+        target.ContentRevision++;
+        Assert.Null(vm.LocateClipboard(0));
+        Assert.False(vm.CanLocateClipboard);
+    }
+
+    [Fact]
     public async Task BackReturnsToVisitedSiblingAndParentAddsANewHistoryStep()
     {
         var (queue, vm) = Create();

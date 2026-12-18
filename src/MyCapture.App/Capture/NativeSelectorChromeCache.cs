@@ -12,6 +12,7 @@ internal sealed class NativeSelectorChromeCache
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
     private readonly DispatcherTimer _expiry;
     private NativeSelectorChrome? _hidden;
+    private (CaptureModeBar Bar, string Language)? _preparedBar;
     private bool _keptOnIdle;
     internal static TimeSpan Retention => TimeSpan.FromMinutes(2);
     internal static int RetainedWindowCount => _current?._hidden?.Windows.Count ?? 0;
@@ -31,7 +32,7 @@ internal sealed class NativeSelectorChromeCache
     {
         var cache = _current ??= new NativeSelectorChromeCache();
         cache._dispatcher.VerifyAccess();
-        cache._expiry.Stop();
+        if (cache._hidden is not null) cache._expiry.Stop();
         NativeSelectorChrome? chrome = cache._hidden;
         bool keptOnIdle = cache._keptOnIdle;
         cache._hidden = null;
@@ -50,6 +51,29 @@ internal sealed class NativeSelectorChromeCache
         chrome?.Dispose();
         SelectorTimeline.Mark?.Invoke("native-chrome-cache-miss");
         return new NativeSelectorChrome(owner, magnifier, requireExclusion);
+    }
+
+    // Reuse the actual visual measured at startup. No session handlers, frame or HWND survive
+    // prewarming, and a real, previously rendered selector always takes precedence.
+    internal static void PrepareBar(CaptureModeBar bar)
+    {
+        var cache = _current ??= new NativeSelectorChromeCache();
+        cache._dispatcher.VerifyAccess();
+        if (cache._dispatcher.HasShutdownStarted || cache._hidden is not null || cache._preparedBar is not null
+            || bar.Parent is not null || VisualTreeHelper.GetParent(bar) is not null) return;
+        cache._preparedBar = (bar, UiText.Culture.Name);
+        cache._expiry.Start();
+    }
+
+    internal static CaptureModeBar? TakePreparedBar()
+    {
+        if (_current is not { } cache || cache._preparedBar is not { } prepared) return null;
+        cache._dispatcher.VerifyAccess();
+        cache._expiry.Stop();
+        cache._preparedBar = null;
+        if (cache._dispatcher.HasShutdownStarted || prepared.Language != UiText.Culture.Name) return null;
+        SelectorTimeline.Mark?.Invoke("selector-mode-bar-prewarmed");
+        return prepared.Bar;
     }
 
     internal static void Release(NativeSelectorChrome chrome)
@@ -116,6 +140,7 @@ internal sealed class NativeSelectorChromeCache
     {
         _dispatcher.VerifyAccess();
         _expiry.Stop();
+        _preparedBar = null;
         NativeSelectorChrome? chrome = _hidden;
         _hidden = null;
         _keptOnIdle = false;

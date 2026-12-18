@@ -21,7 +21,7 @@ internal sealed partial class NativeCaptureOverlay
     private System.Drawing.Size? _presetSize;
     private bool _textCaptureMode;
     private CaptureSelectorMode _mode;
-    private bool _detectWindows, _windowSelected, _dragBeyondClick, _hoverWholeMonitor, _scrollPressed;
+    private bool _detectWindows, _windowSelected, _dragBeyondClick, _hoverWholeMonitor;
     private int _armedDelaySeconds;
     private IntPtr _scrollBoundsHandle;
     private RectD? _scrollBounds;
@@ -29,7 +29,19 @@ internal sealed partial class NativeCaptureOverlay
     private RectD? _hoverRegion;
 
     internal Func<PointD> ReadCursor { get; set; } = CursorLocator.GetPosition;
-    internal Func<IReadOnlyList<MonitorInfo>> ReadMonitors { get; set; } = MonitorEnumerator.GetAll;
+    // A display or DPI change closes this selector. All consumers, including desktop hover
+    // and the per-window chrome bind, share one topology for its entire lifetime.
+    internal Func<IReadOnlyList<MonitorInfo>> ReadMonitors
+    {
+        get;
+        set => field = ReadOnce(value);
+    } = ReadOnce(MonitorEnumerator.GetAll);
+
+    private static Func<IReadOnlyList<MonitorInfo>> ReadOnce(Func<IReadOnlyList<MonitorInfo>> source)
+    {
+        IReadOnlyList<MonitorInfo>? monitors = null;
+        return () => monitors ??= source();
+    }
     private Func<string, Task<bool>>? _copyColorText;
     private bool _textCaptureAvailable, _recordingSelection;
     internal Func<string, Task<bool>>? CopyColorText
@@ -47,7 +59,20 @@ internal sealed partial class NativeCaptureOverlay
     internal bool TextCaptureMode
     {
         get => _textCaptureMode;
-        set { if (_closed) return; DiscardFreeformStroke(); _textCaptureMode = value; _mode = value ? CaptureSelectorMode.Text : CaptureSelectorMode.Capture; RefreshModeBar(); RefreshHover(); }
+        set
+        {
+            if (_closed) return;
+            if (Mode == CaptureSelectorMode.Scroll)
+            {
+                SelectMode(value ? CaptureSelectorMode.Text : CaptureSelectorMode.Capture);
+                return;
+            }
+            DiscardFreeformStroke(leaving: true);
+            _textCaptureMode = value;
+            _mode = value ? CaptureSelectorMode.Text : CaptureSelectorMode.Capture;
+            RefreshModeBar();
+            RefreshHover();
+        }
     }
     internal bool RecordingSelection
     {
@@ -109,7 +134,7 @@ internal sealed partial class NativeCaptureOverlay
     internal RectD? Selection => _selection.Width > 0 && _selection.Height > 0
         ? new RectD(_selection.X, _selection.Y, _selection.Width, _selection.Height) : null;
     private RectD FrameBounds => new(0, 0, _bounds.Width, _bounds.Height);
-    private bool RatioAvailable => Mode is not (CaptureSelectorMode.Color or CaptureSelectorMode.Freeform) && PresetSize is null;
+    private bool RatioAvailable => Mode is not (CaptureSelectorMode.Color or CaptureSelectorMode.Freeform or CaptureSelectorMode.Scroll) && PresetSize is null;
     internal SelectionRatio ActiveRatio => RatioAvailable ? Ratio : SelectionRatio.Free;
     internal string Readout => CaptureOverlayView.FormatReadout(_selection.Width, _selection.Height, ActiveRatio);
     internal string? ToastMessage { get; private set; }
@@ -120,7 +145,7 @@ internal sealed partial class NativeCaptureOverlay
     {
         get
         {
-            if (_modeBar is null) AttachModeBar(new CaptureModeBar());
+            if (_modeBar is null) AttachModeBar(NativeSelectorChromeCache.TakePreparedBar() ?? new CaptureModeBar());
             return _modeBar!;
         }
     }
@@ -220,9 +245,9 @@ internal sealed partial class NativeCaptureOverlay
             || (mode == CaptureSelectorMode.Freeform && !FreeformAvailable)) return;
         if (mode != Mode)
         {
-            DiscardFreeformStroke();
-            _scrollPressed = false;
-            if (mode is CaptureSelectorMode.Freeform or CaptureSelectorMode.Scroll or CaptureSelectorMode.Color)
+            DiscardFreeformStroke(leaving: true);
+            if (Mode == CaptureSelectorMode.Scroll) _dragging = false;
+            if (Mode == CaptureSelectorMode.Scroll || mode is CaptureSelectorMode.Freeform or CaptureSelectorMode.Scroll or CaptureSelectorMode.Color)
             {
                 _selectedWindow = null;
                 ClearHover();
@@ -295,6 +320,7 @@ internal sealed partial class NativeCaptureOverlay
         }
         if (key is not (Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt
             or Key.RightAlt or Key.System or Key.LWin or Key.RWin)) DismissStartGuide();
+        if (Mode == CaptureSelectorMode.Freeform && HandleFreeformEditKey(key, modifiers)) return true;
         switch (key)
         {
             case Key.Tab when modifiers is ModifierKeys.None or ModifierKeys.Shift:
@@ -307,7 +333,7 @@ internal sealed partial class NativeCaptureOverlay
                 SelectMode(Mode == CaptureSelectorMode.Freeform ? CaptureSelectorMode.Capture : CaptureSelectorMode.Freeform); return true;
             case Key.PageDown when modifiers == ModifierKeys.None: return StepElement(1);
             case Key.PageUp when modifiers == ModifierKeys.None: return StepElement(-1);
-            case Key.A when Mode != CaptureSelectorMode.Freeform && modifiers.HasFlag(ModifierKeys.Control):
+            case Key.A when Mode is not (CaptureSelectorMode.Freeform or CaptureSelectorMode.Scroll) && modifiers.HasFlag(ModifierKeys.Control):
                 ResetRefitCycle(); _selectedWindow = null; ClearHover(); SetSelection(FrameBounds); return true;
             case Key.R when RatioAvailable && modifiers is ModifierKeys.None or ModifierKeys.Shift:
                 SelectRatio(SelectionRatios.Next(Ratio)); return true;
@@ -442,8 +468,12 @@ internal sealed partial class NativeCaptureOverlay
 
     internal void RefreshHover()
     {
+        if (!_closed && !_dragging) RefreshHoverAt(ReadCursor());
+    }
+
+    private void RefreshHoverAt(PointD pointer)
+    {
         if (_closed || _dragging) return;
-        PointD pointer = ReadCursor();
         _hoverWindow = null;
         _hoverRegion = null;
         _hoverWholeMonitor = false;
@@ -477,17 +507,17 @@ internal sealed partial class NativeCaptureOverlay
 
     private bool IsWindowClick(PointD point)
     {
-        CaptureGuideArea area = CaptureModeBarLayout.ChooseArea(ReadMonitors(), ReadCursor(), _bounds);
+        CaptureGuideArea area = CaptureModeBarLayout.ChooseArea(ReadMonitors(), _anchor.Offset(_bounds.Left, _bounds.Top), _bounds);
         return WindowDetectHitTest.IsClick(_anchor, point, SystemParameters.MinimumHorizontalDragDistance * area.Scale,
             SystemParameters.MinimumVerticalDragDistance * area.Scale);
     }
 
     /// <summary>Scrolls the window under <paramref name="bitmapPoint"/>: the selector closes and the app runs the loop.</summary>
-    private void RequestScroll(PointD bitmapPoint)
+    private void RequestScroll(PointD bitmapPoint, PointD? dragEnd = null)
     {
-        if (_hoverWindow is null || _hoverRegion is null) return;
-        RequestAction(new CaptureSelectorRequest(CaptureSelectorAction.ScrollingCapture,
-            new PointD(_bounds.Left + bitmapPoint.X, _bounds.Top + bitmapPoint.Y)));
+        if (ScrollCaptureTarget.Request(_hoverWindow, _hoverRegion, _bounds, bitmapPoint, dragEnd) is { } request)
+            RequestAction(request);
+        else SetSelection(Int32Rect.Empty);
     }
 
     private void RequestAction(CaptureSelectorRequest request)

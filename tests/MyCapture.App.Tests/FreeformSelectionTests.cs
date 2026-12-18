@@ -23,6 +23,146 @@ namespace MyCapture.App.Tests;
 public sealed class FreeformSelectionTests
 {
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void EditKeepsSeparateStrokesMovesAndUndoesThenCutsOutAPolygon(bool native, bool pin) => StaTestHost.Run(() =>
+    {
+        PointD cursor = new(50, 100);
+        FrozenFrame frame = Overlay.Frame();
+        var monitor = new MonitorInfo("fixture", frame.ScreenBounds, frame.ScreenBounds, 96, true);
+        using var owner = native ? new NativeCaptureOverlay(frame.ScreenBounds, false, false)
+        {
+            ReadCursor = () => cursor, PlaceCursor = _ => false, ReadMonitors = () => [monitor],
+        } : null;
+        var view = native ? null : new CaptureOverlayView(frame, showMagnifier: false);
+        BitmapSource? output = null;
+        bool pinned = false;
+        int count = 0;
+        void Command(Key key, ModifierKeys modifiers = ModifierKeys.None)
+        {
+            if (owner is not null) Assert.True(owner.HandleKey(key, modifiers));
+            else view!.HandleKeyDown(Overlay.KeyArgs(key), modifiers);
+        }
+        void Draw(params PointD[] points)
+        {
+            cursor = points[0];
+            owner?.BeginSelection(cursor);
+            view?.SimulatePointerDown();
+            for (int i = 1; i < points.Length; i++)
+            {
+                cursor = points[i];
+                owner?.MoveSelection(cursor);
+                view?.SimulatePointerMove();
+            }
+            owner?.EndSelection(cursor);
+            view?.SimulatePointerUp();
+            Assert.Equal(0, count);
+        }
+        try
+        {
+            if (owner is not null)
+            {
+                owner.AttachFrame(frame);
+                owner.SelectionCompleted += (_, result) =>
+                {
+                    count++;
+                    output = result.SelectedBitmap;
+                    pinned = result.PinRequested;
+                    Assert.Equal(new RectD(60, 100, 200, 100), result.BitmapRegion);
+                };
+            }
+            else
+            {
+                Configure(view!, () => cursor);
+                Render(view!);
+                view!.SelectionConfirmed += (_, result) =>
+                {
+                    count++;
+                    Assert.Equal(new RectD(60, 100, 200, 100), result.FreeformMask!.Bounds);
+                    output = FreeformCapture.Crop(frame, result.FreeformMask);
+                    pinned = result.PinRequested;
+                };
+            }
+            Command(Key.F);
+            Command(Key.E);
+            Draw(new(50, 100), new(150, 100), new(150, 200), new(50, 200));
+            Draw(new(200, 100), new(250, 100), new(250, 150), new(200, 150));
+            Draw(new(300, 100), new(350, 100), new(300, 150));
+            Command(Key.Z, ModifierKeys.Control);
+            Command(Key.Right, ModifierKeys.Control);
+            Command(Key.Down);
+            Command(Key.Back);
+            Command(Key.X);
+            Command(Key.P);
+            Draw(new PointD(80, 120));
+            Draw(new PointD(110, 120));
+            Draw(new PointD(190, 160));
+            Command(Key.Back);
+            Draw(new PointD(110, 160));
+            Draw(new PointD(80, 160));
+            if (pin) { owner?.ConfirmSelectionAsPin(); view?.ConfirmSelectionAsPin(); }
+            else Command(Key.Enter);
+            Assert.Equal(1, count);
+            Assert.Equal(pin, pinned);
+            Assert.NotNull(output);
+            byte[] pixels = new byte[200 * 100 * 4];
+            output.CopyPixels(pixels, 200 * 4, 0);
+            byte Alpha(int x, int y) => pixels[((y - 100) * 200 + x - 60) * 4 + 3];
+            Assert.Equal(255, Alpha(70, 110));
+            Assert.Equal(0, Alpha(90, 130));
+            Assert.Equal(255, Alpha(135, 145));
+            Assert.Equal(0, Alpha(180, 130));
+            Assert.Equal(255, Alpha(220, 130));
+        }
+        finally { view?.ReleaseResources(); }
+    });
+
+    [Fact]
+    public void StabilizerFiltersSmallJitterAndLeavesLongEdgesAndPolygonVerticesExact()
+    {
+        FreeformEditSession? edit = null;
+        var frame = new RectD(0, 0, 640, 360);
+        PointD start = new(20, 20), near = new(21, 20), far = new(120, 20);
+        Assert.True(FreeformEditSession.Handle(ref edit, Key.G, ModifierKeys.None, [], frame));
+        Assert.Equal(start, edit!.Filter(start, near));
+        Assert.Equal(far, edit.Filter(start, far));
+        Assert.True(FreeformEditSession.Handle(ref edit, Key.P, ModifierKeys.None, [], frame));
+        Assert.Equal(near, edit!.Filter(start, near));
+    }
+
+    [Theory]
+    [InlineData(false, "ko-KR", "확정 · 그린 윤곽 취소")]
+    [InlineData(true, "ko-KR", "확정 · 그린 윤곽 취소")]
+    [InlineData(false, "en-US", "Confirm · Discard the stroke")]
+    [InlineData(true, "en-US", "Confirm · Discard the stroke")]
+    public void FreeformKeyPanelShowsEnterAndEscOnlyForAnActiveStroke(bool native, string language, string label)
+        => StaTestHost.Run(() =>
+    {
+        using var culture = UiText.UseLanguage(language);
+        var pointer = new PointD(300, 300);
+        using var view = new KeyPanelSelector(native) { ShowKeyPanel = true, ReadCursor = () => pointer };
+        view.Render();
+        view.NotifyFirstFramePresented();
+        view.SelectMode(CaptureSelectorMode.Freeform);
+        view.Render();
+        IReadOnlyList<string> Rows() => Assert.IsType<CaptureKeyPanel>(view.KeyPanelForTest).RowTexts;
+        Assert.Contains(Rows(), row => row.StartsWith("E · P"));
+        Assert.Contains(Rows(), row => row.StartsWith("X · G"));
+        Assert.Contains(Rows(), row => row.StartsWith("Ctrl+Z"));
+        Assert.DoesNotContain(Rows(), row => row.StartsWith("Enter"));
+        view.SimulatePointerDown();
+        pointer = new PointD(410, 315); view.SimulatePointerMove();
+        pointer = new PointD(310, 430); view.SimulatePointerMove();
+        view.Render();
+        Assert.Contains($"Enter · Esc — {label}", Rows());
+        view.HandleKeyDown(Overlay.KeyArgs(Key.Escape), ModifierKeys.None);
+        view.Render();
+        Assert.DoesNotContain(Rows(), row => row.StartsWith("Enter"));
+    });
+
+    [Theory]
     [InlineData("ko-KR", "자유형")]
     [InlineData("en-US", "Freeform")]
     public void KeyAndAccessibleModeBarEnterAndLeaveTheSameMode(string language, string name) => StaTestHost.Run(() =>
@@ -239,9 +379,10 @@ public sealed class FreeformSelectionTests
     });
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void SyntheticDragFlowsThroughTheWindowCompletionWithAlphaAndPinIntent(bool pin) => StaTestHost.Run(() =>
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void SyntheticDragFlowsThroughTheWindowCompletionWithAlphaAndPinIntent(bool pin, bool enter) => StaTestHost.Run(() =>
     {
         FrozenFrame frame = Overlay.Frame();
         var window = new CaptureOverlayWindow(frame, abortOnFocusLoss: false, showMagnifier: false);
@@ -249,7 +390,8 @@ public sealed class FreeformSelectionTests
         PointD pointer = new(100, 100);
         Configure(view, () => pointer);
         CaptureSelectionCompletedEventArgs? completed = null;
-        window.SelectionCompleted += (_, e) => completed = e;
+        int confirmations = 0;
+        window.SelectionCompleted += (_, e) => { confirmations++; completed = e; };
         try
         {
             Render(view);
@@ -257,7 +399,11 @@ public sealed class FreeformSelectionTests
             pointer = new(100, 100); view.SimulatePointerDown();
             pointer = new(140, 100); view.SimulatePointerMove();
             pointer = new(100, 140); view.SimulatePointerMove();
-            if (pin) window.ConfirmSelectionAsPin(); else view.SimulatePointerUp();
+            if (pin) window.ConfirmSelectionAsPin();
+            if (enter) Press(view, Key.Enter);
+            Assert.Equal(pin || enter ? 1 : 0, confirmations);
+            view.SimulatePointerUp();
+            Assert.Equal(1, confirmations);
             Assert.NotNull(completed);
             Assert.Same(frame, completed.Frame);
             Assert.Equal(pin, completed.PinRequested);
@@ -269,6 +415,53 @@ public sealed class FreeformSelectionTests
             Assert.Equal(new byte[] { 0x20, 0x40, 0x60, 0x80 }, Pixel(completed.SelectedBitmap, 19, 20));
         }
         finally { view.ReleaseResources(); window.Close(); }
+    });
+
+    [Fact]
+    public void QueuedWpfMovesPreserveTurnsAfterTheLiveCursorReturnsToTheAnchor() => StaTestHost.Run(() =>
+    {
+        PointD anchor = new(100, 130);
+        CaptureOverlayView view = View(() => anchor);
+        RegionSelectionEventArgs? completed = null;
+        view.SelectionConfirmed += (_, result) => completed = result;
+        try
+        {
+            Render(view);
+            view.SelectMode(CaptureSelectorMode.Freeform);
+            view.SimulatePointerDown();
+            PointD[] samples = [new(240, 130), new(240, 220), new(100, 220)];
+            view.ReadMouseMessage = timestamp => samples[timestamp - 1];
+            for (int i = 0; i < samples.Length; i++)
+            {
+                var move = new MouseEventArgs(Mouse.PrimaryDevice, i + 1) { RoutedEvent = UIElement.MouseMoveEvent };
+                Overlay.Invoke(view, "OnMouseMove", move);
+            }
+            view.SimulatePointerUp();
+            Assert.NotNull(completed);
+            Assert.Equal(new RectD(100, 130, 140, 90), completed.BitmapRegion);
+            Assert.All(completed.FreeformMask!.Coverage, alpha => Assert.Equal((byte)255, alpha));
+        }
+        finally { view.ReleaseResources(); }
+    });
+
+    [Fact]
+    public void MagnifierStaysOutsideTheFreeformStrokeWhenThereIsRoom() => StaTestHost.Run(() =>
+    {
+        PointD pointer = new(240, 120);
+        var view = new CaptureOverlayView(Overlay.Frame(), showMagnifier: true);
+        Configure(view, () => pointer);
+        try
+        {
+            Render(view);
+            view.SelectMode(CaptureSelectorMode.Freeform);
+            view.SimulatePointerDown();
+            pointer = new(540, 120); view.SimulatePointerMove();
+            pointer = new(240, 260); view.SimulatePointerMove();
+            Render(view);
+            Rect image = Assert.IsType<Rect>(view.MagnifierImageBoundsForTest);
+            Assert.InRange(image.Left, 0, 240 - image.Width);
+        }
+        finally { view.ReleaseResources(); }
     });
 
     [Fact]

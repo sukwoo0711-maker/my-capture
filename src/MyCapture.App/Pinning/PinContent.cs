@@ -13,6 +13,8 @@ internal readonly record struct PinCaptureLink(Guid Id, long Revision, WeakRefer
     internal static PinCaptureLink From(CaptureRecord record, AnnotationEditorControl? editor = null) =>
         new(record.Id, record.ContentRevision, editor is { HasUnsavedChanges: true } ? new(editor) : null);
 
+    internal Action<uint>? OnClipboardCopy => Draft is null ? new ClipboardCapture(Id, Revision).Publish : null;
+
     internal bool CanResume(AnnotationEditorControl editor) =>
         Draft is null || Draft.TryGetTarget(out var original) && ReferenceEquals(original, editor);
 }
@@ -128,6 +130,14 @@ internal sealed record PinContent
 
     internal PinCaptureLink? CaptureLink { get; init; }
 
+    // A clipboard pin can re-copy the same library image. It stays independent
+    // for editing: only CaptureLink grants the ability to update a library entry.
+    internal ClipboardCapture? CopiedFrom { get; init; }
+
+    internal Action<uint>? OnClipboardCopy => HasOverlay ? null :
+        CaptureLink is { } link ? link.OnClipboardCopy :
+        CopiedFrom is { } source ? source.Publish : null;
+
     // PNG's integer pixels-per-meter resolution rounds the original DPI. Keep the precise
     // raster scale so a same-monitor reopen does not mistake that rounding for a DPI change.
     internal double RasterDpiX { get; init; }
@@ -163,6 +173,7 @@ internal sealed record PinContent
             MermaidResults = MermaidResults,
             EncodedPng = EncodedPng,
             CaptureLink = CaptureLink,
+            CopiedFrom = CopiedFrom,
             RasterDpiX = RasterDpiX,
             RasterDpiY = RasterDpiY,
             Overlay = Overlay,

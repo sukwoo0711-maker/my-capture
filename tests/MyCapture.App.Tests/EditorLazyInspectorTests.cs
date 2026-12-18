@@ -8,6 +8,7 @@ using System.Windows.Media;
 using MyCapture.App.Editing;
 using MyCapture.App.Themes;
 using MyCapture.Core.Annotations;
+using MyCapture.Core.Localization;
 using MyCapture.Core.Primitives;
 using MyCapture.Core.Settings;
 using MyCapture.Core.Themes;
@@ -19,6 +20,64 @@ namespace MyCapture.App.Tests;
 
 public sealed class EditorLazyInspectorTests
 {
+    [Fact]
+    public Task StockInspectorFitsOneRowWithoutOpeningInactiveTools() => SettingsThemePreviewTests.RunIsolated(
+        nameof(StockInspectorFitsOneRowWithoutOpeningInactiveTools), () =>
+        {
+            var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            foreach (string name in new[] { "Tokens", "Symbols", "Controls" })
+                application.Resources.MergedDictionaries.Add(new ResourceDictionary
+                {
+                    Source = new Uri($"pack://application:,,,/MyCapture;component/Themes/{name}.xaml"),
+                });
+            ThemeService.ApplyResources(AppTheme.Midnight, application.Resources, systemHighContrast: false);
+            WithSelectDefault(() =>
+            {
+                var bitmap = Solid(640, 360, 0x30);
+                var region = new RectD(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
+                foreach (string culture in new[] { "ko", "en" })
+                foreach (double scale in new[] { 1, 1.25, 1.5, 1.75, 2.0 })
+                {
+                    using var language = UiText.UseLanguage(culture);
+                    var window = new AnnotationEditorWindow(new FrozenFrame(bitmap, region, null, 0), region, bitmap);
+                    try
+                    {
+                        VisualTreeHelper.SetRootDpi(window, new DpiScale(scale, scale));
+                        var editor = window.Editor;
+                        Layout(editor);
+                        Assert.True(editor.InspectorCreatedGroupCount == 0,
+                            $"{culture}/{scale}: created {editor.InspectorCreatedGroupCount} groups on first layout.");
+                        AssertDeferred(editor);
+                        double row = Field<Border>(editor, "_inspectorPanel").Height;
+                        Invoke(editor, "EnsureAllInspectorSections");
+                        var method = typeof(AnnotationEditorControl).GetMethod("MeasureInspectorGroups",
+                            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+                        Assert.Equal(48, row);
+                        foreach (double width in new[] { 560d, 900d })
+                        {
+                            var sizes = (Size[])method.Invoke(editor, [width])!;
+                            Assert.True(Math.Abs(row - Math.Max(48, sizes.Max(size => size.Height) + 8)) < .01,
+                                $"{culture}/{scale} at {width} DIP height {row} sizes {string.Join(", ", sizes)}");
+                        }
+                    }
+                    finally { window.Close(); }
+                }
+                // The default sizing shortcut must never override a local typography change.
+                var custom = new AnnotationEditorWindow(new FrozenFrame(bitmap, region, null, 0), region, bitmap);
+                try
+                {
+                    var label = new Style(typeof(TextBlock));
+                    label.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 56d));
+                    custom.Editor.Resources[typeof(TextBlock)] = label;
+                    Layout(custom.Editor);
+                    Assert.Equal(12, custom.Editor.InspectorCreatedGroupCount);
+                    Assert.True(Field<Border>(custom.Editor, "_inspectorPanel").Height > 48);
+                }
+                finally { custom.Close(); }
+            });
+            application.Shutdown();
+        }, typeof(EditorLazyInspectorTests));
+
     [Fact]
     public Task ActualPrewarmSuppliesTheThemedEditorWindowsFirstLayout() => SettingsThemePreviewTests.RunIsolated(
         nameof(ActualPrewarmSuppliesTheThemedEditorWindowsFirstLayout), () =>

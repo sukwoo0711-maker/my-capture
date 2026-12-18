@@ -160,6 +160,29 @@ public sealed class NativeSelectorInputTests
     });
 
     [Fact]
+    public void QueuedClickChoosesTheWindowAtButtonDownEvenIfLiveCursorHasMoved() => StaTestHost.Run(() =>
+    {
+        using var overlay = Create();
+        overlay.SourceWindows =
+        [
+            new WindowCandidate(new IntPtr(11), new RectD(-460, -170, 300, 200), "Pressed"),
+            new WindowCandidate(new IntPtr(12), new RectD(-150, -170, 280, 200), "Later"),
+        ];
+        overlay.ReadCursor = () => new PointD(-80, -100);
+        overlay.DetectWindows = true;
+        overlay.RefreshHover();
+        Assert.Equal(new RectD(350, 30, 280, 200), overlay.HoverRegion);
+        CaptureSelectionCompletedEventArgs? completed = null;
+        overlay.SelectionCompleted += (_, result) => completed = result;
+        overlay.BeginSelection(overlay.ButtonPoint(new IntPtr((100 << 16) | 100)));
+        _ = SendMessage(overlay.Handle, 0x0200, new IntPtr(1), new IntPtr((100 << 16) | 101));
+        overlay.EndSelection(overlay.ButtonPoint(new IntPtr((100 << 16) | 101)));
+        Assert.NotNull(completed);
+        Assert.Equal(new RectD(40, 30, 300, 200), completed.BitmapRegion);
+        Assert.Equal("Pressed", completed.SourceTitle);
+    });
+
+    [Fact]
     public void WindowClickKeepsZOrderAndBackfillsTheClickedWindowSource() => StaTestHost.Run(() =>
     {
         using var overlay = Create();
@@ -200,6 +223,33 @@ public sealed class NativeSelectorInputTests
         overlay.SelectionCompleted += (_, e) => completed = e;
         overlay.EndSelection(new PointD(260, 180));
         Assert.Equal(new RectD(100, 100, 160, 90), completed!.BitmapRegion);
+    });
+
+    [Fact]
+    public void DesktopHoverAndChromeShareOneMonitorSnapshotAcrossTheSeam() => StaTestHost.Run(() =>
+    {
+        using var overlay = Create();
+        var left = new RectD(-500, -200, 320, 360);
+        var right = new RectD(-180, -200, 320, 360);
+        int reads = 0;
+        overlay.ReadMonitors = () =>
+        {
+            reads++;
+            return [new("left", left, left, 96, true), new("right", right, right, 144, false)];
+        };
+        PointD cursor = new(-181, -80);
+        overlay.ReadCursor = () => cursor;
+        overlay.SourceWindows = [new(new IntPtr(11), Bounds, "Desktop", ClassName: "Progman")];
+        overlay.DetectWindows = true;
+        for (int i = 0; i < 1000; i++)
+        {
+            bool onRight = (i & 1) != 0;
+            cursor = new PointD(onRight ? -180 : -181, -80);
+            overlay.RefreshHover();
+            Assert.Equal(new RectD(onRight ? 320 : 0, 0, 320, 360), overlay.HoverRegion);
+            Assert.Equal(onRight ? 1.5 : 1, overlay.ChromeArea.Scale);
+        }
+        Assert.Equal(1, reads);
     });
 
     [Fact]

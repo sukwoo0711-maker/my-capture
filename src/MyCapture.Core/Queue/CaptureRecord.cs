@@ -306,6 +306,9 @@ public sealed class CaptureRecord
     /// </summary>
     internal CaptureRecord CloneForPublication() => (CaptureRecord)MemberwiseClone();
 
+    /// <summary>Freeze the search fields at request time without copying OCR string storage.</summary>
+    public CaptureRecord CreateSearchSnapshot() => CloneForPublication();
+
     /// <summary>
     /// Whether <paramref name="copy"/> holds exactly this record's values, so a publication can reuse
     /// it instead of copying again (#221). Exact is what the serializer sees: strings by ordinal

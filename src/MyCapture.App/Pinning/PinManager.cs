@@ -72,7 +72,7 @@ internal sealed partial class PinManager
     private bool _recordClosedPins = true;
     private readonly Func<PinSettings> _settings;
     private readonly PinImageSaveService? _saveService;
-    private readonly Func<BitmapSource, string?, string?, CaptureProvenance?, ClipboardImageService.PngCache?, Task<bool>> _copyImageAsync;
+    private readonly Func<PinImageCopyRequest, PinWindow?, Task<bool>> _copyImageAsync;
     private readonly Func<string, Task<bool>> _copyTextAsync;
     private readonly ILogger _log;
 
@@ -80,7 +80,7 @@ internal sealed partial class PinManager
         : this(
             settings,
             saveService: null,
-            static (_, _) => Task.FromResult(true),
+            static (BitmapSource _, string? _) => Task.FromResult(true),
             static _ => Task.FromResult(true),
             log)
     {
@@ -93,8 +93,9 @@ internal sealed partial class PinManager
         : this(
             settings,
             saveService,
-            static (image, sourceUrl, text, provenance, cache) => ClipboardImageService.CopyImageWithTextAsync(
-                image, sourceUrl, text, writeData: null, provenance, pngCache: cache),
+            static (request, pin) => ClipboardImageService.CopyImageWithTextAsync(
+                request.Image, request.SourcePageUrl, request.OriginalText, writeData: null, pin?.Provenance,
+                pngCache: pin?.ClipboardCache, copied: pin?.OnClipboardCopy),
             ClipboardImageService.CopyTextAsync,
             log)
     {
@@ -153,6 +154,19 @@ internal sealed partial class PinManager
         Func<BitmapSource, string?, string?, CaptureProvenance?, ClipboardImageService.PngCache?, Task<bool>> copyImageAsync,
         Func<string, Task<bool>> copyTextAsync,
         ILogger log)
+        : this(settings, saveService, (PinImageCopyRequest request, PinWindow? pin) =>
+            copyImageAsync(request.Image, request.SourcePageUrl, request.OriginalText, pin?.Provenance, pin?.ClipboardCache),
+            copyTextAsync, log)
+    {
+        ArgumentNullException.ThrowIfNull(copyImageAsync);
+    }
+
+    private PinManager(
+        Func<PinSettings> settings,
+        PinImageSaveService? saveService,
+        Func<PinImageCopyRequest, PinWindow?, Task<bool>> copyImageAsync,
+        Func<string, Task<bool>> copyTextAsync,
+        ILogger log)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _saveService = saveService;
@@ -175,7 +189,8 @@ internal sealed partial class PinManager
         double Opacity,
         PinClosedPlacement? Placement,
         long OpenedOrder = 0, Guid LogicalPracticeId = default,
-        bool IsCollapsed = false, double? CollapsedOpacity = null, bool IsClickThrough = false);
+        bool IsCollapsed = false, double? CollapsedOpacity = null, bool IsClickThrough = false,
+        Guid? GroupId = null);
 
     private sealed record EncodedClosedPin(
         Task<EncodedPinContent> Content,
@@ -183,7 +198,7 @@ internal sealed partial class PinManager
         double ImageHeightDip,
         double Zoom,
         double Opacity,
-        PinClosedPlacement? Placement, Guid LogicalPracticeId, Guid WindowPracticeId);
+        PinClosedPlacement? Placement, Guid LogicalPracticeId, Guid WindowPracticeId, Guid? GroupId);
 
     internal bool IsInteractionActive => _pendingEncodes > 0 || _pendingRestores > 0
         || _pins.Any(pin => pin.IsInteractionActive);
@@ -308,7 +323,7 @@ internal sealed partial class PinManager
             pin.GetCurrentPlacement(),
             openingAge[pin], IsCollapsed: pin.State.IsCollapsed,
             CollapsedOpacity: pin.State.IsCollapsed ? pin.State.Opacity : null,
-            IsClickThrough: pin.State.IsClickThrough)).ToArray();
+            IsClickThrough: pin.State.IsClickThrough, GroupId: pin.GroupId)).ToArray();
     }
 
     /// <summary>Number of open pins.</summary>
@@ -573,7 +588,8 @@ internal sealed partial class PinManager
             {
                 if (generation != _restoreGeneration) return null;
                 var snapshot = new ClosedPin(content, closed.ImageWidthDip, closed.ImageHeightDip,
-                    closed.Zoom, closed.Opacity, closed.Placement, LogicalPracticeId: closed.LogicalPracticeId);
+                    closed.Zoom, closed.Opacity, closed.Placement, LogicalPracticeId: closed.LogicalPracticeId,
+                    GroupId: closed.GroupId);
                 PinWindow pin = RestorePin(snapshot, activate: true);
                 pin.NotifyPractice(PracticeEventKind.PinRestored);
                 _log.LogInformation(
@@ -645,6 +661,7 @@ internal sealed partial class PinManager
         TryUseNativeHost(pin, content, _settings(), state,
             physical?.Left ?? leftDip * scale, physical?.Top ?? topDip * scale, scale);
         if (closed.LogicalPracticeId != Guid.Empty) pin.LogicalPracticeId = closed.LogicalPracticeId;
+        pin.GroupId = closed.GroupId == Guid.Empty ? null : closed.GroupId;
         if (!activate)
         {
             _restoredOpenedOrders[pin] = closed.OpenedOrder > 0 ? closed.OpenedOrder : _nextOpenedOrder + 1;
@@ -745,8 +762,10 @@ internal sealed partial class PinManager
         pin.CloseAllRequested += (_, _) => CloseAll();
         pin.HideRequested += (_, _) => pin.HidePin();
         pin.ShowOnlyRequested += (_, _) => ShowOnlyPin(pin);
+        pin.GroupManager = this;
         pin.CanShowOnlyPin = () => _pins.Any(other => other != pin && !other.IsClosed && !other.State.IsHidden);
-        pin.ReadSnapTargets = () => _pins.Where(other => other != pin && !other.IsClosed && !other.State.IsHidden && other.IsShown)
+        pin.ReadSnapTargets = () => _pins.Where(other => other != pin && !other.IsClosed && !other.State.IsHidden && other.IsShown
+                && (pin.GroupId is null || other.GroupId != pin.GroupId))
             .Select(other =>
             {
                 var bounds = other.PhysicalBounds;
@@ -861,7 +880,7 @@ internal sealed partial class PinManager
             pin.TranslationSourceView.Height,
             pin.TranslationSourceView.Zoom,
             state.Opacity,
-            pin.ClosedPlacement, pin.LogicalPracticeId, pin.PracticeId);
+            pin.ClosedPlacement, pin.LogicalPracticeId, pin.PracticeId, pin.GroupId);
         long initialBytes = cached is not null ? encoding.Result.RetainedBytes : content.EstimatedRetainedBytes;
         if (_closed.Push(entry, initialBytes))
         {
@@ -1095,8 +1114,7 @@ internal sealed partial class PinManager
         bool copied;
         try
         {
-            copied = await _copyImageAsync(request.Image, request.SourcePageUrl, request.OriginalText,
-                (sender as PinWindow)?.Provenance, (sender as PinWindow)?.ClipboardCache);
+            copied = await _copyImageAsync(request, sender as PinWindow);
         }
         catch (Exception ex)
         {

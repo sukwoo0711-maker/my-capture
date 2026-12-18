@@ -19,9 +19,32 @@ public sealed partial class GalleryViewModel
 
     public void RemoveSearchCondition(int index) => SearchQuery = _preparedQuery.RemoveToken(index);
 
-    private void PrepareSearch()
+    private int _projectionVersion;
+
+    internal async Task ApplySearchAsync(string text, CancellationToken cancellation)
     {
-        _preparedQuery = CaptureSearchQuery.Parse(SearchQuery);
+        if (SearchQuery == text) return;
+        var query = CaptureSearchQuery.Parse(text);
+        while (true)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            int version = _projectionVersion;
+            var result = await _controller.SearchAsync(query, _clock(), _scope, _sortOrder, cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            // A refresh (including OCR, move, delete or navigation) invalidates
+            // both matches and order. Redo only the latest still-requested query.
+            if (version != _projectionVersion) continue;
+            _searchQuery = text;
+            PrepareSearch(query);
+            Raise(nameof(SearchQuery));
+            Refresh(result);
+            return;
+        }
+    }
+
+    private void PrepareSearch(CaptureSearchQuery? prepared = null)
+    {
+        _preparedQuery = prepared ?? CaptureSearchQuery.Parse(SearchQuery);
         SearchConditions = _preparedQuery.Tokens.Select((token, index) =>
         {
             string label = token.Field == CaptureSearchField.Any ? token.Value

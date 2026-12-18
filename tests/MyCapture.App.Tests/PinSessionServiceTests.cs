@@ -296,6 +296,50 @@ public sealed class PinSessionServiceTests
     }
 
     [Fact]
+    public void Restore_ShowsFirstPinBeforeNextDecode_AndDisposalStopsRemainingWork()
+    {
+        StaTestHost.Run(() =>
+        {
+            using var workspace = new TempWorkspace();
+            var settings = new PinSettings { RestoreOpenPinsOnLaunch = true };
+            var store = new PinSessionStore(workspace.Paths.PinSessionRoot, NullLogger.Instance);
+            Seed(store, count: 5);
+            int shown = 0, decoded = 0;
+            var manager = new PinManager(() => settings, NullLogger.Instance)
+            {
+                ShowPinForTest = (_, _) => shown++,
+                ReadRestoreMonitorsForTest = () => [Monitor(1)],
+            };
+            var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
+            using var service = Create(manager, store, settings, decode: bytes =>
+            {
+                if (Interlocked.Increment(ref decoded) == 2)
+                {
+                    second.SetResult();
+                    if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+                }
+                return ImageCodec.TryDecodePng(bytes);
+            });
+            try
+            {
+                Task restoring = service.RestoreAsync();
+                Wait(second.Task);
+                Assert.Equal(1, shown);
+                Assert.False(service.HasPendingReadForTest);
+                service.SaveNow();
+                service.Dispose();
+                release.Set();
+                Wait(restoring);
+                Assert.Equal(2, decoded);
+                Assert.Equal(1, shown);
+                Assert.Equal(5, store.Load().Count);
+            }
+            finally { release.Set(); manager.CloseAllForExit(); }
+        });
+    }
+
+    [Fact]
     public void DisablingDuringDecode_PreventsLateRestoreAndSave()
     {
         StaTestHost.Run(() =>

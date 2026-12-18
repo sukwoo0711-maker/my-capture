@@ -32,7 +32,6 @@ internal static class CaptureOverlayPrewarm
             ReadCursor = () => new PointD(Width / 2, Height / 2),
             PlaceCursor = _ => false,
             SimulatedPointerInside = true,
-            ShowModeBar = true,
         };
         try
         {
@@ -41,6 +40,15 @@ internal static class CaptureOverlayPrewarm
             view.Arrange(new Rect(0, 0, Width, Height));
             var target = new RenderTargetBitmap(Width, Height, 96, 96, PixelFormats.Pbgra32);
             target.Render(view);
+            // Build this visual independently. Removing a measured child from the tiny overlay
+            // suspends WPF layout, so its 80-pixel constrained width would survive the first bind.
+            var bar = new CaptureModeBar();
+            bar.ApplyPalette(palette);
+            bar.Configure(detectWindows: true, textAvailable: true, colorAvailable: true, otherActions: true);
+            bar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            bar.Arrange(new Rect(bar.DesiredSize));
+            target.Render(bar);
+            NativeSelectorChromeCache.PrepareBar(bar);
         }
         finally
         {

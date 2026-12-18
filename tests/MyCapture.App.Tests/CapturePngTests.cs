@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Editing;
 using MyCapture.App.Gallery;
+using MyCapture.App.Pinning;
 using MyCapture.Core.Annotations;
 using MyCapture.Core.Primitives;
 using MyCapture.Core.Queue;
@@ -21,6 +22,66 @@ namespace MyCapture.App.Tests;
 public sealed class CapturePngTests(ITestOutputHelper output)
 {
     private const string Url = "https://example.com/one";
+
+    [Theory]
+    [InlineData(nameof(EditorCommitAction.Done))]
+    [InlineData(nameof(EditorCommitAction.QuickSave))]
+    [InlineData(nameof(EditorCommitAction.SaveAs))]
+    [InlineData(nameof(EditorCommitAction.Pin))]
+    public void EditorSharesOnlyTheUnmodifiedRenderWithinOneCommit(string name) => StaTestHost.Run(() =>
+    {
+        using var fixture = new Fixture();
+        var action = Enum.Parse<EditorCommitAction>(name);
+        BitmapSource image = Image(27, 1000, 320, transparent: true);
+        var record = CapturePersistenceService.CreatePendingRecord(image, 1, "", "", sourcePageUrl: Url);
+        fixture.Persistence.PersistPendingOriginalAsync(record, image).GetAwaiter().GetResult();
+        byte[] original = fixture.Read(record, CaptureFileNames.Original);
+        int caller = Environment.CurrentManagedThreadId, count = 0;
+        byte[]? encoded = null;
+        fixture.Commit.EncodeEditedPng = (bitmap, url) =>
+        {
+            Assert.NotEqual(caller, Environment.CurrentManagedThreadId);
+            Interlocked.Increment(ref count);
+            // Mark this encoder's bytes so an independent default encode cannot pass.
+            return encoded = PngSourceUrlMetadata.WithSourceUrl(ImageCodec.EncodePng(bitmap, url), url);
+        };
+        string export = Path.Combine(fixture.Commit.ExportLocation.QuickSaveDirectory, "smaller.png");
+        fixture.Commit.ExportOptionsPrompt = _ => new ImageExportOptions { LongEdge = 800, IncludeSourceUrl = false };
+        fixture.Commit.SaveAsPrompt = _ => export;
+        string? quick = null;
+        fixture.Commit.QuickSaved += path => quick = path;
+        SavedCaptureImage? pin = null;
+        fixture.Commit.PinImage = (saved, _) => pin = saved;
+        var bounds = new RectD(0, 0, image.PixelWidth, image.PixelHeight);
+        var document = AnnotationDocument.CreateFor(image.PixelWidth, image.PixelHeight);
+        var layer = new RectangleAnnotation { Rect = new RectD(4, 4, 32, 18) };
+        document.Add(layer);
+        for (int attempt = 1; attempt <= 2; attempt++)
+        {
+            if (attempt == 2) layer.Rect = new RectD(6, 10, 32, 24);
+            var result = new AnnotationEditingResult(new AnnotationSourceMetadata(bounds, null, 0), bounds, image,
+                document, action, new Dictionary<string, BitmapSource>(), new Dictionary<string, string>());
+            Assert.True(fixture.Commit.CommitAsync(record, result).GetAwaiter().GetResult());
+            Assert.Equal(attempt, count);
+            Assert.True(result.SaveCompleted);
+            Assert.Equal(original, fixture.Read(record, CaptureFileNames.Original));
+            byte[] rendered = fixture.Read(record, CaptureFileNames.Rendered);
+            Assert.Equal(encoded, rendered);
+            Assert.Equal(rendered, Assert.IsType<byte[]>(RecordingClipboard.LastWrite!.Formats["PNG"]));
+            Assert.Equal(Url, PngSourceUrlMetadata.TryReadSourceUrl(rendered));
+            Assert.Equal(0, Pixels(ImageCodec.TryDecodePng(rendered)!)[3]);
+            if (action == EditorCommitAction.QuickSave) Assert.Equal(rendered, File.ReadAllBytes(quick!));
+            if (action == EditorCommitAction.Pin) Assert.Same(result.SavedImage, pin);
+            if (action == EditorCommitAction.SaveAs)
+            {
+                byte[] smaller = File.ReadAllBytes(export);
+                Assert.Equal(string.Empty, PngSourceUrlMetadata.TryReadSourceUrl(smaller));
+                Assert.Equal(800, ImageCodec.TryDecodePng(smaller)!.PixelWidth);
+                Assert.Equal(1000, ImageCodec.TryDecodePng(rendered)!.PixelWidth);
+                export = Path.Combine(fixture.Commit.ExportLocation.QuickSaveDirectory, "smaller2.png");
+            }
+        }
+    });
 
     [Theory]
     [InlineData(false)]
@@ -42,11 +103,13 @@ public sealed class CapturePngTests(ITestOutputHelper output)
             return PngSourceUrlMetadata.WithSourceUrl(bytes, url);
         });
         long writes = RecordingClipboard.WriteCount;
-        Task<bool> copying = fixture.Commit.CopyCapturedRegionAsync(image, "Source", showTitle, Url, png: png);
+        Task<bool> copying = fixture.Commit.CopyCapturedRegionAsync(image, "Source", showTitle, Url,
+            png: png, copiedToClipboard: ClipboardCapture.From(pending).Publish);
         Task<CaptureRecord> saving = fixture.Persistence.PersistPendingOriginalAsync(pending, image, png: png);
         Assert.True(copying.GetAwaiter().GetResult());
         Assert.Same(pending, saving.GetAwaiter().GetResult());
         Assert.Equal(writes + 1, RecordingClipboard.WriteCount);
+        Assert.Equal(ClipboardCapture.From(pending), ClipboardCapture.Current);
         byte[] original = fixture.Read(pending, CaptureFileNames.Original);
         byte[] rendered = fixture.Read(pending, CaptureFileNames.Rendered);
         byte[] copied = Assert.IsType<byte[]>(RecordingClipboard.LastWrite!.Formats["PNG"]);
@@ -64,6 +127,68 @@ public sealed class CapturePngTests(ITestOutputHelper output)
             Assert.Same(png.Encode(image, Url), png.Encode(image, Url));
             Assert.NotSame(png.Encode(image, Url), new CapturePng(image, Url).Encode(image, Url));
         }
+    });
+
+    [Fact]
+    public void RepinningAPngKeepsItsCopyIdentityButDoesNotLinkItsEditor() => StaTestHost.Run(() =>
+    {
+        BitmapSource image = Image(31, 80, 60);
+        var source = new ClipboardCapture(Guid.NewGuid(), 5);
+        Assert.True(ClipboardImageService.CopyImageWithProvenanceAsync(image, null, null,
+            copied: source.Publish).GetAwaiter().GetResult());
+        byte[] png = Assert.IsType<byte[]>(RecordingClipboard.LastWrite!.Formats["PNG"]);
+        var input = ClipboardImageReader.CapturedAttempt.Content(png, null, ClipboardWriter.GetVersion());
+        var read = ClipboardImageReader.CompletePinAttemptAsync(input, _ => image,
+            (_, _) => throw new InvalidOperationException(), _ => throw new InvalidOperationException()).GetAwaiter().GetResult();
+        var pin = Assert.IsType<PinContent>(read.Content).WithProvenance(Core.Capture.CaptureProvenance.None);
+        Assert.Null(pin.CaptureLink);
+        Assert.Equal(source, pin.CopiedFrom);
+        ClipboardWriter.SetText("other");
+        Assert.Null(ClipboardCapture.Current);
+        Assert.True(ClipboardImageService.CopyImageWithProvenanceAsync(pin.Image, null, null,
+            copied: pin.OnClipboardCopy).GetAwaiter().GetResult());
+        Assert.Equal(source, ClipboardCapture.Current);
+    });
+
+    [Fact]
+    public void ClipboardCaptureTracksOnlySavedRevisionsAndNeverReclaimsANewerWrite() => StaTestHost.Run(() =>
+    {
+        using var fixture = new Fixture();
+        BitmapSource image = Image(31, 160, 90);
+        CaptureRecord record = fixture.Persistence.PersistOriginal(image, 1, "", "");
+        var bounds = new RectD(0, 0, image.PixelWidth, image.PixelHeight);
+        AnnotationEditingResult Result(EditorCommitAction action, ClipboardCapture? retry = null) =>
+            new(new AnnotationSourceMetadata(bounds, null, 0), bounds, image,
+                AnnotationDocument.CreateFor(image.PixelWidth, image.PixelHeight), action,
+                new Dictionary<string, BitmapSource>(), new Dictionary<string, string>()) { UnchangedSavedCapture = retry };
+
+        var saved = Result(EditorCommitAction.Done);
+        Assert.True(fixture.Commit.CommitAsync(record, saved).GetAwaiter().GetResult());
+        Assert.Equal(new ClipboardCapture(record.Id, saved.SavedImage!.Revision), ClipboardCapture.Current);
+        uint firstWrite = ClipboardWriter.GetVersion();
+
+        // A failed encode leaves the previously copied capture untouched.
+        var another = new ClipboardCapture(Guid.NewGuid(), 0);
+        Assert.False(ClipboardImageService.CopyImageWithTextAsync(image, null, null, null,
+            encodePng: (_, _) => throw new IOException("encoder"), copied: another.Publish).GetAwaiter().GetResult());
+        Assert.Equal(ClipboardCapture.From(record), ClipboardCapture.Current);
+
+        var retry = ClipboardCapture.From(record);
+        Assert.True(fixture.Commit.CommitAsync(record, Result(EditorCommitAction.CopyToClipboard, retry)).GetAwaiter().GetResult());
+        Assert.Equal(retry, ClipboardCapture.Current);
+        var stale = retry with { Revision = retry.Revision - 1 };
+        Assert.True(fixture.Commit.CommitAsync(record, Result(EditorCommitAction.CopyToClipboard, stale)).GetAwaiter().GetResult());
+        Assert.Null(ClipboardCapture.Current);
+
+        // Ctrl+C in an unfinished editor is not the saved library revision.
+        Assert.True(fixture.Commit.CommitAsync(record, Result(EditorCommitAction.CopyToClipboard)).GetAwaiter().GetResult());
+        Assert.Null(ClipboardCapture.Current);
+        Assert.True(ClipboardImageService.CopyImageWithProvenanceAsync(image, null, null,
+            copied: another.Publish).GetAwaiter().GetResult());
+        ClipboardCapture.From(record).Publish(firstWrite);
+        Assert.Equal(another, ClipboardCapture.Current);
+        ClipboardWriter.SetText("unrelated");
+        Assert.Null(ClipboardCapture.Current);
     });
 
     [Fact]
@@ -278,6 +403,31 @@ public sealed class CapturePngTests(ITestOutputHelper output)
         }
     });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CombinedCaptureReopensEditableOrRetainsTheFullImageOnLayerFailure(bool fail) => StaTestHost.Run(() =>
+    {
+        using var fixture = new Fixture();
+        var sources = new[] { Image(20), Image(140), Image(238) };
+        Assert.True(ImageCombineLayout.TryCreate(sources,
+            new ImageCombineOptions(ImageArrangement.Grid, 2, 8, null, true), out var layout));
+        var result = layout.RenderAsync(true).GetAwaiter().GetResult();
+        CaptureRecord? published = null;
+        if (fail) fixture.Persistence.EncodeAssetPng = _ => throw new IOException("Injected asset failure");
+        var save = App.PersistCombinedAsync(fixture.Persistence, fixture.Queue, result, record => published = record);
+        if (fail) Assert.Throws<IOException>(() => { save.GetAwaiter().GetResult(); });
+        else Assert.Same(save.GetAwaiter().GetResult(), published);
+        Assert.NotNull(published);
+        Assert.Equal(1, fixture.Queue.Count);
+        Assert.Equal(Pixels(result.Image), Pixels(ImageCodec.TryDecodePng(fixture.Read(published, CaptureFileNames.Rendered))!));
+        var loaded = fixture.Load(published);
+        Assert.Equal(fail ? 0 : 3, loaded.AssetBitmaps.Count);
+        Assert.Equal(fail ? 0 : 3, loaded.Document.Items.OfType<ImageAnnotation>().Count());
+        Assert.Equal(Pixels(fail ? result.Image : result.Background),
+            Pixels(ImageCodec.TryDecodePng(fixture.Read(published, CaptureFileNames.Original))!));
+    });
+
     private static BitmapSource Image(byte value, int width = 48, int height = 32, bool transparent = false)
     {
         byte[] pixels = new byte[width * height * 4];
@@ -316,6 +466,7 @@ public sealed class CapturePngTests(ITestOutputHelper output)
             AppPaths paths = AppPaths.CreateForRoot(_root);
             paths.EnsureCreated();
             var settings = new AppSettings();
+            settings.Export.QuickSaveDirectoryOverride = _root;
             Queue = new CaptureQueue(paths, settings.Queue, NullLogger<CaptureQueue>.Instance);
             Persistence = new CapturePersistenceService(Queue, paths, () => settings.Queue, NullLogger<CapturePersistenceService>.Instance)
             {

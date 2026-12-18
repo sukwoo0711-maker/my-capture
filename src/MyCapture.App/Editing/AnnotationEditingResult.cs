@@ -138,6 +138,9 @@ internal sealed class AnnotationEditingResult
     /// <summary>For consumers of the editor's successful Committed event, including a pin being edited.</summary>
     internal SavedCaptureImage? SavedImage { get; set; }
 
+    /// <summary>Last save in this editor, only if no further edits have been made.</summary>
+    internal ClipboardCapture? UnchangedSavedCapture { get; init; }
+
     /// <summary>The copy failed after it was attempted, including a thrown clipboard error.</summary>
     internal bool ClipboardCopyFailed { get; set; }
 

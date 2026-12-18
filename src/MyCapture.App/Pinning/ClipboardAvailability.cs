@@ -16,7 +16,67 @@ internal static class ClipboardAvailability
 {
     private const uint CfText = 1, CfBitmap = 2, CfDib = 8, CfUnicodeText = 13, CfDibV5 = 17;
     private static readonly Lazy<uint> PngFormat = new(() => RegisterClipboardFormat("PNG"));
+    private static readonly Lazy<uint> TokenFormat = new(() => RegisterClipboardFormat(ClipboardProvenance.Format));
     private static Func<bool>? _testOverride;
+
+    // OLE releases the clipboard before SetDataObject returns. Do not associate a
+    // replacement (e.g. another app's text) with the library item we just copied.
+    private sealed record CopyStamp(uint Sequence, string Token);
+    private static CopyStamp? _stamp;
+
+    internal static uint CopiedImageVersion(string token)
+    {
+        uint sequence = ClipboardWriter.GetVersion();
+        if (ClipboardWriter.IsTestOverrideInstalled || IsTestOverrideInstalled || sequence == 0) return sequence;
+        if (!IsClipboardFormatAvailable(PngFormat.Value) || !IsClipboardFormatAvailable(TokenFormat.Value)
+            || ClipboardWriter.GetVersion() != sequence) return 0;
+        Volatile.Write(ref _stamp, new CopyStamp(sequence, token));
+        return sequence;
+    }
+
+    // When its short-lived OLE owner exits, Windows can publish a synthesized
+    // bitmap format and advance the sequence once. A sequence delta alone must
+    // never associate a subsequent external copy with a gallery item.
+    internal static bool SameImage(uint written, uint observed)
+    {
+        if (written == observed) return written != 0;
+        var stamp = Volatile.Read(ref _stamp);
+        if (stamp?.Sequence != written || observed == 0 || observed != unchecked(written + 1)
+            || ClipboardWriter.IsTestOverrideInstalled || IsTestOverrideInstalled
+            || GetClipboardOwner() != 0 || !OpenClipboard(0)) return false;
+        try
+        {
+            // No owner means no delayed rendering. Inspect only the small,
+            // private token. Do not deserialize data from the clipboard.
+            if (ClipboardWriter.GetVersion() != observed || GetClipboardOwner() != 0
+                || !IsClipboardFormatAvailable(PngFormat.Value)) return false;
+            nint handle = GetClipboardData(TokenFormat.Value);
+            nuint size = handle == 0 ? 0 : GlobalSize(handle);
+            if (size is < 32 or > 512) return false;
+            nint buffer = GlobalLock(handle);
+            if (buffer == 0) return false;
+            try
+            {
+                byte[] envelope = new byte[(int)size];
+                Marshal.Copy(buffer, envelope, 0, envelope.Length);
+                return ContainsCopyToken(envelope, stamp.Token);
+            }
+            finally { GlobalUnlock(handle); }
+        }
+        finally { CloseClipboard(); }
+    }
+
+    internal static bool ContainsCopyToken(ReadOnlySpan<byte> envelope, string token) =>
+        token.Length == 32 && envelope.Length <= 512
+        && envelope.IndexOf(System.Text.Encoding.ASCII.GetBytes(token)) >= 0;
+
+    [DllImport("user32.dll")] private static extern nint GetClipboardOwner();
+    [DllImport("user32.dll")] private static extern bool OpenClipboard(nint owner);
+    [DllImport("user32.dll")] private static extern bool CloseClipboard();
+    [DllImport("user32.dll")] private static extern nint GetClipboardData(uint format);
+    [DllImport("kernel32.dll")] private static extern nuint GlobalSize(nint handle);
+    [DllImport("kernel32.dll")] private static extern nint GlobalLock(nint handle);
+    [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(nint handle);
 
     internal static bool IsTestOverrideInstalled => Volatile.Read(ref _testOverride) is not null;
 

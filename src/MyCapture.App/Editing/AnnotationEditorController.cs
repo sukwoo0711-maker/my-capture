@@ -154,6 +154,7 @@ internal sealed class AnnotationEditorController
     /// True while a pen or highlighter stroke is being drawn, between the press and the release.
     /// </summary>
     internal bool IsDrawingStroke => _gesture == Gesture.PenDraw;
+    internal bool IsMovingSelection => _gesture == Gesture.Move;
 
     // ---- Eraser ----------------------------------------------------------------------
 

@@ -1241,8 +1241,8 @@ internal sealed class EditorResponsivenessProbe
             var settingsStore = new SettingsStore(Paths, NullLogger<SettingsStore>.Instance);
             Queue = new CaptureQueue(Paths, Settings.Queue, NullLogger<CaptureQueue>.Instance);
             Persistence = new CapturePersistenceService(Queue, Paths, () => Settings.Queue, NullLogger<CapturePersistenceService>.Instance);
-            Commit = new CaptureCommitService(Persistence, () => Settings, () => Paths, NullLogger<CaptureCommitService>.Instance,
-                CopyWithoutClipboard);
+            if (!ClipboardWriter.IsTestOverrideInstalled) throw new InvalidOperationException("Clipboard isolation missing");
+            Commit = new CaptureCommitService(Persistence, () => Settings, () => Paths, NullLogger<CaptureCommitService>.Instance);
             Drafts = new EditDraftStore(Path.Combine(root, "edit-drafts"));
 
             // App.RememberEditorPreferences: keep the value, save settings 500 ms after the last change.
@@ -1269,12 +1269,6 @@ internal sealed class EditorResponsivenessProbe
         internal CaptureCommitService Commit { get; }
         internal EditDraftStore Drafts { get; }
 
-        /// <summary>
-        /// The product clipboard path (PNG encode on a worker, data object built on an isolated
-        /// STA) with only the final OLE clipboard write replaced, so the user's clipboard stays untouched.
-        /// </summary>
-        private static Task<bool> CopyWithoutClipboard(BitmapSource bitmap, string? sourceUrl) =>
-            ClipboardImageService.CopyImageAsync(bitmap, sourceUrl, static _ => { });
 
         public void Dispose()
         {

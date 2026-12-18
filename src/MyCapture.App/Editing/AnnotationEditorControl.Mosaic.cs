@@ -352,6 +352,7 @@ internal sealed partial class AnnotationEditorControl
             await Dispatcher.InvokeAsync(() =>
             {
                 _commitInProgress = false;
+                ResumeDeferredDraft();
                 IsHitTestVisible = true;
                 if (_completed || _mosaicClosed) return;
                 if (!MosaicsReadyForExport)

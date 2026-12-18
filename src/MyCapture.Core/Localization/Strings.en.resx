@@ -3361,6 +3361,23 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="QuickAccess.Copying" xml:space="preserve"><value>Copying…</value></data>
   <data name="QuickAccess.Copy" xml:space="preserve"><value>Copy</value></data>
   <data name="QuickAccess.Drag" xml:space="preserve"><value>Drag into another app</value></data>
+  <data name="EditorFlow_CopyAndContinue" xml:space="preserve"><value>Copy and keep editing</value></data>
+  <data name="EditorFlow_RedactChanged" xml:space="preserve"><value>The image changed. Run privacy masking again.</value></data>
+  <data name="Pin.Group.Create" xml:space="preserve"><value>Group pins</value></data>
+  <data name="Pin.Group.Count" xml:space="preserve"><value>Pin group · {0} pins</value></data>
+  <data name="Pin.Group.Help" xml:space="preserve"><value>Drag a pin or use the arrow keys to move all visible pins in its group.</value></data>
+  <data name="Pin.Group.Add" xml:space="preserve"><value>Add a pin to the group</value></data>
+  <data name="Pin.Group.All" xml:space="preserve"><value>Add all ungrouped pins</value></data>
+  <data name="Pin.Group.Candidate" xml:space="preserve"><value>Pin {0} · {1} × {2}</value></data>
+  <data name="Pin.Group.Join" xml:space="preserve"><value>Join pin {0}’s group · {1} × {2}</value></data>
+  <data name="Pin.Group.Row" xml:space="preserve"><value>Arrange in a row</value></data>
+  <data name="Pin.Group.Column" xml:space="preserve"><value>Arrange in a column</value></data>
+  <data name="Pin.Group.SpaceAcross" xml:space="preserve"><value>Distribute horizontally</value></data>
+  <data name="Pin.Group.SpaceDown" xml:space="preserve"><value>Distribute vertically</value></data>
+  <data name="Pin.Group.SameWidth" xml:space="preserve"><value>Match this pin’s width</value></data>
+  <data name="Pin.Group.SameHeight" xml:space="preserve"><value>Match this pin’s height</value></data>
+  <data name="Pin.Group.Leave" xml:space="preserve"><value>Remove this pin from the group</value></data>
+  <data name="Pin.Group.Ungroup" xml:space="preserve"><value>Ungroup</value></data>
   <data name="QuickAccess.Edit" xml:space="preserve"><value>Edit</value></data>
   <data name="QuickAccess.Enabled" xml:space="preserve"><value>Show quick access after capture</value></data>
   <data name="QuickAccess.Failed" xml:space="preserve"><value>The action could not be completed. Try again.</value></data>
@@ -4009,7 +4026,7 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="CaptureGuide2_ClickWindowText" xml:space="preserve"><value>Click: Copy text from window</value></data>
   <data name="CaptureGuide2_ClickMonitorText" xml:space="preserve"><value>Click: Copy text from monitor</value></data>
   <data name="CaptureGuide2_ClickColor" xml:space="preserve"><value>Click or Enter: Copy color</value></data>
-  <data name="CaptureGuide2_ClickScroll" xml:space="preserve"><value>Click: Scroll-capture this window</value></data>
+  <data name="CaptureGuide2_ClickScroll" xml:space="preserve"><value>Click a window · Drag to select a scrolling area</value></data>
   <data name="CaptureGuide2_DelaySuffix" xml:space="preserve"><value>Capture after {0} {0:plural:second|seconds}</value></data>
   <data name="CaptureGuide2_Esc" xml:space="preserve"><value>Esc: Cancel</value></data>
   <data name="CaptureGuide2_IntroTitle" xml:space="preserve"><value>How to capture</value></data>
@@ -4285,6 +4302,34 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="LibraryUx_Keep" xml:space="preserve"><value>Keep</value></data>
   <data name="LibraryUx_Unkeep" xml:space="preserve"><value>Stop keeping</value></data>
   <data name="LibraryUx_KeepToggleName" xml:space="preserve"><value>Toggle keep</value></data>
+  <data name="Library.ClipboardLocate" xml:space="preserve"><value>Locate clipboard image</value></data>
+  <data name="Library.ClipboardReturn" xml:space="preserve"><value>Back to previous view</value></data>
+  <data name="Combine.Action" xml:space="preserve"><value>Combine images</value></data>
+  <data name="Combine.Layout" xml:space="preserve"><value>Layout</value></data>
+  <data name="Combine.Vertical" xml:space="preserve"><value>Vertical</value></data>
+  <data name="Combine.Horizontal" xml:space="preserve"><value>Horizontal</value></data>
+  <data name="Combine.Grid" xml:space="preserve"><value>Grid</value></data>
+  <data name="Combine.Gap" xml:space="preserve"><value>Gap (px)</value></data>
+  <data name="Combine.Columns" xml:space="preserve"><value>Columns</value></data>
+  <data name="Combine.Width" xml:space="preserve"><value>Match width (px)</value></data>
+  <data name="Combine.Numbered" xml:space="preserve"><value>Number each image</value></data>
+  <data name="Combine.Preview" xml:space="preserve"><value>Combined image preview</value></data>
+  <data name="Combine.ActualSize" xml:space="preserve"><value>Actual size</value></data>
+  <data name="Combine.Save" xml:space="preserve"><value>Save and copy</value></data>
+  <data name="Combine.Edit" xml:space="preserve"><value>Save and edit</value></data>
+  <data name="Combine.Hint" xml:space="preserve"><value>The original images stay unchanged.</value></data>
+  <data name="Combine.Image" xml:space="preserve"><value>Image {0}</value></data>
+  <data name="Combine.Dimensions" xml:space="preserve"><value>{0} images   ·   {1} × {2} px</value></data>
+  <data name="Combine.InputLimit" xml:space="preserve"><value>Choose 2 to {0} images totaling up to {1} MP.</value></data>
+  <data name="Combine.OutputLimit" xml:space="preserve"><value>The result can be up to {0} px per side and {1} MP in total. Reduce the width or gap, or change the layout.</value></data>
+  <data name="Combine.InvalidGap" xml:space="preserve"><value>Enter a whole number from 0 to {0} px for the gap.</value></data>
+  <data name="Combine.InvalidColumns" xml:space="preserve"><value>Enter a column count from 1 to {0}.</value></data>
+  <data name="Combine.InvalidWidth" xml:space="preserve"><value>Enter a whole number from 1 to {0} px for the width.</value></data>
+  <data name="Combine.Rendering" xml:space="preserve"><value>Combining images…</value></data>
+  <data name="Combine.Failed" xml:space="preserve"><value>Couldn’t combine the images.</value></data>
+  <data name="Combine.Reading" xml:space="preserve"><value>Loading selected images…</value></data>
+  <data name="Combine.Choose" xml:space="preserve"><value>Select at least two images to combine.</value></data>
+  <data name="Library.ClipboardCurrent" xml:space="preserve"><value>On clipboard</value></data>
   <data name="LibraryUx_KeptBadge" xml:space="preserve"><value>Kept</value></data>
   <data name="LibraryUx_KeptAccessible" xml:space="preserve"><value>, kept</value></data>
   <data name="LibraryUx_InFolderAccessible" xml:space="preserve"><value>, in folder {0}</value></data>
@@ -5719,8 +5764,18 @@ Install the model?</value></data>
   <data name="CaptureFreeform_Help" xml:space="preserve">
     <value>Draw an area with the pointer to capture it.</value>
   </data>
+  <data name="CaptureScroll_Pane" xml:space="preserve"><value>Select a scrolling area</value></data>
+  <data name="CaptureFreeform_EditKeys" xml:space="preserve"><value>Edit outline · Toggle polygon</value></data>
+  <data name="CaptureFreeform_StrokeKeys" xml:space="preserve"><value>Toggle add/subtract · Smooth strokes</value></data>
+  <data name="CaptureFreeform_UndoMoveKeys" xml:space="preserve"><value>Undo · Move outline</value></data>
+  <data name="CaptureFreeform_Polygon" xml:space="preserve"><value>Click vertices</value></data>
+  <data name="CaptureFreeform_Pen" xml:space="preserve"><value>Edit outline</value></data>
+  <data name="CaptureFreeform_Smooth" xml:space="preserve"><value>Smoothing</value></data>
+  <data name="CaptureFreeform_Add" xml:space="preserve"><value>Add</value></data>
+  <data name="CaptureFreeform_Subtract" xml:space="preserve"><value>Subtract</value></data>
+  <data name="CaptureFreeform_EditGuide" xml:space="preserve"><value>{0} · {1}  ·  P polygon  ·  X add/subtract  ·  Enter to confirm</value></data>
   <data name="CaptureFreeform_Drawing" xml:space="preserve">
-    <value>Draw a freeform area · Release to capture</value>
+    <value>Release to capture  ·  E to edit  ·  Enter to confirm  ·  Esc to cancel</value>
   </data>
   <data name="CaptureFreeform_KeyHelp" xml:space="preserve">
     <value>Toggle freeform · Draw with the pointer</value>
@@ -5746,7 +5801,7 @@ Install the model?</value></data>
   <data name="CaptureFreeform_Editor" xml:space="preserve">
     <value>Additional captures while editing use rectangular selections.</value>
   </data>
-  <data name="CaptureFreeform_Discard" xml:space="preserve"><value>Discard the stroke</value></data>
+  <data name="CaptureFreeform_ConfirmDiscard" xml:space="preserve"><value>Confirm · Discard the stroke</value></data>
   <data name="OpenWith.Menu" xml:space="preserve"><value>Open with</value></data>
   <data name="OpenWith.Choose" xml:space="preserve"><value>Choose another app…</value></data>
   <data name="OpenWith.Loading" xml:space="preserve"><value>Loading</value></data>
@@ -5781,4 +5836,28 @@ Keep this in view while working in another window.</value></data>
   <data name="FirstRun.Skip" xml:space="preserve"><value>Skip</value></data>
   <data name="FirstRun.Close" xml:space="preserve"><value>Close</value></data>
   <data name="FirstRun.WatchExample" xml:space="preserve"><value>Watch example video</value></data>
+  <data name="Batch.Many" xml:space="preserve"><value>Multiple regions</value></data>
+  <data name="Batch.Series" xml:space="preserve"><value>Continuous capture</value></data>
+  <data name="Batch.Combine" xml:space="preserve"><value>Combine</value></data>
+  <data name="Batch.Separate" xml:space="preserve"><value>Save separately</value></data>
+  <data name="Batch.Start" xml:space="preserve"><value>Save first</value></data>
+  <data name="Batch.Count" xml:space="preserve"><value>{0}  ·  {1}</value></data>
+  <data name="Batch.Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Batch.Undo" xml:space="preserve"><value>Undo</value></data>
+  <data name="Batch.Hint" xml:space="preserve"><value>Drag to add or move  ·  Resize at bottom right  ·  Ctrl-drag to overlap  ·  Delete to remove  ·  Tab to move toolbar</value></data>
+  <data name="Batch.SingleHint" xml:space="preserve"><value>Drag to select  ·  Resize at bottom right  ·  Tab to move toolbar</value></data>
+  <data name="Batch.Next" xml:space="preserve"><value>Capture next</value></data>
+  <data name="Batch.Reset" xml:space="preserve"><value>Change area</value></data>
+  <data name="Batch.Done" xml:space="preserve"><value>Done</value></data>
+  <data name="Batch.Status" xml:space="preserve"><value>{0} saved  ·  {1} × {2}</value></data>
+  <data name="Batch.Busy" xml:space="preserve"><value>Saving</value></data>
+  <data name="Batch.Failed" xml:space="preserve"><value>Could not complete the capture.</value></data>
+  <data name="Batch.CopyError" xml:space="preserve"><value>Saved to the library. Could not copy to the clipboard.</value></data>
+  <data name="Batch.Review" xml:space="preserve"><value>Show in library</value></data>
+  <data name="Batch.Saved" xml:space="preserve"><value>Saved {0} to the library.</value></data>
+  <data name="Batch.Partial" xml:space="preserve"><value>Saved {0}. Could not save the remaining images.</value></data>
+  <data name="Batch.LayersFailed" xml:space="preserve"><value>The combined image was saved. Could not save its editable layers.</value></data>
+  <data name="Batch.Limit" xml:space="preserve"><value>You can save up to 50 images in one batch.</value></data>
+  <data name="Batch.ReviewTitle" xml:space="preserve"><value>Continuous capture · {0} saved</value></data>
+  <data name="Batch.Loading" xml:space="preserve"><value>Loading images</value></data>
 </root>

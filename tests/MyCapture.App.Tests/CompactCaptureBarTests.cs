@@ -307,7 +307,8 @@ public sealed class CompactCaptureBarTests
                 bar.ConstrainWidth(768);
                 Assert.Equal(Visibility.Visible, bar.ScrollButton.Visibility);
                 Assert.Equal(Visibility.Visible, bar.DelayButton.Visibility);
-                Assert.Single(bar.CreateMoreMenu().Items);
+                Assert.Equal(new[] { "Batch.Many", "Batch.Series", "Text_878A28AF568C" }.Select(UiText.Get),
+                    bar.CreateMoreMenu().Items.Cast<MenuItem>().Select(item => (string)item.Header));
             }
         }
         finally

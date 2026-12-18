@@ -40,10 +40,10 @@ public sealed class SelectorModesTests
         overlay.RefreshHover();
         Assert.NotNull(overlay.HoverRegion);
 
-        // A drag selects nothing and asks for nothing.
+        // A line too thin to stitch must not accidentally scroll a whole window.
         overlay.BeginSelection(new PointD(150, 120));
-        overlay.MoveSelection(new PointD(260, 220));
-        overlay.EndSelection(new PointD(260, 220));
+        overlay.MoveSelection(new PointD(260, 121));
+        overlay.EndSelection(new PointD(260, 121));
         Assert.False(overlay.IsClosed);
         Assert.Empty(requests);
         Assert.Equal(0, completed);
@@ -54,8 +54,76 @@ public sealed class SelectorModesTests
         CaptureSelectorRequest request = Assert.Single(requests);
         Assert.Equal(CaptureSelectorAction.ScrollingCapture, request.Action);
         Assert.Equal(new PointD(200, 150), request.ScreenPoint);
+        Assert.Equal(window.Handle, request.ScrollTarget!.Handle);
+        Assert.Equal(window.ScreenBounds, request.ScrollTarget.Region);
         Assert.Equal(0, completed);
     });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ScrollDragClipsToOriginalClientAndRoutesWheelToPane(bool native) => StaTestHost.Run(() =>
+    {
+        var window = new WindowCandidate(new IntPtr(77), new RectD(100, 80, 300, 200), "Editor", ProcessId: 42);
+        var neighbor = new WindowCandidate(new IntPtr(78), new RectD(400, 80, 200, 200), "Other");
+        var requests = new List<CaptureSelectorRequest>();
+        PointD start = new(310, 120), end = new(500, 220);
+        var expected = new RectD(310, 120, 90, 100);
+        if (native)
+        {
+            using NativeCaptureOverlay overlay = Create(window, neighbor);
+            overlay.ReadScrollBounds = _ => window.ScreenBounds;
+            overlay.ActionRequested += (_, request) => requests.Add(request);
+            overlay.SelectMode(CaptureSelectorMode.Scroll);
+            overlay.BeginSelection(start);
+            overlay.MoveSelection(end);
+            Assert.Equal(expected, overlay.Selection);
+            overlay.EndSelection(end);
+        }
+        else
+        {
+            PointD cursor = start;
+            var view = new CaptureOverlayView(WindowDetectOverlayTests.Frame(), showMagnifier: false)
+            {
+                ReadCursor = () => cursor, PlaceCursor = _ => false,
+                ReadMonitors = () => [Monitor], WindowCandidates = [window, neighbor], OffersOtherActions = true,
+            };
+            try
+            {
+                view.ActionRequested += (_, request) => requests.Add(request);
+                view.SelectMode(CaptureSelectorMode.Scroll);
+                view.SimulatePointerDown();
+                cursor = end;
+                view.SimulatePointerMove();
+                Assert.Equal(expected, view.Selection);
+                view.SimulatePointerUp();
+            }
+            finally { view.ReleaseResources(); }
+        }
+        ScrollCaptureTarget target = Assert.Single(requests).ScrollTarget!;
+        Assert.Equal(expected, target.Region);
+        Assert.Equal(expected.Center, target.InputPoint);
+        var current = new WindowUnderCursor(window.Handle, window.ScreenBounds, "Editor", ProcessId: window.ProcessId);
+        Assert.True(target.Matches(current));
+        Assert.False(target.Matches(current with { Handle = neighbor.Handle }));
+        Assert.False(target.Matches(current with { ProcessId = 123 }));
+        Assert.False(target.Matches(current with { ClientBounds = new RectD(100, 80, 120, 100) }));
+    });
+
+    [Fact]
+    public void ScrollRequestMaintainsScreenCoordinatesOnANegativeDesktop()
+    {
+        var desktop = new RectD(-1300, -240, 1800, 900);
+        var client = new RectD(100, 100, 800, 400);
+        var window = new WindowCandidate(new IntPtr(77), new RectD(-1200, -140, 800, 400), "Editor", ProcessId: 42);
+        var click = ScrollCaptureTarget.Request(window, client, desktop, new PointD(138, 145), null)!;
+        Assert.Equal(new PointD(-1162, -95), click.ScreenPoint);
+        Assert.Equal(click.ScreenPoint, click.ScrollTarget!.InputPoint);
+        Assert.Equal(window.ScreenBounds, click.ScrollTarget.Region);
+        var drag = ScrollCaptureTarget.Request(window, client, desktop, new PointD(340, 215), new PointD(80, 0))!;
+        Assert.Equal(new RectD(-1200, -140, 240, 115), drag.ScrollTarget!.Region);
+        Assert.Equal(new PointD(-1080, -83), drag.ScreenPoint);
+    }
 
     [Fact]
     public void ScrollKeyTogglesBackAndEscCloses() => StaTestHost.Run(() =>

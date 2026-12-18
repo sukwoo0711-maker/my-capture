@@ -38,6 +38,12 @@ internal sealed partial class AnnotationEditorControl
         reduceExport.Click += (_, _) => Commit(EditorCommitAction.SaveAs, reduceExport: true);
         menu.Items.Add(reduceExport);
 
+        var copy = new MenuItem { Header = UiText.Get("EditorFlow_CopyAndContinue") };
+        AutomationProperties.SetAutomationId(copy, "EditorFlowCopyAndContinue");
+        AutomationName(copy, UiText.Get("EditorFlow_CopyAndContinue"));
+        copy.Click += (_, _) => Commit(EditorCommitAction.CopyToClipboard);
+        menu.Items.Add(copy);
+
         var information = new MenuItem { Header = UiText.Get("MediaInfo.Title") };
         AutomationProperties.SetAutomationId(information, "MediaInfo");
         AutomationName(information, UiText.Get("MediaInfo.Title"));

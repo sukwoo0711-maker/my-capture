@@ -57,6 +57,58 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
         return _afterPersistence.Task;
     }
 
+    // Pixels and window identities may overlap the previous write. Session ownership,
+    // delivery and the next selection stay serialized through QueueAfterPersistence.
+    internal sealed class QueuedFrame : IDisposable
+    {
+        internal required RectD Desktop { get; init; }
+        internal required bool Cursor { get; init; }
+        internal required IReadOnlyList<WindowCandidate> Sources { get; init; }
+        internal required Task<(FrozenFrame? Frame, Exception? Failure, Task<IReadOnlyList<WindowCandidate>>? Windows)> Acquisition { get; init; }
+        internal required Action Cancel { get; init; }
+        private readonly long _started = Environment.TickCount64;
+        private bool _consumed;
+
+        internal bool Take(RectD desktop, bool cursor)
+        {
+            if (_consumed || Desktop != desktop || Cursor != cursor || Environment.TickCount64 - _started > 800 ||
+                Acquisition.IsCompletedSuccessfully && Acquisition.Result.Failure is not null) return false;
+            return _consumed = true;
+        }
+
+        public void Dispose()
+        {
+            if (!_consumed) Cancel();
+            _consumed = true;
+        }
+    }
+
+    internal QueuedFrame? PrefetchQueuedRegion(bool includeCursor)
+    {
+        VerifyDispatcherAccess();
+        if (_afterPersistence is not { Task.IsCompleted: false } || !_persistingSelection || _disposed
+            || _editorScreenCapture is not null || _activeEditor is not null || HasVisiblePreservedWindow()
+            || _presentationDismissals.NeedsSettle(Environment.TickCount64)) return null;
+        try
+        {
+            RectD desktop = _desktopBounds();
+            if (desktop.Width * desktop.Height > 32_000_000) return null;
+            var source = new CapturePreparation { DesktopBounds = desktop, SourceWindows = _readWindowCandidates(desktop) };
+            SelectorTimeline.Mark?.Invoke("next-region-prefetch");
+            return new QueuedFrame
+            {
+                Desktop = desktop, Cursor = includeCursor, Sources = source.SourceWindows,
+                Acquisition = AcquirePreparedFrameAsync(source, includeCursor, false),
+                Cancel = () => source.Cancelled = true,
+            };
+        }
+        catch (Exception ex)
+        {
+            _log.LogDebug(ex, "Queued capture will acquire its frame after the write");
+            return null;
+        }
+    }
+
     internal void FailSelectionWrite()
     {
         if (_editorScreenCapture is { } nested) { nested.FailSelectionWrite(); return; }
@@ -357,7 +409,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
     /// <param name="delaySeconds">A delay armed when the selector opens, for the delayed capture command.</param>
     internal void Start(bool includeCursor, bool abortOnFocusLoss, bool showMagnifier, bool showSelectionGrid = true,
         bool textCapture = false, bool preserveEditor = false, PracticeCaptureTarget? practiceTarget = null,
-        CaptureSelectorMode mode = CaptureSelectorMode.Capture, int delaySeconds = 0)
+        CaptureSelectorMode mode = CaptureSelectorMode.Capture, int delaySeconds = 0, QueuedFrame? queued = null)
     {
         VerifyDispatcherAccess();
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -416,13 +468,15 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             // The windows as they are at the hotkey: handle, process, title, bounds and z-order. Every
             // page and application read is tied to these identities, and the selection's source is
             // chosen from them.
-            preparation.SourceWindows = _readWindowCandidates(desktop);
-            SelectorTimeline.Mark?.Invoke("windows-read");
             bool settle = _presentationDismissals.NeedsSettle(Environment.TickCount64);
+            bool reuse = !settle && practiceTarget is null && mode == CaptureSelectorMode.Capture
+                && delaySeconds == 0 && queued?.Take(desktop, includeCursor) == true;
+            preparation.SourceWindows = reuse ? queued!.Sources : _readWindowCandidates(desktop);
+            SelectorTimeline.Mark?.Invoke("windows-read");
             if (settle) SelectorTimeline.Mark?.Invoke("settle-required");
             // The reads and the grab start before the selector window is built, so building it
             // overlaps the grab instead of preceding it. The window stays hidden until its frame exists.
-            LastPreparationForTest = AcquireAndShowAsync(preparation, includeCursor, settle);
+            LastPreparationForTest = AcquireAndShowAsync(preparation, includeCursor, settle, reuse ? queued : null);
             SelectorTimeline.Mark?.Invoke("acquire-started");
             ShowOverlay(desktop, abortOnFocusLoss, showMagnifier, preparation.Elapsed, frame: null, showSelectionGrid);
             SelectorTimeline.Mark?.Invoke("hidden-window-ready");
@@ -527,8 +581,8 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
     internal void NoteForegroundDismissal(bool captureExcluded) =>
         _presentationDismissals.Record(Environment.TickCount64, captureExcluded);
 
-    private Task AcquireAndShowAsync(CapturePreparation preparation, bool includeCursor, bool settlePresentation) =>
-        AcquirePreparedFrameAsync(preparation, includeCursor, settlePresentation).ContinueWith(acquired =>
+    private Task AcquireAndShowAsync(CapturePreparation preparation, bool includeCursor, bool settlePresentation, QueuedFrame? queued) =>
+        (queued?.Acquisition ?? AcquirePreparedFrameAsync(preparation, includeCursor, settlePresentation)).ContinueWith(acquired =>
         {
             SelectorTimeline.Mark?.Invoke("frame-continuation-enter");
             var (frame, failure, confirmedWindows) = acquired.GetAwaiter().GetResult();
@@ -1466,7 +1520,12 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
     private void OnEditorCancelled(object? sender, EventArgs e) =>
         _log.LogInformation("Standalone capture editor cancelled");
 
-    private void OnOverlayActionRequested(object? sender, CaptureSelectorRequest request) => _pendingSelectorAction = request;
+    private void OnOverlayActionRequested(object? sender, CaptureSelectorRequest request)
+    {
+        if (request.Action is CaptureSelectorAction.MultipleRegions or CaptureSelectorAction.Continuous)
+            request = request with { BatchFrame = sender is NativeCaptureOverlay n ? n.Frame : (sender as CaptureOverlayWindow)?.CurrentFrame };
+        _pendingSelectorAction = request;
+    }
 
     private void OnOverlayClosed(object? sender, EventArgs e)
     {

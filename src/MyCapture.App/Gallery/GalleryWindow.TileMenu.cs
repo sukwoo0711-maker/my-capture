@@ -118,6 +118,9 @@ internal sealed partial class GalleryWindow
                 case "CreatePdf":
                     item.IsEnabled = ContactSheetTargets(tile).Any(record => record.IsImage);
                     break;
+                case "Combine":
+                    item.Visibility = CanCombine(tile) ? Visibility.Visible : Visibility.Collapsed;
+                    break;
                 case "Compare":
                     item.Visibility = _viewModel.CanCompareSelected && _viewModel.Selection.Contains(tile.Id)
                         ? Visibility.Visible : Visibility.Collapsed;

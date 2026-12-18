@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -273,7 +274,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     /// <summary>
     /// A ratio can be locked unless the size is fixed by a setting or the colour mode is picking a pixel.
     /// </summary>
-    private bool RatioAvailable => PresetSize is null && !_colorPickMode && !_freeformMode;
+    private bool RatioAvailable => PresetSize is null && !_colorPickMode && !_freeformMode && !_scrollMode;
 
     /// <summary>The lock that shapes selections now; Free when none is available.</summary>
     private SelectionRatio ActiveRatio => RatioAvailable ? _selectionRatio : SelectionRatio.Free;
@@ -328,7 +329,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             if (value == ShowModeBar || _released) return;
             if (value)
             {
-                var bar = new CaptureModeBar();
+                var bar = NativeSelectorChromeCache.TakePreparedBar() ?? new CaptureModeBar();
                 TextElement.SetFontFamily(bar, _uiTypeface.FontFamily);
                 bar.ApplyPalette(_guidePalette);
                 bar.ModeRequested += OnModeRequested;
@@ -538,6 +539,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         {
             if (_textCaptureMode == value) return;
             if (value && _freeformMode) LeaveFreeform();
+            if (value && _scrollMode) EndScrollGesture();
             _textCaptureMode = value;
             if (value) _colorPickMode = _scrollMode = false;
             OnModeChanged();
@@ -555,14 +557,18 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         {
             if (!FreeformAvailable) return;
             _scrollMode = false;
-            _scrollPress = null;
+            EndScrollGesture();
             EnterFreeform();
             return;
         }
         if (_freeformMode) LeaveFreeform();
         bool leftScroll = _scrollMode && mode != CaptureSelectorMode.Scroll
             && (mode != CaptureSelectorMode.Text || TextCaptureAvailable) && (mode != CaptureSelectorMode.Color || CopyColorText is not null);
-        if (leftScroll) { _scrollMode = false; _scrollPress = null; }
+        if (leftScroll)
+        {
+            _scrollMode = false;
+            EndScrollGesture();
+        }
         switch (mode)
         {
             case CaptureSelectorMode.Scroll when ScrollAvailable:
@@ -690,17 +696,44 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         if (ReferenceEquals(Mouse.Captured, this)) Mouse.Capture(null);
     }
 
-    private PointD UpdatePointer()
+    // Screen coordinates of the dispatched mouse event. This keeps hit-testing and
+    // both ends of a queued drag independent of the cursor's later live position.
+    internal Func<int, PointD?> ReadMouseMessage { get; set; } = ReadMessagePoint;
+
+    private static PointD? ReadMessagePoint(int timestamp)
     {
-        bool active = IsVisible && Window.GetWindow(this)?.IsActive == true;
-        return UpdatePointer(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), active);
+        if (timestamp == 0 || GetMessageTime() != timestamp) return null;
+        uint packed = GetMessagePos();
+        return new PointD(unchecked((short)packed), unchecked((short)(packed >> 16)));
     }
 
-    internal PointD UpdatePointer(bool precision, bool active)
+    [DllImport("user32.dll")]
+    private static extern int GetMessageTime();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetMessagePos();
+
+    private PointD? MouseSample(MouseEventArgs? input, bool precision)
+    {
+        if (input is null || (input is not MouseButtonEventArgs && _interaction != InteractionMode.Create)
+            || input.StylusDevice is not null || precision || _precisionPointer.IsPrecision
+            || _screenBounds.Left < short.MinValue || _screenBounds.Top < short.MinValue
+            || _screenBounds.Right > short.MaxValue || _screenBounds.Bottom > short.MaxValue) return null;
+        return ReadMouseMessage(input.Timestamp);
+    }
+
+    private PointD UpdatePointer(MouseEventArgs? input = null)
+    {
+        bool active = IsVisible && Window.GetWindow(this)?.IsActive == true;
+        bool precision = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+        return UpdatePointer(precision, active, MouseSample(input, precision));
+    }
+
+    internal PointD UpdatePointer(bool precision, bool active, PointD? sample = null)
     {
         if (_ended) return ClampEdgePoint(_cursorPixel);
         bool wasPrecision = _precisionPointer.IsPrecision;
-        PointD actual = ReadCursor();
+        PointD actual = sample ?? ReadCursor();
         PointD target = _precisionPointer.Update(actual,
             active && precision, _screenBounds);
         if (target != actual && (!active || !PlaceCursor(target)))
@@ -748,6 +781,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         bool wholeMonitor = false;
         if (_scrollMode)
         {
+            if (_scrollPress.HasValue) return false;
             // The scrolled viewport of the window under the pointer: its client area, never the desktop.
             if (!_ended && !_pointerOverBar
                 && WindowDetectHitTest.FindTopmost(_windowCandidates, screenPoint, OwnWindowHandle) is { } scrolled
@@ -1106,12 +1140,21 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         QueueFeedback();
     }
 
-    /// <summary>Scrolls the window under <paramref name="bitmapPoint"/>: the selector ends and the owner runs it.</summary>
-    private void RequestScroll(PointD bitmapPoint)
+    private void EndScrollGesture()
     {
-        if (_hoverWindow is null || _hoverRegion is null) return;
-        OnBarActionRequested(new CaptureSelectorRequest(CaptureSelectorAction.ScrollingCapture,
-            new PointD(_screenBounds.Left + bitmapPoint.X, _screenBounds.Top + bitmapPoint.Y)));
+        if (_scrollPress is null) return;
+        _scrollPress = null;
+        _interaction = InteractionMode.None;
+        _selection = null;
+        if (IsMouseCaptured) Mouse.Capture(null);
+    }
+
+    /// <summary>Scrolls the window under <paramref name="bitmapPoint"/>: the selector ends and the owner runs it.</summary>
+    private void RequestScroll(PointD bitmapPoint, PointD? dragEnd = null)
+    {
+        if (ScrollCaptureTarget.Request(_hoverWindow, _hoverRegion, _screenBounds, bitmapPoint, dragEnd) is { } request)
+            OnBarActionRequested(request);
+        else { _selection = null; QueueFeedback(); }
     }
 
     private void OnFullScreenRequested()
@@ -2005,7 +2048,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
 
         if (_freeformMode)
         {
-            string drawing = UiText.Get("CaptureFreeform_Drawing");
+            string drawing = _freeformEdit?.Hint ?? UiText.Get("CaptureFreeform_Drawing");
             parts.Add((drawing, [drawing]));
             active = 0;
             return parts;
@@ -2103,20 +2146,26 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         double gapY = 22 * DipPerPixelY;
         Point cursorDip = ToDipPoint(_cursorPixel);
 
+        PointD pointer = _cursorPixel.Offset(_screenBounds.Left, _screenBounds.Top);
+        Rect work = ToDipRect(CaptureModeBarLayout.ChooseArea(_readMonitorsOnce(), pointer, _screenBounds).WorkArea);
+        double minX = work.Left + 8, minY = work.Top + 8;
         double x = cursorDip.X + gapX;
         double y = cursorDip.Y + gapY;
-        if (x + width > ActualWidth - 8)
+        Rect stroke = _freeformMode && (_freeformStrokeBounds ?? _selection) is { } bounds ? ToDipRect(bounds) : Rect.Empty;
+        if (x + width > work.Right - 8 || (!stroke.IsEmpty &&
+            KeepMagnifierBeforeStroke(cursorDip.X, gapX, width, minX, stroke.Left, stroke.Right)))
         {
             x = cursorDip.X - gapX - width;
         }
 
-        if (y + imageHeight + footerHeight > ActualHeight - 8)
+        if (y + imageHeight + footerHeight > work.Bottom - 8 || (!stroke.IsEmpty &&
+            KeepMagnifierBeforeStroke(cursorDip.Y, gapY, imageHeight + footerHeight, minY, stroke.Top, stroke.Bottom)))
         {
             y = cursorDip.Y - gapY - imageHeight - footerHeight;
         }
 
-        x = Math.Clamp(x, 8, Math.Max(8, ActualWidth - width - 8));
-        y = Math.Clamp(y, 8, Math.Max(8, ActualHeight - imageHeight - footerHeight - 8));
+        x = Math.Clamp(x, minX, Math.Max(minX, work.Right - width - 8));
+        y = Math.Clamp(y, minY, Math.Max(minY, work.Bottom - imageHeight - footerHeight - 8));
 
         var panel = new Rect(x - 3, y - 3, width + 6, imageHeight + footerHeight + 6);
         dc.DrawRoundedRectangle(_chromeBrush, _magnifierBorderPen, panel, MagnifierPanelRadius, MagnifierPanelRadius);
@@ -2206,7 +2255,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        PointerMoved();
+        PointerMoved(e);
     }
 
     /// <summary>
@@ -2214,13 +2263,13 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     /// through the same handling as the mouse, without capturing the real mouse. The tutorial
     /// clip generator uses it.
     /// </summary>
-    internal void SimulatePointerDown() => PointerPressed(source: null, capture: false);
+    internal void SimulatePointerDown(MouseButtonEventArgs? input = null) => PointerPressed(source: null, capture: false, input);
 
     /// <inheritdoc cref="SimulatePointerDown"/>
     internal void SimulatePointerMove() => PointerMoved();
 
     /// <inheritdoc cref="SimulatePointerDown"/>
-    internal void SimulatePointerUp() => PointerReleased(releaseCapture: false);
+    internal void SimulatePointerUp(MouseButtonEventArgs? input = null) => PointerReleased(releaseCapture: false, input);
 
     /// <summary>
     /// Whether the pointer is over the selector, for a simulated gesture that has no real mouse
@@ -2230,13 +2279,23 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
 
     private bool PointerInside => SimulatedPointerInside ?? IsMouseOver;
 
-    private void PointerMoved()
+    private void PointerMoved(MouseEventArgs? input = null)
     {
         if (_ended) return;
-        PointD rawPixel = UpdatePointer();
+        PointD rawPixel = UpdatePointer(input);
+        if (_scrollPress is { } press && _hoverRegion is { } client)
+        {
+            if (_dragBeyondClick || !WindowDetectHitTest.IsClick(press, rawPixel, ClickThresholdX, ClickThresholdY))
+            {
+                _dragBeyondClick = true;
+                _selection = ScrollCaptureTarget.DragRegion(client, press, rawPixel);
+                QueueFeedback();
+            }
+            return;
+        }
         if (_freeformMode && _interaction == InteractionMode.Create)
         {
-            AppendFreeformPoint(rawPixel);
+            AppendFreeformPoint(rawPixel, filter: true);
             return;
         }
         RectD? previous = _selection;
@@ -2273,11 +2332,11 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
-        if (PointerPressed(e.OriginalSource as DependencyObject, capture: true)) e.Handled = true;
+        if (PointerPressed(e.OriginalSource as DependencyObject, capture: true, e)) e.Handled = true;
     }
 
     /// <summary>A left press at the current pointer; true when handled.</summary>
-    private bool PointerPressed(DependencyObject? source, bool capture)
+    private bool PointerPressed(DependencyObject? source, bool capture, MouseEventArgs? input = null)
     {
         if (_ended)
         {
@@ -2285,7 +2344,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         }
 
         DismissStartGuide();
-        PointD rawPoint = UpdatePointer();
+        PointD rawPoint = UpdatePointer(input);
         // The mode bar's own buttons handle their presses; its padding and gaps must not start a capture.
         if (_pointerOverBar || _modeBar?.Holds(source) == true)
         {
@@ -2301,16 +2360,18 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
 
         if (_scrollMode)
         {
-            // A click picks the window; a drag selects nothing.
-            _scrollPress = ClampEdgePoint(rawPoint);
-            RefreshHover(rawPoint.Offset(_screenBounds.Left, _screenBounds.Top));
+            if (_hoverRegion is null) return true;
+            _scrollPress = _dragAnchor = ClampEdgePoint(rawPoint);
+            _interaction = InteractionMode.Create;
+            _dragBeyondClick = false;
+            if (capture) _ = Mouse.Capture(this);
             return true;
         }
 
         if (_freeformMode)
         {
             BeginFreeform(rawPoint);
-            if (capture) _ = Mouse.Capture(this);
+            if (capture && _interaction == InteractionMode.Create) _ = Mouse.Capture(this);
             return true;
         }
         PointD point = ClampEdgePoint(rawPoint);
@@ -2332,17 +2393,20 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
-        if (PointerReleased(releaseCapture: true)) e.Handled = true;
+        if (PointerReleased(releaseCapture: true, e)) e.Handled = true;
     }
 
     /// <summary>A left release at the current pointer; true when handled.</summary>
-    private bool PointerReleased(bool releaseCapture)
+    private bool PointerReleased(bool releaseCapture, MouseEventArgs? input = null)
     {
         if (_scrollPress is { } press && !_ended)
         {
+            PointD released = ClampEdgePoint(UpdatePointer(input));
             _scrollPress = null;
-            PointD released = ClampEdgePoint(UpdatePointer());
-            if (_scrollMode && WindowDetectHitTest.IsClick(press, released, ClickThresholdX, ClickThresholdY)) RequestScroll(press);
+            _interaction = InteractionMode.None;
+            if (releaseCapture && IsMouseCaptured) Mouse.Capture(null);
+            if (_scrollMode) RequestScroll(press, _dragBeyondClick ||
+                !WindowDetectHitTest.IsClick(press, released, ClickThresholdX, ClickThresholdY) ? released : null);
             return true;
         }
         if (_interaction != InteractionMode.Create || _ended)
@@ -2350,13 +2414,13 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             return false;
         }
 
-        PointD rawPoint = UpdatePointer();
+        PointD rawPoint = UpdatePointer(input);
         if (_freeformMode)
         {
             AppendFreeformPoint(rawPoint);
             _interaction = InteractionMode.None;
             if (releaseCapture) Mouse.Capture(null);
-            CompleteFreeform(pinRequested: false);
+            CompleteFreeform(pinRequested: false, release: true);
             return true;
         }
         PointD point = ClampEdgePoint(rawPoint);
@@ -2436,6 +2500,11 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             if (key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Enter or Key.Space or Key.PageUp or Key.PageDown) return;
         }
 
+        if (_freeformMode && HandleFreeformEditKey(key, modifiers))
+        {
+            e.Handled = true;
+            return;
+        }
         switch (key)
         {
             case Key.Escape:
@@ -2452,7 +2521,11 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
                 e.Handled = true;
                 return;
             case Key.Enter when _scrollMode:
-                RequestScroll(ClampEdgePoint(UpdatePointer()));
+                if (_scrollPress is null) RequestScroll(ClampEdgePoint(UpdatePointer()));
+                e.Handled = true;
+                return;
+            case Key.Enter when _freeformMode:
+                CompleteFreeform(pinRequested: false);
                 e.Handled = true;
                 return;
             case Key.Enter:
@@ -2467,7 +2540,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
                 SelectMode(_freeformMode ? CaptureSelectorMode.Capture : CaptureSelectorMode.Freeform);
                 e.Handled = true;
                 return;
-            case Key.A when !_freeformMode && modifiers.HasFlag(ModifierKeys.Control):
+            case Key.A when !_freeformMode && !_scrollMode && modifiers.HasFlag(ModifierKeys.Control):
                 ResetRefitCycle();
                 _selection = FrameBounds;
                 _selectedWindow = null;
@@ -2526,6 +2599,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         if (_interaction == InteractionMode.Create && !_ended)
         {
             if (_freeformMode) { DiscardFreeform(); return; }
+            _scrollPress = null;
             _interaction = InteractionMode.None;
             ResetRefitCycle();
             _selection = null;
@@ -2599,7 +2673,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
 
     internal void ConfirmSelectionAsPin()
     {
-        if (_textCaptureMode || RecordingSelection) return;
+        if (_textCaptureMode || _scrollMode || RecordingSelection) return;
         if (_freeformMode) { CompleteFreeform(pinRequested: true); return; }
         ConfirmSelection(wholeMonitor: false, pinRequested: true);
     }
@@ -2735,8 +2809,9 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
 
     private void RequestCancel()
     {
-        if (_freeformMode && _freeformPoints is { Count: > 0 })
+        if (_freeformMode && (FreeformDrawing || _freeformEdit?.Mask is not null))
         {
+            if (!FreeformDrawing) { _freeformEdit = null; _staticDirty = true; }
             DiscardFreeform();
             return;
         }

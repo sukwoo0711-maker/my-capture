@@ -105,6 +105,11 @@ internal sealed partial class GalleryWindow : Window
         _log = log ?? throw new ArgumentNullException(nameof(log));
 
         InitializeComponent();
+        CommandBindings.Add(new CommandBinding(CombineCommand, OnCombineExecuted, (_, e) =>
+        {
+            e.CanExecute = CanCombine(e.Parameter as GalleryItemViewModel);
+            e.Handled = true;
+        }));
         InitializeGridResizeFocusRestoration();
         CurrentVersionLabel.Text = ApplicationVersion.DisplayText;
         CommandBindings.Add(new CommandBinding(CompareCommand, OnCompareExecuted, (_, e) =>
@@ -132,6 +137,8 @@ internal sealed partial class GalleryWindow : Window
         InitializeLibraryNotices();
         InitializeRecovery();
         InitializeLibraryExtras();
+        InitializeSearchInput();
+        InitializeClipboardTracking();
         InitializeEmptyLibrary();
         InitializeCommandBarLayout();
         IsVisibleChanged += (_, _) =>
@@ -288,8 +295,83 @@ internal sealed partial class GalleryWindow : Window
         SearchBox.SelectAll();
     }
 
-    private void OnSearchTextChanged(object sender, TextChangedEventArgs e) =>
-        _viewModel.SearchQuery = SearchBox.Text;
+    private CancellationTokenSource? _searchInput;
+    private bool _searchComposition;
+    private bool _resumeSearch;
+    internal Task PendingSearch { get; private set; } = Task.CompletedTask;
+
+    private void InitializeSearchInput()
+    {
+        // IME composition may pause for longer than the typing delay. Do not
+        // discard a selection for an intermediate Korean consonant or vowel.
+        TextCompositionManager.AddPreviewTextInputStartHandler(SearchBox, (_, _) =>
+        {
+            _searchComposition = true;
+            _searchInput?.Cancel();
+        });
+        TextCompositionManager.AddPreviewTextInputHandler(SearchBox, (_, _) => FinishComposition());
+        SearchBox.LostKeyboardFocus += (_, _) => FinishComposition();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible)
+            {
+                _resumeSearch = _searchInput is not null || _searchComposition;
+                _searchComposition = false;
+                _searchInput?.Cancel();
+            }
+            else if (_resumeSearch)
+            {
+                _resumeSearch = false;
+                RequestSearch();
+            }
+        };
+
+        void FinishComposition()
+        {
+            if (!_searchComposition) return;
+            _searchComposition = false;
+            // The final TextChanged may happen before or after PreviewTextInput.
+            Dispatcher.InvokeAsync(RequestSearch, DispatcherPriority.Background);
+        }
+    }
+
+    private void OnSearchTextChanged(object sender, TextChangedEventArgs e) => RequestSearch();
+
+    private void RequestSearch()
+    {
+        _searchInput?.Cancel();
+        string text = SearchBox.Text;
+        if (_searchComposition || text == _viewModel.SearchQuery) return;
+        if (_controller.Count < 150 || string.IsNullOrWhiteSpace(text) || !IsVisible)
+        {
+            _viewModel.SearchQuery = text;
+            return;
+        }
+        var input = _searchInput = new CancellationTokenSource();
+        PendingSearch = Dispatcher.InvokeAsync(() => RunSearchAsync(text, input),
+            DispatcherPriority.Background).Task.Unwrap();
+    }
+
+    private async Task RunSearchAsync(string text, CancellationTokenSource input)
+    {
+        try
+        {
+            await Task.Delay(120, input.Token);
+            await _viewModel.ApplySearchAsync(text, input.Token);
+        }
+        catch (OperationCanceledException) when (input.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _log.LogWarning(ex, "Could not prepare the library search");
+            if (!input.IsCancellationRequested && SearchBox.Text == text)
+                _viewModel.SearchQuery = text;
+        }
+        finally
+        {
+            if (ReferenceEquals(_searchInput, input)) _searchInput = null;
+            input.Dispose();
+        }
+    }
 
     private void OnRemoveSearchConditionClick(object sender, RoutedEventArgs e)
     {
@@ -650,29 +732,60 @@ internal sealed partial class GalleryWindow : Window
         FloatTile(tile);
     }
 
+    // One decoder per library. Keep distinct pin requests in input order without
+    // retaining decoded bitmaps for the rest of the queue.
+    private readonly Queue<(CaptureRecord Record, long Revision, int Generation)> _pendingPins = new();
+    private bool _openingPin;
+    internal Func<string, BitmapSource?> DecodePinForTest { get; set; } = ImageCodec.TryLoad;
+    internal Task OpeningPins { get; private set; } = Task.CompletedTask;
+
     private void FloatTile(GalleryItemViewModel tile)
     {
-        if (!EnsureRecordReady(tile.Id))
-        {
-            return;
-        }
+        if (!IsVisible || !tile.IsImage || !EnsureRecordReady(tile.Id)
+            || _controller.Find(tile.Id) is not { IsImage: true } record) return;
 
-        CaptureRecord? record = _controller.Find(tile.Id);
-        if (record is null)
-        {
-            return;
-        }
+        var request = (record, record.ContentRevision, _visibilityGeneration);
+        if (_pendingPins.Contains(request)) return;
+        _pendingPins.Enqueue(request);
+        if (_openingPin) return;
+        _openingPin = true;
+        OpeningPins = Dispatcher.InvokeAsync(OpenPendingPinsAsync, DispatcherPriority.Normal).Task.Unwrap();
+    }
 
-        string renderedPath = _queue.GetFilePath(record, CaptureFileNames.Rendered);
-        BitmapSource? rendered = ImageCodec.TryLoad(renderedPath);
-        if (rendered is null)
+    private async Task OpenPendingPinsAsync()
+    {
+        try
         {
-            ShowStatus(UiText.Get("Gallery.FloatFailed"));
-            return;
+            while (_pendingPins.TryPeek(out var request))
+            {
+                CaptureRecord record = request.Record;
+                bool Current() => IsVisible && request.Generation == _visibilityGeneration
+                    && ReferenceEquals(record, _controller.Find(record.Id)) && record.ContentRevision == request.Revision;
+                try
+                {
+                    if (!Current() || !EnsureRecordReady(record.Id)) continue;
+                    string path = _queue.GetFilePath(record, CaptureFileNames.Rendered);
+                    var decode = DecodePinForTest;
+                    BitmapSource? rendered = await Task.Run(() =>
+                    {
+                        var image = decode(path);
+                        if (image is { IsFrozen: false }) image.Freeze();
+                        return image;
+                    });
+                    if (!Current() || !EnsureRecordReady(record.Id)) continue;
+                    if (rendered is null) { ShowStatus(UiText.Get("Gallery.FloatFailed")); continue; }
+                    FloatRequested?.Invoke(this, new GalleryFloatRequestedEventArgs(rendered,
+                        MyCapture.Core.Capture.CaptureProvenance.FromRecord(record), Pinning.PinCaptureLink.From(record)));
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _log.LogWarning(ex, "Could not open a screen pin for capture {Id}", record.Id);
+                    if (Current()) ShowStatus(UiText.Get("Gallery.FloatFailed"));
+                }
+                finally { _pendingPins.Dequeue(); }
+            }
         }
-
-        FloatRequested?.Invoke(this, new GalleryFloatRequestedEventArgs(rendered,
-            MyCapture.Core.Capture.CaptureProvenance.FromRecord(record), Pinning.PinCaptureLink.From(record)));
+        finally { _openingPin = false; }
     }
 
     private async void OnCopyClick(object sender, RoutedEventArgs e)
@@ -991,6 +1104,7 @@ internal sealed partial class GalleryWindow : Window
         // Copy the flattened rendered.png so the clipboard carries the annotated result. This
         // does not modify the capture, matching the editor's Ctrl+C intent.
         int request = ++_copyRequests;
+        ClipboardCapture capture = ClipboardCapture.From(record);
         string renderedPath = _queue.GetFilePath(record, CaptureFileNames.Rendered);
         Func<string, BitmapSource?> decode = DecodeCopyForTest;
         BitmapSource? rendered;
@@ -1024,7 +1138,7 @@ internal sealed partial class GalleryWindow : Window
         try
         {
             if (!await ClipboardImageService.CopyImageWithProvenanceAsync(rendered, record.SourcePageUrl,
-                    MyCapture.Core.Capture.CaptureProvenance.FromRecord(record), WriteCopyForTest))
+                    MyCapture.Core.Capture.CaptureProvenance.FromRecord(record), WriteCopyForTest, copied: capture.Publish))
             {
                 ShowStatus(UiText.Get("Text_75425A6D9BE8"));
                 return false;

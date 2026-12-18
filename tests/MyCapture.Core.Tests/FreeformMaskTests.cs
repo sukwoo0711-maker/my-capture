@@ -9,6 +9,25 @@ public sealed class FreeformMaskTests
     private static readonly RectD Desktop = new(0, 0, 80, 60);
 
     [Fact]
+    public void EditedContoursPreserveWindingClipHolesAndTrimRemovedMargins()
+    {
+        FreeformMask original = Mask([new(5, 8), new(35, 8), new(35, 38), new(5, 38)]);
+        FreeformMask reverse = Mask([new(25, 10), new(25, 30), new(50, 30), new(50, 10)]);
+        FreeformMask union = original.ApplyStroke(reverse, subtract: false)!;
+        Assert.Equal(new RectD(5, 8, 45, 30), union.Bounds);
+        Assert.Equal(255, At(union, 28, 20));
+        Assert.Equal(255, At(union, 45, 20));
+        FreeformMask cut = union.ApplyStroke(reverse, subtract: true)!;
+        Assert.Equal(original.Bounds, cut.Bounds);
+        Assert.Equal(0, At(cut, 28, 20));
+        Assert.Equal(255, At(original, 28, 20));
+        FreeformMask moved = cut.Translate(7, -3);
+        Assert.Same(cut.Coverage, moved.Coverage);
+        Assert.Equal(new RectD(12, 5, 30, 30), moved.Bounds);
+        Assert.Null(moved.ApplyStroke(moved, subtract: true));
+    }
+
+    [Fact]
     public void ConvexOutlineClosesToItsStartAndBoundsUsePhysicalPixels()
     {
         FreeformMask mask = Mask([new(10, 12), new(30, 12), new(10, 32)]);
@@ -137,6 +156,23 @@ public sealed class FreeformMaskTests
         Assert.Equal(191, At(fractional, 0, 8));
         Assert.Equal(64, At(fractional, 16, 8));
         Assert.Equal(255, At(fractional, 8, 8));
+    }
+
+    [Fact]
+    public void DenseSubdivisionsWithSharedSubrowVerticesPreserveEveryAlphaByte()
+    {
+        PointD[] outline = [new(8, 8.03125), new(48, 48.03125), new(8, 48.03125), new(48, 8.03125)];
+        var sampled = new List<PointD>();
+        for (int i = 0; i < outline.Length; i++)
+        {
+            PointD a = outline[i], b = outline[(i + 1) % outline.Length];
+            for (int t = 0; t < 2048; t++)
+                sampled.Add(a.Offset((b.X - a.X) * t / 2048, (b.Y - a.Y) * t / 2048));
+        }
+        FreeformMask expected = Mask(outline);
+        FreeformMask actual = Mask(sampled);
+        Assert.Equal(expected.Bounds, actual.Bounds);
+        Assert.Equal(expected.Coverage, actual.Coverage);
     }
 
     [Fact]

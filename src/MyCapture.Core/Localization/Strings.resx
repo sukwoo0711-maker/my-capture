@@ -3361,6 +3361,23 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="QuickAccess.Copying" xml:space="preserve"><value>복사 중…</value></data>
   <data name="QuickAccess.Copy" xml:space="preserve"><value>복사</value></data>
   <data name="QuickAccess.Drag" xml:space="preserve"><value>끌어서 다른 앱에 놓기</value></data>
+  <data name="EditorFlow_CopyAndContinue" xml:space="preserve"><value>복사 후 계속 편집</value></data>
+  <data name="EditorFlow_RedactChanged" xml:space="preserve"><value>편집 내용이 변경되었습니다. 개인정보 가리기를 다시 실행하십시오.</value></data>
+  <data name="Pin.Group.Create" xml:space="preserve"><value>핀 그룹 만들기</value></data>
+  <data name="Pin.Group.Count" xml:space="preserve"><value>핀 그룹 · {0}개</value></data>
+  <data name="Pin.Group.Help" xml:space="preserve"><value>핀을 드래그하거나 방향키로 옮기면 같은 그룹의 보이는 핀도 함께 이동합니다.</value></data>
+  <data name="Pin.Group.Add" xml:space="preserve"><value>그룹에 핀 추가</value></data>
+  <data name="Pin.Group.All" xml:space="preserve"><value>그룹이 없는 핀 모두 추가</value></data>
+  <data name="Pin.Group.Candidate" xml:space="preserve"><value>핀 {0} · {1} × {2}</value></data>
+  <data name="Pin.Group.Join" xml:space="preserve"><value>핀 {0}의 그룹에 참여 · {1} × {2}</value></data>
+  <data name="Pin.Group.Row" xml:space="preserve"><value>가로로 정렬</value></data>
+  <data name="Pin.Group.Column" xml:space="preserve"><value>세로로 정렬</value></data>
+  <data name="Pin.Group.SpaceAcross" xml:space="preserve"><value>가로 간격 균등 배분</value></data>
+  <data name="Pin.Group.SpaceDown" xml:space="preserve"><value>세로 간격 균등 배분</value></data>
+  <data name="Pin.Group.SameWidth" xml:space="preserve"><value>이 핀에 너비 맞추기</value></data>
+  <data name="Pin.Group.SameHeight" xml:space="preserve"><value>이 핀에 높이 맞추기</value></data>
+  <data name="Pin.Group.Leave" xml:space="preserve"><value>이 핀만 그룹에서 제외</value></data>
+  <data name="Pin.Group.Ungroup" xml:space="preserve"><value>그룹 해제</value></data>
   <data name="QuickAccess.Edit" xml:space="preserve"><value>편집</value></data>
   <data name="QuickAccess.Enabled" xml:space="preserve"><value>캡처 후 빠른 작업 표시</value></data>
   <data name="QuickAccess.Failed" xml:space="preserve"><value>작업을 완료하지 못했습니다. 다시 시도하십시오.</value></data>
@@ -4009,7 +4026,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="CaptureGuide2_ClickWindowText" xml:space="preserve"><value>클릭: 창 텍스트 복사</value></data>
   <data name="CaptureGuide2_ClickMonitorText" xml:space="preserve"><value>클릭: 모니터 텍스트 복사</value></data>
   <data name="CaptureGuide2_ClickColor" xml:space="preserve"><value>클릭 또는 Enter: 색상 복사</value></data>
-  <data name="CaptureGuide2_ClickScroll" xml:space="preserve"><value>클릭: 이 창 스크롤 캡처</value></data>
+  <data name="CaptureGuide2_ClickScroll" xml:space="preserve"><value>클릭으로 창 선택 · 드래그로 스크롤 영역 지정</value></data>
   <data name="CaptureGuide2_DelaySuffix" xml:space="preserve"><value>{0}초 뒤 캡처</value></data>
   <data name="CaptureGuide2_Esc" xml:space="preserve"><value>Esc: 취소</value></data>
   <data name="CaptureGuide2_IntroTitle" xml:space="preserve"><value>캡처 방법</value></data>
@@ -4285,6 +4302,34 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="LibraryUx_Keep" xml:space="preserve"><value>보관</value></data>
   <data name="LibraryUx_Unkeep" xml:space="preserve"><value>보관 해제</value></data>
   <data name="LibraryUx_KeepToggleName" xml:space="preserve"><value>보관 전환</value></data>
+  <data name="Library.ClipboardLocate" xml:space="preserve"><value>클립보드 위치 보기</value></data>
+  <data name="Library.ClipboardReturn" xml:space="preserve"><value>이전 위치로</value></data>
+  <data name="Combine.Action" xml:space="preserve"><value>이미지 합치기</value></data>
+  <data name="Combine.Layout" xml:space="preserve"><value>배치</value></data>
+  <data name="Combine.Vertical" xml:space="preserve"><value>세로</value></data>
+  <data name="Combine.Horizontal" xml:space="preserve"><value>가로</value></data>
+  <data name="Combine.Grid" xml:space="preserve"><value>격자</value></data>
+  <data name="Combine.Gap" xml:space="preserve"><value>간격 (px)</value></data>
+  <data name="Combine.Columns" xml:space="preserve"><value>열 개수</value></data>
+  <data name="Combine.Width" xml:space="preserve"><value>너비 맞춤 (px)</value></data>
+  <data name="Combine.Numbered" xml:space="preserve"><value>이미지 위에 번호 표시</value></data>
+  <data name="Combine.Preview" xml:space="preserve"><value>합친 이미지 미리보기</value></data>
+  <data name="Combine.ActualSize" xml:space="preserve"><value>실제 크기</value></data>
+  <data name="Combine.Save" xml:space="preserve"><value>저장 및 복사</value></data>
+  <data name="Combine.Edit" xml:space="preserve"><value>저장 후 편집</value></data>
+  <data name="Combine.Hint" xml:space="preserve"><value>원본을 유지하고 새 이미지로 저장합니다.</value></data>
+  <data name="Combine.Image" xml:space="preserve"><value>이미지 {0}</value></data>
+  <data name="Combine.Dimensions" xml:space="preserve"><value>{0}장   ·   {1} × {2} px</value></data>
+  <data name="Combine.InputLimit" xml:space="preserve"><value>이미지 2~{0}장을 선택합니다. 전체 크기는 {1}MP 이하여야 합니다.</value></data>
+  <data name="Combine.OutputLimit" xml:space="preserve"><value>한 변은 최대 {0}px, 전체 크기는 최대 {1}MP입니다. 너비나 간격을 줄이거나 배치를 변경합니다.</value></data>
+  <data name="Combine.InvalidGap" xml:space="preserve"><value>간격은 0~{0}px 사이의 정수로 입력합니다.</value></data>
+  <data name="Combine.InvalidColumns" xml:space="preserve"><value>열 개수는 1~{0} 사이의 정수로 입력합니다.</value></data>
+  <data name="Combine.InvalidWidth" xml:space="preserve"><value>너비는 1~{0}px 사이의 정수로 입력합니다.</value></data>
+  <data name="Combine.Rendering" xml:space="preserve"><value>이미지 합치는 중</value></data>
+  <data name="Combine.Failed" xml:space="preserve"><value>이미지를 합칠 수 없습니다.</value></data>
+  <data name="Combine.Reading" xml:space="preserve"><value>선택한 이미지 불러오는 중</value></data>
+  <data name="Combine.Choose" xml:space="preserve"><value>합칠 이미지를 두 장 이상 선택합니다.</value></data>
+  <data name="Library.ClipboardCurrent" xml:space="preserve"><value>클립보드</value></data>
   <data name="LibraryUx_KeptBadge" xml:space="preserve"><value>보관됨</value></data>
   <data name="LibraryUx_KeptAccessible" xml:space="preserve"><value>, 보관됨</value></data>
   <data name="LibraryUx_InFolderAccessible" xml:space="preserve"><value>, {0} 폴더</value></data>
@@ -5719,8 +5764,18 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="CaptureFreeform_Help" xml:space="preserve">
     <value>포인터로 영역을 그려 캡처합니다.</value>
   </data>
+  <data name="CaptureScroll_Pane" xml:space="preserve"><value>스크롤 영역 지정</value></data>
+  <data name="CaptureFreeform_EditKeys" xml:space="preserve"><value>윤곽 편집 · 다각형 전환</value></data>
+  <data name="CaptureFreeform_StrokeKeys" xml:space="preserve"><value>추가와 제외 전환 · 떨림 보정</value></data>
+  <data name="CaptureFreeform_UndoMoveKeys" xml:space="preserve"><value>되돌리기 · 윤곽 이동</value></data>
+  <data name="CaptureFreeform_Polygon" xml:space="preserve"><value>클릭으로 꼭짓점 지정</value></data>
+  <data name="CaptureFreeform_Pen" xml:space="preserve"><value>자유형 편집</value></data>
+  <data name="CaptureFreeform_Smooth" xml:space="preserve"><value>떨림 보정</value></data>
+  <data name="CaptureFreeform_Add" xml:space="preserve"><value>영역 추가</value></data>
+  <data name="CaptureFreeform_Subtract" xml:space="preserve"><value>영역 제외</value></data>
+  <data name="CaptureFreeform_EditGuide" xml:space="preserve"><value>{0} · {1}  ·  P 다각형  ·  X 추가/제외  ·  Enter 확정</value></data>
   <data name="CaptureFreeform_Drawing" xml:space="preserve">
-    <value>포인터로 자유형 그리기 · 놓으면 캡처</value>
+    <value>그린 뒤 놓으면 캡처  ·  E 편집  ·  Enter 확정  ·  Esc 취소</value>
   </data>
   <data name="CaptureFreeform_KeyHelp" xml:space="preserve">
     <value>자유형 전환 · 포인터로 그리기</value>
@@ -5746,7 +5801,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="CaptureFreeform_Editor" xml:space="preserve">
     <value>편집 중 추가 캡처는 사각형으로 선택합니다.</value>
   </data>
-  <data name="CaptureFreeform_Discard" xml:space="preserve"><value>그린 윤곽 취소</value></data>
+  <data name="CaptureFreeform_ConfirmDiscard" xml:space="preserve"><value>확정 · 그린 윤곽 취소</value></data>
   <data name="OpenWith.Menu" xml:space="preserve"><value>연결 프로그램</value></data>
   <data name="OpenWith.Choose" xml:space="preserve"><value>다른 앱 선택…</value></data>
   <data name="OpenWith.Loading" xml:space="preserve"><value>불러오는 중</value></data>
@@ -5781,4 +5836,28 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="FirstRun.Skip" xml:space="preserve"><value>건너뛰기</value></data>
   <data name="FirstRun.Close" xml:space="preserve"><value>닫기</value></data>
   <data name="FirstRun.WatchExample" xml:space="preserve"><value>예시 영상 보기</value></data>
+  <data name="Batch.Many" xml:space="preserve"><value>다중 영역 캡처</value></data>
+  <data name="Batch.Series" xml:space="preserve"><value>연속 캡처</value></data>
+  <data name="Batch.Combine" xml:space="preserve"><value>합치기</value></data>
+  <data name="Batch.Separate" xml:space="preserve"><value>각각 저장</value></data>
+  <data name="Batch.Start" xml:space="preserve"><value>첫 장 저장</value></data>
+  <data name="Batch.Count" xml:space="preserve"><value>{0}  ·  {1}개</value></data>
+  <data name="Batch.Cancel" xml:space="preserve"><value>취소</value></data>
+  <data name="Batch.Undo" xml:space="preserve"><value>실행 취소</value></data>
+  <data name="Batch.Hint" xml:space="preserve"><value>드래그로 추가·이동  ·  오른쪽 아래로 크기 조절  ·  Ctrl 드래그로 겹쳐 선택  ·  Delete 삭제  ·  Tab 도구 이동</value></data>
+  <data name="Batch.SingleHint" xml:space="preserve"><value>드래그로 영역 지정  ·  오른쪽 아래로 크기 조절  ·  Tab 도구 이동</value></data>
+  <data name="Batch.Next" xml:space="preserve"><value>다음 캡처</value></data>
+  <data name="Batch.Reset" xml:space="preserve"><value>영역 변경</value></data>
+  <data name="Batch.Done" xml:space="preserve"><value>완료</value></data>
+  <data name="Batch.Status" xml:space="preserve"><value>{0}장 저장됨  ·  {1} × {2}</value></data>
+  <data name="Batch.Busy" xml:space="preserve"><value>저장 중</value></data>
+  <data name="Batch.Failed" xml:space="preserve"><value>캡처를 완료하지 못했습니다.</value></data>
+  <data name="Batch.CopyError" xml:space="preserve"><value>라이브러리에 저장했습니다. 클립보드에 복사하지 못했습니다.</value></data>
+  <data name="Batch.Review" xml:space="preserve"><value>라이브러리에서 보기</value></data>
+  <data name="Batch.Saved" xml:space="preserve"><value>{0}장을 라이브러리에 저장했습니다.</value></data>
+  <data name="Batch.Partial" xml:space="preserve"><value>{0}장을 저장했습니다. 나머지 이미지를 저장하지 못했습니다.</value></data>
+  <data name="Batch.LayersFailed" xml:space="preserve"><value>합친 이미지는 저장했습니다. 편집용 레이어를 저장하지 못했습니다.</value></data>
+  <data name="Batch.Limit" xml:space="preserve"><value>한 번에 50장까지 저장할 수 있습니다.</value></data>
+  <data name="Batch.ReviewTitle" xml:space="preserve"><value>연속 캡처 결과 · {0}장</value></data>
+  <data name="Batch.Loading" xml:space="preserve"><value>이미지 불러오는 중</value></data>
 </root>

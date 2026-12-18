@@ -113,12 +113,18 @@ public sealed class AdvancedCaptureServiceTests
 
     private sealed class FakeScrollSink : IScrollInputSink
     {
+        public IScrollInputSink? Pane { get; init; }
+        public bool PanePresent { get; set; } = true;
+        public IScrollInputSink BindTarget(IntPtr targetWindow, PointD screenPoint) => Pane ?? this;
+        public bool TargetMatches(IntPtr targetWindow, PointD screenPoint) => PanePresent;
+        public List<PointD> Points { get; } = [];
         public int Calls { get; private set; }
         public bool Accept { get; set; } = true;
         public Action<int>? OnScroll { get; set; }
 
         public bool ScrollDown(IntPtr targetWindow, PointD screenPoint, int notches)
         {
+            Points.Add(screenPoint);
             Calls++;
             OnScroll?.Invoke(notches);
             return Accept;
@@ -259,6 +265,51 @@ public sealed class AdvancedCaptureServiceTests
             .CaptureScrollingAsync(new IntPtr(1), RectD.Empty, ScrollStitchOptions.Default)
             .GetAwaiter().GetResult();
         Assert.Equal(CaptureOutcomeKind.NothingToCapture, result.Kind);
+    });
+
+    [Fact]
+    public void Scrolling_LostChildUnderSameRootDoesNotContributeReplacementPixels() => RunSta(() =>
+    {
+        var env = new ScrollingEnvironment(totalHeight: 80, regionHeight: 20, width: 8);
+        var pane = new FakeScrollSink();
+        var root = new FakeScrollSink { Pane = pane };
+        pane.OnScroll = n =>
+        {
+            env.Advance(n * 4);
+            if (pane.Calls == 2) pane.PanePresent = false;
+        };
+        var target = new ScrollCaptureTarget(env.WindowHandle, 0, new RectD(0, 0, 8, 20), new PointD(1, 9));
+        var service = NewService(env, new LastRegionStore(() => 10), root);
+        CaptureOutcome result = service.CaptureScrollingAsync(target.Handle, target.Region, ScrollStitchOptions.Default,
+            target: target).GetAwaiter().GetResult();
+        Assert.True(result.IsCompleted);
+        Assert.Equal(32, env.LastOpenedHeight);
+        Assert.Equal(2, pane.Calls);
+        Assert.Equal(0, root.Calls);
+    });
+
+    [Fact]
+    public void Scrolling_RetainsClickedPaneAndStopsBeforeStitchingAReplacementWindow() => RunSta(() =>
+    {
+        var env = new ScrollingEnvironment(totalHeight: 80, regionHeight: 20, width: 8);
+        var sink = new FakeScrollSink();
+        sink.OnScroll = n =>
+        {
+            env.Advance(n * 4);
+            if (sink.Calls == 2) env.WindowHandle = new IntPtr(2);
+        };
+        PointD click = new(1, 9);
+        var target = new ScrollCaptureTarget(new IntPtr(1), 0, new RectD(0, 0, 8, 20), click);
+        var service = NewService(env, new LastRegionStore(() => 10), sink);
+        CaptureOutcome result = service.CaptureScrollingAsync(target.Handle, target.Region, ScrollStitchOptions.Default,
+            target: target).GetAwaiter().GetResult();
+        Assert.True(result.IsCompleted);
+        Assert.Equal(32, env.LastOpenedHeight);
+        Assert.Equal([click, click], sink.Points);
+        result = service.CaptureScrollingAsync(target.Handle, target.Region, ScrollStitchOptions.Default,
+            target: target).GetAwaiter().GetResult();
+        Assert.Equal(CaptureOutcomeKind.NothingToCapture, result.Kind);
+        Assert.Equal(2, sink.Calls);
     });
 
     [Fact]
@@ -432,8 +483,9 @@ public sealed class AdvancedCaptureServiceTests
             bitmap.Freeze();
             return bitmap;
         }
+        public IntPtr WindowHandle { get; set; } = new(1);
         public WindowUnderCursor? WindowAt(PointD point) =>
-            new(new IntPtr(1), new RectD(0, 0, _width, _regionHeight), "scroll");
+            new(WindowHandle, new RectD(0, 0, _width, _regionHeight), "scroll");
         public RectD? ResolveRepeatRegion(RegionHistoryEntry entry) => entry.ScreenRegion;
         public bool CanOpenEditor => true;
         public bool OpenEditor(AdvancedSelection selection)

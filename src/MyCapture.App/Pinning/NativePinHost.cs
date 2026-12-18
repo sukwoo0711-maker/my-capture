@@ -73,6 +73,7 @@ internal sealed class NativePinHost : IDisposable
         window.SnapTargetReader = () => _pin.ReadSnapTargets();
         window.SnapDisplayReader = () => _pin.ReadSnapDisplays();
         window.SnapBypass = () => ReadModifiers().HasFlag(ModifierKeys.Shift);
+        window.TryMoveGroup = _pin.TryMoveGroup;
     }
 
     internal NativePinWindow Window { get; }
@@ -119,6 +120,7 @@ internal sealed class NativePinHost : IDisposable
         Window.SnapTargetReader = null;
         Window.SnapDisplayReader = null;
         Window.SnapBypass = null;
+        Window.TryMoveGroup = null;
         Window.ActiveChanged = null;
         Window.GestureEnded = null;
         Window.UserZoomChanged = null;

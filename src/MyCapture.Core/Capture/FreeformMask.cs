@@ -24,6 +24,64 @@ public sealed class FreeformMask
     /// <summary>Row-major, straight alpha coverage, from 0 (outside) to 255 (inside).</summary>
     public byte[] Coverage { get; }
 
+    /// <summary>Move a completed mask without resampling its antialiased edge or copying its pixels.</summary>
+    public FreeformMask Translate(int dx, int dy) =>
+        new(new RectD(Bounds.X + dx, Bounds.Y + dy, Width, Height), Coverage);
+
+    /// <summary>Combine independently wound strokes in the same bitmap coordinate system.</summary>
+    public FreeformMask? ApplyStroke(FreeformMask stroke, bool subtract)
+    {
+        ArgumentNullException.ThrowIfNull(stroke);
+        if (subtract && (stroke.Bounds.Left >= Bounds.Right || stroke.Bounds.Right <= Bounds.Left ||
+            stroke.Bounds.Top >= Bounds.Bottom || stroke.Bounds.Bottom <= Bounds.Top)) return this;
+        double left = subtract ? Bounds.Left : Math.Min(Bounds.Left, stroke.Bounds.Left);
+        double top = subtract ? Bounds.Top : Math.Min(Bounds.Top, stroke.Bounds.Top);
+        int width = checked((int)((subtract ? Bounds.Right : Math.Max(Bounds.Right, stroke.Bounds.Right)) - left));
+        int height = checked((int)((subtract ? Bounds.Bottom : Math.Max(Bounds.Bottom, stroke.Bounds.Bottom)) - top));
+        byte[] pixels = new byte[checked(width * height)];
+        int x = (int)(Bounds.Left - left), y = (int)(Bounds.Top - top);
+        for (int row = 0; row < Height; row++)
+            Coverage.AsSpan(row * Width, Width).CopyTo(pixels.AsSpan((row + y) * width + x));
+
+        x = (int)(stroke.Bounds.Left - left);
+        y = (int)(stroke.Bounds.Top - top);
+        int first = Math.Max(0, -x), end = Math.Min(stroke.Width, width - x);
+        for (int row = Math.Max(0, -y); row < Math.Min(stroke.Height, height - y); row++)
+        {
+            int dest = (row + y) * width + x;
+            for (int i = first; i < end; i++)
+            {
+                byte alpha = stroke.Coverage[row * stroke.Width + i];
+                ref byte value = ref pixels[dest + i];
+                value = subtract ? (byte)Math.Max(0, value - alpha) : Math.Max(value, alpha);
+            }
+        }
+        var combined = new FreeformMask(new RectD(left, top, width, height), pixels);
+        return subtract ? combined.Trim() : combined;
+    }
+
+    private FreeformMask? Trim()
+    {
+        int left = Width, top = Height, right = 0, bottom = 0;
+        for (int row = 0; row < Height; row++)
+        {
+            Span<byte> line = Coverage.AsSpan(row * Width, Width);
+            int first = line.IndexOfAnyExcept((byte)0);
+            if (first < 0) continue;
+            left = Math.Min(left, first);
+            right = Math.Max(right, line.LastIndexOfAnyExcept((byte)0) + 1);
+            top = Math.Min(top, row);
+            bottom = row + 1;
+        }
+        int width = right - left, height = bottom - top;
+        if (width < 8 || height < 8) return null;
+        if (width == Width && height == Height) return this;
+        byte[] pixels = new byte[width * height];
+        for (int row = 0; row < height; row++)
+            Coverage.AsSpan((row + top) * Width + left, width).CopyTo(pixels.AsSpan(row * width));
+        return new FreeformMask(new RectD(Bounds.Left + left, Bounds.Top + top, width, height), pixels);
+    }
+
     /// <summary>
     /// Closes the stroke, clips its edges to the desktop and creates its mask. A clipped bounding
     /// box smaller than 8 by 8 physical pixels, or an empty filled area, is not a selection.
@@ -65,7 +123,20 @@ public sealed class FreeformMask
         if (bounds.Width > int.MaxValue || bounds.Height > int.MaxValue) return null;
         int width = (int)bounds.Width, height = (int)bounds.Height;
         var coverage = new byte[checked(width * height)];
-        var crossings = new Crossing[polygon.Count];
+        // Most edges in a hand-drawn path span just a few rows. Sweep them once in
+        // top-to-bottom order instead of testing every vertex on all 16 subrows.
+        var edges = new Edge[polygon.Count];
+        int edgeCount = 0;
+        PointD previousPoint = polygon[^1];
+        foreach (PointD point in polygon)
+        {
+            if (previousPoint.Y != point.Y) edges[edgeCount++] = new Edge(previousPoint, point);
+            previousPoint = point;
+        }
+        Array.Sort(edges, 0, edgeCount, EdgeComparer.Instance);
+        var active = new int[edgeCount];
+        int activeCount = 0, pending = 0;
+        var crossings = new Crossing[edgeCount];
         var whole = new int[width + 1];
         var fractional = new double[width];
         bool hasCoverage = false;
@@ -77,18 +148,23 @@ public sealed class FreeformMask
             for (int sample = 0; sample < Subrows; sample++)
             {
                 double y = bounds.Top + row + ((sample + 0.5) / Subrows);
+                // Half-open intervals count shared vertices once. Recompute intersections
+                // from the original endpoints so long diagonals accumulate no rounding error.
+                while (pending < edgeCount && edges[pending].Top <= y)
+                    active[activeCount++] = pending++;
                 int count = 0;
-                PointD a = polygon[^1];
-                foreach (PointD b in polygon)
+                for (int i = 0; i < activeCount;)
                 {
-                    // Half-open vertical intervals count shared vertices once. Horizontal and
-                    // zero-length edges never change winding.
-                    if ((a.Y <= y && y < b.Y) || (b.Y <= y && y < a.Y))
+                    Edge edge = edges[active[i]];
+                    if (edge.Bottom <= y)
                     {
-                        double x = a.X + ((y - a.Y) / (b.Y - a.Y) * (b.X - a.X));
-                        crossings[count++] = new Crossing(x - bounds.Left, b.Y > a.Y ? 1 : -1);
+                        active[i] = active[--activeCount];
+                        continue;
                     }
-                    a = b;
+                    PointD a = edge.A, b = edge.B;
+                    double x = a.X + ((y - a.Y) / (b.Y - a.Y) * (b.X - a.X));
+                    crossings[count++] = new Crossing(x - bounds.Left, b.Y > a.Y ? 1 : -1);
+                    i++;
                 }
                 Array.Sort(crossings, 0, count, CrossingComparer.Instance);
                 int winding = 0;
@@ -191,6 +267,18 @@ public sealed class FreeformMask
     private static bool Finite(RectD rectangle) =>
         double.IsFinite(rectangle.Left) && double.IsFinite(rectangle.Top)
         && double.IsFinite(rectangle.Right) && double.IsFinite(rectangle.Bottom);
+
+    private readonly record struct Edge(PointD A, PointD B)
+    {
+        internal double Top => Math.Min(A.Y, B.Y);
+        internal double Bottom => Math.Max(A.Y, B.Y);
+    }
+
+    private sealed class EdgeComparer : IComparer<Edge>
+    {
+        internal static readonly EdgeComparer Instance = new();
+        public int Compare(Edge x, Edge y) => x.Top.CompareTo(y.Top);
+    }
 
     private readonly record struct Crossing(double X, int Winding);
 

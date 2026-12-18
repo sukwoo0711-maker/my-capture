@@ -164,6 +164,76 @@ public sealed class EditorBlurAppTests : KoreanCaptionTest
     });
 
     [Fact]
+    public void FourSmallBlurStrengthsShareBoundedPatchesAndSettleToExportPixels() => StaTestHost.Run(() =>
+    {
+        const int width = 1920, height = 1080;
+        BitmapSource source = TextLikeBitmap(width, height);
+        var document = AnnotationDocument.CreateFor(width, height);
+        foreach (int r in new[] { 2, 8, 24, 64 })
+            document.Add(new BlurAnnotation { Rect = new RectD(r * 20 + 240, 270, 78, 51), Radius = r });
+        var cache = new AnnotationBlurCache(Dispatcher.CurrentDispatcher);
+        var live = new AnnotationRenderer(new AnnotationImageStore(), cache);
+        _ = RenderLive(live, source, document);
+        Assert.InRange(cache.ReservedBytes, 1, 4L * 512 * 512 * 4);
+        Settle(cache);
+        Assert.Equal(Pixels(AnnotationFlattener.Flatten(source, document, new AnnotationRenderer(new AnnotationImageStore()))),
+            Pixels(RenderLive(live, source, document)));
+        foreach (var item in document.Items) item.Translate(700, 512);
+        _ = RenderLive(live, source, document);
+        Settle(cache);
+        Assert.Equal(Pixels(AnnotationFlattener.Flatten(source, document, new AnnotationRenderer(new AnnotationImageStore()))),
+            Pixels(RenderLive(live, source, document)));
+        cache.Clear();
+        Assert.Equal(0, cache.ReservedBytes);
+    });
+
+    [Fact]
+    public void ExcessivePreviewFootprintsSampleAfterBlurringAndNeverChangeTheExport() => StaTestHost.Run(() =>
+    {
+        const int width = 1024, height = 1024;
+        BitmapSource source = TextLikeBitmap(width, height);
+        var document = AnnotationDocument.CreateFor(width, height);
+        RectD region = new(0, 0, width, height);
+        // 34 distinct strengths would allocate 136 MiB before kernel scratch.
+        for (int radius = 2; radius <= 35; radius++)
+            document.Add(new BlurAnnotation { Rect = region, Radius = radius });
+        var cache = new AnnotationBlurCache(Dispatcher.CurrentDispatcher);
+        cache.BeginPass(source, document);
+        Assert.Null(cache.Frame(2, region, out _));
+        cache.EndPass();
+        Settle(cache);
+        cache.BeginPass(source, document);
+        BitmapSource scaled = Assert.IsAssignableFrom<BitmapSource>(cache.Frame(2, region, out RectD bounds));
+        Assert.Equal(region, bounds);
+        Assert.Equal(512, scaled.PixelWidth);
+        Assert.Equal(512, scaled.PixelHeight);
+        foreach (BlurAnnotation blur in document.Items) _ = cache.Frame(blur.Radius, region, out _);
+        cache.EndPass();
+        Assert.InRange(cache.ReservedBytes, 1, AnnotationBlurCache.MaxPreviewBytes);
+        Task pending = cache.Pending;
+        cache.Clear();
+        Assert.True(pending.Wait(TimeSpan.FromSeconds(30)));
+        var full = Pixels(AnnotationBlurPixels.BlurRegion(source, region, 2));
+        Assert.Equal(width * height * 4, full.Length);
+        var small = Pixels(scaled);
+        for (int y = 0; y < 512; y++)
+        for (int x = 0; x < 512; x++)
+            Assert.True(small.AsSpan((y * 512 + x) * 4, 4)
+                .SequenceEqual(full.AsSpan(((y * 2 + 1) * width + x * 2 + 1) * 4, 4)));
+    });
+
+    [Fact]
+    public void LargeFractionalEdgeTilesProduceTheSameBytesAsTheWholeBlur() => StaTestHost.Run(() =>
+    {
+        BitmapSource source = TextLikeBitmap(1127, 1099);
+        byte[] whole = Pixels(AnnotationBlurPixels.BlurWhole(source, 18));
+        byte[] patch = Pixels(AnnotationBlurPixels.BlurRegion(source, new RectD(9, 33, 1118, 1066), 18));
+        for (int y = 0; y < 1066; y++)
+            Assert.True(whole.AsSpan(((y + 33) * 1127 + 9) * 4, 1118 * 4)
+                .SequenceEqual(patch.AsSpan(y * 1118 * 4, 1118 * 4)));
+    });
+
+    [Fact]
     public void LiveCacheShowsTheNearestStrengthWhileANewOneComputesAndDropsUnusedFrames() => StaTestHost.Run(() =>
     {
         BitmapSource source = TextLikeBitmap(Width, Height);

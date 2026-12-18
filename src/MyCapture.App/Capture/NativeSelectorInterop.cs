@@ -96,6 +96,9 @@ internal static class NativeSelectorInterop
     [DllImport("gdi32.dll")] internal static extern IntPtr GetStockObject(int item);
     [DllImport("gdi32.dll")] internal static extern bool MoveToEx(IntPtr dc, int x, int y, IntPtr previous);
     [DllImport("gdi32.dll")] internal static extern bool LineTo(IntPtr dc, int x, int y);
+    [DllImport("gdi32.dll")] internal static extern unsafe bool Polyline(IntPtr dc, System.Drawing.Point* points, int count);
+    [DllImport("gdi32.dll")] internal static extern int SetBkMode(IntPtr dc, int mode);
+    [DllImport("gdi32.dll")] internal static extern uint SetBkColor(IntPtr dc, uint color);
     [DllImport("msimg32.dll", SetLastError = true)] internal static extern bool AlphaBlend(IntPtr dc, int x, int y, int width, int height, IntPtr source, int sourceX, int sourceY, int sourceWidth, int sourceHeight, uint blend);
     [DllImport("dwmapi.dll")] internal static extern int DwmFlush();
     [DllImport("user32.dll")] internal static extern uint GetQueueStatus(uint flags);

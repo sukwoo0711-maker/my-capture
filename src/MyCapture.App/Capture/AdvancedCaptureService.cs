@@ -253,13 +253,14 @@ internal sealed class AdvancedCaptureService
         RectD screenRegion,
         ScrollStitchOptions options,
         int maxFrames = 40,
-        CancellationToken cancellation = default)
+        CancellationToken cancellation = default,
+        ScrollCaptureTarget? target = null)
     {
         // A native callback can arrive on the STA without a synchronization context. Enter
         // the live dispatcher's context before awaiting any frame work. Scripted captures
         // (including the synchronous startup self-test) do not require a dispatcher pump.
         Task<CaptureOutcome> Run() =>
-            CaptureScrollingCoreAsync(targetWindow, screenRegion, options, maxFrames, cancellation);
+            CaptureScrollingCoreAsync(targetWindow, screenRegion, options, maxFrames, cancellation, target);
         if (_environment is ILiveScrollSurface live &&
             (!live.ScrollDispatcher.CheckAccess() || SynchronizationContext.Current is not DispatcherSynchronizationContext))
         {
@@ -270,7 +271,8 @@ internal sealed class AdvancedCaptureService
     }
 
     private async Task<CaptureOutcome> CaptureScrollingCoreAsync(
-        IntPtr targetWindow, RectD screenRegion, ScrollStitchOptions options, int maxFrames, CancellationToken cancellation)
+        IntPtr targetWindow, RectD screenRegion, ScrollStitchOptions options, int maxFrames, CancellationToken cancellation,
+        ScrollCaptureTarget? target)
     {
         RectD region = screenRegion.Normalized().ToPixelBounds();
         if (region.IsEmpty)
@@ -301,10 +303,15 @@ internal sealed class AdvancedCaptureService
             var live = _environment as ILiveScrollSurface;
             var probe = live is null ? null : ScrollRepaintProbe.Create(live, region);
             var frames = new ScrollFrameBridge(new ScrollStitcher(width, options), background: live is not null);
-            WindowUnderCursor? window;
-            try { window = _environment.WindowAt(region.Center); }
-            catch (Exception ex) when (ex is not OutOfMemoryException) { window = null; }
-            var source = new ScrollingSource(this, window?.Handle == targetWindow ? window : null, region);
+            PointD input = target?.InputPoint ?? region.Center;
+            WindowUnderCursor? window = ReadScrollWindow(input);
+            if (target is not null && (targetWindow != target.Handle || region != target.Region || !target.Matches(window)))
+                return CaptureOutcome.NothingToCapture(UiText.Get("Text_A57954F341E2"));
+            // Splitters can move a sibling over the same point without changing the top-level
+            // HWND. Bind before the first grab and keep verifying that pane for the whole run.
+            IScrollInputSink? sink = _scrollInput.BindTarget(targetWindow, input);
+            if (sink is null) return CaptureOutcome.NothingToCapture(UiText.Get("Text_A57954F341E2"));
+            var source = new ScrollingSource(this, window?.Handle == targetWindow ? window : null, region, target, sink, targetWindow);
             source.Start();
             ScrollAppendResult seeded = await frames.AppendAsync(CaptureScrollingFrame(region, source, cancellation), cancellation);
             cancellation.ThrowIfCancellationRequested();
@@ -324,7 +331,7 @@ internal sealed class AdvancedCaptureService
                 if (live is not null) await Dispatcher.Yield(DispatcherPriority.Background);
                 cancellation.ThrowIfCancellationRequested();
 
-                if (!_scrollInput.ScrollDown(targetWindow, region.Center, notches: 3))
+                if (!source.TargetMatches() || !sink.ScrollDown(targetWindow, input, notches: 3))
                 {
                     return verifiedTransitions == 0
                         ? CaptureOutcome.Failed(UiText.Get("Text_B3B047802E13"))
@@ -335,7 +342,14 @@ internal sealed class AdvancedCaptureService
                             source);
                 }
 
-                ScrollAppendResult appended = await AppendAfterScrollAsync(frames, probe, region, source, cancellation);
+                ScrollAppendResult appended;
+                try { appended = await AppendAfterScrollAsync(frames, probe, region, source, cancellation); }
+                catch (ScrollTargetLostException)
+                {
+                    return verifiedTransitions == 0
+                        ? CaptureOutcome.Failed(UiText.Get("Text_B3B047802E13"))
+                        : await OpenVerifiedPartialAsync(frames, UiText.Get("Text_257BE22416F8"), cancellation, source);
+                }
                 cancellation.ThrowIfCancellationRequested();
 
                 switch (appended.Kind)
@@ -397,6 +411,10 @@ internal sealed class AdvancedCaptureService
 
             cancellation.ThrowIfCancellationRequested();
             return await OpenVerifiedPartialAsync(frames, completionMessage, cancellation, source);
+        }
+        catch (ScrollTargetLostException)
+        {
+            return CaptureOutcome.NothingToCapture(UiText.Get("Text_A57954F341E2"));
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -575,14 +593,24 @@ internal sealed class AdvancedCaptureService
     private static CaptureSourceDetails WithLocalFile(CaptureSourceDetails details, BrowserDocumentSnapshot? document) =>
         CaptureSourceDetails.WithDocument(details, document?.LocalFilePath, CaptureDocumentOrigin.Browser) ?? details;
 
+    private sealed class ScrollTargetLostException : Exception { }
+
+    private WindowUnderCursor? ReadScrollWindow(PointD input)
+    {
+        try { return _environment.WindowAt(input); }
+        catch (Exception error) when (error is not OutOfMemoryException) { return null; }
+    }
+
     private BitmapSource CaptureScrollingFrame(RectD region, ScrollingSource source, CancellationToken cancellation)
     {
         // The page read runs beside the frame; the frame never waits for it.
         source.Sample();
         cancellation.ThrowIfCancellationRequested();
+        if (!source.TargetMatches()) throw new ScrollTargetLostException();
         BitmapSource frame = _environment.CaptureRegion(region);
         source.FrameCaptured();
         cancellation.ThrowIfCancellationRequested();
+        if (!source.TargetMatches()) throw new ScrollTargetLostException();
         return frame;
     }
 
@@ -649,20 +677,33 @@ internal sealed class AdvancedCaptureService
         private BrowserDocumentSnapshot? _document;
         private bool _pageStable;
 
-        internal ScrollingSource(AdvancedCaptureService owner, WindowUnderCursor? window, RectD region)
+        private readonly ScrollCaptureTarget? _target;
+        private readonly PointD _input;
+        private readonly IScrollInputSink _sink;
+        private readonly IntPtr _targetWindow;
+
+        internal ScrollingSource(AdvancedCaptureService owner, WindowUnderCursor? window, RectD region,
+            ScrollCaptureTarget? target, IScrollInputSink sink, IntPtr targetWindow)
         {
             _owner = owner;
             _region = region;
+            _sink = sink;
+            _targetWindow = targetWindow;
+            _target = target;
+            _input = target?.InputPoint ?? region.Center;
             Window = window is { ProcessId: > 0 } && window.Handle != IntPtr.Zero ? window : null;
             _pageStable = Window is not null;
         }
 
         private WindowUnderCursor? Window { get; }
 
+        internal bool TargetMatches() => (_target is null || _target.Matches(_owner.ReadScrollWindow(_input)))
+            && _sink.TargetMatches(_targetWindow, _input);
+
         /// <summary>Before the first frame: starts the application read.</summary>
         internal void Start()
         {
-            if (Window is not null && _owner.WindowStillMatches(Window, _region.Center, containedRegion: null))
+            if (Window is not null && _owner.WindowStillMatches(Window, _input, containedRegion: null))
                 _sourceBefore = _owner.ReadSourceAsync(Window);
         }
 
@@ -673,7 +714,7 @@ internal sealed class AdvancedCaptureService
         internal void Sample()
         {
             if (!_pageStable) return;
-            if (!_owner.WindowStillMatches(Window, _region.Center, _region))
+            if (!_owner.WindowStillMatches(Window, _input, _region))
             {
                 _pageStable = false;
                 return;
@@ -696,9 +737,9 @@ internal sealed class AdvancedCaptureService
         {
             if (Window is null) return null;
             bool pageHeld = _pageStable && _read is not null
-                && _owner.WindowStillMatches(Window, _region.Center, _region);
+                && _owner.WindowStillMatches(Window, _input, _region);
             bool sourceHeld = _sourceBefore is not null
-                && _owner.WindowStillMatches(Window, _region.Center, containedRegion: null);
+                && _owner.WindowStillMatches(Window, _input, containedRegion: null);
             return FinishAsync(Window, pageHeld, sourceHeld);
         }
 
@@ -710,10 +751,10 @@ internal sealed class AdvancedCaptureService
             // The page read that confirms the last frame must have started after it.
             bool confirmPage = page && _readStartedAfterFrames < _frames;
             Task<BrowserDocumentSnapshot?> pageAfter = confirmPage
-                && _owner.WindowStillMatches(window, _region.Center, _region)
+                && _owner.WindowStillMatches(window, _input, _region)
                 ? _owner.ReadDocumentAsync(window) : NoDocument;
             Task<WindowSourceSnapshot?> sourceAfter = sourceHeld && sourceFirst is not null
-                && _owner.WindowStillMatches(window, _region.Center, containedRegion: null)
+                && _owner.WindowStillMatches(window, _input, containedRegion: null)
                 ? _owner.ReadSourceAsync(window) : NoSource;
             BrowserDocumentSnapshot? pageConfirmed = await pageAfter.ConfigureAwait(false);
             WindowSourceSnapshot? sourceConfirmed = await sourceAfter.ConfigureAwait(false);

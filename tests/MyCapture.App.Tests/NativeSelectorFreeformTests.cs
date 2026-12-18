@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -75,14 +77,16 @@ public sealed class NativeSelectorFreeformTests(ITestOutputHelper output)
     });
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void SyntheticDragDeliversStraightAlphaFrozenPixelsThroughRealCompletion(bool pin) => StaTestHost.Run(() =>
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void SyntheticDragDeliversStraightAlphaFrozenPixelsThroughRealCompletion(bool pin, bool enter) => StaTestHost.Run(() =>
     {
         using var overlay = Create();
         FrozenFrame original = overlay.Frame!;
         CaptureSelectionCompletedEventArgs? completed = null;
-        overlay.SelectionCompleted += (_, result) => completed = result;
+        int confirmations = 0;
+        overlay.SelectionCompleted += (_, result) => { confirmations++; completed = result; };
         overlay.SelectRatio(SelectionRatio.Ratio16x9);
         overlay.PresetSize = new System.Drawing.Size(100, 100);
         overlay.SelectMode(CaptureSelectorMode.Freeform);
@@ -92,7 +96,10 @@ public sealed class NativeSelectorFreeformTests(ITestOutputHelper output)
         overlay.MoveSelection(new PointD(60, 10));
         overlay.MoveSelection(new PointD(10, 60));
         if (pin) overlay.ConfirmSelectionAsPin();
-        else overlay.EndSelection(new PointD(10, 60));
+        if (enter) Assert.True(overlay.HandleKey(Key.Enter, ModifierKeys.None));
+        Assert.Equal(pin || enter ? 1 : 0, confirmations);
+        overlay.EndSelection(new PointD(10, 60));
+        Assert.Equal(1, confirmations);
         Assert.NotNull(completed);
         Assert.Same(original, completed.Frame);
         Assert.Equal(new RectD(10, 10, 50, 50), completed.BitmapRegion);
@@ -247,6 +254,153 @@ public sealed class NativeSelectorFreeformTests(ITestOutputHelper output)
         Assert.True(overlay.DisplayDib.PixelsUpdated > pixelsBefore);
         Assert.Equal(49, overlay.FreeformPoints.Count);
         Assert.Equal(1, overlay.DibAllocations);
+    });
+
+    [Fact]
+    public void QueuedMovesKeepTheStrokeEvenIfLiveCursorHasReturnedToStart() => StaTestHost.Run(() =>
+    {
+        using var overlay = Create(); // ReadCursor stays at (20, 20) throughout.
+        CaptureSelectionCompletedEventArgs? completed = null;
+        overlay.SelectionCompleted += (_, result) => completed = result;
+        overlay.SelectMode(CaptureSelectorMode.Freeform);
+        overlay.BeginSelection(new PointD(20, 20));
+        foreach (PointD pixel in new PointD[] { new(120, 20), new(120, 100), new(20, 100) })
+        {
+            _ = SendMessage(overlay.Handle, 0x0200, new IntPtr(1), new IntPtr((int)pixel.X | ((int)pixel.Y << 16)));
+            Assert.Equal(pixel, overlay.FreeformPoints[^1]);
+        }
+        overlay.EndSelection(new PointD(20, 20));
+        Assert.NotNull(completed);
+        Assert.Equal(new RectD(20, 20, 100, 80), completed.BitmapRegion);
+        Assert.All(Pixels(completed.SelectedBitmap).Where((_, index) => index % 4 == 3), alpha => Assert.Equal((byte)255, alpha));
+    });
+
+    [Fact]
+    public void ClosingGuideIsVisibleOnTheDisplayButNeverWrittenToTheSource() => StaTestHost.Run(() =>
+    {
+        using var overlay = Create();
+        using var display = new NativeSelectorDib(Source(), Brushes.Transparent);
+        overlay.SelectMode(CaptureSelectorMode.Freeform);
+        overlay.BeginSelection(new PointD(20, 20));
+        overlay.MoveSelection(new PointD(120, 20));
+        overlay.MoveSelection(new PointD(20, 100));
+        overlay.PaintTo(display.Dc);
+        var colors = new HashSet<int>();
+        for (int y = 40; y < 70; y++)
+        {
+            colors.Add(Marshal.ReadInt32(display.Bits, y * display.Stride + 20 * 4) & 0xffffff);
+            AssertPixel(overlay.DisplayDib!, 20, y, 40, 80, 160);
+        }
+        Assert.Equal(2, colors.Count);
+        Assert.DoesNotContain(0xa05028, colors);
+        Assert.Equal(Pixels(Source()), Pixels(overlay.Frame!.Bitmap));
+        overlay.MoveSelection(new PointD(10, 90));
+        overlay.PaintTo(display.Dc);
+        AssertPixel(display, 20, 50, 40, 80, 160);
+    });
+
+    [Fact]
+    public void MagnifierKeepsTheLeftEdgeOfTheStrokeVisibleIfItFitsOutside() => StaTestHost.Run(() =>
+    {
+        FrozenFrame frame = CaptureCueEvidenceTests.Desktop();
+        MonitorInfo[] monitors = [new("Synthetic", frame.ScreenBounds, frame.ScreenBounds, 96, true)];
+        PointD pointer = new(450, 360);
+        using var overlay = new NativeCaptureOverlay(frame.ScreenBounds, false, true)
+        {
+            ReadCursor = () => pointer,
+            PlaceCursor = _ => false,
+            ReadMonitors = () => monitors,
+        };
+        overlay.AttachFrame(frame);
+        using var chrome = new NativeSelectorChrome(overlay, true, false);
+        overlay.SelectMode(CaptureSelectorMode.Freeform);
+        overlay.BeginSelection(new PointD(430, 240));
+        overlay.MoveSelection(new PointD(850, 465));
+        overlay.MoveSelection(pointer);
+        chrome.Update(pointer, overlay.SelectionRectangle);
+        RectD image = chrome.MagnifierImageBoundsForTest;
+        Assert.False(image.IsEmpty);
+        Assert.InRange(image.Left, 0, 430 - image.Width);
+    });
+
+    [Fact]
+    public void DenseDesktopStrokePreservesTheMaskAndPreview() => StaTestHost.Run(() =>
+    {
+        const int width = 1920, height = 1080;
+        RectD bounds = new(-30000, -30000, width, height);
+        MonitorInfo[] monitors = [new("Synthetic", bounds, bounds, 96, true)];
+        using var overlay = new NativeCaptureOverlay(bounds, false, false)
+        {
+            PlaceCursor = _ => false,
+            ReadCursor = () => new PointD(bounds.Left + 20, bounds.Top + 20),
+            ReadMonitors = () => monitors,
+        };
+        byte[] pixels = new byte[width * height * 4];
+        Array.Fill(pixels, (byte)180);
+        var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, pixels, width * 4);
+        bitmap.Freeze();
+        overlay.AttachFrame(new FrozenFrame(bitmap, bounds, null, 0));
+        overlay.SelectMode(CaptureSelectorMode.Freeform);
+        PointD[] points = Enumerable.Range(0, 720).Select(index =>
+        {
+            double angle = index * Math.Tau / 720;
+            return new PointD(Math.Round(960 + 910 * Math.Sin(angle)), Math.Round(540 - 500 * Math.Cos(angle)));
+        }).ToArray();
+        for (int run = 0; run < 4; run++)
+        {
+            overlay.BeginSelection(points[0]);
+            long start = Stopwatch.GetTimestamp();
+            for (int i = 1; i < points.Length; i++) overlay.MoveSelection(points[i]);
+            TimeSpan draw = Stopwatch.GetElapsedTime(start);
+            Assert.Equal(points.Length, overlay.FreeformPoints.Count);
+            AssertPixel(overlay.DisplayDib!, 960, 540, 180, 180, 180);
+            start = Stopwatch.GetTimestamp();
+            FreeformMask? mask = FreeformMask.Create(overlay.FreeformPoints, new RectD(0, 0, width, height));
+            TimeSpan finish = Stopwatch.GetElapsedTime(start);
+            Assert.NotNull(mask);
+            Assert.Equal(new RectD(50, 40, 1820, 1000), mask.Bounds);
+            string digest = Convert.ToHexString(SHA256.HashData(mask.Coverage));
+            // The exact 16-subrow alpha bytes produced by the original all-edges scan.
+            Assert.Equal("AD5CE4927EB5E7DB2779CC27FD96980BEC23ACDBEC4E869918A84C97F05D7E52", digest);
+            output.WriteLine($"Run {run}, preview {draw.TotalMilliseconds:F2} ms, mask {finish.TotalMilliseconds:F2} ms, {digest}");
+            overlay.DiscardFreeformStroke();
+        }
+    });
+
+    [Fact]
+    public void RenderSyntheticFreeformEdit() => StaTestHost.Run(() =>
+    {
+        string? directory = TestDiagnosticArtifacts.Create("MYCAPTURE_EDIT_EVIDENCE", "freeform");
+        if (directory is null) return;
+        output.WriteLine("Freeform edit evidence: " + directory);
+        using var language = MyCapture.Core.Localization.UiText.UseLanguage("ko-KR");
+        FrozenFrame frame = CaptureCueEvidenceTests.Desktop();
+        MonitorInfo monitor = new("test", frame.ScreenBounds, frame.ScreenBounds, 96, true);
+        PointD cursor = new(450, 360);
+        using var owner = new NativeCaptureOverlay(frame.ScreenBounds, false, true)
+        {
+            ReadCursor = () => cursor, PlaceCursor = _ => false, ReadMonitors = () => [monitor],
+        };
+        owner.AttachFrame(frame);
+        using var chrome = new NativeSelectorChrome(owner, true, false);
+        owner.SelectMode(CaptureSelectorMode.Freeform);
+        owner.BeginSelection(new PointD(430, 240));
+        foreach (PointD point in new PointD[] { new(540, 205), new(710, 225), new(830, 290), new(880, 380),
+            new(850, 465), new(735, 520), new(595, 505), new(490, 450), new(450, 360) }) owner.MoveSelection(point);
+        chrome.Update(cursor, owner.SelectionRectangle);
+        TestDiagnosticArtifacts.SavePng(directory, "quick-capture.png", NativeSelectorTestRenderer.Render(owner, chrome));
+        owner.HandleKey(Key.E, ModifierKeys.None);
+        owner.EndSelection(cursor);
+        owner.HandleKey(Key.X, ModifierKeys.None);
+        owner.HandleKey(Key.P, ModifierKeys.None);
+        foreach (PointD vertex in new PointD[] { new(560, 300), new(730, 300), new(740, 410), new(560, 410) })
+        {
+            owner.BeginSelection(vertex);
+            owner.EndSelection(vertex);
+        }
+        owner.HandleKey(Key.P, ModifierKeys.None);
+        chrome.Update(cursor, owner.SelectionRectangle);
+        TestDiagnosticArtifacts.SavePng(directory, "edit-outline.png", NativeSelectorTestRenderer.Render(owner, chrome));
     });
 
     [Fact]

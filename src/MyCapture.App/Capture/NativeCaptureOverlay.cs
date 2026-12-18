@@ -94,6 +94,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
     internal IntPtr SelectionPen => _borderPen;
     internal int DibAllocations { get; private set; }
     internal int LiveOwnedNativeHandles => (Handle != IntPtr.Zero ? 1 : 0) + (_borderPen != IntPtr.Zero ? 1 : 0)
+        + (_freeformClosingPen != IntPtr.Zero ? 1 : 0)
         + (_dib?.Bitmap != IntPtr.Zero && _dib is not null ? 1 : 0) + (_dib?.Dc != IntPtr.Zero && _dib is not null ? 1 : 0)
         + (_visualFeedback?.LiveHandles ?? 0);
     internal IReadOnlyList<WindowCandidate> SourceWindows { get; set; } = [];
@@ -308,15 +309,17 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         if (Mode == CaptureSelectorMode.Freeform) { BeginFreeform(Clamp(bitmapPoint)); return; }
         if (Mode == CaptureSelectorMode.Scroll)
         {
-            // A click picks the window; a drag selects nothing.
             _anchor = Clamp(bitmapPoint);
-            RefreshHover();
-            _scrollPressed = true;
+            RefreshHoverAt(_anchor.Offset(_bounds.Left, _bounds.Top));
+            _dragging = _hoverRegion.HasValue;
+            _dragBeyondClick = false;
             return;
         }
         ResetRefitCycle();
         _anchor = Clamp(bitmapPoint);
-        RefreshHover();
+        // The current cursor may have reached a different window before the queued
+        // press runs. Hit-test the same physical pixel we use for the drag anchor.
+        RefreshHoverAt(_anchor.Offset(_bounds.Left, _bounds.Top));
         _selectedWindow = null;
         _elements?.Stop();
         _dragBeyondClick = false;
@@ -328,7 +331,17 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
     {
         _dispatcher.VerifyAccess();
         if (_closed || !_dragging) return;
-        if (Mode == CaptureSelectorMode.Freeform) { AppendFreeform(Clamp(bitmapPoint)); return; }
+        if (Mode == CaptureSelectorMode.Freeform) { AppendFreeform(Clamp(bitmapPoint), filter: true); return; }
+        if (Mode == CaptureSelectorMode.Scroll)
+        {
+            PointD end = Clamp(bitmapPoint);
+            if (_hoverRegion is { } client && (_dragBeyondClick || !IsWindowClick(end)))
+            {
+                _dragBeyondClick = true;
+                SetSelection(ScrollCaptureTarget.DragRegion(client, _anchor, end));
+            }
+            return;
+        }
         if (_hoverRegion.HasValue && !_dragBeyondClick)
         {
             if (IsWindowClick(Clamp(bitmapPoint))) return;
@@ -344,17 +357,18 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
     {
         try
         {
-        if (_scrollPressed)
+        if (_closed || !_dragging) return;
+        if (Mode == CaptureSelectorMode.Scroll)
         {
-            _scrollPressed = false;
-            if (!_closed && Mode == CaptureSelectorMode.Scroll && IsWindowClick(Clamp(bitmapPoint))) RequestScroll(_anchor);
+            _dragging = false;
+            PointD end = Clamp(bitmapPoint);
+            RequestScroll(_anchor, _dragBeyondClick || !IsWindowClick(end) ? end : null);
             return;
         }
-        if (_closed || !_dragging) return;
         if (Mode == CaptureSelectorMode.Freeform)
         {
             AppendFreeform(Clamp(bitmapPoint));
-            CompleteFreeform();
+            CompleteFreeform(release: true);
             return;
         }
         MoveSelection(bitmapPoint);
@@ -409,10 +423,11 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
 
     internal void ConfirmCurrent()
     {
-        if (Mode == CaptureSelectorMode.Freeform) return;
+        if (Mode == CaptureSelectorMode.Freeform) { CompleteFreeform(); return; }
         if (Mode == CaptureSelectorMode.Color) { _ = CopyColorAtPointerAsync(); return; }
         if (Mode == CaptureSelectorMode.Scroll)
         {
+            if (_dragging) return;
             RefreshHover();
             RequestScroll(Clamp(EffectivePointer.Offset(-_bounds.Left, -_bounds.Top)));
             return;
@@ -432,7 +447,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
 
     internal void ConfirmSelectionAsPin()
     {
-        if (TextCaptureMode || RecordingSelection) return;
+        if (TextCaptureMode || RecordingSelection || Mode == CaptureSelectorMode.Scroll) return;
         if (Mode == CaptureSelectorMode.Freeform) { CompleteFreeform(pinRequested: true); return; }
         if (_selection.Width >= 2 && _selection.Height >= 2)
             CompleteSelection(new RectD(_selection.X, _selection.Y, _selection.Width, _selection.Height), pinRequested: true);
@@ -510,6 +525,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         if (_freeformFeedbackTimer is { } feedback) feedback.Tick -= OnFreeformFeedback;
         _freeformFeedbackTimer = null;
         _freeformPoints = null;
+        _freeformEdit = null;
         ReleaseDeferredGuides();
         _precisionPointer?.Reset();
         _startup?.Dispose();
@@ -551,8 +567,9 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                     _visualFeedback?.Dispose();
                     _visualFeedback = null;
                     if (_borderPen != IntPtr.Zero) _ = NativeSelectorInterop.DeleteObject(_borderPen);
+                    if (_freeformClosingPen != IntPtr.Zero) _ = NativeSelectorInterop.DeleteObject(_freeformClosingPen);
                     _ = NativeSelectorInterop.GdiFlush();
-                    _borderPen = IntPtr.Zero;
+                    _borderPen = _freeformClosingPen = IntPtr.Zero;
                     Frame = null;
                     SourceWindows = [];
                     _sourceDetails = null;
@@ -627,8 +644,10 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 BeginSelection(ButtonPoint(lParam));
                 _ = NativeSelectorInterop.SetCapture(hwnd);
                 return IntPtr.Zero;
-            case 0x0200:
-                PointD pointer = Pointer();
+            case 0x0200: // WM_MOUSEMOVE
+                // A queued stroke may already have returned to its starting pixel. Preserve
+                // each delivered sample, including the turns that give the shape its area.
+                PointD pointer = _dragging ? ButtonPoint(lParam) : Pointer();
                 if (_dragging) MoveSelection(pointer);
                 else RefreshHover();
                 return IntPtr.Zero;
@@ -641,7 +660,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 if (NativeSelectorInterop.GetCapture() == hwnd) _ = NativeSelectorInterop.ReleaseCapture();
                 return IntPtr.Zero;
             case 0x0215: // WM_CAPTURECHANGED: an interrupted drag must not complete later.
-                if (DiscardFreeformStroke()) return IntPtr.Zero;
+                if (_dragging && DiscardFreeformStroke()) return IntPtr.Zero;
                 if (_dragging)
                 {
                     _dragging = false;

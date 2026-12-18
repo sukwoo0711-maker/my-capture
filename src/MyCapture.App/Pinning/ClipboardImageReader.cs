@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using MyCapture.App.Editing;
 using MyCapture.App.Threading;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Pin;
@@ -250,7 +251,12 @@ internal static class ClipboardImageReader
                 ? PngSourceUrlMetadata.TryReadSourceUrl(png)
                 : string.Empty;
             return PinReadAttempt.Success(PinContent.FromImage(image.Image, sourcePageUrl, captured.Provenance)
-                with { PendingProvenance = captured.PendingProvenance });
+                with
+                {
+                    PendingProvenance = captured.PendingProvenance,
+                    CopiedFrom = captured.PngBytes is { Length: > 0 }
+                        ? ClipboardCapture.AtVersion(captured.ClipboardSequence) : null,
+                });
         }
 
         if (HasSourceText(captured))

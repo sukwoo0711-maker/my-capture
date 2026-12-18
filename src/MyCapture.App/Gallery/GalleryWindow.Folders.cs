@@ -107,15 +107,21 @@ internal sealed partial class GalleryWindow
         {
             navigated = direction switch
             {
-                LibraryNavigation.Back => _viewModel.NavigateBack(),
-                LibraryNavigation.Forward => _viewModel.NavigateForward(),
+                LibraryNavigation.Back => _viewModel.NavigateBack(CurrentRowsOffset),
+                LibraryNavigation.Forward => _viewModel.NavigateForward(CurrentRowsOffset),
                 LibraryNavigation.Parent => _viewModel.NavigateParent(),
                 _ => false,
             };
             if (navigated) CloseInlinePlayer();
         }
         finally { _folderNavigationUpdating = false; }
-        if (navigated) await FollowSavedDestinationAsync(_viewModel.SelectedScope);
+        if (navigated && direction != LibraryNavigation.Parent && _viewModel.RestoredClipboardOffset is double offset)
+        {
+            // Looking up a clipboard image must not change where future captures are saved.
+            SearchBox.Text = _viewModel.SearchQuery;
+            FindVisualChild<ScrollViewer>(RowsList)?.ScrollToVerticalOffset(offset);
+        }
+        else if (navigated) await FollowSavedDestinationAsync(_viewModel.SelectedScope);
         return navigated;
     }
 

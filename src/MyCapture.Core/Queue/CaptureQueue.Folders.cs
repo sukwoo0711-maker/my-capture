@@ -65,12 +65,15 @@ public sealed partial class CaptureQueue
     public string GetFolderDisplayPath(Guid id) =>
         string.Join(" / ", GetFolderPath(id).Select(folder => folder.Name));
 
-    public string GetExportFileName(CaptureRecord record)
+    public string GetExportFileName(CaptureRecord record) => GetExportFileName(record, _limits.FolderFilePrefix);
+
+    /// <summary>Also usable for a detached search with a snapshot of the configured prefix.</summary>
+    public static string GetExportFileName(CaptureRecord record, string folderFilePrefix)
     {
         string stem = !string.IsNullOrWhiteSpace(record.Title)
             ? CaptureFolderNaming.SafeStem(record.Title)
             : record.FolderId is not null
-                ? CaptureFolderNaming.SequenceName(_limits.FolderFilePrefix, record.FolderSequence)
+                ? CaptureFolderNaming.SequenceName(folderFilePrefix, record.FolderSequence)
                 : "MyCapture_" + record.CreatedAt.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
         return stem + (record.IsVideo ? ".mp4" : ".png");
     }

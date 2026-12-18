@@ -12,6 +12,45 @@ namespace MyCapture.App.Tests;
 public sealed class CaptureFreeformPreviewTests
 {
     [Fact]
+    public void BoundedSourceCacheHandlesPartialTilesAndEvictionWithoutMixingCoordinates() => StaTestHost.Run(() =>
+    {
+        const int width = 1311, height = 1035;
+        uint[] pixels = new uint[width * height];
+        for (int i = 0; i < pixels.Length; i++) pixels[i] = 0xff000000u | (uint)i;
+        var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, pixels, width * 4);
+        bitmap.Freeze();
+        var cache = new FreeformPixelCache(bitmap);
+        var result = new uint[width];
+        // More than 4 MiB of source. Re-read rows after displacement by distant tiles.
+        for (int pass = 0; pass < 2; pass++)
+        for (int y = 0; y < height; y++)
+        {
+            int x = pass == 0 ? 0 : y % 53;
+            cache.CopyRow(x, y, result.AsSpan(x));
+            Assert.True(result.AsSpan(x).SequenceEqual(pixels.AsSpan(y * width + x, width - x)));
+        }
+    });
+
+    [Fact]
+    public void DashedClosingEdgeMovesWithoutBecomingPartOfTheDrawnStroke() => StaTestHost.Run(() =>
+    {
+        using var preview = Preview(128, 128);
+        PointD a = new(16, 16), b = new(112, 16), c = new(112, 112), d = new(16, 112);
+        preview.Append(a, a, b);
+        preview.Append(a, b, c, showClosingEdge: true);
+        BitmapSource first = Render(preview, 128, 128);
+        Assert.Equal(new byte[] { 255, 255, 255, 255 }, Pixel(first, 64, 64));
+        Assert.Equal(new byte[] { 0, 0, 0, 255 }, Pixel(first, 68, 68));
+        preview.Append(a, c, d, showClosingEdge: true);
+        BitmapSource second = Render(preview, 128, 128);
+        Assert.Equal(new byte[] { 40, 80, 160, 255 }, Pixel(second, 64, 64));
+        Assert.Equal(new byte[] { 255, 255, 255, 255 }, Pixel(second, 16, 64));
+        preview.Clear();
+        preview.Append(new PointD(95, 95), new PointD(95, 95), new PointD(127, 127));
+        Assert.Equal(new byte[4], Pixel(Render(preview, 128, 128), 16, 64));
+    });
+
+    [Fact]
     public void WarmPreviewAppendAllocatesNoManagedMemory() => StaTestHost.Run(() =>
     {
         using var preview = Preview(256, 192);
@@ -21,7 +60,7 @@ public sealed class CaptureFreeformPreviewTests
         for (int index = 0; index < 8; index++)
         {
             PointD next = new(70 + index, index % 2 == 0 ? 70 : 130);
-            preview.Append(first, previous, next);
+            preview.Append(first, previous, next, showClosingEdge: true);
             previous = next;
             _ = Render(preview, 256, 192);
             WindowDetectOverlayTests.Pump();
@@ -32,7 +71,7 @@ public sealed class CaptureFreeformPreviewTests
         {
             PointD next = new(100 + index, index % 2 == 0 ? 70 : 130);
             long before = GC.GetAllocatedBytesForCurrentThread();
-            preview.Append(first, previous, next);
+            preview.Append(first, previous, next, showClosingEdge: true);
             allocated += GC.GetAllocatedBytesForCurrentThread() - before;
             previous = next;
             // Rendering and pumping are deliberately outside the measured Append interval.

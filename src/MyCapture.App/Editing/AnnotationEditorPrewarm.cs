@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
 using MyCapture.Platform.Capture;
@@ -26,32 +27,69 @@ internal static class AnnotationEditorPrewarm
 
     internal static void Run()
     {
+        foreach (Action step in Steps()) step();
+    }
+
+    // A capture or a real editor can arrive between any two sizing passes. Finish
+    // only the current pass, then leave the remaining work to the real editor.
+    internal static async Task<bool> RunAtIdleAsync(Func<bool> shouldStop)
+    {
+        foreach (Action step in Steps())
+        {
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (shouldStop()) return false;
+            step();
+        }
+        return true;
+    }
+
+    private static IEnumerable<Action> Steps()
+    {
         BitmapSource bitmap = BitmapSource.Create(ImageWidth, ImageHeight, 96, 96, PixelFormats.Bgr32, null,
             new byte[ImageWidth * ImageHeight * 4], ImageWidth * 4);
         bitmap.Freeze();
         var region = new RectD(0, 0, ImageWidth, ImageHeight);
-        Application? application = Application.Current;
-        Window? mainWindow = application?.MainWindow;
         IReadOnlyList<MonitorInfo> monitors = MonitorEnumerator.GetAll();
         AnnotationEditorWindow? host = null;
         try
         {
-            host = AnnotationEditorWindow.CreatePrewarmHost(new FrozenFrame(bitmap, region, null, 0),
-                region, bitmap, monitors, CaptureProvenance.None);
-            host.Editor.Measure(Viewport);
-            host.Editor.Arrange(new Rect(Viewport));
-            var target = new RenderTargetBitmap((int)Viewport.Width, (int)Viewport.Height, 96, 96, PixelFormats.Pbgra32);
-            target.Render(host.Editor);
+            yield return () =>
+            {
+                Application? application = Application.Current;
+                Window? mainWindow = application?.MainWindow;
+                try
+                {
+                    host = AnnotationEditorWindow.CreatePrewarmHost(new FrozenFrame(bitmap, region, null, 0),
+                        region, bitmap, monitors, CaptureProvenance.None, deferSizing: true);
+                }
+                finally
+                {
+                    // WPF assigns its first constructed Window as MainWindow even without Show.
+                    // Restore it immediately, before input can open a real window.
+                    if (application is not null && (host is null || ReferenceEquals(application.MainWindow, host)))
+                        application.MainWindow = mainWindow;
+                }
+            };
+            AnnotationEditorWindow prepared = host!;
+            foreach (Action step in prepared.PrewarmSizingSteps(monitors)) yield return step;
+            yield return () =>
+            {
+                prepared.Editor.Measure(Viewport);
+                prepared.Editor.Arrange(new Rect(Viewport));
+            };
+            yield return () =>
+            {
+                var target = new RenderTargetBitmap((int)Viewport.Width, (int)Viewport.Height, 96, 96, PixelFormats.Pbgra32);
+                target.Render(prepared.Editor);
+            };
             // A source chip has a separate exact chrome key. Reuse the same tree to measure
             // it: a second full editor otherwise survives the resident app's first GC while
             // WPF's finalizable layout resources are being released.
-            host.PrewarmCaptureSource(monitors, CaptureProvenance.Create(appName: "MyCapture"));
+            foreach (Action step in prepared.PrewarmSizingSteps(monitors, CaptureProvenance.Create(appName: "MyCapture")))
+                yield return step;
         }
         finally
         {
-            // WPF assigns its first constructed Window as MainWindow, even without Show.
-            if (application is not null && (host is null || ReferenceEquals(application.MainWindow, host)))
-                application.MainWindow = mainWindow;
             host?.Close();
         }
     }

@@ -603,7 +603,8 @@ public sealed class CaptureKeyPanelTests(ITestOutputHelper output)
             Render(view);
             Assert.Contains("클릭 · Enter — 이 창 스크롤 캡처", Panel(view).RowTexts);
             Assert.Contains("S — 이미지 캡처로 전환", Panel(view).RowTexts);
-            Assert.DoesNotContain(Panel(view).RowTexts, r => r.StartsWith("드래그") || r.StartsWith("S · D"));
+            Assert.Contains("드래그 — 스크롤 영역 지정", Panel(view).RowTexts);
+            Assert.DoesNotContain(Panel(view).RowTexts, r => r.StartsWith("S · D"));
         }
         finally { view.ReleaseResources(); }
     });

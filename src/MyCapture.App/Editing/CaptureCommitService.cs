@@ -37,7 +37,6 @@ internal sealed class CaptureCommitService
     private readonly Func<AppSettings> _settings;
     private readonly ILogger<CaptureCommitService> _log;
     private readonly Func<BitmapSource, string?, Task<bool>>? _copyOverride;
-    private readonly Func<BitmapSource, string?, CaptureProvenance?, Task<CaptureProvenance>?, Task<bool>> _copyImageAsync;
 
     internal CaptureCommitService(
         CapturePersistenceService persistence,
@@ -52,9 +51,6 @@ internal sealed class CaptureCommitService
         _log = log ?? throw new ArgumentNullException(nameof(log));
         ExportLocation = new ImageExportLocation(settings, paths, log, () => PersistExportSettings?.Invoke());
         _copyOverride = copyImageAsync;
-        _copyImageAsync = copyImageAsync is null
-            ? (image, url, provenance, pending) => ClipboardImageService.CopyImageWithProvenanceAsync(image, url, provenance, pendingProvenance: pending)
-            : (image, url, _, _) => copyImageAsync(image, url);
     }
 
     /// <summary>
@@ -84,6 +80,7 @@ internal sealed class CaptureCommitService
         action is EditorCommitAction.Done or EditorCommitAction.Pin or EditorCommitAction.QuickSave or EditorCommitAction.SaveAs;
 
     internal Action? PersistExportSettings { get; set; }
+    internal Func<BitmapSource, string?, byte[]> EncodeEditedPng { get; set; } = ImageCodec.EncodePng;
     internal Action<SavedCaptureImage, CaptureProvenance>? PinImage { get; set; }
     internal Action? PinFailed { get; set; }
     internal ImageExportLocation ExportLocation { get; }
@@ -125,7 +122,7 @@ internal sealed class CaptureCommitService
     /// </summary>
     internal async Task<bool> CopyCapturedRegionAsync(BitmapSource capturedBitmap, string? sourceWindowTitle = null,
         bool? showSourceWindowTitle = null, string? sourcePageUrl = null, CaptureProvenance? provenance = null,
-        Task<CaptureProvenance>? pendingProvenance = null, CapturePng? png = null)
+        Task<CaptureProvenance>? pendingProvenance = null, CapturePng? png = null, Action<uint>? copiedToClipboard = null)
     {
         ArgumentNullException.ThrowIfNull(capturedBitmap);
 
@@ -133,7 +130,7 @@ internal sealed class CaptureCommitService
         {
             Task<BitmapSource> rendering = RenderCapturedImageAsync(capturedBitmap, sourceWindowTitle, showSourceWindowTitle, png);
             bool copied = _copyOverride is null
-                ? await ClipboardImageService.CopyCaptureAsync(rendering, sourcePageUrl, provenance, pendingProvenance, png)
+                ? await ClipboardImageService.CopyCaptureAsync(rendering, sourcePageUrl, provenance, pendingProvenance, png, copiedToClipboard)
                 : await _copyOverride(await rendering, sourcePageUrl);
             if (!copied)
             {
@@ -210,15 +207,19 @@ internal sealed class CaptureCommitService
             () => Flatten(result.SelectedBitmap, snapshot, result.ImageAssetBitmaps, sourceWindowTitle),
             "MyCapture annotation renderer");
 
+        // One frozen render per commit. Save As can resize or strip metadata, so only
+        // its unmodified library and clipboard outputs take part in this sharing.
+        var png = new CapturePng(flattened, exportRecord?.SourcePageUrl, encoder: EncodeEditedPng);
+
         switch (result.Action)
         {
             case EditorCommitAction.Pin:
                 if (record is null && createRecordAsync is null) return false;
                 record = await PersistFinalIfAvailableAsync(
                     record, result, flattened, snapshot, result.ImageAssetBitmaps, editSession, createRecordAsync,
-                    replaceOriginal ? result.SelectedBitmap : null);
+                    replaceOriginal ? result.SelectedBitmap : null, png);
                 result.SaveCompleted = record is not null;
-                if (record is null || !await CopyEditedImageAsync(flattened, "Pin", result, record)) return false;
+                if (record is null || !await CopyEditedImageAsync(flattened, "Pin", result, record, png)) return false;
                 try
                 {
                     if (PinImage is null) throw new InvalidOperationException("Pinning is unavailable.");
@@ -267,15 +268,15 @@ internal sealed class CaptureCommitService
 
                 record = await PersistFinalIfAvailableAsync(
                     record, result, flattened, snapshot, result.ImageAssetBitmaps, editSession, createRecordAsync,
-                    replaceOriginal ? result.SelectedBitmap : null);
-                return CompleteCommit(record, result.Action, await CopyEditedImageAsync(flattened, "Save As", result, record ?? exportRecord));
+                    replaceOriginal ? result.SelectedBitmap : null, png);
+                return CompleteCommit(record, result.Action, await CopyEditedImageAsync(flattened, "Save As", result, record ?? exportRecord, png));
 
             case EditorCommitAction.QuickSave:
                 record = await PersistFinalIfAvailableAsync(
                     record, result, flattened, snapshot, result.ImageAssetBitmaps, editSession, createRecordAsync,
-                    replaceOriginal ? result.SelectedBitmap : null);
+                    replaceOriginal ? result.SelectedBitmap : null, png);
                 result.SaveCompleted = record is not null;
-                string? quickSavedPath = await ImageExportTransaction.RunAsync(() => QuickSaveAsync(flattened, record ?? exportRecord));
+                string? quickSavedPath = await ImageExportTransaction.RunAsync(() => QuickSaveAsync(flattened, record ?? exportRecord, png));
                 if (quickSavedPath is null)
                 {
                     return false;
@@ -284,7 +285,7 @@ internal sealed class CaptureCommitService
                 // The file exists whatever the clipboard does next, so it is announced now.
                 result.SaveCompleted = true;
                 AnnounceQuickSave(quickSavedPath);
-                bool quickSaveCopied = await CopyEditedImageAsync(flattened, "Quick save", result, record ?? exportRecord);
+                bool quickSaveCopied = await CopyEditedImageAsync(flattened, "Quick save", result, record ?? exportRecord, png);
 
                 // Queue persistence is already durable, but Quick Save is an explicit export
                 // request. Keep the editor open when that request fails so the user sees the
@@ -296,7 +297,9 @@ internal sealed class CaptureCommitService
                 // and nothing else changes. The library keeps its current version until the
                 // user finishes with Done (or saves a file), and the editor stays open.
                 result.ClipboardCopyFailed = true;
-                bool clipboardCopied = await _copyImageAsync(flattened, exportRecord?.SourcePageUrl, CaptureProvenance.FromRecord(exportRecord), null);
+                Action<uint>? onCopy = result.UnchangedSavedCapture is { } prior && record is not null
+                    && prior.Id == record.Id && prior.Revision == record.ContentRevision ? prior.Publish : null;
+                bool clipboardCopied = await CopyImageAsync(flattened, exportRecord, png, onCopy);
                 result.ClipboardCopyFailed = !clipboardCopied;
                 if (!clipboardCopied)
                 {
@@ -313,25 +316,26 @@ internal sealed class CaptureCommitService
                     return false;
                 }
 
-                // The library save and the clipboard copy each encode their own PNG of the same
-                // flattened pixels, so once the save has passed its checks (the capture is still at
-                // this editor's generation) the copy runs beside its writing. A save those checks
+                // Once the save has passed its checks (the capture is still at this editor's
+                // generation) the copy can run beside its writing. A save those checks
                 // refuse ends before any copy, as when the copy followed it. Once the clipboard holds
                 // the result the editor may leave the screen (CopiedToClipboard); the commit still
                 // completes only when both have, with the save's failure first.
                 var admitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 Task<CaptureRecord?> persisting = PersistFinalIfAvailableAsync(
                     record, result, flattened, snapshot, result.ImageAssetBitmaps, editSession, createRecordAsync,
-                    replaceOriginal ? result.SelectedBitmap : null, () => admitted.TrySetResult());
+                    replaceOriginal ? result.SelectedBitmap : null, png, () => admitted.TrySetResult());
                 if (await Task.WhenAny(admitted.Task, persisting) != admitted.Task)
                 {
                     // Refused (rethrown here, without a copy) or no record to save into.
                     record = await persisting;
                     result.SaveCompleted = record is not null;
-                    return CompleteCommit(record, result.Action, await CopyEditedImageAsync(flattened, "Done", result, record ?? exportRecord));
+                    return CompleteCommit(record, result.Action, await CopyEditedImageAsync(flattened, "Done", result, record ?? exportRecord, png));
                 }
 
-                Task<bool> copying = CopyEditedImageAsync(flattened, "Done", result, exportRecord);
+                uint clipboardVersion = 0;
+                Task<bool> copying = CopyEditedImageAsync(flattened, "Done", result, exportRecord, png,
+                    sequence => clipboardVersion = sequence);
                 try
                 {
                     if (await copying && !persisting.IsFaulted && !persisting.IsCanceled) result.CopiedToClipboard?.Invoke();
@@ -342,7 +346,10 @@ internal sealed class CaptureCommitService
                     result.SaveCompleted = record is not null;
                 }
 
-                return CompleteCommit(record, result.Action, await copying);
+                bool copied = await copying;
+                if (copied && result.SavedImage is { } saved)
+                    new ClipboardCapture(saved.Id, saved.Revision).Publish(clipboardVersion);
+                return CompleteCommit(record, result.Action, copied);
         }
     }
 
@@ -360,12 +367,21 @@ internal sealed class CaptureCommitService
         return succeeded;
     }
 
-    private async Task<bool> CopyEditedImageAsync(BitmapSource flattened, string operation, AnnotationEditingResult result, CaptureRecord? source = null)
+    private Task<bool> CopyImageAsync(BitmapSource image, CaptureRecord? source, CapturePng png, Action<uint>? copied = null) =>
+        _copyOverride is null
+            ? ClipboardImageService.CopyImageWithTextAsync(image, source?.SourcePageUrl, originalText: null, writeData: null,
+                provenance: CaptureProvenance.FromRecord(source), encodePng: png.Encode, copied: copied)
+            : _copyOverride(image, source?.SourcePageUrl);
+
+    private async Task<bool> CopyEditedImageAsync(BitmapSource flattened, string operation, AnnotationEditingResult result,
+        CaptureRecord? source, CapturePng png, Action<uint>? copiedToClipboard = null)
     {
         // Keep the completed save visible even if the clipboard delegate throws and the
         // host catches the exception to leave the editor open.
         result.ClipboardCopyFailed = true;
-        bool copied = await _copyImageAsync(flattened, source?.SourcePageUrl, CaptureProvenance.FromRecord(source), null);
+        if (copiedToClipboard is null && result.SavedImage is { } saved)
+            copiedToClipboard = new ClipboardCapture(saved.Id, saved.Revision).Publish;
+        bool copied = await CopyImageAsync(flattened, source, png, copiedToClipboard);
         result.ClipboardCopyFailed = !copied;
         if (!copied)
         {
@@ -409,6 +425,7 @@ internal sealed class CaptureCommitService
         CaptureEditSession? editSession,
         Func<Task<(CaptureRecord Record, CaptureEditSession? Session)>>? createRecordAsync,
         BitmapSource? replacementOriginal,
+        CapturePng png,
         Action? admitted = null)
     {
         if (record is null && createRecordAsync is not null) (record, editSession) = await createRecordAsync();
@@ -425,7 +442,8 @@ internal sealed class CaptureCommitService
             imageAssetBitmaps,
             editSession?.ExpectedContentRevision,
             replacementOriginal,
-            admitted);
+            admitted,
+            png);
         editSession?.AdvanceTo(record.ContentRevision);
         result.SavedImage = new SavedCaptureImage(flattened, record.Id, record.ContentRevision);
         return record;
@@ -445,7 +463,7 @@ internal sealed class CaptureCommitService
     }
 
     /// <returns>The written file, or <see langword="null"/> when the quick save failed.</returns>
-    private async Task<string?> QuickSaveAsync(BitmapSource flattened, CaptureRecord? record)
+    private async Task<string?> QuickSaveAsync(BitmapSource flattened, CaptureRecord? record, CapturePng png)
     {
         string directory = ResolveQuickSaveDirectory();
         try
@@ -457,7 +475,7 @@ internal sealed class CaptureCommitService
             {
                 Directory.CreateDirectory(directory);
                 string stem = QuickSaveNaming.BuildStem(pattern, timestamp, title);
-                byte[] encoded = ImageCodec.EncodePng(flattened, record?.SourcePageUrl);
+                byte[] encoded = png.Encode(flattened, record?.SourcePageUrl);
                 string savedPath = QuickSaveNaming.WriteCollisionFreeExport(directory, stem, ".png", encoded);
                 return (savedPath, encoded.LongLength);
             });
