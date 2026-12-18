@@ -715,7 +715,11 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
 
     private PointD? MouseSample(MouseEventArgs? input, bool precision)
     {
-        if (input is null || (input is not MouseButtonEventArgs && _interaction != InteractionMode.Create)
+        // Once a rectangle drag is established, preview the live cursor instead of replaying
+        // queued moves. Buttons, click detection and path-sensitive gestures need event pixels.
+        bool preserveMove = _interaction == InteractionMode.Create
+            && (_freeformMode || _scrollMode || (_hoverRegion.HasValue && !_dragBeyondClick));
+        if (input is null || (input is not MouseButtonEventArgs && !preserveMove)
             || input.StylusDevice is not null || precision || _precisionPointer.IsPrecision
             || _screenBounds.Left < short.MinValue || _screenBounds.Top < short.MinValue
             || _screenBounds.Right > short.MaxValue || _screenBounds.Bottom > short.MaxValue) return null;

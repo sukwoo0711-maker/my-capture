@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
@@ -37,6 +38,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
     private bool _closed, _completing, _showing, _submitted, _dragging, _chromeReady;
     private PointD _anchor;
     private Int32Rect _selection;
+    private long _lastPaint;
     private Task<IReadOnlyList<WindowCandidate>>? _sourceDetails;
 
     internal NativeCaptureOverlay(RectD bounds, bool abortOnFocusLoss, bool showMagnifier, bool showSelectionGrid = true)
@@ -645,11 +647,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 _ = NativeSelectorInterop.SetCapture(hwnd);
                 return IntPtr.Zero;
             case 0x0200: // WM_MOUSEMOVE
-                // A queued stroke may already have returned to its starting pixel. Preserve
-                // each delivered sample, including the turns that give the shape its area.
-                PointD pointer = _dragging ? ButtonPoint(lParam) : Pointer();
-                if (_dragging) MoveSelection(pointer);
-                else RefreshHover();
+                HandlePointerMove(lParam);
                 return IntPtr.Zero;
             case 0x0204: // WM_RBUTTONDOWN
                 KeyboardFocusCue.NotifyPointerInput();
@@ -741,6 +739,44 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         return Clamp(pixel);
     }
 
+    private void HandlePointerMove(IntPtr coordinates)
+    {
+        if (!_dragging)
+        {
+            _ = Pointer();
+            RefreshHover();
+            return;
+        }
+
+        // The path defines a freeform stroke. Window clicks also need the original
+        // pixels until the motion crosses the drag threshold.
+        if (Mode is CaptureSelectorMode.Freeform or CaptureSelectorMode.Scroll)
+        {
+            MoveSelection(ButtonPoint(coordinates));
+            return;
+        }
+        if (_hoverRegion.HasValue && !_dragBeyondClick)
+        {
+            MoveSelection(ButtonPoint(coordinates));
+        }
+        else
+        {
+            // A rectangle only needs its current corner. Don't replay stale moves or
+            // relayout the readout and magnifier when several resolve to the same pixel.
+            PointD previous = _effectivePointer;
+            bool precision = PrecisionActive;
+            PointD point = Pointer();
+            if (_precisionPointer is null || Selection is null || _effectivePointer != previous || precision != PrecisionActive)
+                MoveSelection(point);
+        }
+
+        // WM_PAINT has lower priority than input. Give pending invalidations a
+        // chance to reach the screen even under a continuous stream of moves.
+        if (IsVisible && !_closed && Selection is not null &&
+            Stopwatch.GetElapsedTime(_lastPaint) >= TimeSpan.FromMilliseconds(8))
+            _ = NativeSelectorInterop.UpdateWindow(Handle);
+    }
+
     private PointD Pointer()
     {
         return ReadEffectivePointer();
@@ -755,6 +791,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             NativeSelectorInterop.Rect r = paint.Rectangle;
             if (!_submitted) SelectorTimeline.Mark?.Invoke("native-first-paint-start");
             PaintTo(dc, r);
+            _lastPaint = Stopwatch.GetTimestamp();
             if (!_submitted && r.Left <= 0 && r.Top <= 0 && r.Right >= _dib.Width && r.Bottom >= _dib.Height)
             {
                 _submitted = true;

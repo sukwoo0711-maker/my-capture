@@ -55,6 +55,71 @@ public sealed class NativeSelectorDibTests
     });
 
     [Fact]
+    public void DragRewritesOnlyTheSymmetricDifferenceAndInvalidatesBothFrames() => StaTestHost.Run(() =>
+    {
+        using var display = new NativeSelectorDib(Source(96, 64), Brushes.Black);
+        Int32Rect initial = new(8, 8, 72, 48);
+        display.SetReveal(initial);
+        Assert.Equal(96L * 64 + 72L * 48, display.PixelsUpdated);
+
+        // A one-pixel drag adds a single column. The old and new horizontal strokes
+        // and the outermost pixel of the new right stroke still need a window repaint.
+        Int32Rect wider = new(8, 8, 73, 48);
+        long before = display.PixelsUpdated;
+        IReadOnlyList<Int32Rect> damage = display.SetReveal(wider);
+        Assert.Equal(48L, display.PixelsUpdated - before);
+        Assert.Equal(NativeSelectorDirtyRegions.Changed(initial, wider, 96, 64), damage);
+        Assert.Contains(damage, r => r.Y < initial.Y && r.Width > initial.Width);
+        Assert.Contains(damage, r => r.X == initial.X + initial.Width && r.Width == CaptureFrameStyle.Outset);
+        Assert.Contains(damage, r => r.X + r.Width == wider.X + wider.Width + CaptureFrameStyle.Outset);
+        Assert.Empty(display.SetReveal(wider));
+        Assert.Equal(48L, display.PixelsUpdated - before);
+
+        before = display.PixelsUpdated;
+        display.SetReveal(new Int32Rect(9, 9, 73, 48));
+        Assert.Equal(2L * (73 * 48 - 72 * 47), display.PixelsUpdated - before);
+        Assert.Equal(73L * 48 - 72 * 47, display.PixelsDimmedInPlace);
+
+        // At the desktop edge both rings move inside the reveal and overlap the changed column.
+        display.SetReveal(new Int32Rect(0, 0, 96, 64));
+        before = display.PixelsUpdated;
+        display.SetReveal(new Int32Rect(-1, 0, 96, 64));
+        Assert.Equal(64L, display.PixelsUpdated - before);
+    });
+
+    [Fact]
+    public void ThinDragAcrossTranslucentStampsRestoresOnlyTheirChangedPixels() => StaTestHost.Run(() =>
+    {
+        BitmapSource source = Source(96, 64, padding: 7);
+        var dimmer = new SolidColorBrush(Color.FromArgb(128, 30, 70, 110));
+        NativeSelectorStamp chrome = Stamp(new Int32Rect(78, 20, 6, 5), [40, 50, 60, 200]);
+        NativeSelectorStamp anchor = Stamp(new Int32Rect(79, 22, 5, 3), [70, 30, 20, 128]);
+        using var display = new NativeSelectorDib(source, dimmer);
+        display.SetStamps([chrome]);
+        display.SetAnchorStamp(anchor);
+        Int32Rect narrow = new(8, 8, 72, 48);
+        display.SetReveal(narrow);
+        byte[] original = Bits(display);
+
+        long before = display.PixelsUpdated;
+        Int32Rect wide = new(8, 8, 73, 48);
+        display.SetReveal(wide);
+        Assert.Equal(48L, display.PixelsUpdated - before);
+        using var expected = new NativeSelectorDib(source, dimmer);
+        expected.SetReveal(wide);
+        expected.SetStamps([chrome]);
+        expected.SetAnchorStamp(anchor);
+        Assert.Equal(Bits(expected), Bits(display));
+
+        before = display.PixelsUpdated;
+        display.SetReveal(narrow);
+        Assert.Equal(48L, display.PixelsDimmedInPlace);
+        // Restore each stamp's intersection with the newly dimmed column.
+        Assert.Equal(48L + 5 + 3, display.PixelsUpdated - before);
+        Assert.Equal(original, Bits(display));
+    });
+
+    [Fact]
     public void DragStartOverAHighlightedWindowDimsInPlaceAndMatchesAFreshDisplay() => StaTestHost.Run(() =>
     {
         // A drag starting over a window highlight collapses the large reveal in its first sample. That

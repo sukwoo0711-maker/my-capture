@@ -88,15 +88,17 @@ internal sealed class NativeSelectorDib : IDisposable
         ObjectDisposedException.ThrowIf(IsDisposed, this);
         Int32Rect previous = Reveal;
         Int32Rect next = NativeSelectorDirtyRegions.Clip(rectangle, Width, Height);
-        NativeSelectorDirtyRegions.Changed(previous, next, Width, Height, _revealDamage);
+        int pixelRegions = NativeSelectorDirtyRegions.Changed(previous, next, Width, Height, _revealDamage);
         Reveal = next;
-        if (_revealDamage.Count == 0) return _revealDamage;
+        // The old and new frame must be invalidated, but only the symmetric difference
+        // changes the DIB. The frame itself is drawn on the window after BitBlt.
+        if (pixelRegions == 0) return _revealDamage;
         // Finish reads by the previous BitBlt before writing the DIB directly.
         _ = NativeSelectorInterop.GdiFlush();
-        for (int index = 0; index < _revealDamage.Count; index++)
+        for (int index = 0; index < pixelRegions; index++)
         {
             Int32Rect region = _revealDamage[index];
-            if (CanDimInPlace(region, previous, next) && !OverlapsEarlierDamage(index)) DimInPlace(region);
+            if (CanDimInPlace(region, previous, next)) DimInPlace(region);
             else
             {
                 Update(region);
@@ -118,14 +120,6 @@ internal sealed class NativeSelectorDib : IDisposable
     private bool CanDimInPlace(Int32Rect region, Int32Rect previous, Int32Rect next) =>
         _initialized && !_freeform && _freeformWinding is null
         && Contains(previous, region) && !Intersects(next, region);
-
-    // Border strips clipped at the desktop edge can repeat pixels of a difference part already dimmed.
-    private bool OverlapsEarlierDamage(int index)
-    {
-        for (int earlier = 0; earlier < index; earlier++)
-            if (Intersects(_revealDamage[earlier], _revealDamage[index])) return true;
-        return false;
-    }
 
     private unsafe void DimInPlace(Int32Rect region)
     {
