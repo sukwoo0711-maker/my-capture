@@ -63,8 +63,8 @@ public sealed partial class SettingsThemePreviewTests
                     var render = new RenderTargetBitmap(1120, 650, 96, 96, PixelFormats.Pbgra32);
                     render.Render(content);
                     render.Freeze();
-                    System.IO.Directory.CreateDirectory(path);
-                    System.IO.File.WriteAllBytes(System.IO.Path.Combine(path, "regions.png"),
+                    string output = DiagnosticOutputPaths.Create(path);
+                    System.IO.File.WriteAllBytes(DiagnosticOutputPaths.Child(output, "regions.png"),
                         Platform.Imaging.ImageCodec.EncodePng(render));
                 }
 
