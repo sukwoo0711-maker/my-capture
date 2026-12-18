@@ -923,6 +923,42 @@ public sealed class CaptureOverlayCoordinatorTests
         Assert.Null(coordinator.QueueAfterPersistence());
     });
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void QueuedGrabOverlapsWriteWithoutReplacingTheActiveSession(bool cancel, bool cursorChanged) => RunSta(() =>
+    {
+        int grabs = 0;
+        using var coordinator = Coordinator(_ => { Interlocked.Increment(ref grabs); return Frame(); });
+        var write = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        coordinator.SelectionPersistRequested = _ => write.Task;
+        coordinator.OpenEditorAfterCapture = () => false;
+        Assert.Null(coordinator.PrefetchQueuedRegion(false));
+        Assert.True(coordinator.StartWithSelection(Frame(), new RectD(0, 0, 18, 11)));
+        var next = coordinator.QueueAfterPersistence()!;
+        using var queued = coordinator.PrefetchQueuedRegion(false);
+        Assert.NotNull(queued);
+        PumpUntil(() => queued.Acquisition.IsCompleted);
+        Assert.Equal(1, grabs);
+        Assert.True(coordinator.IsPersistingSelection);
+        Assert.False(coordinator.IsSelecting);
+        if (cancel) coordinator.CancelQueuedRegion();
+        write.SetResult();
+        PumpUntil(() => coordinator.LastTransitionForTest.IsCompleted);
+        Assert.Equal(!cancel, next.GetAwaiter().GetResult());
+        if (cancel)
+        {
+            Assert.False(coordinator.IsActive);
+            return;
+        }
+        coordinator.Start(cursorChanged, false, false, queued: queued);
+        PumpUntil(() => coordinator.LastPreparationForTest.IsCompleted);
+        Assert.True(coordinator.IsSelecting);
+        Assert.Equal(cursorChanged ? 2 : 1, grabs);
+        coordinator.Cancel();
+    });
+
     [Fact]
     public void FollowUpDuringNestedWriteKeepsTheSameDraft() => RunSta(() =>
     {

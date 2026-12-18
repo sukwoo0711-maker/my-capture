@@ -143,6 +143,7 @@ internal sealed partial class AnnotationEditorControl : Grid
     private TextBlock _statusText = null!;
     private Button _retryCopyButton = null!;
     private bool _savedCopyPending;
+    private ClipboardCapture? _lastSavedCapture;
     private TextBlock _dimensionsText = null!;
     private FrameworkElement _editCommands = null!;
     private FrameworkElement _cropCommands = null!;
@@ -295,16 +296,23 @@ internal sealed partial class AnnotationEditorControl : Grid
         // children are attached. Standalone controls keep the ordinary detached path.
         initializeHost?.Invoke(this);
         BuildShortcutActions();
-        BuildLayout();
-        DisableImeOutsideTextInputs(this);
         // Second route for Hangul-mode shortcuts: jamo an IME still composes outside a text input.
         _hangulRelay = new HangulShortcutRelay(this, () => !IsTextInputFocused(), HandleShortcut, ShowHangulShortcutNotice);
+        // A real host must be usable synchronously. Only the unshown idle host can
+        // yield between constructing the toolbar, the workspace and its input handlers.
+        if (!prewarm)
+            foreach (Action step in LayoutSteps()) step();
+    }
+
+    private void InitializeInput()
+    {
+        DisableImeOutsideTextInputs(this);
         // Tool cursors follow the user's Windows pointer size and colour.
         _cursorBaseSize = EditorCursors.ReadBaseSize();
         _cursorStyle = EditorCursorStyle.Read();
 
         _controller.SelectionChanged += (_, _) => OnSelectionChanged();
-        undo.Changed += (_, _) => OnHistoryChanged();
+        _controller.Undo.Changed += (_, _) => OnHistoryChanged();
 
         _viewport.MouseLeftButtonDown += OnSurfaceMouseDown;
         _viewport.MouseMove += OnSurfaceMouseMove;
@@ -365,10 +373,10 @@ internal sealed partial class AnnotationEditorControl : Grid
             _blurCache.Clear();
         };
 
+        // SelectTool's batched update also synchronizes the initial property controls.
         SelectTool(_preferredTool);
         _preferencesReady = true;
         RefreshHistoryButtons();
-        UpdateInspector();
     }
 
     /// <summary>Raised when a commit that closes the editor succeeded (Done, Save, Save As).</summary>
@@ -2113,7 +2121,15 @@ internal sealed partial class AnnotationEditorControl : Grid
 
     // ---- Layout construction -------------------------------------------------------
 
-    private void BuildLayout()
+    internal IEnumerable<Action> LayoutSteps()
+    {
+        yield return AddCommandBar;
+        yield return AddWorkspace;
+        yield return AddStatusBar;
+        yield return InitializeInput;
+    }
+
+    private void AddCommandBar()
     {
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // command bar
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // body
@@ -2122,11 +2138,17 @@ internal sealed partial class AnnotationEditorControl : Grid
         UIElement commandBar = _workspaceCommandBar = BuildCommandBar();
         Grid.SetRow(commandBar, 0);
         Children.Add(commandBar);
+    }
 
+    private void AddWorkspace()
+    {
         UIElement body = BuildBody();
         Grid.SetRow(body, 1);
         Children.Add(body);
+    }
 
+    private void AddStatusBar()
+    {
         UIElement statusBar = _workspaceStatusBar = BuildStatusBar();
         Grid.SetRow(statusBar, 2);
         Children.Add(statusBar);
@@ -2631,6 +2653,9 @@ internal sealed partial class AnnotationEditorControl : Grid
         // Keep the numeric inputs' IME contract ready before building the crop chrome.
         _cropWidth = CropDimensionInput();
         _cropHeight = CropDimensionInput();
+        // A caption can be inserted from the canvas before the Text tool opens.
+        // Keep its size model stable while the stepper and other tools stay deferred.
+        _fontSizeSlider = CreateFontSizeModel();
 
         _deleteButton = PropertyButton(BuildIcon("Icon.Delete", () => Geometry.Parse(
             "M3.75,5.75 L16.25,5.75 M7.5,5.75 L7.5,3.75 L12.5,3.75 L12.5,5.75 M5.25,5.75 L6,16.25 L14,16.25 L14.75,5.75 M8.25,8.25 L8.5,13.75 M11.75,8.25 L11.5,13.75"), 20),
@@ -2956,25 +2981,26 @@ internal sealed partial class AnnotationEditorControl : Grid
     /// <summary>The fill transparency the model stores for a fill opacity chosen on the property bar.</summary>
     internal static double FillTransparencyOf(double fillOpacity) => 100 - fillOpacity;
 
+    private Slider CreateFontSizeModel() => new()
+    {
+        Minimum = SettingsRanges.FontSize.Min,
+        Maximum = SettingsRanges.FontSize.Max,
+        Value = _controller.DefaultFontSize,
+        SmallChange = 1,
+        LargeChange = 4,
+        TickFrequency = 1,
+        Margin = new Thickness(8, 0, 0, 0),
+        ToolTip = UiText.Get("Text_5F3A9C8D1E20"),
+        Width = 64,
+        MinHeight = 32,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
     private FrameworkElement BuildFontSizeSection()
     {
         var panel = PropertyGroup("AnnotationFontSizeProperties");
         panel.Children.Add(PropertyLabel(UiText.Get("Text_5F3A9C8D1E20")));
 
-        _fontSizeSlider = new Slider
-        {
-            Minimum = SettingsRanges.FontSize.Min,
-            Maximum = SettingsRanges.FontSize.Max,
-            Value = _controller.DefaultFontSize,
-            SmallChange = 1,
-            LargeChange = 4,
-            TickFrequency = 1,
-            Margin = new Thickness(8, 0, 0, 0),
-            ToolTip = UiText.Get("Text_5F3A9C8D1E20"),
-            Width = 64,
-            MinHeight = 32,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
         AutomationName(_fontSizeSlider, UiText.Get("Text_5F3A9C8D1E20"));
         SliderValueEntry entry = ValueEntry(_fontSizeSlider, UiText.Get("Editor_UnitPx"), UiText.Get("Text_5F3A9C8D1E20"));
         AutomationProperties.SetAutomationId(entry.Box, "AnnotationFontSizeValue");
@@ -3954,6 +3980,10 @@ internal sealed partial class AnnotationEditorControl : Grid
         _redactionCts?.Dispose();
         _redactionCts = new CancellationTokenSource();
         CancellationTokenSource operation = _redactionCts;
+        BitmapSource source = DisplayedBitmap;
+        long revision = _documentRevision;
+        CropSelection? crop = _crop;
+        RectD? cropRegion = crop?.Region;
         SetStatus(UiText.Get("Text_3B5DD12EE3D1"));
 
         try
@@ -3961,10 +3991,20 @@ internal sealed partial class AnnotationEditorControl : Grid
             // Detect on the base the user currently sees so covers land in document space
             // even after a rotation or crop.
             PrivacyRedactionResult result = await _privacyRedactionService.FindAsync(
-                _surface.Frame.Bitmap,
+                source,
                 operation.Token);
             if (operation.IsCancellationRequested)
             {
+                return;
+            }
+
+            // Regions belong to the exact base and coordinate system sent to OCR.
+            // Undo can restore dimensions while changing the content or its origin.
+            if (revision != _documentRevision || !ReferenceEquals(source, DisplayedBitmap)
+                || !ReferenceEquals(crop, _crop) || cropRegion != _crop?.Region
+                || _activeTextBox is not null || _mosaicDragging || _viewport.IsMouseCaptured)
+            {
+                SetStatus(UiText.Get("EditorFlow_RedactChanged"));
                 return;
             }
 
@@ -3999,6 +4039,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             }
 
             _redactionInProgress = false;
+            ResumeDeferredDraft();
             RefreshRedactAvailability();
         }
     }
@@ -4164,6 +4205,7 @@ internal sealed partial class AnnotationEditorControl : Grid
                 if (awaitedImages)
                 {
                     _commitInProgress = false;
+                    ResumeDeferredDraft();
                     IsHitTestVisible = true;
                 }
                 return;
@@ -4206,7 +4248,11 @@ internal sealed partial class AnnotationEditorControl : Grid
             _sourceWindowTitle,
             _showSourceWindowTitle,
             _rotationTurns,
-            _controller.CropOrigin);
+            _controller.CropOrigin)
+        {
+            UnchangedSavedCapture = action == EditorCommitAction.CopyToClipboard && !HasUnsavedChanges
+                ? _lastSavedCapture : null,
+        };
 
         // Keep the editor still while background PNG encoding or clipboard contention
         // resolves, so a second command cannot interleave with this one.
@@ -4228,7 +4274,11 @@ internal sealed partial class AnnotationEditorControl : Grid
             succeeded = false;
         }
 
-        if (result.SaveCompleted) _controller.Undo.MarkSaved();
+        if (result.SaveCompleted)
+        {
+            _controller.Undo.MarkSaved();
+            _lastSavedCapture = result.SavedImage is { } saved ? new ClipboardCapture(saved.Id, saved.Revision) : null;
+        }
         bool savedCopyFailed = result.SaveCompleted && result.ClipboardCopyFailed;
         if (savedCopyFailed) _savedCopyPending = true;
         else if (copyOnly && !succeeded && _savedCopyPending && !HasUnsavedChanges) savedCopyFailed = true;
@@ -4249,6 +4299,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         // Copy is a secondary action: the editor stays open either way and the status line
         // reports the outcome. A failed closing commit also stays open so the user can retry.
         _commitInProgress = false;
+        ResumeDeferredDraft();
         IsHitTestVisible = true;
         SetStatus(savedCopyFailed
             ? UiText.Get("EditorFlow_SavedCopyFailed")

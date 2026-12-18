@@ -14,9 +14,26 @@ internal sealed partial class AnnotationEditorControl
 {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<BitmapSource, Lazy<byte[]>> DraftPngCache = new();
     internal event EventHandler? DraftChanged;
+    private bool _draftDeferred;
+
+    // A debounce tick is one-shot. A cancelled save dialog or search can outlive it
+    // without producing a new history entry. Re-arm just that skipped snapshot.
+    private void ResumeDeferredDraft()
+    {
+        if (!_draftDeferred || _completed || _commitInProgress || _redactionInProgress || _mosaicClosed) return;
+        _draftDeferred = false;
+        DraftChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     internal Task<DraftSnapshot?> CaptureDraftAsync()
     {
-        if (_completed || _commitInProgress || _redactionInProgress) return Task.FromResult<DraftSnapshot?>(null);
+        if (_completed) return Task.FromResult<DraftSnapshot?>(null);
+        if (_commitInProgress || _redactionInProgress)
+        {
+            _draftDeferred = true;
+            return Task.FromResult<DraftSnapshot?>(null);
+        }
+        _draftDeferred = false;
         // A draft writer holds its serialization lock while taking this snapshot. Defer an
         // unfinished mosaic so Don't save can retire the draft and close/cancel the worker.
         // Mosaic completion raises DraftChanged and schedules the next complete snapshot.

@@ -603,7 +603,8 @@ internal sealed class CapturePersistenceService
         IReadOnlyDictionary<string, BitmapSource> assetBitmaps,
         long? expectedContentRevision = null,
         BitmapSource? replacementOriginal = null,
-        Action? admitted = null)
+        Action? admitted = null,
+        CapturePng? png = null)
     {
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(flattened);
@@ -630,7 +631,7 @@ internal sealed class CapturePersistenceService
             if (replacementOriginal is not null && BeforeOriginalRewriteForTest is not null)
                 await BeforeOriginalRewriteForTest(record);
             FinalizeFiles files = await StaThreadTask.RunAsync(
-                () => WriteFinalizeFiles(record, flattened, document, assetBitmaps, replacementOriginal),
+                () => WriteFinalizeFiles(record, flattened, document, assetBitmaps, replacementOriginal, png),
                 "MyCapture capture persistence");
             await CompleteFinalizeAsync(record, files);
             ImagePersisted?.Invoke(this, record);
@@ -662,7 +663,8 @@ internal sealed class CapturePersistenceService
         BitmapSource flattened,
         AnnotationDocument document,
         IReadOnlyDictionary<string, BitmapSource> assetBitmaps,
-        BitmapSource? replacementOriginal)
+        BitmapSource? replacementOriginal,
+        CapturePng? png = null)
     {
         string directory = _queue.GetDirectory(record);
         Directory.CreateDirectory(directory);
@@ -685,10 +687,10 @@ internal sealed class CapturePersistenceService
             // UI thread later swaps these staged files as one non-interleavable commit window.
             CaptureAssetPng assets = CanonicalizeAssets(record, directory, stageDirectory, document, assetBitmaps, ref bytes);
 
-            bytes += ImageCodec.SavePng(
-                flattened,
-                Path.Combine(stageDirectory, CaptureFileNames.Rendered),
-                record.SourcePageUrl);
+            string renderedPath = Path.Combine(stageDirectory, CaptureFileNames.Rendered);
+            bytes += png is null
+                ? ImageCodec.SavePng(flattened, renderedPath, record.SourcePageUrl)
+                : png.Save(flattened, renderedPath, record.SourcePageUrl);
 
             document.NormalizeZIndices();
             string layersJson = document.ToJson();

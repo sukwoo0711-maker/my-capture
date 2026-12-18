@@ -168,6 +168,9 @@
             <MenuItem Tag="Compare" Header="{loc:Text Gallery.Compare}"
                       Command="{x:Static gallery:GalleryWindow.CompareCommand}"
                       CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+            <MenuItem Tag="Combine" Header="{loc:Text Combine.Action}" CommandParameter="{Binding}"
+                      AutomationProperties.Name="{loc:Text Combine.Action}" Command="{x:Static gallery:GalleryWindow.CombineCommand}"
+                      CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
             <MenuItem Tag="OpenWith" Header="{loc:Text OpenWith.Menu}" AutomationProperties.Name="{loc:Text OpenWith.Menu}" />
             <Separator />
             <MenuItem Tag="Copy" Header="{loc:Text Text_42A667BC71B0}" CommandParameter="{Binding}" Click="OnCopyClick" InputGestureText="Ctrl+C"
@@ -394,6 +397,16 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
+                                <Border x:Name="ClipboardBadge" Grid.ColumnSpan="2" HorizontalAlignment="Right"
+                                        Margin="6" Padding="6,3" CornerRadius="5" Background="{DynamicResource Text.Primary}"
+                                        IsHitTestVisible="False" Visibility="{Binding IsOnClipboard, Converter={StaticResource BoolToVisibility}}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <themes:SymbolIcon Size="13" Data="{StaticResource Icon.Copy}" Fill="Transparent"
+                                                           Stroke="{DynamicResource Surface.Raised}" Margin="0,0,4,0" />
+                                        <TextBlock Text="{loc:Text Library.ClipboardCurrent}" FontSize="{DynamicResource FontSize.Caption}"
+                                                   FontWeight="{DynamicResource FontWeight.ControlLabel}" Foreground="{DynamicResource Surface.Raised}" />
+                                    </StackPanel>
+                                </Border>
                                 <Border x:Name="VideoBadge" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                         Margin="5" Padding="5,2" CornerRadius="4" Background="{DynamicResource Surface.Raised}"
                                         IsHitTestVisible="False" Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}">
@@ -1904,6 +1917,24 @@
                             <TextBlock Grid.Column="2" Text="{Binding KeptCount}" Style="{StaticResource LibraryUx.NavCount}" />
                         </Grid>
                     </RadioButton>
+                    <Button x:Name="LocateClipboardButton" Click="OnLocateClipboardClick"
+                            Style="{StaticResource Button.GhostCompact}" HorizontalAlignment="Left" Margin="4,2,0,0"
+                            AutomationProperties.Name="{loc:Text Library.ClipboardLocate}" ToolTip="{loc:Text Library.ClipboardLocate}"
+                            Visibility="{Binding CanLocateClipboard, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel Orientation="Horizontal">
+                            <themes:SymbolIcon Size="16" Data="{StaticResource Icon.Copy}" Style="{StaticResource LibraryUx.CommandGlyph}" />
+                            <TextBlock Text="{loc:Text Library.ClipboardLocate}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="ReturnFromClipboardButton" Click="OnReturnFromClipboardClick"
+                            Style="{StaticResource Button.GhostCompact}" HorizontalAlignment="Left" Margin="4,2,0,0"
+                            AutomationProperties.Name="{loc:Text Library.ClipboardReturn}" ToolTip="Alt+←"
+                            Visibility="{Binding CanReturnFromClipboard, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel Orientation="Horizontal">
+                            <themes:SymbolIcon Size="16" Data="{StaticResource Icon.Undo}" Style="{StaticResource LibraryUx.CommandGlyph}" />
+                            <TextBlock Text="{loc:Text Library.ClipboardReturn}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
 
                 <Expander Grid.Row="2" Style="{StaticResource LibraryUx.Section}"
@@ -2159,6 +2190,10 @@
                                           ToolTip="{loc:Text LibraryUx_PreviewHint}" AutomationProperties.Name="{loc:Text LibraryUx_Preview}" />
                                 <MenuItem x:Name="CompareSelectedMenu" Header="{loc:Text Gallery.Compare}" IsEnabled="{Binding CanCompareSelected}" Command="{x:Static gallery:GalleryWindow.CompareCommand}"
                                           CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                <MenuItem x:Name="CombineSelectedMenu" Header="{loc:Text Combine.Action}"
+                                          AutomationProperties.Name="{loc:Text Combine.Action}" Command="{x:Static gallery:GalleryWindow.CombineCommand}"
+                                          CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                          ToolTipService.ShowOnDisabled="True" ToolTip="{loc:Text Combine.Choose}" />
                                 <Separator />
                                 <MenuItem x:Name="ReduceSelectedMenu" Header="{loc:Text LibrarySelection_Reduce}" Click="OnReducedExportClick"
                                           CommandParameter="{Binding SingleSelectedTile}"

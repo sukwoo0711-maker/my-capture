@@ -86,19 +86,28 @@ public sealed class GalleryController
                 return matched;
             });
         }
+        return OrderAndGroup(matches, folders, now, scope, sort, _queue.GetExportFileName, Heading(scope));
+    }
+
+    private string Heading(CaptureFolderScope scope) => scope.FolderId is { } folderId
+        ? _queue.GetFolderDisplayPath(folderId)
+        : scope.Date?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+            ?? UiText.Get("Folder410.TreeAll");
+
+    private static IReadOnlyList<GalleryGroupedRecords> OrderAndGroup(IEnumerable<CaptureRecord> matches,
+        CaptureFolder[] folders, DateTimeOffset now, CaptureFolderScope scope, GallerySortOrder sort,
+        Func<CaptureRecord, string> fileName, string heading)
+    {
         CaptureRecord[] ordered = (sort switch
         {
             GallerySortOrder.Oldest => matches.OrderBy(record => record.CreatedAt).ThenBy(record => record.Id),
-            GallerySortOrder.Name => matches.OrderBy(record => _queue.GetExportFileName(record),
+            GallerySortOrder.Name => matches.OrderBy(fileName,
                 StringComparer.CurrentCultureIgnoreCase).ThenBy(record => record.CreatedAt).ThenBy(record => record.Id),
             _ => matches.OrderByDescending(record => record.CreatedAt).ThenBy(record => record.Id),
         }).ToArray();
         if (!scope.IsAll || sort != GallerySortOrder.Newest)
         {
             if (ordered.Length == 0 && folders.Length == 0) return [];
-            string heading = scope.FolderId is { } folderId ? _queue.GetFolderDisplayPath(folderId)
-                : scope.Date?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
-                    ?? UiText.Get("Folder410.TreeAll");
             return [new GalleryGroupedRecords(new GalleryDateGroup(
                 scope.Date ?? DateOnly.FromDateTime(now.DateTime), heading), ordered) { Folders = folders }];
         }
@@ -110,6 +119,46 @@ public sealed class GalleryController
             .OrderByDescending(day => day.SortKey)
             .Select(day => new GalleryGroupedRecords(day, recordsByDay[day].ToArray()) { Folders = foldersByDay[day].ToArray() })
             .ToArray();
+    }
+
+    internal sealed record SearchResults(IReadOnlyList<GalleryGroupedRecords> Groups,
+        Dictionary<Guid, CaptureMatchField> MatchFields);
+
+    internal Task<SearchResults> SearchAsync(CaptureSearchQuery query, DateTimeOffset now, CaptureFolderScope scope,
+        GallerySortOrder sort, CancellationToken cancellation)
+    {
+        // The live queue, folders and user preferences belong to the dispatcher. Only
+        // immutable strings are shared. Reattach each result to its live tile by ID.
+        string heading = Heading(scope);
+        string prefix = _queue.FolderFilePrefix;
+        var live = _queue.RecordsInScope(scope).ToDictionary(record => record.Id);
+        var records = live.Values.Select(record => record.CreateSearchSnapshot()).ToArray();
+        var folders = new Dictionary<Guid, string>();
+        if (query.Tokens.Any(t => t.Field == CaptureSearchField.Folder))
+            foreach (CaptureRecord record in records)
+                if (record.FolderId is Guid id && !folders.ContainsKey(id))
+                    folders[id] = _queue.GetFolderDisplayPath(id);
+
+        return Task.Run(() =>
+        {
+            var fields = new Dictionary<Guid, CaptureMatchField>();
+            bool useName = query.Tokens.Any(t => t.Field == CaptureSearchField.Any);
+            string FileName(CaptureRecord record) => CaptureQueue.GetExportFileName(record, prefix);
+            bool Match(CaptureRecord record)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                string? path = record.FolderId is Guid id ? folders.GetValueOrDefault(id) : null;
+                if (!query.TryMatch(record, out var matched, path, useName ? FileName(record) : null)) return false;
+                fields.Add(record.Id, matched);
+                return true;
+            }
+            var groups = OrderAndGroup(records.Where(Match), [], now, scope, sort, FileName, heading);
+            cancellation.ThrowIfCancellationRequested();
+            return new SearchResults(groups.Select(g => g with
+            {
+                Records = g.Records.Select(record => live[record.Id]).ToArray(),
+            }).ToArray(), fields);
+        }, cancellation);
     }
 
     private bool MatchesSearch(CaptureRecord record, CaptureSearchQuery query, out CaptureMatchField fields,

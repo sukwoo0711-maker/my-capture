@@ -1,0 +1,112 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using MyCapture.App.Capture;
+using MyCapture.Core.Primitives;
+using MyCapture.Platform.Capture;
+using Xunit;
+
+namespace MyCapture.App.Tests;
+
+public sealed class BatchCaptureTests
+{
+    [Fact]
+    public void RegionsRememberPhysicalPixelsOrderAndHistory()
+    {
+        var model = new BatchRegions(new(-1600, -100, 3520, 1180), false);
+        void Drag(PointD start, PointD end, bool create = false)
+        {
+            model.Begin(start, 6, create);
+            model.Update(end);
+            model.End();
+        }
+        Drag(new(100, 100), new(-200, -40));
+        Drag(new(30, 20), new(400, 700), true);
+        Assert.Equal([new RectD(-200, -40, 300, 140), new RectD(30, 20, 370, 680)], model.Areas);
+        Drag(new(399, 699), new(700, 500));
+        Assert.Equal(new(30, 20, 670, 480), model.Areas[1]);
+        Drag(new(400, 300), new(3000, 3000));
+        Assert.Equal(new(1250, 600, 670, 480), model.Areas[1]);
+        model.Delete();
+        Assert.Single(model.Areas);
+        model.Undo();
+        Assert.Equal(2, model.Areas.Count);
+        model.Undo();
+        model.Undo();
+        Assert.Equal(300 * 140 + 370 * 680, model.Pixels);
+        model.Begin(new(-100, 20), 4, false);
+        model.Update(new(200, 200));
+        model.End(true);
+        Assert.Equal(-200, model.Areas[0].X);
+    }
+
+    [Fact]
+    public void SingleAreaReplacesAndTinyClicksDoNotOverwrite()
+    {
+        var model = new BatchRegions(new(0, 0, 640, 480), true);
+        foreach (var p in new[] { 1, 40, 80 })
+        {
+            model.Begin(new(p, p), 4, false);
+            model.Update(new(p + 32, p + 28));
+            model.End();
+        }
+        model.Begin(new(200, 240), 4, false);
+        model.End();
+        Assert.Equal(new(80, 80, 32, 28), Assert.Single(model.Areas));
+        model.Undo();
+        Assert.Equal(new(40, 40, 32, 28), Assert.Single(model.Areas));
+    }
+
+    [Fact]
+    public void MoreMenuDispatchesBatchCommandsAndRecordingDoesNotOfferThem() => StaTestHost.Run(() =>
+    {
+        var bar = new CaptureModeBar();
+        var actions = new List<CaptureSelectorAction>();
+        bar.ActionRequested += request => actions.Add(request.Action);
+        bar.Configure(true, true, true, otherActions: true);
+        foreach (var item in bar.CreateMoreMenu().Items.Cast<MenuItem>().Take(2))
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal([CaptureSelectorAction.MultipleRegions, CaptureSelectorAction.Continuous], actions);
+        bar.Configure(false, false, false, otherActions: true, recording: true);
+        Assert.Single(bar.CreateMoreMenu().Items);
+    });
+
+    [Fact]
+    public async Task SeriesAcquiresBeforePriorWriteFinishesBoundsBacklogAndContinuesAfterFailure()
+    {
+        var series = new CaptureSeries();
+        var first = new TaskCompletionSource<BitmapSource>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bitmap = BitmapSource.Create(5, 5, 96, 96, PixelFormats.Bgr32, null, new byte[100], 20);
+        bitmap.Freeze();
+        var writes = new List<int>();
+        var results = new List<Exception?>();
+        int grabs = 0;
+        bool Submit(int number) => series.TryTake(() =>
+        {
+            grabs++;
+            return number == 1 ? first.Task : Task.FromResult(bitmap);
+        }, image =>
+        {
+            Assert.Same(bitmap, image);
+            writes.Add(number);
+            return number == 2 ? Task.FromException(new IOException()) : Task.CompletedTask;
+        }, results.Add);
+        Assert.True(Submit(1));
+        Assert.True(Submit(2));
+        Assert.True(Submit(3));
+        Assert.False(Submit(4));
+        Assert.Equal(3, grabs);
+        Assert.Empty(writes);
+        first.SetResult(bitmap);
+        await series.Drained;
+        Assert.Equal([1, 2, 3], writes);
+        Assert.Equal(2, series.Count);
+        Assert.Equal(0, series.Pending);
+        Assert.IsType<IOException>(results[1]);
+        Assert.True(Submit(4));
+        await series.Drained;
+        Assert.Equal(3, series.Count);
+    }
+}

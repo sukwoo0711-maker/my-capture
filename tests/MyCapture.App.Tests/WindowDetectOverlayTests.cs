@@ -21,6 +21,32 @@ public sealed class WindowDetectOverlayTests
     private static readonly WindowCandidate Desktop = new(new IntPtr(12), new RectD(0, 0, 640, 360), "Desktop");
 
     [Fact]
+    public void QueuedWpfClickAndDragUseTheEventPixelsInsteadOfTheLaterWindow() => StaTestHost.Run(() =>
+    {
+        foreach (bool drag in new[] { false, true })
+        {
+            var view = DetectingView(() => new PointD(500, 300));
+            RegionSelectionEventArgs? confirmed = null;
+            view.SelectionConfirmed += (_, result) => confirmed = result;
+            try
+            {
+                Render(view);
+                view.InitializePointer();
+                PointD end = drag ? new(180, 170) : new(101, 100);
+                view.ReadMouseMessage = timestamp => timestamp == 1 ? new PointD(100, 100) : end;
+                view.SimulatePointerDown(new MouseButtonEventArgs(Mouse.PrimaryDevice, 1, MouseButton.Left));
+                Invoke(view, "OnMouseMove", new MouseEventArgs(Mouse.PrimaryDevice, 2) { RoutedEvent = Mouse.MouseMoveEvent });
+                view.SimulatePointerUp(new MouseButtonEventArgs(Mouse.PrimaryDevice, 3, MouseButton.Left));
+                PumpUntil(() => confirmed is not null);
+                Assert.NotNull(confirmed);
+                Assert.Equal(drag ? new RectD(100, 100, 80, 70) : Editor.ScreenBounds, confirmed.BitmapRegion);
+                Assert.Equal(drag ? null : Editor, confirmed.DetectedWindow);
+            }
+            finally { view.ReleaseResources(); }
+        }
+    });
+
+    [Fact]
     public void HoverHighlightsTheFrontmostWindowAndClickSelectsIt() => StaTestHost.Run(() =>
     {
         PointD pointer = new(100, 100);

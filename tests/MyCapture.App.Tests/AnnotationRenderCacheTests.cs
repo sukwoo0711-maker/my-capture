@@ -235,6 +235,81 @@ public sealed class AnnotationRenderCacheTests
         AssertTypingReuses("입력 중 자막이", "입력 중 자막이 길어짐", "typed after a move");
     });
 
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    public void MovingCaptionsReusesTheirGlyphsAndOutlinesAndMatchesFreshPixels(double scale) => StaTestHost.Run(() =>
+    {
+        var document = AnnotationDocument.CreateFor(Width, Height);
+        var store = new AnnotationImageStore();
+        var renderer = new AnnotationRenderer(store);
+        var caption = new TextAnnotation
+        {
+            Text = "편집 그룹 123", FontSize = 23, Rect = new RectD(49.25, 30.5, 181, 32),
+            HasOutline = true, OutlineStyle = TextOutlineStyle.Consistent, RotationDegrees = 12,
+        };
+        document.Add(caption);
+        DrawingGroup Draw()
+        {
+            var group = new DrawingGroup();
+            using (DrawingContext dc = group.Open()) renderer.Render(dc, document, scale, movingSelection: true);
+            return group;
+        }
+        var leaves = OutlineLeaves(Draw());
+        Assert.NotEmpty(leaves);
+        foreach (double distance in new[] { 6, 17.25, 0.5, -23.75 })
+        {
+            leaves = OutlineLeaves(Draw());
+            caption.Translate(distance, distance / 2);
+            List<Geometry> moved = OutlineLeaves(Draw());
+            Assert.Equal(leaves.Count, moved.Count);
+            for (int i = 0; i < leaves.Count; i++) Assert.Same(leaves[i], moved[i]);
+            // Release settles to the exact recorded position, including raster rounding.
+            AssertSamePaint(
+                () => Pixels(dc => new AnnotationRenderer(store).Render(dc, document, scale), scale),
+                () => Pixels(dc => renderer.Render(dc, document, scale), scale),
+                scale, $"offset by {distance}");
+        }
+    });
+
+    [Fact]
+    public void DraggingAll201ItemsReusesAll40CaptionsAndOneUndoRestoresThem() => StaTestHost.Run(() =>
+    {
+        var (document, assets, target) = ManyItems.Create(3840, 2160);
+        document.Add(new PenAnnotation { Points = [new PointD(20, 50), new PointD(24, 64)] });
+        var controller = new AnnotationEditorController(document, new UndoStack()) { Tool = EditorTool.Select };
+        var renderer = new AnnotationRenderer(AnnotationImageStore.FromDecoded(assets));
+        // Keep the fractional move and its inverse exactly representable in binary.
+        foreach (TextAnnotation caption in document.Items.OfType<TextAnnotation>())
+            caption.Rect = new RectD(Math.Round(caption.Rect.X), Math.Round(caption.Rect.Y),
+                caption.Rect.Width, caption.Rect.Height);
+        RectD[] original = document.Items.OfType<TextAnnotation>().Select(item => item.Rect).ToArray();
+        controller.SelectAll();
+        Assert.Equal(201, controller.SelectedItems.Count);
+        DrawingGroup[] Captions() => Resources(Record(renderer, document, controller.IsMovingSelection))
+            .OfType<DrawingGroup>().ToArray();
+        DrawingGroup[] glyphs = Captions();
+        Assert.Equal(40, glyphs.Length);
+        PointD press = new(target.Left, target.Top + target.Height / 2);
+        controller.PointerDown(press);
+        PointD position = press;
+        for (int i = 1; i <= 10; i++)
+        {
+            position = new PointD(press.X + i * 1.25, press.Y + i * 1.5);
+            controller.PointerMove(position);
+            Assert.True(controller.IsMovingSelection);
+            DrawingGroup[] moved = Captions();
+            Assert.Equal(glyphs.Length, moved.Length);
+            Assert.All(glyphs.Zip(moved), pair => Assert.Same(pair.First, pair.Second));
+        }
+        controller.PointerUp(position);
+        Assert.False(controller.IsMovingSelection);
+        Assert.All(glyphs.Zip(Captions()), pair => Assert.NotSame(pair.First, pair.Second));
+        Assert.True(controller.PerformUndo());
+        Assert.Equal(original, document.Items.OfType<TextAnnotation>().Select(item => item.Rect));
+    });
+
     [Fact]
     public void ItemsNoLongerDrawnAreReleasedAfterLaterPaints() => StaTestHost.Run(() =>
     {
@@ -374,12 +449,12 @@ public sealed class AnnotationRenderCacheTests
         return group;
     }
 
-    private static DrawingGroup Record(AnnotationRenderer renderer, AnnotationDocument document)
+    private static DrawingGroup Record(AnnotationRenderer renderer, AnnotationDocument document, bool movingSelection = false)
     {
         var group = new DrawingGroup();
         using (DrawingContext dc = group.Open())
         {
-            renderer.Render(dc, document, 1.0);
+            renderer.Render(dc, document, 1.0, movingSelection: movingSelection);
         }
 
         return group;

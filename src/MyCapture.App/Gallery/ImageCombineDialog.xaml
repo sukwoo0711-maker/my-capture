@@ -1,0 +1,197 @@
+<Window x:Class="MyCapture.App.Gallery.ImageCombineDialog"
+        x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:loc="clr-namespace:MyCapture.App.Localization"
+        Style="{DynamicResource Window.Standard}" Background="{DynamicResource Surface.Base}"
+        Foreground="{DynamicResource Text.Primary}" WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False" Width="1000" Height="688" MinWidth="700" MinHeight="430">
+    <Window.Resources>
+        <Style x:Key="Section" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="{DynamicResource FontSize.BodyLarge}" />
+            <Setter Property="FontWeight" Value="{DynamicResource FontWeight.Emphasis}" />
+            <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+        </Style>
+        <Style x:Key="Direction" TargetType="RadioButton">
+            <Setter Property="Margin" Value="3,0" />
+            <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Frame" Background="{DynamicResource Surface.Raised}" CornerRadius="6"
+                                BorderThickness="1" BorderBrush="{DynamicResource Border.Control}" Padding="4,9">
+                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Frame" Property="Background" Value="{DynamicResource Surface.Sunken}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Stroke.Selected}" />
+                                <Setter TargetName="Frame" Property="Background" Value="{DynamicResource Surface.Selected}" />
+                                <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Frame" Property="BorderThickness" Value="2" />
+                                <Setter TargetName="Frame" Property="Padding" Value="3,8" />
+                                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Border.Focus}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DirectionDiagram" TargetType="Path">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="20" />
+            <Setter Property="Margin" Value="0,0,0,6" />
+            <Setter Property="Stretch" Value="Fill" />
+            <Setter Property="StrokeThickness" Value="1.5" />
+            <Setter Property="StrokeLineJoin" Value="Round" />
+            <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+        </Style>
+    </Window.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition />
+            <ColumnDefinition Width="316" />
+        </Grid.ColumnDefinitions>
+        <Grid Background="{DynamicResource Surface.Sunken}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition />
+            </Grid.RowDefinitions>
+            <DockPanel Margin="24,18,24,0">
+                <CheckBox x:Name="ActualSize" DockPanel.Dock="Right" Content="{loc:Text Combine.ActualSize}"
+                          VerticalAlignment="Center" Click="OnZoomClick" />
+                <TextBlock x:Name="Dimensions" Foreground="{DynamicResource Text.Secondary}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <Grid Grid.Row="1" Margin="24,18,24,24">
+                <ScrollViewer x:Name="PreviewViewport" HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Disabled">
+                    <Image x:Name="Picture" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           AutomationProperties.Name="{loc:Text Combine.Preview}"
+                           RenderOptions.BitmapScalingMode="HighQuality" Stretch="Uniform" />
+                </ScrollViewer>
+                <TextBlock x:Name="Problem" TextWrapping="Wrap" VerticalAlignment="Center" HorizontalAlignment="Center"
+                           TextAlignment="Center" Margin="16" MaxWidth="340" AutomationProperties.LiveSetting="Polite" />
+            </Grid>
+        </Grid>
+        <ScrollViewer x:Name="SettingsPanel" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="20,20,20,12">
+                <TextBlock Text="{loc:Text Combine.Layout}" Style="{StaticResource Section}" Margin="0,0,0,12" />
+                <UniformGrid Rows="1" Columns="3" Margin="-3,0,-3,16">
+                    <RadioButton x:Name="VerticalMode" Style="{StaticResource Direction}" GroupName="Arrangement"
+                                 AutomationProperties.Name="{loc:Text Combine.Vertical}" IsChecked="True">
+                        <StackPanel>
+                            <Path Style="{StaticResource DirectionDiagram}" Data="M0,0 H24 V8 H0 Z M0,12 H24 V20 H0 Z" />
+                            <TextBlock Text="{loc:Text Combine.Vertical}" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="HorizontalMode" Style="{StaticResource Direction}" GroupName="Arrangement"
+                                 AutomationProperties.Name="{loc:Text Combine.Horizontal}">
+                        <StackPanel>
+                            <Path Style="{StaticResource DirectionDiagram}" Data="M0,0 H10 V20 H0 Z M14,0 H24 V20 H14 Z" />
+                            <TextBlock Text="{loc:Text Combine.Horizontal}" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="GridMode" Style="{StaticResource Direction}" GroupName="Arrangement"
+                                 AutomationProperties.Name="{loc:Text Combine.Grid}">
+                        <StackPanel>
+                            <Path Style="{StaticResource DirectionDiagram}" Data="M0,0 H10 V8 H0 Z M14,0 H24 V8 H14 Z M0,12 H10 V20 H0 Z M14,12 H24 V20 H14 Z" />
+                            <TextBlock Text="{loc:Text Combine.Grid}" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+                </UniformGrid>
+                <UniformGrid Columns="2" Rows="1" Margin="0,0,0,10">
+                    <StackPanel Margin="0,0,6,0">
+                        <TextBlock Text="{loc:Text Combine.Gap}" Margin="0,0,0,5" />
+                        <TextBox x:Name="Gap" Text="12" MaxLength="4" AutomationProperties.Name="{loc:Text Combine.Gap}" />
+                    </StackPanel>
+                    <StackPanel Margin="6,0,0,0" IsEnabled="{Binding IsChecked, ElementName=GridMode}">
+                        <TextBlock Text="{loc:Text Combine.Columns}" Margin="0,0,0,5" />
+                        <TextBox x:Name="Columns" MaxLength="2" AutomationProperties.Name="{loc:Text Combine.Columns}" />
+                    </StackPanel>
+                </UniformGrid>
+                <Grid Margin="0,0,0,4">
+                    <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="92" /></Grid.ColumnDefinitions>
+                    <CheckBox x:Name="MatchWidth" Content="{loc:Text Combine.Width}" VerticalAlignment="Center" />
+                    <TextBox x:Name="WidthPixels" IsEnabled="{Binding IsChecked, ElementName=MatchWidth}"
+                             Grid.Column="1" MaxLength="5" AutomationProperties.Name="{loc:Text Combine.Width}" />
+                </Grid>
+                <CheckBox x:Name="Numbered" Content="{loc:Text Combine.Numbered}" />
+                <Border Height="1" Margin="0,15,0,15" Background="{DynamicResource Border.Subtle}" />
+                <TextBlock Text="{loc:Text ContactSheet.Order}" Style="{StaticResource Section}" Margin="0,0,0,8" />
+                <ListBox x:Name="Order" Height="188" Background="{DynamicResource Surface.Base}"
+                         BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1"
+                         HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         AutomationProperties.Name="{loc:Text ContactSheet.Order}" PreviewKeyDown="OnOrderKey">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
+                            <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Border x:Name="Row" Background="Transparent" BorderBrush="Transparent"
+                                                Padding="8,5" BorderThickness="1" Margin="2,1" CornerRadius="4">
+                                            <ContentPresenter />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource Surface.Sunken}" />
+                                            </Trigger>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource Surface.Selected}" />
+                                            </Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                                <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Border.Focus}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="54" /><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <Image Source="{Binding Source}" Width="46" Height="30" HorizontalAlignment="Left"
+                                       RenderOptions.BitmapScalingMode="HighQuality" Stretch="Uniform" />
+                                <TextBlock Text="{Binding Label}" Grid.Column="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding Dimensions}" Grid.Column="2" Foreground="{DynamicResource Text.Secondary}"
+                                           FontSize="{DynamicResource FontSize.Caption}" VerticalAlignment="Center" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <UniformGrid Columns="2" Margin="0,8,0,0">
+                    <Button x:Name="MoveUp" Content="{loc:Text ContactSheet.MoveUp}" Style="{DynamicResource Button.Secondary}"
+                            Click="OnMove" ToolTip="Alt+↑" AutomationProperties.AcceleratorKey="Alt+Up" Margin="0,0,4,0" />
+                    <Button x:Name="MoveDown" Content="{loc:Text ContactSheet.MoveDown}" Style="{DynamicResource Button.Secondary}"
+                            Click="OnMove" ToolTip="Alt+↓" AutomationProperties.AcceleratorKey="Alt+Down" Margin="4,0,0,0" />
+                </UniformGrid>
+            </StackPanel>
+        </ScrollViewer>
+        <Border Grid.Row="1" Grid.ColumnSpan="2" BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="0,1,0,0" Padding="20,14">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="Edit" Content="{loc:Text Combine.Edit}" Style="{DynamicResource Button.Secondary}"
+                            Margin="0,0,8,0" Click="OnSave" />
+                    <Button x:Name="Save" Content="{loc:Text Combine.Save}" Style="{DynamicResource Button.Primary}"
+                            IsDefault="True" Margin="0,0,8,0" Click="OnSave" />
+                    <Button Content="{loc:Text Library.Action.Cancel}" Style="{DynamicResource Button.Secondary}" IsCancel="True" />
+                </StackPanel>
+                <TextBlock x:Name="Status" Text="{loc:Text Combine.Hint}" VerticalAlignment="Center" TextWrapping="Wrap"
+                           Margin="0,0,16,0" Foreground="{DynamicResource Text.Secondary}" AutomationProperties.LiveSetting="Polite" />
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

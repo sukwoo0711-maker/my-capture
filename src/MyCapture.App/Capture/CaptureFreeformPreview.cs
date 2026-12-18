@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
 
 namespace MyCapture.App.Capture;
@@ -15,11 +16,14 @@ namespace MyCapture.App.Capture;
 internal sealed class CaptureFreeformPreview : IDisposable
 {
     internal const int TileSize = 64;
-    private readonly BitmapSource _source;
+    private readonly FreeformPixelCache _source;
     private readonly int _width, _height, _columns;
     private readonly int[] _winding;
+    private bool _subtract;
     private readonly byte[] _borderCoverage, _glowCoverage;
     private readonly uint[] _sourceRow;
+    private readonly (int Offset, uint Color)[] _closingEdge;
+    private int _closingCount;
     private readonly Tile[] _tiles;
     private readonly int[] _dirtyTiles;
     private readonly MemoryMappedFile _section;
@@ -28,7 +32,7 @@ internal sealed class CaptureFreeformPreview : IDisposable
     private readonly int _stride;
     private int _dirtyCount;
     private readonly ScaleTransform _scale;
-    private readonly Color _border, _glow;
+    private readonly Color _border, _glow, _keyline;
     private readonly double _borderRadius, _glowRadius;
 
     internal ContainerVisual Visual { get; } = new();
@@ -39,11 +43,13 @@ internal sealed class CaptureFreeformPreview : IDisposable
     internal RectD LastChangedTileBounds { get; private set; }
     internal RectD ChangedTileBounds(int index) => _tiles[_dirtyTiles[index]].Bounds;
 
-    internal CaptureFreeformPreview(BitmapSource source, double dipPerPixelX, double dipPerPixelY, Pen border, Pen innerGlow)
+    internal CaptureFreeformPreview(BitmapSource source, double dipPerPixelX, double dipPerPixelY, Pen border, Pen innerGlow,
+        Pen? keyline = null)
     {
-        _source = source.Format == PixelFormats.Pbgra32 ? source
+        BitmapSource premultiplied = source.Format == PixelFormats.Pbgra32 ? source
             : new FormatConvertedBitmap(source, PixelFormats.Pbgra32, null, 0);
-        if (!_source.IsFrozen) _source.Freeze();
+        if (!premultiplied.IsFrozen) premultiplied.Freeze();
+        _source = new FreeformPixelCache(premultiplied);
         _width = source.PixelWidth;
         _height = source.PixelHeight;
         _columns = (_width + TileSize - 1) / TileSize;
@@ -52,6 +58,7 @@ internal sealed class CaptureFreeformPreview : IDisposable
         _borderCoverage = new byte[_winding.Length];
         _glowCoverage = new byte[_winding.Length];
         _sourceRow = new uint[_width];
+        _closingEdge = new (int, uint)[Math.Max(_width, _height)];
         _stride = checked(_width * 4);
         _tiles = new Tile[checked(_columns * rows)];
         _dirtyTiles = new int[_tiles.Length];
@@ -59,6 +66,7 @@ internal sealed class CaptureFreeformPreview : IDisposable
         Visual.Transform = _scale;
         _border = BrushColor(border.Brush);
         _glow = BrushColor(innerGlow.Brush);
+        _keyline = keyline is null ? Colors.Black : BrushColor(keyline.Brush);
         double pixel = Math.Max(double.Epsilon, Math.Min(dipPerPixelX, dipPerPixelY));
         _borderRadius = border.Thickness / pixel / 2;
         _glowRadius = innerGlow.Thickness / pixel / 2;
@@ -96,14 +104,31 @@ internal sealed class CaptureFreeformPreview : IDisposable
         if (_scale.ScaleY != y) _scale.ScaleY = y;
     }
 
-    internal void Append(PointD first, PointD previous, PointD next)
+    internal void Append(PointD first, PointD previous, PointD next, bool showClosingEdge = false)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
         _dirtyCount = 0;
         try
         {
+            EraseClosingEdge();
             AddTriangle(first, previous, next);
             AddStroke(previous, next);
+            if (showClosingEdge) DrawClosingEdge(first, next);
+        }
+        finally { PresentChangedTiles(); }
+    }
+
+    internal void SetDraft(FreeformMask? mask, bool subtract)
+    {
+        Clear();
+        if (mask is null) return;
+        _subtract = subtract;
+        FreeformWinding.Seed(_winding, _width, mask);
+        _dirtyCount = 0;
+        try
+        {
+            for (int y = (int)mask.Bounds.Top; y < mask.Bounds.Bottom; y++)
+                UpdateRun((int)mask.Bounds.Left, y, mask.Width);
         }
         finally { PresentChangedTiles(); }
     }
@@ -111,9 +136,11 @@ internal sealed class CaptureFreeformPreview : IDisposable
     internal unsafe void Clear()
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
+        _subtract = false;
         Array.Clear(_winding);
         Array.Clear(_borderCoverage);
         Array.Clear(_glowCoverage);
+        _closingCount = 0;
         _dirtyCount = 0;
         try
         {
@@ -144,11 +171,41 @@ internal sealed class CaptureFreeformPreview : IDisposable
         _section.Dispose();
     }
 
+    // A dashed straight edge shows where release will close the shape. Restore the old
+    // pixels before the next triangle so the guide never contributes to winding or stroke.
+    // The same tile invalidations cover the guide, even across a desktop-sized diagonal.
+    private unsafe void DrawClosingEdge(PointD first, PointD next)
+    {
+        int x = (int)Math.Round(first.X), y = (int)Math.Round(first.Y);
+        int dx = (int)Math.Round(next.X) - x, dy = (int)Math.Round(next.Y) - y;
+        int steps = Math.Max(Math.Abs(dx), Math.Abs(dy));
+        for (int i = 0; i < steps; i++)
+        {
+            int px = x + (int)Math.Round((double)dx * i / steps);
+            int py = y + (int)Math.Round((double)dy * i / steps);
+            if ((uint)px >= _width || (uint)py >= _height) continue;
+            int offset = py * _width + px;
+            uint color = ((uint*)_pixels)[offset];
+            _closingEdge[_closingCount++] = (offset, color);
+            WritePixel(px, py, Over(color, i % 8 < 4 ? _border : _keyline, 255));
+        }
+    }
+
+    private void EraseClosingEdge()
+    {
+        for (int i = 0; i < _closingCount; i++)
+        {
+            (int offset, uint color) = _closingEdge[i];
+            WritePixel(offset % _width, offset / _width, color);
+        }
+        _closingCount = 0;
+    }
+
     private void AddTriangle(PointD a, PointD b, PointD c)
     {
         double cross = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
         if (cross == 0) return;
-        int direction = cross > 0 ? 1 : -1;
+        int direction = cross > 0 ? FreeformWinding.Step : -FreeformWinding.Step;
         int top = Math.Clamp((int)Math.Ceiling(Math.Min(a.Y, Math.Min(b.Y, c.Y)) - 0.5), 0, _height);
         int bottom = Math.Clamp((int)Math.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y)) - 0.5), 0, _height);
         for (int y = top; y < bottom; y++)
@@ -166,7 +223,7 @@ internal sealed class CaptureFreeformPreview : IDisposable
                 int offset = y * _width + x;
                 int before = _winding[offset], after = before + direction;
                 _winding[offset] = after;
-                bool changed = (before == 0) != (after == 0);
+                bool changed = FreeformWinding.Inside(before, _subtract) != FreeformWinding.Inside(after, _subtract);
                 if (changed && run < 0) run = x;
                 else if (!changed && run >= 0) { UpdateRun(run, y, x - run); run = -1; }
             }
@@ -225,26 +282,33 @@ internal sealed class CaptureFreeformPreview : IDisposable
     private static byte Coverage(double radius, double distance) =>
         (byte)Math.Round(Math.Clamp(radius + 0.5 - distance, 0, 1) * 255);
 
-    private unsafe void UpdateRun(int x, int y, int width)
+    private void UpdateRun(int x, int y, int width)
     {
-        _source.CopyPixels(new Int32Rect(x, y, width, 1), _sourceRow, _width * 4, 0);
+        _source.CopyRow(x, y, _sourceRow.AsSpan(0, width));
         for (int local = 0; local < width; local++)
         {
             int absoluteX = x + local, offset = y * _width + absoluteX;
-            uint pixel = _winding[offset] != 0 ? _sourceRow[local] : 0;
+            bool inside = FreeformWinding.Inside(_winding[offset], _subtract);
+            uint pixel = inside ? _sourceRow[local] : 0;
             // The existing selection's three-pixel low-opacity accent is clipped to its inside.
-            if (_winding[offset] != 0) pixel = Over(pixel, _glow, _glowCoverage[offset]);
+            if (inside) pixel = Over(pixel, _glow, _glowCoverage[offset]);
+            if (inside && (_winding[offset] & FreeformWinding.Edge) != 0) pixel = Over(pixel, _border, 255);
             pixel = Over(pixel, _border, _borderCoverage[offset]);
-            int index = y / TileSize * _columns + absoluteX / TileSize;
-            Tile tile = _tiles[index];
-            uint* destination = (uint*)((byte*)_pixels + y * _stride) + absoluteX;
-            if (*destination == pixel) continue;
-            MarkDirty(index);
-            *destination = pixel;
-            tile.Include(absoluteX - tile.X, y - tile.Y);
-            tile.Used = true;
-            PixelsWritten++;
+            WritePixel(absoluteX, y, pixel);
         }
+    }
+
+    private unsafe void WritePixel(int x, int y, uint pixel)
+    {
+        uint* destination = (uint*)((byte*)_pixels + y * _stride) + x;
+        if (*destination == pixel) return;
+        int index = y / TileSize * _columns + x / TileSize;
+        Tile tile = _tiles[index];
+        MarkDirty(index);
+        *destination = pixel;
+        tile.Include(x - tile.X, y - tile.Y);
+        tile.Used = true;
+        PixelsWritten++;
     }
 
     private static uint Over(uint below, Color color, byte coverage)

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Diagnostics;
+using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
 
 namespace MyCapture.App.Capture;
@@ -20,7 +21,10 @@ internal sealed class NativeSelectorDib : IDisposable
     // Allocated only after entering freeform. Signed fan-triangle windings let a new point
     // change only its closing triangle, including when a stroke crosses itself.
     private int[]? _freeformWinding;
+    private FreeformPixelCache? _freeformSource;
     private bool _freeform;
+    private bool _freeformSubtract;
+    private uint _freeformEdge;
     internal IntPtr Bitmap { get; private set; }
     internal IntPtr Dc { get; private set; }
     internal IntPtr Bits { get; private set; }
@@ -193,9 +197,24 @@ internal sealed class NativeSelectorDib : IDisposable
     internal void BeginFreeform()
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
-        _freeformWinding ??= new int[checked(Width * Height)];
-        Array.Clear(_freeformWinding);
+        if (_freeformWinding is null) _freeformWinding = new int[checked(Width * Height)];
+        else Array.Clear(_freeformWinding);
+        _freeformSource ??= new FreeformPixelCache(_source!);
         _freeform = true;
+        _freeformSubtract = false;
+        _freeformEdge = 0;
+    }
+
+    internal void SetFreeformDraft(FreeformMask? mask, bool subtract, uint edge, Int32Rect dirty)
+    {
+        if (mask is null) { EndFreeform(dirty); return; }
+        BeginFreeform();
+        FreeformWinding.Seed(_freeformWinding!, Width, mask);
+        _freeformSubtract = subtract;
+        _freeformEdge = 0xff000000u | ((edge & 255) << 16) | (edge & 0xff00) | ((edge >> 16) & 255);
+        _ = NativeSelectorInterop.GdiFlush();
+        Update(dirty);
+        CompositeStamps(dirty);
     }
 
     internal void EndFreeform(Int32Rect dirty)
@@ -220,12 +239,21 @@ internal sealed class NativeSelectorDib : IDisposable
         if (!_freeform || _freeformWinding is null) return;
         double cross = (previous.X - first.X) * (next.Y - first.Y) - (next.X - first.X) * (previous.Y - first.Y);
         if (cross == 0) return;
-        int direction = cross > 0 ? 1 : -1;
+        int direction = cross > 0 ? FreeformWinding.Step : -FreeformWinding.Step;
         int top = Math.Clamp((int)Math.Ceiling(Math.Min(first.Y, Math.Min(previous.Y, next.Y)) - 0.5), 0, Height);
         int bottom = Math.Clamp((int)Math.Ceiling(Math.Max(first.Y, Math.Max(previous.Y, next.Y)) - 0.5), 0, Height);
         _ = NativeSelectorInterop.GdiFlush();
+        // Keep repaint damage close to the diagonal without a user32 call per scanline.
+        int bandLeft = Width, bandRight = 0, bandTop = top;
         for (int y = top; y < bottom; y++)
         {
+            if (y - bandTop == 32)
+            {
+                InvalidateBand(window, bandLeft, bandTop, bandRight, y);
+                bandLeft = Width;
+                bandRight = 0;
+                bandTop = y;
+            }
             double left = double.PositiveInfinity, right = double.NegativeInfinity;
             TriangleIntersection(first, previous, y + 0.5, ref left, ref right);
             TriangleIntersection(previous, next, y + 0.5, ref left, ref right);
@@ -240,16 +268,17 @@ internal sealed class NativeSelectorDib : IDisposable
                 int before = _freeformWinding[offset];
                 int after = before + direction;
                 _freeformWinding[offset] = after;
-                bool changed = (before == 0) != (after == 0);
+                bool changed = FreeformWinding.Inside(before, _freeformSubtract) != FreeformWinding.Inside(after, _freeformSubtract);
                 if (changed && changedStart < 0) changedStart = x;
                 else if (!changed && changedStart >= 0)
                 {
-                    UpdateFreeformRun(changedStart, y, x - changedStart, window);
+                    UpdateFreeformRun(changedStart, y, x, ref bandLeft, ref bandRight);
                     changedStart = -1;
                 }
             }
-            if (changedStart >= 0) UpdateFreeformRun(changedStart, y, end - changedStart, window);
+            if (changedStart >= 0) UpdateFreeformRun(changedStart, y, end, ref bandLeft, ref bandRight);
         }
+        InvalidateBand(window, bandLeft, bandTop, bandRight, bottom);
     }
 
     private static void TriangleIntersection(PointD a, PointD b, double y, ref double left, ref double right)
@@ -260,14 +289,43 @@ internal sealed class NativeSelectorDib : IDisposable
         right = Math.Max(right, x);
     }
 
-    private void UpdateFreeformRun(int x, int y, int width, IntPtr window)
+    private unsafe void UpdateFreeformRun(int x, int y, int end, ref int bandLeft, ref int bandRight)
     {
-        var dirty = new Int32Rect(x, y, width, 1);
-        Update(dirty);
+        var dirty = new Int32Rect(x, y, end - x, 1);
+        var row = new Span<uint>((byte*)Bits + y * Stride + x * 4, dirty.Width);
+        _freeformSource!.CopyRow(x, y, row);
+        PaintFreeformRow(row, _freeformWinding!.AsSpan(y * Width + x, dirty.Width));
+        PixelsUpdated += dirty.Width;
         CompositeStamps(dirty);
-        if (window == IntPtr.Zero) return;
-        var native = new NativeSelectorInterop.Rect(x, y, width, 1);
+        bandLeft = Math.Min(bandLeft, x);
+        bandRight = Math.Max(bandRight, end);
+    }
+
+    private static void InvalidateBand(IntPtr window, int left, int top, int right, int bottom)
+    {
+        if (window == IntPtr.Zero || left >= right) return;
+        var native = new NativeSelectorInterop.Rect(left, top, right - left, bottom - top);
         _ = NativeSelectorInterop.InvalidateRect(window, ref native, false);
+    }
+
+    private void PaintFreeformRow(Span<uint> row, ReadOnlySpan<int> winding)
+    {
+        int run = 0;
+        while (run < row.Length)
+        {
+            bool inside = FreeformWinding.Inside(winding[run], _freeformSubtract);
+            int end = run + 1;
+            while (end < row.Length && FreeformWinding.Inside(winding[end], _freeformSubtract) == inside) end++;
+            if (inside)
+            {
+                NativeSelectorPixels.MakeOpaque(row[run..end]);
+                if (_freeformEdge != 0)
+                    for (int i = run; i < end; i++)
+                        if ((winding[i] & FreeformWinding.Edge) != 0) row[i] = _freeformEdge;
+            }
+            else _pixels.Dim(row[run..end]);
+            run = end;
+        }
     }
 
     internal IReadOnlyList<Int32Rect> SetStamps(IReadOnlyList<NativeSelectorStamp> stamps)
@@ -337,16 +395,7 @@ internal sealed class NativeSelectorDib : IDisposable
             var row = new Span<uint>((byte*)Bits + y * Stride + region.X * 4, region.Width);
             if (_freeform && _freeformWinding is { } winding)
             {
-                int run = 0;
-                while (run < row.Length)
-                {
-                    bool inside = winding[y * Width + region.X + run] != 0;
-                    int end = run + 1;
-                    while (end < row.Length && (winding[y * Width + region.X + end] != 0) == inside) end++;
-                    if (inside) NativeSelectorPixels.MakeOpaque(row[run..end]);
-                    else _pixels.Dim(row[run..end]);
-                    run = end;
-                }
+                PaintFreeformRow(row, winding.AsSpan(y * Width + region.X, region.Width));
                 continue;
             }
             if (y < Reveal.Y || y >= Reveal.Y + Reveal.Height || Reveal.Width == 0)
@@ -378,6 +427,7 @@ internal sealed class NativeSelectorDib : IDisposable
         Bitmap = Dc = Bits = _previous = IntPtr.Zero;
         _source = null;
         _freeformWinding = null;
+        _freeformSource = null;
         _stamps = [];
         _anchorStamp = null;
     }

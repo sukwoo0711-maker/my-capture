@@ -20,7 +20,11 @@ public sealed partial class GalleryViewModel
 {
     private IReadOnlyList<GalleryBreadcrumb> _breadcrumb = [];
     private bool _isAllItemsDropTarget;
-    private sealed record NavigationLocation(CaptureFolderScope Scope, GalleryFilter Filter, string? Tag);
+    // Ordinary folder navigation keeps the current search. A jump to the clipboard
+    // can cross both the search and the folder, so keep a reversible visit by ID.
+    private sealed record ClipboardVisit(string Query, IReadOnlyList<Guid> Selection, Guid? Anchor, double Offset, bool Return);
+    private sealed record NavigationLocation(CaptureFolderScope Scope, GalleryFilter Filter, string? Tag,
+        ClipboardVisit? Visit = null);
     private readonly Stack<NavigationLocation> _backHistory = new();
     private readonly Stack<NavigationLocation> _forwardHistory = new();
     private NavigationLocation CurrentLocation => new(_scope, _filter, _selectedTag);
@@ -32,10 +36,10 @@ public sealed partial class GalleryViewModel
     private bool IsValidLocation(NavigationLocation location) =>
         location.Scope.FolderId is not { } id || _controller.Queue.FindFolder(id) is not null;
 
-    private void ChangeLocation(NavigationLocation location, bool remember = true)
+    private void ChangeLocation(NavigationLocation location, bool remember = true, bool force = false)
     {
         if (IsRefreshingFolderTree || !IsValidLocation(location)) return;
-        if (location == CurrentLocation && _revealedFolderId is null) return;
+        if (!force && location == CurrentLocation && _revealedFolderId is null) return;
         if (remember && location != CurrentLocation)
         {
             _backHistory.Push(CurrentLocation);
@@ -45,20 +49,69 @@ public sealed partial class GalleryViewModel
         _scope = location.Scope;
         _filter = location.Filter;
         _selectedTag = location.Tag;
+        if (location.Visit is { } visit && _searchQuery != visit.Query)
+        {
+            _searchQuery = visit.Query;
+            PrepareSearch();
+            Raise(nameof(SearchQuery));
+        }
         Raise(nameof(Filter));
         Refresh();
+        if (location.Visit is { } snapshot)
+        {
+            Selection.Restore(snapshot.Selection, snapshot.Anchor);
+            PublishSelection();
+        }
     }
 
-    public bool NavigateBack() => NavigateHistory(_backHistory, _forwardHistory);
-    public bool NavigateForward() => NavigateHistory(_forwardHistory, _backHistory);
+    public bool NavigateBack() => NavigateBack(0);
+    public bool NavigateForward() => NavigateForward(0);
+    internal bool NavigateBack(double offset) => NavigateHistory(_backHistory, _forwardHistory, offset);
+    internal bool NavigateForward(double offset) => NavigateHistory(_forwardHistory, _backHistory, offset);
+    internal double? RestoredClipboardOffset { get; private set; }
 
-    private bool NavigateHistory(Stack<NavigationLocation> source, Stack<NavigationLocation> destination)
+    private NavigationLocation SnapshotVisit(double offset, bool returning) => CurrentLocation with
     {
+        Visit = new(SearchQuery, Selection.SelectedIds, Selection.Anchor, offset, returning),
+    };
+
+    public bool CanReturnFromClipboard => _backHistory.TryPeek(out var entry)
+        && entry.Visit is { Return: true } && IsValidLocation(entry);
+
+    public bool CanLocateClipboard => !CanReturnFromClipboard && ClipboardRecord is not null;
+
+    private CaptureRecord? ClipboardRecord => _clipboard is { } image && !_leaving.Contains(image.Id)
+        && _controller.Find(image.Id) is { } record && MatchesClipboard(record) ? record : null;
+
+    internal Guid? LocateClipboard(double offset)
+    {
+        if (IsRefreshingFolderTree || ClipboardRecord is not { } record) return null;
+        _backHistory.Push(SnapshotVisit(offset, returning: true));
+        _forwardHistory.Clear();
+        if (Selection.IsVisible(record.Id))
+            RefreshNavigation();
+        else
+        {
+            var scope = record.FolderId is Guid id ? CaptureFolderScope.ForFolder(id) : CaptureFolderScope.All;
+            _searchQuery = string.Empty;
+            PrepareSearch();
+            Raise(nameof(SearchQuery));
+            // Even if this is already the right folder, removing a filter or a
+            // search must rebuild the projection. Keep still-visible selections.
+            ChangeLocation(new(scope, GalleryFilter.All, null), remember: false, force: true);
+        }
+        return record.Id;
+    }
+
+    private bool NavigateHistory(Stack<NavigationLocation> source, Stack<NavigationLocation> destination, double offset)
+    {
+        RestoredClipboardOffset = null;
         if (IsRefreshingFolderTree) return false;
         while (source.TryPop(out NavigationLocation? location))
         {
             if (!IsValidLocation(location) || location == CurrentLocation) continue;
-            destination.Push(CurrentLocation);
+            RestoredClipboardOffset = location.Visit?.Offset;
+            destination.Push(location.Visit is { } visit ? SnapshotVisit(offset, !visit.Return) : CurrentLocation);
             ChangeLocation(location, remember: false);
             return true;
         }
@@ -248,5 +301,6 @@ public sealed partial class GalleryViewModel
         nameof(KeptAccessibleName), nameof(FolderSectionToolTip), nameof(ShowLocationHeader), nameof(ShowSaveHere),
         nameof(SavesNewCapturesHere), nameof(SaveHereToolTip), nameof(ShowNewCaptureDestination), nameof(ShowResultCount),
         nameof(CanNavigateBack), nameof(CanNavigateForward), nameof(CanNavigateParent),
+        nameof(CanLocateClipboard), nameof(CanReturnFromClipboard),
     ];
 }

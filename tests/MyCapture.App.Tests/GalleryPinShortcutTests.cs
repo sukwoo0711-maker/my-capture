@@ -25,6 +25,69 @@ namespace MyCapture.App.Tests;
 public sealed class GalleryPinShortcutTests
 {
     [Fact]
+    public Task GalleryPinQueue_OpensInOrderAndIgnoresChangedOrHiddenImages() =>
+        SettingsThemePreviewTests.RunIsolated(nameof(GalleryPinQueue_OpensInOrderAndIgnoresChangedOrHiddenImages), () =>
+        {
+            var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            application.Resources["BoolToVisibility"] = new BoolToVisibilityConverter();
+            application.Resources["PinLabel"] = new PinLabelConverter();
+            application.Resources["IsHeaderRow"] = new IsHeaderRowConverter();
+            using var fixture = new Fixture();
+            var window = fixture.Window;
+            using var started = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                var widths = new List<int>();
+                window.FloatRequested += (_, source) => widths.Add(source.Image.PixelWidth);
+                int calls = 0;
+                var decode = window.DecodePinForTest;
+                window.DecodePinForTest = path =>
+                {
+                    Interlocked.Increment(ref calls);
+                    started.Set();
+                    if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+                    return decode(path);
+                };
+                void Request(CaptureRecord item)
+                {
+                    ListBoxItem card = FindTile(window, item.Id);
+                    var button = VisualDescendants(card).OfType<Button>().Single(b => b.Name == "PinButton");
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                Request(fixture.First);
+                PumpUntil(window, () => started.IsSet);
+                Request(fixture.First);
+                Request(fixture.Second);
+                Assert.Empty(widths);
+                Assert.Equal(1, calls);
+                release.Set();
+                PumpUntil(window, () => window.OpeningPins.IsCompletedSuccessfully);
+                Assert.Equal([2, 3], widths);
+                release.Reset();
+                started.Reset();
+                Request(fixture.First);
+                PumpUntil(window, () => started.IsSet);
+                fixture.First.ContentRevision++;
+                release.Set();
+                PumpUntil(window, () => window.OpeningPins.IsCompletedSuccessfully);
+                Assert.Equal([2, 3], widths);
+                release.Reset();
+                started.Reset();
+                Request(fixture.Second);
+                PumpUntil(window, () => started.IsSet);
+                window.Hide();
+                release.Set();
+                PumpUntil(window, () => window.OpeningPins.IsCompletedSuccessfully);
+                Assert.Equal([2, 3], widths);
+                Assert.Equal(4, calls);
+            }
+            finally { release.Set(); window.CloseForExit(); application.Shutdown(); }
+        }, typeof(GalleryPinShortcutTests));
+
+    [Fact]
     public Task PinAndKeepKeysTargetOneTileAndPreserveTextInput() =>
         SettingsThemePreviewTests.RunIsolated(nameof(PinAndKeepKeysTargetOneTileAndPreserveTextInput), () =>
         {
@@ -55,7 +118,17 @@ public sealed class GalleryPinShortcutTests
                 window.Activate();
                 Assert.True(imageTile.Focus());
                 Assert.Same(imageTile, Keyboard.FocusedElement);
+                int uiThread = Environment.CurrentManagedThreadId;
+                int decoderThread = uiThread;
+                var decode = window.DecodePinForTest;
+                window.DecodePinForTest = path =>
+                {
+                    decoderThread = Environment.CurrentManagedThreadId;
+                    return decode(path);
+                };
                 Assert.True(PressTile(imageTile, Key.P).Handled);
+                PumpUntil(window, () => window.OpeningPins.IsCompletedSuccessfully);
+                Assert.NotEqual(uiThread, decoderThread);
                 Assert.Equal(3, Assert.Single(floated).PixelWidth);
                 Assert.Equal(fixture.Second.SourceDocumentPath, Assert.Single(sources).DocumentPath);
                 Assert.False(fixture.First.IsPinned);
@@ -146,6 +219,7 @@ public sealed class GalleryPinShortcutTests
                 Assert.True(selectedPin.IsEnabled);
                 Assert.Same(fixture.Model.FindTile(fixture.Second.Id), selectedPin.CommandParameter);
                 selectedPin.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                PumpUntil(window, () => window.OpeningPins.IsCompletedSuccessfully);
                 Assert.Equal(2, floated.Count);
                 more.ContextMenu.IsOpen = false;
 
@@ -154,6 +228,7 @@ public sealed class GalleryPinShortcutTests
                 pin.DataContext = fixture.Model.FindTile(fixture.First.Id);
                 pin.CommandParameter = fixture.Model.FindTile(fixture.Second.Id);
                 pin.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                PumpUntil(window, () => window.OpeningPins.IsCompletedSuccessfully);
                 Assert.Equal(3, floated.Count);
                 Assert.All(floated, bitmap => Assert.Equal(3, bitmap.PixelWidth));
                 Assert.All(sources, source => Assert.Equal(fixture.Second.SourceDocumentPath, source.DocumentPath));

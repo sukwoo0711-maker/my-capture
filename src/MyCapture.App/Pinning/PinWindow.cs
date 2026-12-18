@@ -620,6 +620,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     /// their source pixels and retained text have the same values as before closing.
     /// </summary>
     internal PinContent PinnedContent => TranslationSourceContent;
+    internal Action<uint>? OnClipboardCopy => DisplayContent.OnClipboardCopy;
 
     internal ClipboardImageService.PngCache ClipboardCache { get; } = new();
 
@@ -1805,6 +1806,16 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     private void MoveBy(double dx, double dy)
     {
         FinishZoomMotion();
+        if (GroupId is not null)
+        {
+            _native?.Window.FinishZoomMotion();
+            RectD origin = GroupBounds;
+            if (TryMoveGroup(origin.Left + dx * GroupScale, origin.Top + dy * GroupScale))
+            {
+                if (!_isClosed) ViewStateChanged?.Invoke();
+                return;
+            }
+        }
         if (_native is { } host)
         {
             RectD bounds = host.Window.Bounds;
@@ -1843,7 +1854,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         {
             if (allowSnap && _settings().SnapWhileDragging)
                 target = PinSnap.Calculate(target, _snapDisplays, _snapTargets, _dragInput.Modifiers.HasFlag(ModifierKeys.Shift));
-            PhysicalWindowPositioner.Move(_handle, target);
+            if (!TryMoveGroup(target.Left, target.Top)) PhysicalWindowPositioner.Move(_handle, target);
         }
         else
         {
@@ -2641,6 +2652,8 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             (_, _) => ShowOnlyRequested?.Invoke(this, EventArgs.Empty), UiText.Get("Pin_ShowOnlyHelp"));
         _showOnlyItem.IsEnabled = false;
         menu.Items.Add(_showOnlyItem);
+        var groupMenu = new MenuItem { Header = UiText.Get("Pin.Group.Create"), Visibility = Visibility.Collapsed };
+        menu.Items.Add(groupMenu);
         menu.Items.Add(new Separator());
         _restoreClosedItem = MenuItemFor(
             UiText.Get("Onboard_TrayReopenPin"),
@@ -2661,6 +2674,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             RefreshCollapseMenu();
             RefreshRestoreClosedMenuItem();
             RefreshShowOnlyMenuItem();
+            RefreshGroupMenu(groupMenu);
         };
         menu.Opened += (_, _) => _refreshContextMenu?.Invoke();
 

@@ -13,6 +13,7 @@ internal sealed partial class CaptureOverlayView
     private string? _freeformUnavailableReason;
     private List<PointD>? _freeformPoints;
     private CaptureFreeformPreview? _freeformPreview;
+    private FreeformEditSession? _freeformEdit;
     private RectD? _freeformStrokeBounds;
 
     internal string? FreeformUnavailableReason
@@ -33,6 +34,12 @@ internal sealed partial class CaptureOverlayView
     internal CaptureFreeformPreview? FreeformPreviewForTest => _freeformPreview;
     internal RectD? FreeformStrokeBounds => _freeformStrokeBounds;
 
+    // Prefer the outside of a stroke at its left/top edge, provided the magnifier
+    // fits on that side. Both selectors supply positions in their own coordinate space.
+    internal static bool KeepMagnifierBeforeStroke(double pointer, double gap, double size, double minimum,
+        double strokeStart, double strokeEnd) =>
+        pointer - gap - size >= minimum && pointer - gap <= strokeStart && pointer + gap < strokeEnd;
+
     private void EnterFreeform()
     {
         if (_freeformMode) return;
@@ -52,6 +59,7 @@ internal sealed partial class CaptureOverlayView
 
     private void LeaveFreeform()
     {
+        _freeformEdit = null;
         DiscardFreeform();
         _freeformMode = false;
         UpdateRevealedRegion(null);
@@ -60,22 +68,31 @@ internal sealed partial class CaptureOverlayView
 
     private void BeginFreeform(PointD point)
     {
-        DiscardFreeform();
+        if (_freeformEdit?.Polygon == true && FreeformDrawing)
+        {
+            AppendFreeformPoint(point);
+            QueueFeedback();
+            return;
+        }
+        if (_freeformEdit is null) DiscardFreeform();
         PointD edge = ClampEdgePoint(point);
         _dragAnchor = edge;
         EnsureFreeformPreview();
         _freeformPoints!.Add(edge);
         _freeformStrokeBounds = new RectD(edge.X, edge.Y, 0, 0);
-        _interaction = InteractionMode.Create;
+        if (_freeformEdit?.Polygon == true) _freeformPreview?.Append(edge, edge, edge);
+        else _interaction = InteractionMode.Create;
         QueueFeedback();
     }
 
-    private void AppendFreeformPoint(PointD point)
+    private void AppendFreeformPoint(PointD point, bool filter = false)
     {
         PointD edge = ClampEdgePoint(point);
+        if (filter && _freeformEdit is { } edit && _freeformPoints is { Count: > 0 } current)
+            edge = edit.Filter(current[^1], edge);
         if (_freeformPoints is { Count: > 0 } points && points[^1] != edge)
         {
-            _freeformPreview?.Append(points[0], points[^1], edge);
+            _freeformPreview?.Append(points[0], points[^1], edge, showClosingEdge: points.Count >= 2);
             points.Add(edge);
             RectD bounds = _freeformStrokeBounds ?? new RectD(edge.X, edge.Y, 0, 0);
             double left = Math.Min(bounds.Left, edge.X), top = Math.Min(bounds.Top, edge.Y);
@@ -97,13 +114,24 @@ internal sealed partial class CaptureOverlayView
         if (!_freeformMode || _freeformPreview is not null || _frame?.Bitmap is not { } bitmap
             || _selectionBorderPen is null || _innerGlowPen is null || DipPerPixelX <= 0 || DipPerPixelY <= 0) return;
         _freeformPreview = new CaptureFreeformPreview(bitmap, DipPerPixelX, DipPerPixelY,
-            _selectionBorderPen, _innerGlowPen);
+            _selectionBorderPen, _innerGlowPen, _keylinePen);
         _visuals.Insert(_visuals.IndexOf(_selectionVisual), _freeformPreview.Visual);
+        RestoreFreeformPreview();
+    }
+
+    private void RestoreFreeformPreview()
+    {
+        if (_freeformPreview is null) return;
+        if (_freeformEdit is { } edit) _freeformPreview.SetDraft(edit.Mask, edit.Subtract);
         // Input can precede frozen-frame acquisition. Replay those already recorded points once
         // when AttachFrame supplies the source; regular moves append directly to existing tiles.
-        if (_freeformPoints is { } points)
+        if (_freeformPoints is { Count: > 0 } points)
+        {
+            if (_freeformEdit?.Polygon == true) _freeformPreview.Append(points[0], points[0], points[0]);
             for (int index = 1; index < points.Count; index++)
-                _freeformPreview.Append(points[0], points[index - 1], points[index]);
+                _freeformPreview.Append(points[0], points[index - 1], points[index],
+                    showClosingEdge: index >= 2 && index == points.Count - 1);
+        }
     }
 
     private void ReleaseFreeformPreview()
@@ -115,6 +143,7 @@ internal sealed partial class CaptureOverlayView
         }
         _freeformPreview = null;
         _freeformPoints = null;
+        _freeformEdit = null;
     }
 
     private void RebuildFreeformPreview()
@@ -133,17 +162,57 @@ internal sealed partial class CaptureOverlayView
         _interaction = InteractionMode.None;
         _freeformPoints?.Clear();
         _freeformStrokeBounds = null;
-        _freeformPreview?.Clear();
-        _selection = null;
+        if (_freeformEdit is null) _freeformPreview?.Clear();
+        else RestoreFreeformPreview();
+        _selection = _freeformEdit?.Mask?.Bounds;
         if (IsMouseCaptured) Mouse.Capture(null);
         _precisionPointer.Reset();
         QueueFeedback();
     }
 
-    private void CompleteFreeform(bool pinRequested)
+    private bool HandleFreeformEditKey(Key key, ModifierKeys modifiers)
     {
-        if (_ended || _copyingColor || _freeformPoints is not { Count: > 0 } points) return;
-        FreeformMask? mask = FreeformMask.Create(points, FrameBounds);
+        if (_ended || _freeformPoints is not { } points) return false;
+        if (_interaction == InteractionMode.Create)
+        {
+            if (key != Key.E || modifiers != ModifierKeys.None) return false;
+            _freeformEdit ??= new FreeformEditSession();
+        }
+        else
+        {
+            if (!FreeformEditSession.Handle(ref _freeformEdit, key, modifiers, points, FrameBounds)) return false;
+            _selection = _freeformEdit?.Mask?.Bounds;
+            _freeformStrokeBounds = points.Count == 0 ? null :
+                RectD.FromCorners(new PointD(points.Min(p => p.X), points.Min(p => p.Y)),
+                    new PointD(points.Max(p => p.X), points.Max(p => p.Y)));
+            if (_freeformEdit is null) _freeformPreview?.Clear();
+            else RestoreFreeformPreview();
+        }
+        _staticDirty = true;
+        _keyPanelUpdate?.Invoke();
+        QueueFeedback();
+        return true;
+    }
+
+    private void CompleteFreeform(bool pinRequested, bool release = false)
+    {
+        if (_ended || _copyingColor || _freeformPoints is not { } points) return;
+        FreeformMask? mask;
+        if (_freeformEdit is { } edit)
+        {
+            bool subtract = edit.Subtract;
+            bool valid = points.Count == 0 || edit.Add(points, FrameBounds);
+            if (edit.Subtract != subtract) _staticDirty = true;
+            if (!valid && edit.Polygon) return;
+            if (release || !valid || edit.Mask is null)
+            {
+                DiscardFreeform();
+                _keyPanelUpdate?.Invoke();
+                return;
+            }
+            mask = edit.Mask;
+        }
+        else mask = FreeformMask.Create(points, FrameBounds);
         if (mask is null) { DiscardFreeform(); return; }
         EndSelection();
         EndPointerInteraction();

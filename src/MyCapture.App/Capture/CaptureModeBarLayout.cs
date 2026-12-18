@@ -40,8 +40,9 @@ internal static class CaptureModeBarLayout
         RectD overlay = overlayScreenBounds.Normalized();
         var local = new RectD(0, 0, overlay.Width, overlay.Height);
         MonitorInfo? chosen = null;
-        foreach (MonitorInfo monitor in monitors)
+        for (int index = 0; index < monitors.Count; index++)
         {
+            MonitorInfo monitor = monitors[index];
             RectD bounds = monitor.Bounds.Normalized();
             if (Clip(bounds, overlay) is null) continue;
             if (pointer.X >= bounds.Left && pointer.X < bounds.Right && pointer.Y >= bounds.Top && pointer.Y < bounds.Bottom)

@@ -17,28 +17,39 @@ public partial class App
     {
         _editorPrewarm ??= new EditorPrewarmScheduler(
             action => Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, action),
-            () => _overlay?.IsActive == true || _recorder?.IsActive == true || _recorder?.HasRecordingSession == true
-                || _preparingAdvancedCapture || _overlay?.IsCountingDown == true || _scrollCancellation is not null
-                || _textCaptureCancellation is not null || !_capturePersistenceTask.IsCompleted
-                || _preparingExit || _storeInstallationPending,
-            () => _imageEditorOpened || _shutdownRequested || Dispatcher.HasShutdownStarted
-                || s_residentProbe?.Has("no-editor-prewarm") == true,
+            EditorPrewarmBusy,
+            EditorPrewarmStopped,
             RetryEditorPrewarmLater,
-            () =>
-            {
-                try
-                {
-                    using var timing = _libraryFirstPageTiming?.Begin("editor-prewarm");
-                    AnnotationEditorPrewarm.Run();
-                    timing?.Complete();
-                }
-                catch (Exception ex) { _log?.LogDebug(ex, "Image editor prewarm failed"); }
-            });
+            () => _ = WarmEditorAtIdleAsync());
         _editorPrewarm.SetGalleryVisible(_editorPrewarmGallery?.IsVisible == true);
         // Independent of the selector callback: its early return must not lose this work.
         // A separate idle turn still lets the selector queue its reader prewarm first.
         _libraryFirstPageTiming?.Queued("editor-prewarm-request");
         _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(RequestEditorPrewarm));
+    }
+
+    private bool EditorPrewarmBusy() =>
+        _overlay?.IsActive == true || _recorder?.IsActive == true || _recorder?.HasRecordingSession == true
+        || _preparingAdvancedCapture || _overlay?.IsCountingDown == true || _scrollCancellation is not null
+        || _textCaptureCancellation is not null || !_capturePersistenceTask.IsCompleted
+        || _preparingExit || _storeInstallationPending;
+
+    private bool EditorPrewarmStopped() =>
+        _imageEditorOpened || _shutdownRequested || Dispatcher.HasShutdownStarted
+        || s_residentProbe?.Has("no-editor-prewarm") == true;
+
+    private async Task WarmEditorAtIdleAsync()
+    {
+        try
+        {
+            using var timing = _libraryFirstPageTiming?.Begin("editor-prewarm");
+            if (await AnnotationEditorPrewarm.RunAtIdleAsync(() =>
+                EditorPrewarmStopped() || EditorPrewarmBusy() || _editorPrewarmGallery?.IsVisible == true))
+                timing?.Complete();
+            else
+                _editorPrewarm?.Interrupted();
+        }
+        catch (Exception ex) { _log?.LogDebug(ex, "Image editor prewarm failed"); }
     }
 
     private void RequestEditorPrewarm()

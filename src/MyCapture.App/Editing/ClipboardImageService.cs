@@ -1,4 +1,7 @@
+using System.Buffers;
+using System.Buffers.Binary;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media.Imaging;
@@ -36,12 +39,12 @@ internal static class ClipboardImageService
 
     internal static Task<bool> CopyImageWithProvenanceAsync(BitmapSource bitmap, string? sourceUrl,
         CaptureProvenance? provenance, Action<IDataObject>? writeData = null,
-        Task<CaptureProvenance>? pendingProvenance = null) =>
-        CopyImageWithTextAsync(bitmap, sourceUrl, originalText: null, writeData, provenance, pendingProvenance);
+        Task<CaptureProvenance>? pendingProvenance = null, Action<uint>? copied = null) =>
+        CopyImageWithTextAsync(bitmap, sourceUrl, originalText: null, writeData, provenance, pendingProvenance, copied: copied);
 
     /// <summary>Reserve the capture's place before its optional title finishes rendering.</summary>
     internal static Task<bool> CopyCaptureAsync(Task<BitmapSource> rendering, string? sourceUrl,
-        CaptureProvenance? provenance, Task<CaptureProvenance>? pendingProvenance, CapturePng? png)
+        CaptureProvenance? provenance, Task<CaptureProvenance>? pendingProvenance, CapturePng? png, Action<uint>? copied = null, uint? requestedAt = null)
     {
         // A direct copy can still belong to the caller's dispatcher until frozen.
         if (rendering.IsCompletedSuccessfully && !rendering.Result.IsFrozen)
@@ -50,10 +53,10 @@ internal static class ClipboardImageService
         {
             // Earlier copies by this app have finished. Preserve a newer external copy
             // made while the image or legacy fallback is being prepared.
-            uint version = ClipboardWriter.GetVersion();
+            uint version = requestedAt ?? ClipboardWriter.GetVersion();
             BitmapSource image = await rendering.ConfigureAwait(false);
             return await CopyFrozenAsync(image, sourceUrl, null, null, provenance, pendingProvenance,
-                png is null ? null : png.Encode, null, version).ConfigureAwait(false);
+                png is null ? null : png.Encode, null, copied, version).ConfigureAwait(false);
         });
     }
 
@@ -63,12 +66,12 @@ internal static class ClipboardImageService
 
     internal static async Task<bool> CopyImageWithTextAsync(BitmapSource bitmap, string? sourceUrl, string? originalText, Action<IDataObject>? writeData,
         CaptureProvenance? provenance = null, Task<CaptureProvenance>? pendingProvenance = null,
-        Func<BitmapSource, string?, byte[]>? encodePng = null, PngCache? pngCache = null)
+        Func<BitmapSource, string?, byte[]>? encodePng = null, PngCache? pngCache = null, Action<uint>? copied = null)
     {
         ArgumentNullException.ThrowIfNull(bitmap);
 
         BitmapSource frozen = Freeze(bitmap);
-        return await RunCopySerializedAsync(() => CopyFrozenAsync(frozen, sourceUrl, originalText, writeData, provenance, pendingProvenance, encodePng, pngCache)).ConfigureAwait(false);
+        return await RunCopySerializedAsync(() => CopyFrozenAsync(frozen, sourceUrl, originalText, writeData, provenance, pendingProvenance, encodePng, pngCache, copied)).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -100,7 +103,7 @@ internal static class ClipboardImageService
 
     private static async Task<bool> CopyFrozenAsync(BitmapSource frozen, string? sourceUrl, string? originalText, Action<IDataObject>? writeData,
         CaptureProvenance? provenance, Task<CaptureProvenance>? pendingProvenance,
-        Func<BitmapSource, string?, byte[]>? encodePng, PngCache? pngCache, uint? expectedVersion = null)
+        Func<BitmapSource, string?, byte[]>? encodePng, PngCache? pngCache, Action<uint>? copied, uint? expectedVersion = null)
     {
         byte[] pngBytes;
         try
@@ -123,7 +126,7 @@ internal static class ClipboardImageService
             // can synchronously sleep, so run the single operation on an isolated STA instead
             // of stacking another retry loop on the UI dispatcher.
             return await StaThreadTask.RunAsync(
-                () => TrySetOnce(frozen, pngBytes, originalText, writeData, provenance, pendingProvenance, expectedVersion),
+                () => TrySetOnce(frozen, pngBytes, originalText, writeData, provenance, pendingProvenance, copied, expectedVersion, pngCache),
                 "MyCapture clipboard writer").ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is COMException or ExternalException)
@@ -147,7 +150,7 @@ internal static class ClipboardImageService
     }
 
     private static bool TrySetOnce(BitmapSource frozen, byte[] pngBytes, string? originalText, Action<IDataObject>? writeData,
-        CaptureProvenance? provenance, Task<CaptureProvenance>? pendingProvenance, uint? expectedVersion)
+        CaptureProvenance? provenance, Task<CaptureProvenance>? pendingProvenance, Action<uint>? copied, uint? expectedVersion, PngCache? pngCache)
     {
         try
         {
@@ -156,11 +159,16 @@ internal static class ClipboardImageService
             data.SetData("PNG", pngStream);
             // CF_BITMAP has no reliable alpha contract. PNG keeps the exact transparent
             // picture; legacy consumers get the same white matte as JPEG exports.
-            data.SetImage(LegacyBitmap(frozen));
+            // A fresh 32-bit desktop capture is opaque. Publishing CF_DIB directly avoids
+            // OLE's expensive WPF -> HBITMAP -> DIB round trip. Windows also synthesizes
+            // CF_BITMAP and CF_DIBV5. Keep the existing path for other clipboard operations.
+            using var dib = expectedVersion.HasValue ? CreateCaptureDib(frozen) : null;
+            if (dib is not null) data.SetData(DataFormats.Dib, dib, autoConvert: false);
+            else data.SetImage(pngCache?.CompatibleImage(frozen) ?? LegacyBitmap(frozen));
             if (originalText is not null) data.SetText(originalText, TextDataFormat.UnicodeText);
             // Only an opaque process-local reference travels with the clipboard. File exports
             // and PNG metadata retain their existing privacy rules.
-            string? sourceToken = provenance is { HasSource: true } || pendingProvenance is not null
+            string? sourceToken = copied is not null || provenance is { HasSource: true } || pendingProvenance is not null
                 ? Guid.NewGuid().ToString("N") : null;
             if (sourceToken is not null)
                 data.SetData(ClipboardProvenance.Format, sourceToken, autoConvert: false);
@@ -168,7 +176,11 @@ internal static class ClipboardImageService
             // copy:true materialises the delayed formats before this method and the stream
             // return, so clipboard content remains after MyCapture exits.
             if (expectedVersion is { } version && ClipboardWriter.GetVersion() != version) return false;
-            if (writeData is null) ClipboardWriter.SetDataObject(data, copy: true);
+            if (writeData is null)
+            {
+                ClipboardWriter.SetDataObject(data, copy: true);
+                copied?.Invoke(ClipboardAvailability.CopiedImageVersion(sourceToken!));
+            }
             else writeData(data);
             if (sourceToken is not null)
                 ClipboardProvenance.Publish(sourceToken, provenance ?? CaptureProvenance.None, pendingProvenance);
@@ -223,21 +235,83 @@ internal static class ClipboardImageService
         return copy;
     }
 
+    // Bound the extra managed image to 8 MiB in a 32-bit process, 32 MiB in a
+    // 64-bit process. Account for the header in addition to all pixel bytes.
+    internal static bool FitsCaptureDib(int width, int height, bool is64Bit)
+    {
+        if (width is < 1 or > 32767 || height is < 1 or > 32767) return false;
+        return 40L + 4L * width * height <= (is64Bit ? 32 : 8) * 1024 * 1024;
+    }
+
+    internal static MemoryStream? CreateCaptureDib(BitmapSource image)
+    {
+        // Only use a bounded scratch image for the common opaque screen format.
+        // Other layouts (especially alpha and long scroll captures) need the normal path.
+        int width = image.PixelWidth, height = image.PixelHeight;
+        if (image.Format != System.Windows.Media.PixelFormats.Bgr32
+            || !FitsCaptureDib(width, height, Environment.Is64BitProcess))
+            return null;
+
+        // BITMAPINFOHEADER, BI_RGB, bottom-up. WPF's GetImage treats the
+        // reserved high byte as alpha, so normalize every BGRX pixel to opaque.
+        const int header = 40;
+        int stride = width * 4;
+        int size = checked(stride * height);
+        byte[] bytes = new byte[header + size];
+        BinaryPrimitives.WriteInt32LittleEndian(bytes, header);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), width);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(8), height);
+        BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(12), 1);
+        BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(14), 32);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(20), size);
+        try
+        {
+            image.CopyPixels(bytes, stride, header);
+        }
+        catch (Exception error) when (error is COMException or NotSupportedException or ArgumentException or InvalidOperationException)
+        {
+            // A codec refusing the conversion can still supply WPF's legacy bitmap.
+            return null;
+        }
+        Span<uint> pixels = MemoryMarshal.Cast<byte, uint>(bytes.AsSpan(header));
+        for (int i = 0; i < pixels.Length; i++) pixels[i] |= 0xFF000000u;
+        byte[] scratch = ArrayPool<byte>.Shared.Rent(stride);
+        try
+        {
+            for (int row = 0; row < height / 2; row++)
+            {
+                Span<byte> top = bytes.AsSpan(header + row * stride, stride);
+                Span<byte> bottom = bytes.AsSpan(header + (height - 1 - row) * stride, stride);
+                top.CopyTo(scratch);
+                bottom.CopyTo(top);
+                scratch.AsSpan(0, stride).CopyTo(bottom);
+            }
+        }
+        finally { ArrayPool<byte>.Shared.Return(scratch, clearArray: true); }
+        return new MemoryStream(bytes, writable: false);
+    }
+
     private static BitmapSource LegacyBitmap(BitmapSource bitmap)
     {
         if (!ImageCodec.HasAlpha(bitmap)) return bitmap;
         BitmapSource bgra = bitmap.Format == System.Windows.Media.PixelFormats.Bgra32
-            ? bitmap
+            || bitmap.Format == System.Windows.Media.PixelFormats.Pbgra32 ? bitmap
             : new FormatConvertedBitmap(bitmap, System.Windows.Media.PixelFormats.Bgra32, null, 0);
         int stride = checked(bitmap.PixelWidth * 4);
-        byte[] row = new byte[stride];
-        for (int y = 0; y < bitmap.PixelHeight; y++)
+        int rows = Math.Min(bitmap.PixelHeight, Math.Max(1, 131072 / stride));
+        byte[] block = ArrayPool<byte>.Shared.Rent(stride * rows);
+        try
         {
-            bgra.CopyPixels(new Int32Rect(0, y, bitmap.PixelWidth, 1), row, stride, 0);
-            for (int x = 3; x < row.Length; x += 4)
-                if (row[x] != 255)
-                    return ImageCodec.FlattenOnto(bitmap, System.Windows.Media.Colors.White);
+            for (int y = 0; y < bitmap.PixelHeight; y += rows)
+            {
+                int count = Math.Min(bitmap.PixelHeight - y, rows);
+                bgra.CopyPixels(new Int32Rect(0, y, bitmap.PixelWidth, count), block, stride, 0);
+                for (int x = 3; x < stride * count; x += 4)
+                    if (block[x] != 255)
+                        return ImageCodec.FlattenOnto(bitmap, System.Windows.Media.Colors.White);
+            }
         }
+        finally { ArrayPool<byte>.Shared.Return(block, clearArray: true); }
         // An ordinary opaque capture retains its original bitmap and needs no composition.
         return bitmap;
     }
@@ -249,6 +323,38 @@ internal static class ClipboardImageService
     /// </summary>
     internal sealed class PngCache : IDisposable
     {
+        // A single compatibility image across all pins, even if dozens remain open.
+        // An opaque image is its own value. The weak table must not keep that key alive.
+        private static readonly ConditionalWeakTable<BitmapSource, BitmapSource> Compatibility = new();
+
+        internal BitmapSource CompatibleImage(BitmapSource image)
+        {
+            lock (_gate)
+            {
+                if (IsKey(image) && Compatibility.TryGetValue(image, out var hit)) return hit;
+            }
+            var result = LegacyBitmap(image);
+            if (!image.IsFrozen || !result.IsFrozen || (long)result.PixelWidth * result.PixelHeight > 10 * 1024 * 1024)
+                return result;
+            lock (_gate)
+            {
+                if (!_disposed && IsKey(image))
+                {
+                    lock (Compatibility)
+                    {
+                        Compatibility.Clear();
+                        Compatibility.Add(image, result);
+                    }
+                }
+            }
+            return result;
+        }
+
+        private void ForgetCompatibility()
+        {
+            if (_image?.TryGetTarget(out var previous) == true) Compatibility.Remove(previous);
+        }
+
         private readonly object _gate = new();
         private WeakReference<BitmapSource>? _image;
         private string? _sourceUrl;
@@ -280,6 +386,7 @@ internal static class ClipboardImageService
                 // Closing or rerendering during an encode must not retain the old payload.
                 if (!_disposed && generation == _generation)
                 {
+                    if (!IsKey(image)) ForgetCompatibility();
                     _image = new WeakReference<BitmapSource>(image);
                     _sourceUrl = sourceUrl;
                     _bytes = bytes;
@@ -305,6 +412,7 @@ internal static class ClipboardImageService
             lock (_gate)
             {
                 _generation++;
+                ForgetCompatibility();
                 _image = null;
                 _sourceUrl = null;
                 _bytes = null;

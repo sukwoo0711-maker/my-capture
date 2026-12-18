@@ -37,21 +37,49 @@ internal static class AnnotationBlurPixels
     /// Blurs only <paramref name="pixelRegion"/> (whole pixels inside the source), reading just
     /// the margin the kernel needs around it.
     /// </summary>
-    internal static BitmapSource BlurRegion(BitmapSource source, RectD pixelRegion, int radius)
+    internal static BitmapSource BlurRegion(BitmapSource source, RectD pixelRegion, int radius,
+        CancellationToken cancellationToken = default, int sampleStep = 1)
     {
         ArgumentNullException.ThrowIfNull(source);
+        ArgumentOutOfRangeException.ThrowIfLessThan(sampleStep, 1);
         BitmapSource pixels = AsPremultiplied(source);
-        int x = (int)pixelRegion.X;
-        int y = (int)pixelRegion.Y;
-        int width = (int)pixelRegion.Width;
-        int height = (int)pixelRegion.Height;
-        (int wx, int wy, int ww, int wh) = GaussianBlurKernel.SourceWindow(
-            pixels.PixelWidth, pixels.PixelHeight, x, y, width, height, radius);
-
-        int windowStride = checked(ww * 4);
-        byte[] window = new byte[checked(windowStride * wh)];
-        pixels.CopyPixels(new Int32Rect(wx, wy, ww, wh), window, windowStride, 0);
-        byte[] patch = GaussianBlurKernel.BlurRegion(window, ww, wh, windowStride, x - wx, y - wy, width, height, radius);
+        int width = (int)Math.Ceiling(pixelRegion.Width / sampleStep);
+        int height = (int)Math.Ceiling(pixelRegion.Height / sampleStep);
+        cancellationToken.ThrowIfCancellationRequested();
+        var patch = new byte[checked(width * height * 4)];
+        // A tile owns its entire kernel margin. This is the same integer blur as
+        // the export, with bounded scratch even when the selection spans a long scroll.
+        int tile = Math.Max(1, 1024 / sampleStep);
+        int Column(int x) => (int)pixelRegion.X + (int)((x + 0.5) * pixelRegion.Width / width);
+        int Row(int y) => (int)pixelRegion.Y + (int)((y + 0.5) * pixelRegion.Height / height);
+        for (int y = 0; y < height; y += tile)
+        for (int x = 0; x < width; x += tile)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int right = Math.Min(width, x + tile), bottom = Math.Min(height, y + tile);
+            int leftPixel = Column(x), topPixel = Row(y);
+            (int wx, int wy, int ww, int wh) = GaussianBlurKernel.SourceWindow(
+                pixels.PixelWidth, pixels.PixelHeight, leftPixel, topPixel,
+                Column(right - 1) - leftPixel + 1, Row(bottom - 1) - topPixel + 1, radius);
+            int windowStride = checked(ww * 4);
+            byte[] window = new byte[checked(windowStride * wh)];
+            pixels.CopyPixels(new Int32Rect(wx, wy, ww, wh), window, windowStride, 0);
+            GaussianBlurKernel.BlurInPlace(window, ww, wh, radius, cancellationToken);
+            for (int row = y; row < bottom; row++)
+            {
+                int start = (Row(row) - wy) * windowStride;
+                if (sampleStep == 1)
+                {
+                    window.AsSpan(start + (leftPixel - wx) * 4, (right - x) * 4)
+                        .CopyTo(patch.AsSpan((row * width + x) * 4));
+                    continue;
+                }
+                for (int column = x; column < right; column++)
+                    window.AsSpan(start + (Column(column) - wx) * 4, 4)
+                        .CopyTo(patch.AsSpan((row * width + column) * 4));
+            }
+        }
+        cancellationToken.ThrowIfCancellationRequested();
         return Freeze(BitmapSource.Create(width, height, 96, 96, PixelFormats.Pbgra32, null, patch, width * 4));
     }
 

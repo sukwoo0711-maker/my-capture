@@ -24,6 +24,14 @@ public sealed class GallerySelection
     internal IEnumerable<Guid> EnumerateSelectedIds() => _visible.Where(_selected.Contains);
     public Guid? Anchor => _anchor;
     public bool Contains(Guid id) => _selected.Contains(id);
+    internal bool IsVisible(Guid id) => _visibleIds.Contains(id);
+
+    internal void Restore(IReadOnlyList<Guid> ids, Guid? anchor)
+    {
+        _selected.Clear();
+        _selected.UnionWith(ids.Where(_visibleIds.Contains));
+        _anchor = anchor is Guid id && _visibleIds.Contains(id) ? id : null;
+    }
 
     public void SetVisible(IEnumerable<Guid> ids)
     {

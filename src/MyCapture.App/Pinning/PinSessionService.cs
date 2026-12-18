@@ -119,55 +119,39 @@ internal sealed class PinSessionService : IDisposable
     {
         try
         {
-            PinSessionLoadResult loaded = await read.ConfigureAwait(false);
+            PinSessionLoadResult? loaded = await read.ConfigureAwait(false);
             AdoptInitialRead(loaded, generation);
-            var decoded = await Task.Run(() =>
+            if (!IsGenerationCurrent(generation) || !_enabled) return;
+
+            // Saves need the metadata in _unrestored, never these PNG buffers. Detach
+            // the completed read so each buffer can be released as its turn finishes.
+            PinSessionSnapshot?[] entries = loaded.Pins.ToArray();
+            _ = Interlocked.CompareExchange(ref _pendingRead, null, read);
+            read = null!;
+            loaded = null;
+            var restored = new List<PinWindow>(entries.Length);
+            for (int index = 0; index < entries.Length; index++)
             {
-                var result = new List<(PinSessionPin Pin, PinContent Content, long Length)>();
-                var corrupt = new HashSet<Guid>();
-                foreach (PinSessionSnapshot entry in loaded.Pins)
+                if (!IsGenerationCurrent(generation) || !_enabled) return;
+                if (entries[index] is not { PngBytes: { } bytes } entry) continue;
+                entries[index] = null;
+                PinSessionPin pin = entry.Pin;
+                long length = bytes.LongLength;
+                PinContent content;
+                try
                 {
-                    // IO-unreadable and protection-pending records keep their files without opening a window.
-                    if (entry.PngBytes is not { } bytes) continue;
-                    try
-                    {
-                        BitmapSource? image = _decode(bytes);
-                        if (image is null) throw new System.IO.InvalidDataException("The saved PNG could not be decoded.");
-                        if (!image.IsFrozen) image.Freeze();
-                        PinSessionPin pin = entry.Pin;
-                        result.Add((pin, PinContent.FromSession(image, ToContentKind(pin.Kind), pin.OriginalText,
-                            pin.SourcePageUrl, pin.UsesDeviceIndependentPixels, pin.TextStyle,
-                            pin.CodeDocument, CaptureProvenance.Create(pin.SourceUrl ?? pin.SourcePageUrl,
-                                pin.SourceDocumentPath, pin.SourceAppName, pin.SourceAppExecutablePath,
-                                pin.SourceWindowTitle)) with
-                        {
-                            CaptureLink = pin.Kind == PinSessionContentKind.Image && pin.CaptureId is Guid id
-                                && id != Guid.Empty && pin.CaptureRevision is >= 0
-                                ? new PinCaptureLink(id, pin.CaptureRevision.Value) : null,
-                        }, bytes.LongLength));
-                    }
-                    catch (Exception ex)
-                    {
-                        corrupt.Add(entry.Pin.Id);
-                        _log.LogWarning("Could not decode saved pin {PinId} ({FailureType})", entry.Pin.Id, ex.GetType().Name);
-                    }
+                    content = await Task.Run(() => DecodeSavedPin(pin, bytes)).ConfigureAwait(false);
                 }
-                return (Pins: result, Corrupt: corrupt);
-            }).ConfigureAwait(false);
-            if (decoded.Corrupt.Count > 0)
-            {
-                await _dispatcher.InvokeAsync(() =>
+                catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    if (!IsGenerationCurrent(generation) || !_enabled) return;
-                    lock (_stateGate) _unrestored = _unrestored.Where(entry => !decoded.Corrupt.Contains(entry.Pin.Id)).ToArray();
-                }, DispatcherPriority.Background).Task.ConfigureAwait(false);
-            }
-            // One pin per dispatcher turn, bottom of the stack first: input and rendering run between the
-            // windows, so a launch with many saved pins stays responsive while they reappear in their order.
-            // A save in between carries the pins not yet reopened, so an exit mid-restore loses none.
-            var restored = new List<PinWindow>(decoded.Pins.Count);
-            foreach ((PinSessionPin pin, PinContent content, long length) in decoded.Pins)
-            {
+                    _log.LogWarning("Could not decode saved pin {PinId} ({FailureType})", pin.Id, ex.GetType().Name);
+                    lock (_stateGate)
+                        if (IsGenerationCurrent(generation)) _unrestored = _unrestored.Where(item => item.Pin.Id != pin.Id).ToArray();
+                    continue;
+                }
+
+                // Reopen bottom to top as soon as a picture is ready, before decoding
+                // another. A save between turns still carries all unopened entries.
                 bool stop = await _dispatcher.InvokeAsync(() =>
                 {
                     if (!IsGenerationCurrent(generation) || !_enabled) return true;
@@ -177,8 +161,8 @@ internal sealed class PinSessionService : IDisposable
                         restored.Add(_pins.RestoreSessionPin(new PinManager.ClosedPin(content, pin.ImageWidthDip,
                             pin.ImageHeightDip, pin.Zoom, pin.Opacity, pin.Placement, pin.OpenedOrder,
                             IsCollapsed: pin.IsCollapsed, CollapsedOpacity: pin.CollapsedOpacity,
-                            IsClickThrough: pin.IsClickThrough)));
-                        lock (_stateGate) _unrestored = _unrestored.Where(entry => entry.Pin.Id != pin.Id).ToArray();
+                            IsClickThrough: pin.IsClickThrough, GroupId: pin.GroupId)));
+                        lock (_stateGate) _unrestored = _unrestored.Where(item => item.Pin.Id != pin.Id).ToArray();
                     }
                     catch (Exception ex) { _log.LogWarning("Could not reopen saved pin {PinId} ({FailureType})", pin.Id, ex.GetType().Name); }
                     return false;
@@ -199,6 +183,21 @@ internal sealed class PinSessionService : IDisposable
             if (!_dispatcher.HasShutdownStarted)
                 await _dispatcher.InvokeAsync(() => { if (IsGenerationCurrent(generation)) FinishRestore(); });
         }
+    }
+
+    private PinContent DecodeSavedPin(PinSessionPin pin, byte[] bytes)
+    {
+        BitmapSource image = _decode(bytes) ?? throw new System.IO.InvalidDataException("The saved PNG could not be decoded.");
+        if (!image.IsFrozen) image.Freeze();
+        return PinContent.FromSession(image, ToContentKind(pin.Kind), pin.OriginalText,
+            pin.SourcePageUrl, pin.UsesDeviceIndependentPixels, pin.TextStyle,
+            pin.CodeDocument, CaptureProvenance.Create(pin.SourceUrl ?? pin.SourcePageUrl,
+                pin.SourceDocumentPath, pin.SourceAppName, pin.SourceAppExecutablePath, pin.SourceWindowTitle)) with
+        {
+            CaptureLink = pin.Kind == PinSessionContentKind.Image && pin.CaptureId is Guid id
+                && id != Guid.Empty && pin.CaptureRevision is >= 0
+                    ? new PinCaptureLink(id, pin.CaptureRevision.Value) : null,
+        };
     }
 
     private void FinishRestore()
@@ -281,7 +280,7 @@ internal sealed class PinSessionService : IDisposable
                     pin.Content.TextStyle, pin.Content.CodeDocument, pin.Content.Provenance.Url,
                     pin.Content.Provenance.DocumentPath, pin.Content.Provenance.AppName,
                     pin.Content.Provenance.AppExecutablePath, pin.Content.Provenance.WindowTitle,
-                    pin.IsCollapsed, pin.CollapsedOpacity, pin.IsClickThrough, link?.Id, link?.Revision);
+                    pin.IsCollapsed, pin.CollapsedOpacity, pin.IsClickThrough, link?.Id, link?.Revision, pin.GroupId);
                 captured.Add(new CapturedPin(record, image, pin.Content, identity));
             }
         }

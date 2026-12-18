@@ -596,7 +596,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
         bool precision = owner.PrecisionActive && owner.ToastMessage is null;
         string guideText = owner.ToastMessage ?? (precision ? _precisionGuide : owner.Mode switch
         {
-            CaptureSelectorMode.Freeform => _freeformGuide ??= UiText.Get("CaptureFreeform_Drawing"),
+            CaptureSelectorMode.Freeform => owner.FreeformEditGuide ?? (_freeformGuide ??= UiText.Get("CaptureFreeform_Drawing")),
             CaptureSelectorMode.Color => _colorGuide ??= UiText.Get("CaptureGuide2_ClickColor") + "  ·  " + UiText.Get("CaptureGuide2_Esc"),
             CaptureSelectorMode.Scroll => _scrollGuide ??= UiText.Get("CaptureGuide2_ClickScroll") + "  ·  " + UiText.Get("CaptureGuide2_Esc"),
             _ when owner.GuidesWindowClick => _windowGuide,
@@ -689,8 +689,14 @@ internal sealed partial class NativeSelectorChrome : IDisposable
             double imageWidth = imageSize.Width * area.Scale;
             double imageHeight = (imageSize.Height + _magnifierAdornment.FooterHeightForTest) * area.Scale;
             double imageX = pointer.X + 20, imageY = pointer.Y + 22, margin = 8 * area.Scale;
-            if (imageX + imageWidth > area.WorkArea.Right - margin) imageX = pointer.X - 20 - imageWidth;
-            if (imageY + imageHeight > area.WorkArea.Bottom - margin) imageY = pointer.Y - 22 - imageHeight;
+            double left = owner.ScreenBounds.Left + selection.X, top = owner.ScreenBounds.Top + selection.Y;
+            bool outline = owner.Mode == CaptureSelectorMode.Freeform && selection.Width > 0 && selection.Height > 0;
+            if (imageX + imageWidth > area.WorkArea.Right - margin || (outline &&
+                CaptureOverlayView.KeepMagnifierBeforeStroke(pointer.X, 20, imageWidth, area.WorkArea.Left + margin,
+                    left, left + selection.Width))) imageX = pointer.X - 20 - imageWidth;
+            if (imageY + imageHeight > area.WorkArea.Bottom - margin || (outline &&
+                CaptureOverlayView.KeepMagnifierBeforeStroke(pointer.Y, 22, imageHeight, area.WorkArea.Top + margin,
+                    top, top + selection.Height))) imageY = pointer.Y - 22 - imageHeight;
             imageX = Math.Clamp(imageX, area.WorkArea.Left + margin, Math.Max(area.WorkArea.Left + margin, area.WorkArea.Right - imageWidth - margin));
             imageY = Math.Clamp(imageY, area.WorkArea.Top + margin, Math.Max(area.WorkArea.Top + margin, area.WorkArea.Bottom - imageHeight - margin));
             double imageInset = _magnifierAdornment.ImageOffsetForTest.X * area.Scale;

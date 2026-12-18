@@ -10,16 +10,28 @@ internal sealed class EditorPrewarmScheduler(
 {
     private bool _queued;
     private bool _finished;
+    private bool _attempted;
     private bool _galleryVisible;
 
     internal void Request()
     {
-        if (_finished || _queued || _galleryVisible) return;
+        if (_finished || _attempted || _queued || _galleryVisible) return;
         _queued = true;
         postIdle(TryRun);
     }
 
     internal void EditorOpened() => _finished = true;
+
+    // Only an explicit interruption reopens the one-shot gate. A successful, failed
+    // or still running prewarm must never create a second hidden editor.
+    internal void Interrupted()
+    {
+        if (!_attempted || _finished || shouldStop()) return;
+        _attempted = false;
+        if (_galleryVisible) return; // Gallery hide/close will request again.
+        if (isBusy()) retryLater();
+        else Request();
+    }
 
     // The host requests again on Hide/Closed. A visible gallery does not poll.
     internal void SetGalleryVisible(bool visible) => _galleryVisible = visible;
@@ -43,7 +55,7 @@ internal sealed class EditorPrewarmScheduler(
             return;
         }
         // Consume before calling out: an exception or reentrant request must not repeat it.
-        _finished = true;
+        _attempted = true;
         prewarm();
     }
 }

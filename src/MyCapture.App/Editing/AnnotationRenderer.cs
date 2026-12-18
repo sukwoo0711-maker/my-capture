@@ -34,9 +34,8 @@ namespace MyCapture.App.Editing;
 /// </para>
 /// <para>
 /// Blur layers sample the base capture passed as <c>blurSource</c>. Exports blur exactly the
-/// covered pixels synchronously; the live surface clips a background-computed blurred frame
-/// instead. Both come from the same integer kernel, so the preview shows the bytes the
-/// export writes.
+/// covered pixels synchronously. The live surface clips background-computed patches from
+/// the same integer kernel. Extremely large previews may sample those blurred pixels.
 /// </para>
 /// </remarks>
 internal sealed class AnnotationRenderer
@@ -100,7 +99,8 @@ internal sealed class AnnotationRenderer
         AnnotationItem? suppress = null,
         BitmapSource? blurSource = null,
         TextAnnotation? liveText = null,
-        LiveCaptionScroll? liveScroll = null)
+        LiveCaptionScroll? liveScroll = null,
+        bool movingSelection = false)
     {
         ArgumentNullException.ThrowIfNull(dc);
         ArgumentNullException.ThrowIfNull(document);
@@ -108,13 +108,13 @@ internal sealed class AnnotationRenderer
         bool livePass = _liveBlur is not null && blurSource is not null;
         if (livePass)
         {
-            _liveBlur!.BeginPass(blurSource!);
+            _liveBlur!.BeginPass(blurSource!, document);
         }
 
         _pass++;
         try
         {
-            RenderItems(dc, document, pixelsPerDip, suppress, blurSource, liveText, liveScroll);
+            RenderItems(dc, document, pixelsPerDip, suppress, blurSource, liveText, liveScroll, movingSelection);
         }
         finally
         {
@@ -134,7 +134,8 @@ internal sealed class AnnotationRenderer
         AnnotationItem? suppress,
         BitmapSource? blurSource,
         TextAnnotation? liveText,
-        LiveCaptionScroll? liveScroll)
+        LiveCaptionScroll? liveScroll,
+        bool movingSelection)
     {
         foreach (AnnotationItem documentItem in document.Items)
         {
@@ -173,7 +174,7 @@ internal sealed class AnnotationRenderer
                     DrawPen(dc, pen);
                     break;
                 case TextAnnotation text:
-                    DrawText(dc, text, pixelsPerDip, glyphs, glyphs ? null : liveScroll);
+                    DrawText(dc, text, pixelsPerDip, glyphs, glyphs ? null : liveScroll, movingSelection);
                     break;
                 case ImageAnnotation image:
                     DrawImage(dc, image, blurSource);
@@ -475,7 +476,8 @@ internal sealed class AnnotationRenderer
     /// cannot draw. The box draws the glyph fill over them.
     /// </param>
     /// <param name="scroll">How the live box scrolls a caption being typed, if it does.</param>
-    private void DrawText(DrawingContext dc, TextAnnotation text, double pixelsPerDip, bool glyphs, LiveCaptionScroll? scroll = null)
+    private void DrawText(DrawingContext dc, TextAnnotation text, double pixelsPerDip, bool glyphs, LiveCaptionScroll? scroll,
+        bool movingSelection)
     {
         Rect box = ToRect(text.Rect);
         TextCache cache = CacheFor<TextCache>(text);
@@ -525,18 +527,23 @@ internal sealed class AnnotationRenderer
         var origin = text.IsStepNumber
             ? new Point(box.Left + Math.Max(0, (box.Width - formatted.Width) / 2), box.Top + Math.Max(0, (box.Height - formatted.Height) / 2))
             : new Point(box.Left, box.Top);
-        if (!cache.Origin.Equals(origin))
+        // Record a layout at its first position. While moving a selection, translate
+        // those frozen glyph runs and outlines as a unit. The plate, scroll clip and
+        // rotation centre above already use the new bounds.
+        // WPF rounds glyph contours at their recorded coordinates. On release,
+        // record at the final origin again so even subpixel moves match export.
+        bool movedLayout = movingSelection && origin != cache.Origin && cache.Glyphs is not null;
+        if (!movedLayout && origin != cache.Origin)
         {
-            // The layout bakes its origin into every glyph and outline coordinate, so a moved
-            // caption builds both again exactly where the uncached paint would have.
             cache.Origin = origin;
             cache.Glyphs = null;
             cache.Outline = null;
         }
+        if (movedLayout) dc.PushTransform(cache.OffsetTo(origin));
 
         if (text.HasOutline)
         {
-            cache.Outline ??= Frozen(OutlineOf(cache, formatted, origin));
+            cache.Outline ??= Frozen(OutlineOf(cache, formatted, cache.Origin));
             bool consistent = text.OutlineStyle == TextOutlineStyle.Consistent;
             double thickness = consistent ? text.FontSize / 18 : Math.Max(1, text.FontSize / 12);
             dc.DrawGeometry(null, OutlinePen(OutlineColor(text), thickness), cache.Outline);
@@ -544,9 +551,10 @@ internal sealed class AnnotationRenderer
 
         if (glyphs)
         {
-            dc.DrawDrawing(cache.Glyphs ??= RecordGlyphs(formatted, origin));
+            dc.DrawDrawing(cache.Glyphs ??= RecordGlyphs(formatted, cache.Origin));
         }
 
+        if (movedLayout) dc.Pop();
         if (scroll is not null)
         {
             dc.Pop();
@@ -562,8 +570,7 @@ internal sealed class AnnotationRenderer
     /// <summary>
     /// The caption's outline. A caption that changes where it stands, as one being typed does after
     /// every keystroke, traces only the glyphs its new layout added or moved (see
-    /// <see cref="GlyphOutlines"/>). One outlined for the first time, or moved, has no glyph in
-    /// place to reuse, and its layout traces it whole in one pass.
+    /// <see cref="GlyphOutlines"/>). A new layout at another origin traces it whole in one pass.
     /// </summary>
     private static Geometry OutlineOf(TextCache cache, FormattedText formatted, Point origin)
     {
@@ -661,7 +668,7 @@ internal sealed class AnnotationRenderer
             return;
         }
 
-        BitmapSource? frame = _liveBlur.Frame(blur.Radius);
+        BitmapSource? frame = _liveBlur.Frame(blur.Radius, region, out RectD bounds);
         if (frame is null)
         {
             dc.DrawRectangle(BlurCover, null, pixels);
@@ -669,7 +676,7 @@ internal sealed class AnnotationRenderer
         }
 
         dc.PushClip(CacheFor<BlurCache>(blur).Clip(pixels));
-        dc.DrawImage(frame, new Rect(0, 0, source.PixelWidth, source.PixelHeight));
+        dc.DrawImage(frame, ToRect(bounds));
         dc.Pop();
     }
 
@@ -799,6 +806,15 @@ internal sealed class AnnotationRenderer
         internal Point Origin;
         internal DrawingGroup? Glyphs;
         internal Geometry? Outline;
+
+        private TranslateTransform? _offset;
+        internal TranslateTransform OffsetTo(Point target)
+        {
+            Vector delta = target - Origin;
+            if (_offset is null || _offset.X != delta.X || _offset.Y != delta.Y)
+                _offset = Frozen(new TranslateTransform(delta.X, delta.Y));
+            return _offset;
+        }
 
         /// <summary>Where the last outline was built; the glyph outlines below are kept for that place only.</summary>
         internal Point? OutlinedAt;

@@ -103,7 +103,8 @@ internal partial class AnnotationEditorWindow : Window
         _editor.EditingCompleted += OnEditingCompleted;
         _editor.CloseRequested += OnCloseRequested;
         ConfirmClose = () => EditorCloseDialog.Ask(this);
-        ConstructorSizingMeasurement = SizeForMonitor(pointerMonitor, center: false, measureIfMissing: prewarm);
+        if (!prewarm)
+            ConstructorSizingMeasurement = SizeForMonitor(pointerMonitor, center: false, measureIfMissing: false);
 
         // Startup warms the same sizing path without creating an HWND, registering an open
         // capture, or starting a draft. Its owner closes this unshown host after drawing.
@@ -237,14 +238,16 @@ internal partial class AnnotationEditorWindow : Window
     }
 
     internal static AnnotationEditorWindow CreatePrewarmHost(FrozenFrame frame, RectD region,
-        BitmapSource bitmap, IReadOnlyList<MonitorInfo> monitors, MyCapture.Core.Capture.CaptureProvenance? provenance)
+        BitmapSource bitmap, IReadOnlyList<MonitorInfo> monitors, MyCapture.Core.Capture.CaptureProvenance? provenance,
+        bool deferSizing = false)
     {
         MonitorInfo primary = monitors.FirstOrDefault(monitor => monitor.IsPrimary) ?? monitors[0];
         var window = new AnnotationEditorWindow(true, frame, region, bitmap, null, null, null,
             null, null, primary, provenance, null);
         try
         {
-            window.PrewarmMonitorSizes(monitors);
+            if (!deferSizing)
+                foreach (Action step in window.PrewarmSizingSteps(monitors)) step();
             return window;
         }
         catch
@@ -257,28 +260,42 @@ internal partial class AnnotationEditorWindow : Window
     internal void PrewarmCaptureSource(IReadOnlyList<MonitorInfo> monitors,
         MyCapture.Core.Capture.CaptureProvenance provenance)
     {
+        foreach (Action step in PrewarmSizingSteps(monitors, provenance)) step();
+    }
+
+    private void SetPrewarmSource(MyCapture.Core.Capture.CaptureProvenance provenance)
+    {
         _editor.SetPrewarmCaptureSource(provenance);
         // This intentional synthetic variant has its own chrome key. Do not treat its
         // dirty status bar as an edit that invalidates the already measured source variant.
         _lastMeasuredContent = null;
         _lastSizedContent = null;
         _lastClientChrome = null;
-        PrewarmMonitorSizes(monitors);
     }
 
-    private void PrewarmMonitorSizes(IReadOnlyList<MonitorInfo> monitors)
+    internal IEnumerable<Action> PrewarmSizingSteps(IReadOnlyList<MonitorInfo> monitors,
+        MyCapture.Core.Capture.CaptureProvenance? source = null)
     {
+        if (source is null)
+        {
+            foreach (Action step in _editor.LayoutSteps()) yield return step;
+            yield return () => ConstructorSizingMeasurement = SizeForMonitor(_targetMonitor, center: false);
+        }
+        else yield return () => SetPrewarmSource(source);
         // Keep exact width/height keys: wrapped rows and the height cap prevent safely
         // interpolating chrome between arbitrary widths. Primary seeds go last so they
         // survive the bounded cache even on a machine with many displays.
         foreach (MonitorInfo monitor in monitors.OrderBy(monitor => monitor.IsPrimary))
         {
-            _targetMonitor = monitor;
-            double scale = monitor.ScaleFactor > 0 ? monitor.ScaleFactor : 1;
-            VisualTreeHelper.SetRootDpi(this, new DpiScale(scale, scale));
+            yield return () =>
+            {
+                _targetMonitor = monitor;
+                double scale = monitor.ScaleFactor > 0 ? monitor.ScaleFactor : 1;
+                VisualTreeHelper.SetRootDpi(this, new DpiScale(scale, scale));
+            };
             foreach (Size image in new[] { new Size(64, 36), new Size(640, 360), new Size(900, 520),
                 new Size(1920, 1080), new Size(monitor.Bounds.Width, monitor.Bounds.Height) })
-                SizeForMonitor(monitor, center: false, imagePixels: image);
+                yield return () => SizeForMonitor(monitor, center: false, imagePixels: image);
         }
     }
 

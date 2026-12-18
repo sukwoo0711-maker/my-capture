@@ -12,6 +12,37 @@ namespace MyCapture.App.Tests;
 
 public sealed class GallerySearchRefinementTests
 {
+    [Theory]
+    [InlineData(GallerySortOrder.Newest)]
+    [InlineData(GallerySortOrder.Oldest)]
+    [InlineData(GallerySortOrder.Name)]
+    public async Task BackgroundSearch_UsesDetachedMetadataAndKeepsSynchronousOrdering(GallerySortOrder sort)
+    {
+        var (queue, controller, _) = Create();
+        string text = new string('가', 32768) + "월별 매출";
+        using var lease = queue.SuspendEviction();
+        for (int i = 0; i < 1000; i++) queue.Add(new CaptureRecord
+        {
+            Title = $"검토 {i}", OcrText = text, Tags = i % 4 == 0 ? "작업" : "임시",
+            CreatedAt = DateTimeOffset.UnixEpoch.AddMinutes(i * 7),
+        });
+        const string query = "검토 글자:\"월별 매출\" -태그:임시";
+        var now = DateTimeOffset.Now;
+        var fields = new Dictionary<Guid, CaptureMatchField>();
+        var expected = controller.BuildGroups(query, now, sort: sort, searchMatchFields: fields);
+        var pending = controller.SearchAsync(CaptureSearchQuery.Parse(query), now, default, sort, CancellationToken.None);
+        foreach (var item in queue.Records) item.OcrText = "";
+        var result = await pending;
+        Assert.Equal(250, result.MatchFields.Count);
+        Assert.Equal(expected.Select(group => group.Group), result.Groups.Select(group => group.Group));
+        Assert.Equal(expected.SelectMany(g => g.Records), result.Groups.SelectMany(g => g.Records));
+        Assert.Equal(fields, result.MatchFields);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            controller.SearchAsync(CaptureSearchQuery.Parse(query), now, default, sort, cancellation.Token));
+    }
+
     [Fact]
     public void ChipsRewriteTheQueryAndAttributionClearsOnCachedCards()
     {

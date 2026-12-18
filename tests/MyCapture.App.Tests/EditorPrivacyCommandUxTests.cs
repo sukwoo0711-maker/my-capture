@@ -69,6 +69,111 @@ public sealed class EditorPrivacyCommandUxTests
 
     private static Button Redact(AnnotationEditorControl editor) => Field<Button>(editor, "_redactButton");
 
+    [Theory]
+    [InlineData("rotate")]
+    [InlineData("undo")]
+    [InlineData("crop")]
+    [InlineData("cropPreview")]
+    [InlineData("edit")]
+    public void PrivacySearchRejectsResultsFromAnEarlierEditorState(string change) => StaTestHost.Run(() =>
+    {
+        var service = new ControlledRedaction();
+        AnnotationEditorWindow window = Create(service);
+        AnnotationEditorControl editor = window.Editor;
+        var controller = Controller(editor);
+        Task pending = editor.ApplyPrivacyRedactionsAsync();
+        switch (change)
+        {
+            case "rotate": editor.ShortcutActions["RotateRight"](); break;
+            case "undo":
+                editor.ShortcutActions["RotateRight"]();
+                Assert.True(controller.PerformUndo());
+                break;
+            case "crop": editor.ApplyCrop(new RectD(4, 2, 50, 40)); break;
+            case "cropPreview": Invoke(editor, "SelectTool", EditorTool.Crop); break;
+            case "edit": controller.AddPrivacyRedactions([new RectD(30, 12, 5, 7)]); break;
+        }
+        int history = controller.Undo.UndoCount;
+        string before = controller.Document.ToJson();
+        service.Completion.SetResult(new PrivacyRedactionResult(PrivacyRedactionStatus.Success, [new RectD(2, 2, 12, 10)]));
+        Await(pending);
+        Assert.Equal(before, controller.Document.ToJson());
+        Assert.Equal(history, controller.Undo.UndoCount);
+        Assert.Equal(UiText.Get("EditorFlow_RedactChanged"), editor.StatusText);
+        Assert.True(Redact(editor).IsEnabled);
+        window.Close();
+    });
+
+    [Theory]
+    [InlineData("cancelSave")]
+    [InlineData("failedSave")]
+    [InlineData("search")]
+    [InlineData("cancelSearch")]
+    public void SkippedDraftResumesWithoutAnotherEdit(string reason) => StaTestHost.Run(() =>
+    {
+        var service = new ControlledRedaction();
+        AnnotationEditorWindow window = Create(service);
+        AnnotationEditorControl editor = window.Editor;
+        Controller(editor).AddPrivacyRedactions([new RectD(8, 9, 12, 10)]);
+        var saving = new TaskCompletionSource<bool>();
+        window.CommitRequested = _ => saving.Task;
+        Task? search = null;
+        if (reason is "search" or "cancelSearch") search = editor.ApplyPrivacyRedactionsAsync();
+        else editor.ShortcutActions["SaveAs"]();
+        Assert.True(editor.IsEditingOperationInProgress);
+        int rescheduled = 0;
+        editor.DraftChanged += (_, _) => rescheduled++;
+        // The one-shot timer asked for a snapshot while the operation was outstanding.
+        Assert.Null(editor.CaptureDraftAsync().GetAwaiter().GetResult());
+        Assert.Null(editor.CaptureDraftAsync().GetAwaiter().GetResult());
+        Assert.Equal(0, rescheduled);
+        if (search is not null)
+        {
+            if (reason == "cancelSearch") editor.HandleShortcut(Key.Escape, ModifierKeys.None);
+            service.Completion.SetResult(new PrivacyRedactionResult(PrivacyRedactionStatus.NoMatches, []));
+            Await(search);
+        }
+        else if (reason == "failedSave") saving.SetException(new System.IO.IOException("Fixture save failure"));
+        else saving.SetResult(false);
+        Drain();
+        Assert.False(editor.IsEditingOperationInProgress);
+        Assert.Equal(1, rescheduled);
+        Task<DraftSnapshot?> retry = editor.CaptureDraftAsync();
+        Await(retry);
+        Assert.Equal(Controller(editor).Document.ToJson(), retry.GetAwaiter().GetResult()!.Document);
+        window.Close();
+    });
+
+    [Theory]
+    [InlineData("ko-KR", "복사 후 계속 편집")]
+    [InlineData("en-US", "Copy and keep editing")]
+    public void MoreOffersCopyWithoutSavingAndCtrlCStillFinishes(string language, string expected) => StaTestHost.Run(() =>
+    {
+        using var scope = UiText.UseLanguage(language);
+        AnnotationEditorWindow window = Create(new ControlledRedaction());
+        AnnotationEditorControl editor = window.Editor;
+        var more = Descendants(editor).OfType<Button>().Single(b => AutomationProperties.GetAutomationId(b) == "EditorFlowMore");
+        var copy = more.ContextMenu!.Items.OfType<MenuItem>().Single(i => AutomationProperties.GetAutomationId(i) == "EditorFlowCopyAndContinue");
+        Assert.Equal(expected, copy.Header);
+        Assert.Equal(expected, AutomationProperties.GetName(copy));
+        var actions = new List<EditorCommitAction>();
+        window.CommitRequested = result =>
+        {
+            actions.Add(result.Action);
+            return Task.FromResult(result.Action == EditorCommitAction.CopyToClipboard);
+        };
+        Controller(editor).AddPrivacyRedactions([new RectD(8, 9, 12, 10)]);
+        copy.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal(EditorCommitAction.CopyToClipboard, Assert.Single(actions));
+        Assert.True(editor.HasUnsavedChanges);
+        Assert.False(window.WasCommitted);
+        Assert.True(Controller(editor).PerformUndo());
+        Assert.Empty(Controller(editor).Document.Items);
+        Assert.True(editor.HandleShortcut(Key.C, ModifierKeys.Control));
+        Assert.Equal(EditorCommitAction.Done, actions.Last());
+        window.Close();
+    });
+
     [Fact]
     public void PrivacyRedaction_LeavesTheToolRailOnTheSelectToolItSwitchesTo() => StaTestHost.Run(() =>
     {

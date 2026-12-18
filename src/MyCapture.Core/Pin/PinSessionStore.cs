@@ -35,7 +35,8 @@ public sealed record PinSessionPin(
     double? CollapsedOpacity = null,
     bool IsClickThrough = false,
     Guid? CaptureId = null,
-    long? CaptureRevision = null);
+    long? CaptureRevision = null,
+    Guid? GroupId = null);
 
 /// <param name="PngBytes">Null reuses this content's previously saved PNG.</param>
 /// <param name="ProtectionPending">The saved image could not be decrypted and must be kept for a later retry.</param>

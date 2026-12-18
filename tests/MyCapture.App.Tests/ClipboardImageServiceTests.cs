@@ -16,6 +16,91 @@ namespace MyCapture.App.Tests;
 public sealed class ClipboardImageServiceTests
 {
     [Fact]
+    public void SynthesizedClipboardFormatRequiresTheExactRecentCopyToken()
+    {
+        var token = Guid.NewGuid().ToString("N");
+        var bytes = System.Text.Encoding.ASCII.GetBytes(token);
+        byte[] wrapped = [0, 0xff, 0, .. bytes, 0x0b];
+        Assert.True(ClipboardAvailability.ContainsCopyToken(wrapped, token));
+        Assert.False(ClipboardAvailability.ContainsCopyToken(wrapped, Guid.NewGuid().ToString("N")));
+        Assert.False(ClipboardAvailability.ContainsCopyToken(bytes.AsSpan(1), token));
+        Assert.False(ClipboardAvailability.ContainsCopyToken([.. bytes, .. new byte[512]], token));
+        Assert.False(ClipboardAvailability.SameImage(0, 0));
+        Assert.True(ClipboardAvailability.SameImage(42, 42));
+        Assert.False(ClipboardAvailability.SameImage(42, 43));
+    }
+
+    [Theory]
+    [InlineData(1920, 1080, false, true)]
+    [InlineData(3840, 2160, false, false)]
+    [InlineData(3840, 2160, true, true)]
+    [InlineData(7680, 2160, true, false)]
+    [InlineData(1, 32768, true, false)]
+    [InlineData(int.MaxValue, 1, true, false)]
+    [InlineData(1, 0, true, false)]
+    public void CaptureDibRespectsProcessMemoryLimit(int width, int height, bool is64Bit, bool expected) =>
+        Assert.Equal(expected, ClipboardImageService.FitsCaptureDib(width, height, is64Bit));
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2, 4)]
+    [InlineData(3, 7)]
+    [InlineData(4, 6)]
+    [InlineData(333, 11)]
+    public async Task OpaqueCaptureRetainsPngTokenAndBottomUpDib(int width, int height)
+    {
+        Assert.True(ClipboardWriter.IsTestOverrideInstalled);
+        const string url = "https://example.com/opaque";
+        byte[] input = new byte[width * height * 4];
+        new Random(42).NextBytes(input);
+        var image = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, input, width * 4);
+        image.Freeze();
+        var provenance = CaptureProvenance.Create(appName: "Opaque");
+        var entry = new ClipboardCapture(Guid.NewGuid(), 17);
+        var png = new CapturePng(image, url);
+        Assert.True(await ClipboardImageService.CopyCaptureAsync(
+            Task.FromResult(image), url, provenance, null, png, entry.Publish));
+        Assert.Equal(entry, ClipboardCapture.Current);
+        var write = Assert.IsType<RecordingClipboard.ClipboardWrite>(RecordingClipboard.LastWrite);
+        Assert.True(write.Copy);
+        Assert.Equal(ImageCodec.EncodePng(image, url), Assert.IsType<byte[]>(write.Formats["PNG"]));
+        string token = Assert.IsType<string>(write.Formats[ClipboardProvenance.Format]);
+        Assert.Same(provenance, ClipboardProvenance.Resolve(token));
+        byte[] dib = Assert.IsType<byte[]>(write.Formats[DataFormats.Dib]);
+        int stride = width * 4;
+        Assert.Equal(40 + height * stride, dib.Length);
+        Assert.Equal(40, BitConverter.ToInt32(dib));
+        Assert.Equal(width, BitConverter.ToInt32(dib, 4));
+        Assert.Equal(height, BitConverter.ToInt32(dib, 8));
+        Assert.Equal(1, BitConverter.ToInt16(dib, 12));
+        Assert.Equal(32, BitConverter.ToInt16(dib, 14));
+        Assert.Equal(0, BitConverter.ToInt32(dib, 16));
+        Assert.Equal(height * stride, BitConverter.ToInt32(dib, 20));
+        for (int y = 0; y < height; y++)
+        {
+            int row = 40 + stride * (height - y - 1);
+            for (int x = 0; x < width; x++)
+            {
+                Assert.True(input.AsSpan((y * width + x) * 4, 3).SequenceEqual(dib.AsSpan(row + x * 4, 3)));
+                Assert.Equal((byte)255, dib[row + x * 4 + 3]);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AlphaCaptureKeepsItsFlattenedLegacyBitmap()
+    {
+        BitmapSource image = Image();
+        Assert.True(await ClipboardImageService.CopyCaptureAsync(Task.FromResult(image), null, null, null, null));
+        var formats = RecordingClipboard.LastWrite!.Formats;
+        Assert.False(formats.ContainsKey(DataFormats.Dib));
+        var bitmap = Assert.IsAssignableFrom<BitmapSource>(formats[DataFormats.Bitmap]);
+        byte[] opaque = new byte[image.PixelWidth * image.PixelHeight * 4];
+        bitmap.CopyPixels(opaque, image.PixelWidth * 4, 0);
+        Assert.All(opaque, channel => Assert.Equal((byte)255, channel));
+    }
+
+    [Fact]
     public async Task CacheReusesOnlyImageAndUrlWhileEveryWriteGetsCurrentTextAndSourceToken()
     {
         using var cache = new ClipboardImageService.PngCache();

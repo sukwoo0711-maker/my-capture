@@ -101,6 +101,19 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
         internal set { if (_isSelected != value) { _isSelected = value; Raise(); } }
     }
 
+    private bool _isOnClipboard;
+    public bool IsOnClipboard
+    {
+        get => _isOnClipboard;
+        internal set
+        {
+            if (_isOnClipboard == value) return;
+            _isOnClipboard = value;
+            Raise();
+            Raise(nameof(AccessibleName));
+        }
+    }
+
     public bool IsPinned => Record.IsManuallyPinned;
 
     private bool _isRenaming;
@@ -287,7 +300,8 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
             string pin = IsPinned ? UiText.Get("LibraryUx_KeptAccessible") : string.Empty;
             string media = IsVideo ? UiText.Format("Text_DFB3664A9A08", DurationCaption) : UiText.Get("Text_AA3D7105289A");
             string folder = HasFolderBadge ? UiText.Format("LibraryUx_InFolderAccessible", _folderPath) : string.Empty;
-            return $"{ContextLabel}{media}, {Record.Width}×{Record.Height}, {time}{pin}{folder}";
+            string clipboard = IsOnClipboard ? ", " + UiText.Get("Library.ClipboardCurrent") : string.Empty;
+            return $"{ContextLabel}{media}, {Record.Width}×{Record.Height}, {time}{pin}{folder}{clipboard}";
         }
     }
 

@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
+using MyCapture.App.Themes;
 using MyCapture.Core.Primitives;
 
 namespace MyCapture.App.Editing;
@@ -91,7 +92,8 @@ internal sealed partial class AnnotationEditorControl
                     if (sizes is null && cache.Unconstrained.TryGetValue(environment, out Size[]? intrinsic)
                         && intrinsic.All(size => size.Width < width))
                         sizes = intrinsic;
-                    if (sizes is null)
+                    if (sizes is not null) InspectorBudgetCacheHitCount++;
+                    else if (!CanUseStandardInspectorRow(dpi))
                     {
                         // Prewarm (or the first editor with these resources) pays this once. Later
                         // editors can reserve the exact same space without building hidden groups.
@@ -107,11 +109,10 @@ internal sealed partial class AnnotationEditorControl
                             cache.Unconstrained[environment] = sizes;
                         }
                     }
-                    else InspectorBudgetCacheHitCount++;
                     _inspectorIntrinsicEnvironment = environment;
-                    _inspectorIntrinsicSizes = sizes.All(size => size.Width < width) ? sizes : null;
+                    _inspectorIntrinsicSizes = sizes?.All(size => size.Width < width) == true ? sizes : null;
                 }
-                _desiredInspectorHeight = MeasureInspectorRow(sizes) + 8;
+                _desiredInspectorHeight = sizes is null ? 48 : MeasureInspectorRow(sizes) + 8;
             }
             double cap = double.IsFinite(constraint.Height) ? Math.Max(48, constraint.Height * 0.36) : _inspectorPanel.MaxHeight;
             _stableInspectorHeight = Math.Max(48, Math.Min(cap, _desiredInspectorHeight));
@@ -119,6 +120,48 @@ internal sealed partial class AnnotationEditorControl
             if (!_inspectorHeightBeforeGesture.HasValue) _inspectorPanel.Height = _stableInspectorHeight;
         }
         return base.MeasureOverride(constraint);
+    }
+
+    // In the shipped styles all groups (including the crop validation labels) fit the
+    // 48-DIP minimum row. Don't construct the other tools just to rediscover that minimum
+    // on cold open. A real measurement always wins and idle prewarm still fills the cache.
+    // Keep nonstandard hosts, typography, resource overrides and other DPIs on the full path.
+    private bool CanUseStandardInspectorRow(DpiScale dpi)
+    {
+        if (_prewarm || !UseLayoutRounding || Window.GetWindow(this) is not AnnotationEditorWindow
+            || Application.Current is not { } app || !app.CheckAccess()
+            || dpi.DpiScaleX != dpi.DpiScaleY || dpi.DpiScaleX is not (1 or 1.25 or 1.5 or 1.75 or 2)
+            || TextOptions.GetTextFormattingMode(this) != ThemeFonts.Formatting
+            || TextElement.GetFontSize(this) != TypeScale.Body || TextElement.GetFontWeight(this) != FontWeights.Normal
+            || TextElement.GetFontStyle(this) != FontStyles.Normal || TextElement.GetFontStretch(this) != FontStretches.Normal
+            || !Equals(TextElement.GetFontFamily(this), ThemeFonts.Ui) || FlowDirection != FlowDirection.LeftToRight)
+            return false;
+
+        ResourceDictionary? controls = app.Resources.MergedDictionaries.FirstOrDefault(dictionary =>
+            dictionary.Source?.OriginalString.EndsWith("Themes/Controls.xaml", StringComparison.OrdinalIgnoreCase) == true);
+        if (controls is null) return false;
+        foreach (var (key, _) in InspectorMeasureResources)
+        {
+            if (key is string name && name.StartsWith("Surface.", StringComparison.Ordinal)) continue;
+            // The shipped dictionary has no implicit TextBlock style. The lookup can
+            // resolve a WPF theme style even when no application override exists.
+            if (Equals(key, typeof(TextBlock)))
+            {
+                if (app.Resources.Contains(key) || !ReferenceEquals(TryFindResource(key), app.TryFindResource(key)))
+                    return false;
+                continue;
+            }
+            object? expected = key switch
+            {
+                "Font.Ui" => ThemeFonts.Ui,
+                "FontSize.Body" => TypeScale.Body,
+                "FontSize.Control" => TypeScale.Control,
+                "FontSize.Caption" => TypeScale.Caption,
+                _ => controls[key],
+            };
+            if (expected is null || !Equals(TryFindResource(key), expected)) return false;
+        }
+        return true;
     }
 
     private Size[] MeasureInspectorGroups(double width)

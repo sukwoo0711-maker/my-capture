@@ -497,9 +497,11 @@ public partial class App : Application
             switch (request.Action)
             {
                 case CaptureSelectorAction.Record: SwitchToRecording(); break;
-                case CaptureSelectorAction.ScrollingCapture when request.ScreenPoint is { } point: _ = RunScrollingCaptureAsync(point); break;
+                case CaptureSelectorAction.ScrollingCapture when request.ScrollTarget is { } target: _ = RunScrollingCaptureAsync(target); break;
                 case CaptureSelectorAction.ScrollingCapture: HandleScrollingCapture(); break;
                 case CaptureSelectorAction.RepeatLastRegion: HandleRepeatLastRegion(); break;
+                case CaptureSelectorAction.MultipleRegions:
+                case CaptureSelectorAction.Continuous: _ = RunBatchAsync(request); break;
             }
         };
         _overlay.DelayCancelled += () =>
@@ -648,7 +650,8 @@ public partial class App : Application
                 HandleDelayedCapture();
                 break;
             case GlobalHotkeyCommand.CaptureRegion:
-                HandleCaptureRequested();
+                if (_series is { } series) series.RequestCapture();
+                else HandleCaptureRequested();
                 break;
             case GlobalHotkeyCommand.OpenLibrary:
                 _log?.LogInformation("Library hotkey requested");
@@ -949,7 +952,11 @@ public partial class App : Application
             _log?.LogWarning("Timed out waiting for preference saves on exit");
     }
 
-    private void HandleCaptureRequested() => StartSelector(CaptureSelectorMode.Capture, 0);
+    private void HandleCaptureRequested()
+    {
+        if (_series is { IsVisible: true } series) series.Activate();
+        else StartSelector(CaptureSelectorMode.Capture, 0);
+    }
 
     /// <summary>
     /// Opens the selector in <paramref name="mode"/> with <paramref name="delaySeconds"/> armed: region
@@ -969,6 +976,7 @@ public partial class App : Application
             return;
         }
 
+        CaptureOverlayCoordinator.QueuedFrame? queued = null;
         try
         {
             if (mode == CaptureSelectorMode.Capture && delaySeconds == 0 && practiceTarget is null
@@ -978,6 +986,14 @@ public partial class App : Application
                 // The same temporary Esc claim used for scrolling. It cancels only the
                 // waiting command. The confirmed original continues to disk.
                 using var escape = ScrollCaptureEscape.TryClaim(_services?.GetService<NativeMessageWindow>(), _overlay.CancelQueuedRegion);
+                var state = ReadCaptureGuardState() with { EditorOpening = false };
+                if (_settings.General.AfterCapture != AfterCaptureAction.Editor && !state.RecordingActive
+                    && _quickAccess?.IsCaptureExcluded != false && _captureFlight is null
+                    && CaptureGuard.Find(state, allowRetake: false) == CaptureBlock.None)
+                {
+                    _shellPresenter?.DismissForCapture();
+                    queued = _overlay.PrefetchQueuedRegion(_settings.Capture.IncludeCursor);
+                }
                 if (!await next || _preparingExit || Dispatcher.HasShutdownStarted) return;
                 SelectorTimeline.Mark?.Invoke("next-region-resumed");
             }
@@ -999,7 +1015,7 @@ public partial class App : Application
                 _settings.Capture.AbortOnFocusLoss,
                 _settings.Capture.ShowMagnifier,
                 _settings.Capture.ShowSelectionGrid, preserveEditor: true, practiceTarget: practiceTarget,
-                mode: mode, delaySeconds: delaySeconds);
+                mode: mode, delaySeconds: delaySeconds, queued: queued);
         }
         catch (Exception ex)
         {
@@ -1013,6 +1029,7 @@ public partial class App : Application
                 TrayBalloonKind.Error);
             CompleteWelcomeCaptureAnnouncement();
         }
+        finally { queued?.Dispose(); }
     }
 
     /// <summary>
@@ -1124,8 +1141,8 @@ public partial class App : Application
             playSound: false);
     }
 
-    /// <summary>Runs the scroll → capture → stitch loop on the window at <paramref name="point"/>, picked in the selector.</summary>
-    private async Task RunScrollingCaptureAsync(Core.Primitives.PointD point)
+    /// <summary>Runs the scroll → capture → stitch loop on the window at <paramref name="target"/>, picked in the selector.</summary>
+    private async Task RunScrollingCaptureAsync(ScrollCaptureTarget target)
     {
         if (_advancedCapture is null || _scrollCancellation is not null)
         {
@@ -1133,9 +1150,9 @@ public partial class App : Application
         }
 
         WindowUnderCursor? window =
-            _services?.GetRequiredService<WindowTitleService>().ResolveAt(point);
+            _services?.GetRequiredService<WindowTitleService>().ResolveAt(target.InputPoint);
 
-        if (window is null || window.ScrollBounds.IsEmpty)
+        if (!target.Matches(window))
         {
             ReportOutcome(
                 CaptureOutcome.NothingToCapture(UiText.Get("Text_A57954F341E2")),
@@ -1161,11 +1178,12 @@ public partial class App : Application
                 TrayBalloonKind.Information,
                 playSound: false);
             outcome = await _advancedCapture.CaptureScrollingAsync(
-                window.Handle,
-                window.ScrollBounds,
+                target.Handle,
+                target.Region,
                 Core.Capture.ScrollStitchOptions.Default,
                 maxFrames: 40,
-                cancellation: cancellation.Token);
+                cancellation: cancellation.Token,
+                target: target);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -1260,6 +1278,7 @@ public partial class App : Application
         if (_overlay?.IsSelecting == true || _overlay?.IsCountingDown == true || _scrollCancellation is not null
             || _preparingAdvancedCapture || _pasteToScreenInFlight || _gitHubUploadInFlight) return false;
         await _capturePersistenceTask;
+        await _combinedSaves;
         // Late page/application details normally land within the readers' deadlines; never hold exit longer.
         await Task.WhenAny(_sourceBackfillTask, Task.Delay(3000));
         if (_libraryRecovery is not null) await _libraryRecovery.WaitForPendingOperationsAsync();
@@ -1609,12 +1628,12 @@ public partial class App : Application
         }
         QuickAccessImageActions CreateActions(PinCaptureLink link) => new(Render,
             bitmap => ClipboardImageService.CopyImageWithProvenanceAsync(bitmap, record.SourcePageUrl,
-                Core.Capture.CaptureProvenance.FromRecord(record)),
+                Core.Capture.CaptureProvenance.FromRecord(record), copied: link.OnClipboardCopy),
             bitmap => _pins?.PinImage(bitmap, Core.Capture.CaptureProvenance.FromRecord(record), link),
             async bitmap => (await saver.QuickSaveAsync(bitmap, record.SourcePageUrl)).Status == PinSaveStatus.Saved,
             record.SourcePageUrl, new GalleryDragExportService(queue));
         var actions = CreateActions(PinCaptureLink.From(record));
-        return new QuickAccessCardActions(actions.CopyAsync,
+        return new QuickAccessCardActions(() => CreateActions(CurrentPinLink(record)).CopyAsync(),
             () =>
             {
                 if (ReferenceEquals(_currentRecord, record) && _overlay?.ActivateCurrent() == true) return;
@@ -2150,6 +2169,7 @@ public partial class App : Application
         ConfigureEngagementWindow(window);
         window.Activated += (_, _) => _onboardingWindow?.NotifyLibraryOpened();
         window.CaptureChanged += (_, _) => _tray?.SetCaptureCount(_queue?.Count ?? 0);
+        window.ImagesCombined += QueueCombinedSave;
         window.FloatRequested += (_, source) => _pins?.PinImage(source.Image, source.Provenance, source.Link);
         // Header toolbar commands mirror the tray entries so capture/recording are reachable
         // without the global hotkeys or the tray icon.

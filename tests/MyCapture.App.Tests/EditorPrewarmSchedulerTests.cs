@@ -1,3 +1,4 @@
+using System.Windows.Threading;
 using MyCapture.App.Editing;
 using Xunit;
 
@@ -5,6 +6,102 @@ namespace MyCapture.App.Tests;
 
 public sealed class EditorPrewarmSchedulerTests
 {
+    [Fact]
+    public void InputCanInterruptEachStageOfHiddenEditorConstruction() => StaTestHost.Run(() =>
+    {
+        Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+        // Host created, command bar, workspace, status bar, then input handlers.
+        // Interruptions must always close the partially initialized host safely.
+        for (int interruptAt = 1; interruptAt <= 5; interruptAt++)
+        {
+            bool busy = false;
+            int turns = 0;
+            Task<bool> task = AnnotationEditorPrewarm.RunAtIdleAsync(() =>
+            {
+                if (++turns == interruptAt)
+                    dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => busy = true));
+                return busy;
+            });
+            dispatcher.Invoke(static () => { }, DispatcherPriority.SystemIdle);
+            Assert.True(task.IsCompletedSuccessfully, task.Exception?.ToString());
+            Assert.False(task.GetAwaiter().GetResult());
+            Assert.Equal(interruptAt + 1, turns);
+        }
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PrewarmYieldsBetweenLayoutPassesAndStopsForNewInput(bool interrupt) => StaTestHost.Run(() =>
+    {
+        Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+        bool busy = false;
+        int steps = 0;
+        Task<bool> task = AnnotationEditorPrewarm.RunAtIdleAsync(() =>
+        {
+            if (++steps == 1 && interrupt)
+                dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => busy = true));
+            return busy;
+        });
+        Assert.False(task.IsCompleted);
+        Assert.Equal(0, steps);
+        dispatcher.Invoke(static () => { }, DispatcherPriority.SystemIdle);
+        Assert.True(task.IsCompletedSuccessfully, task.Exception?.ToString());
+        Assert.Equal(!interrupt, task.GetAwaiter().GetResult());
+        if (interrupt) Assert.Equal(2, steps);
+        else Assert.True(steps >= 12);
+    });
+
+    [Fact]
+    public void InterruptedByCaptureRetriesOnceAfterItFinishes()
+    {
+        var host = new FakeHost();
+        host.Scheduler.Request();
+        host.IdleTurn();
+        host.OverlayActive = true;
+        host.Scheduler.Interrupted();
+        Assert.Empty(host.Idle);
+        Assert.Equal(1, host.Retries);
+        host.OverlayActive = false;
+        host.Scheduler.Request();
+        host.Scheduler.Request();
+        host.IdleTurn();
+        host.Scheduler.Request();
+        Assert.Empty(host.Idle);
+        Assert.Equal(2, host.Runs);
+    }
+
+    [Fact]
+    public void InterruptedByGalleryWaitsForHideWithoutPolling()
+    {
+        var host = new FakeHost();
+        host.Scheduler.Request();
+        host.IdleTurn();
+        host.Scheduler.SetGalleryVisible(true);
+        host.Scheduler.Interrupted();
+        host.Scheduler.Request();
+        Assert.Empty(host.Idle);
+        Assert.Equal(0, host.Retries);
+        host.Scheduler.SetGalleryVisible(false);
+        host.Scheduler.Request();
+        host.IdleTurn();
+        Assert.Equal(2, host.Runs);
+    }
+
+    [Fact]
+    public void InterruptedByRealEditorNeverRestarts()
+    {
+        var host = new FakeHost();
+        host.Scheduler.Request();
+        host.IdleTurn();
+        host.Scheduler.EditorOpened();
+        host.Scheduler.Interrupted();
+        host.Scheduler.Request();
+        Assert.Empty(host.Idle);
+        Assert.Equal(0, host.Retries);
+        Assert.Equal(1, host.Runs);
+    }
+
     [Fact]
     public void ActiveOverlayDefersUntilTheNextIdleAfterItCloses()
     {

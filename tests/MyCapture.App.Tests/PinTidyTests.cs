@@ -40,6 +40,9 @@ public sealed class PinTidyTests
         MenuItem onlyItem = Assert.IsAssignableFrom<MenuItem>(menu.Items[++index]);
         Assert.Equal(hide, hideItem.Header);
         Assert.Equal(only, onlyItem.Header);
+        MenuItem groupItem = Assert.IsAssignableFrom<MenuItem>(menu.Items[++index]);
+        Assert.Equal(UiText.Get("Pin.Group.Create"), groupItem.Header);
+        Assert.Equal(Visibility.Collapsed, groupItem.Visibility);
         Assert.IsType<Separator>(menu.Items[++index]);
         Assert.Same(first.RestoreClosedMenuItemForTest, menu.Items[++index]);
         Assert.Equal("Esc", Assert.IsAssignableFrom<MenuItem>(menu.Items[++index]).InputGestureText);
@@ -52,18 +55,28 @@ public sealed class PinTidyTests
         }
         menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
         Assert.False(onlyItem.IsEnabled);
+        Assert.Equal(Visibility.Collapsed, groupItem.Visibility);
         PinWindow other = fixture.Open();
         menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
         Assert.True(onlyItem.IsEnabled);
+        Assert.Equal(Visibility.Visible, groupItem.Visibility);
+        Assert.Equal(UiText.Get("Pin.Group.Create"), AutomationProperties.GetName(groupItem));
+        Assert.Single(groupItem.Items.OfType<MenuItem>());
         other.HidePin();
         menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
         Assert.False(onlyItem.IsEnabled);
+        Assert.Equal(Visibility.Collapsed, groupItem.Visibility);
+        Assert.Empty(groupItem.Items);
         other.ShowPin();
         menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
         Assert.True(onlyItem.IsEnabled);
+        Assert.Equal(Visibility.Visible, groupItem.Visibility);
+        Assert.Single(groupItem.Items.OfType<MenuItem>());
         other.Close();
         menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
         Assert.False(onlyItem.IsEnabled);
+        Assert.Equal(Visibility.Collapsed, groupItem.Visibility);
+        Assert.Empty(groupItem.Items);
     });
 
     [Fact]

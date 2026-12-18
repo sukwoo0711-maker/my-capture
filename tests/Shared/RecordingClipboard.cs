@@ -37,8 +37,11 @@ internal static class RecordingClipboard
                 || format == DataFormats.UnicodeText || format == DataFormats.Text);
     }
 
+    internal static event Action? DataReady;
+
     private static void RecordDataObject(IDataObject data, bool copy)
     {
+        DataReady?.Invoke();
         var formats = new Dictionary<string, object?>(StringComparer.Ordinal);
         // Materialize on the calling STA before ClipboardImageService disposes its PNG stream.
         foreach (string format in data.GetFormats(autoConvert: false))

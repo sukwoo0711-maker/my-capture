@@ -29,7 +29,8 @@ public partial class App
         // Start before persistence; a failed disk write must not discard the clipboard result.
         Task<bool>? copy = _commit?.CopyCapturedRegionAsync(selection.SelectedBitmap, selection.SourceTitle,
             pending.InitialRenderShowsSourceWindowTitle, pending.SourcePageUrl,
-            CaptureProvenance.FromRecord(pending), CaptureSelectionProvenance.Pending(selection), png);
+            CaptureProvenance.FromRecord(pending), CaptureSelectionProvenance.Pending(selection), png,
+            ClipboardCapture.From(pending).Publish);
         // A selector F3 pin shows the pin instead of the card.
         QuickAccessFirst? first = copy is not null && !selection.PinRequested ? ShowQuickAccessFirst(selection, copy, preserveEditor) : null;
         return new CaptureDelivery(pending, lateSource, copy, first, png);

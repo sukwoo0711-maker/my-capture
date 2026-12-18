@@ -73,6 +73,8 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         _contentScale = 1, _gestureDpi, _gestureZoom;
     private Point _gesturePointer, _lastGesturePointer, _gestureAnchorDip;
     private RectD _gestureBounds;
+    private bool _draggedInGroup;
+    private (int Left, int Top)? _groupDestination;
     private bool _gestureMoved;
     // A wheel or key zoom moves the zoom shown on the screen to the state's zoom (PinZoomMotion); the point
     // under the pointer stays where it is, so the surface's top-left follows from where the motion started.
@@ -628,6 +630,17 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         if (IsVisible) Present();
     }
 
+    internal void MoveInGroup(double x, double y)
+    {
+        // SetWindowPos can deliver WM_DPICHANGED synchronously, before MovePhysical
+        // has updated the surface origin. Keep the group's intended pixel position
+        // through that callback, including for followers that never got mouse input.
+        _groupDestination = (Coordinate(x), Coordinate(y));
+        if (_groupDestination.Value != (_left, _top)) _movedSinceDpiChange = true;
+        try { MovePhysical(x, y); }
+        finally { _groupDestination = null; }
+    }
+
     internal void MovePhysical(double x, double y)
     {
         VerifyOpen();
@@ -870,6 +883,10 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     // places the HWND, which starts inside the surface when the pin holds only part of it.
     private (int Left, int Top) ScaledTopLeft(double scale, Point suggested)
     {
+        if (_groupDestination is { } destination) return destination;
+        // A group uses the same physical drag anchor as its WPF host. A delayed
+        // DPI message must not re-anchor just the leader by its new DIP scale.
+        if (_draggedInGroup) return (_left, _top);
         if (_dragging && _resizeEdge == PinResizeEdge.None)
             return (Coordinate(_lastGesturePointer.X - (_gestureAnchorDip.X * scale)),
                 Coordinate(_lastGesturePointer.Y - (_gestureAnchorDip.Y * scale)));
@@ -1489,6 +1506,8 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     /// <summary>Whether Shift is held, which bypasses snapping.</summary>
     internal Func<bool>? SnapBypass { get; set; }
 
+    internal Func<double, double, bool>? TryMoveGroup { get; set; }
+
     // The whole surface moves, not the part the screens show: the pin's edges are what meet the others.
     private (double Left, double Top) Snap(double left, double top)
     {
@@ -1522,7 +1541,8 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
             double left = _gestureBounds.Left + dx, top = _gestureBounds.Top + dy;
             if (_product) (left, top) = KeepGrabbable(left, top, PixelWidth, PixelHeight);
             (left, top) = Snap(left, top);
-            MovePhysical(left, top);
+            _draggedInGroup = TryMoveGroup?.Invoke(left, top) == true;
+            if (!_draggedInGroup) MovePhysical(left, top);
         }
         else
         {
@@ -1549,7 +1569,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
             && _heldDpi is { } held && Math.Abs(held - DpiScale) > 1e-9)
             ApplyDpiChange(held, new Point(_left + _view.Left, _top + _view.Top));
         if (wasDragging && !wasResizing && _gestureMoved) _heldDpi = null;
-        _dragging = false; _resizeEdge = PinResizeEdge.None;
+        _dragging = false; _draggedInGroup = false; _resizeEdge = PinResizeEdge.None;
         _snapping = false; _snapTargets = []; _snapDisplays = [];
         if (Handle != IntPtr.Zero && NativePinWindowInterop.GetCapture() == Handle) _ = NativePinWindowInterop.ReleaseCapture();
         if (wasResizing && !IsClosed && !_closing) ForceSettle();
@@ -1695,6 +1715,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         ActiveChanged = null; GestureEnded = null; UserZoomChanged = null; Settled = null;
         UserOpacityChanged = null; Closed = null; Failed = null;
         BoundsChanged = null; ShownChanged = null; HoverChanged = null; ZoomShown = null; OpacityShown = null;
+        TryMoveGroup = null;
         MotionReady = null; MotionStarted = null;
         try { _dib?.Dispose(); _dib = null; }
         finally

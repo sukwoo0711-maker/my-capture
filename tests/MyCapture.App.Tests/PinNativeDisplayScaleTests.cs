@@ -3,12 +3,14 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Pinning;
 using MyCapture.App.Themes;
 using MyCapture.Core.Pin;
 using MyCapture.Core.Primitives;
 using MyCapture.Core.Settings;
 using MyCapture.Core.Themes;
+using MyCapture.Platform.Display;
 using Xunit;
 
 namespace MyCapture.App.Tests;
@@ -22,6 +24,53 @@ namespace MyCapture.App.Tests;
 public sealed class PinNativeDisplayScaleTests
 {
     private static readonly RectD OffscreenArea = new(-12000, -12000, 1600, 1000);
+
+    [Fact]
+    public void GroupCrossingKeepsPhysicalOffsetsAndAcceptsFollowersReturnToOriginalScale() => RunHosted(() =>
+    {
+        var screen = new MonitorInfo("synthetic", OffscreenArea, OffscreenArea, 96, true);
+        var settings = new PinSettings { LightweightImagePins = true, SnapWhileDragging = false };
+        var manager = new PinManager(() => settings, NullLogger.Instance)
+        {
+            ReadRestoreMonitorsForTest = () => [screen],
+            ReadPlacementMonitorForTest = () => screen,
+            BeforeShowForTest = pin =>
+            {
+                pin.DragDesktopForTest = () => OffscreenArea;
+                pin.NativeWindowForTest!.LiveClipForTest = OffscreenArea;
+                pin.ShowActivated = false;
+            },
+        };
+        try
+        {
+            PinWindow Add(int x) => manager.RestoreSessionPin(new PinManager.ClosedPin(
+                PinContent.FromImage(PinNativeTestImages.Picture(160, 100)), 160, 100, 1, 1,
+                new PinClosedPlacement(new RectD(x, -11900, 160, 100), screen.DeviceName, OffscreenArea)));
+            PinWindow first = Add(-11900), second = Add(-11500);
+            manager.GroupWith(first, second.PracticeId);
+            NativePinWindow leader = first.NativeWindowForTest!, follower = second.NativeWindowForTest!;
+            Press(leader, -11860, -11870);
+            Drag(leader, -11840, -11860);
+            SendDpiChanged(leader.Handle, 144, leader.DisplayedBounds);
+            Assert.Equal(new RectD(-11880, -11890, 240, 150), leader.Bounds);
+            Assert.Equal(new RectD(-11480, -11890, 160, 100), follower.Bounds);
+            SendDpiChanged(follower.Handle, 120, follower.DisplayedBounds);
+            Assert.Equal(200, follower.Bounds.Width);
+
+            // A follower has no mouse messages of its own. Its actual group move, not a delay,
+            // distinguishes a rapid crossing back from a spurious WM_DPICHANGED bounce.
+            Drag(leader, -11860, -11870);
+            SendDpiChanged(follower.Handle, 96, follower.DisplayedBounds);
+            SendDpiChanged(leader.Handle, 96, leader.DisplayedBounds);
+            Release(leader);
+            Assert.Equal(new RectD(-11900, -11900, 160, 100), leader.Bounds);
+            Assert.Equal(new RectD(-11500, -11900, 160, 100), follower.Bounds);
+            Assert.Equal(0, follower.IgnoredDpiChangeCount);
+            Assert.Equal(leader.Bounds, WindowRect(leader.Handle));
+            Assert.Equal(follower.Bounds, WindowRect(follower.Handle));
+        }
+        finally { manager.CloseAllForExit(); }
+    });
 
     [Fact]
     public void AScaleChangeDuringAMoveKeepsThePictureSizeInDipAndThePointUnderThePointer() => Run(() =>

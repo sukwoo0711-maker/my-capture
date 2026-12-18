@@ -481,9 +481,22 @@ internal sealed partial class AppResponsivenessProbe
             if (prewarm)
             {
                 // Resolved by name so the probe also measures a build without the editor prewarm.
-                MethodInfo? run = typeof(AnnotationEditorWindow).Assembly.GetType("MyCapture.App.Editing.AnnotationEditorPrewarm")
-                    ?.GetMethod("Run", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public, Type.EmptyTypes);
-                if (run is null)
+                var type = typeof(AnnotationEditorWindow).Assembly.GetType("MyCapture.App.Editing.AnnotationEditorPrewarm");
+                const BindingFlags methods = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+                MethodInfo? run = type?.GetMethod("Run", methods, Type.EmptyTypes);
+                MethodInfo? incremental = type?.GetMethod("RunAtIdleAsync", methods, [typeof(Func<bool>)]);
+                if (incremental is not null)
+                {
+                    _size = "-";
+                    _variant = "prewarm";
+                    ProbeScenario warm = Begin("idle prewarm (AnnotationEditorPrewarm.RunAtIdleAsync)");
+                    // Wait off the dispatcher. Include every idle pass in the heartbeat and wall clock.
+                    var task = Op(warm, "Start editor prewarm", () =>
+                        (Task<bool>)incremental.Invoke(null, new object[] { (Func<bool>)(() => false) })!);
+                    if (!WaitTask(task, "editor prewarm")) throw new InvalidOperationException("Prewarm cancelled");
+                    End(warm);
+                }
+                else if (run is null)
                 {
                     _environment.Add("This build has no AnnotationEditorPrewarm; the prewarmed section measured a cold process.");
                 }
@@ -1473,8 +1486,11 @@ internal sealed partial class AppResponsivenessProbe
             var settingsStore = new SettingsStore(Paths, NullLogger<SettingsStore>.Instance);
             Queue = new CaptureQueue(Paths, Settings.Queue, NullLogger<CaptureQueue>.Instance);
             Persistence = new CapturePersistenceService(Queue, Paths, () => Settings.Queue, NullLogger<CapturePersistenceService>.Instance);
-            Commit = new CaptureCommitService(Persistence, () => Settings, () => Paths, NullLogger<CaptureCommitService>.Instance,
-                (bitmap, sourceUrl) => ClipboardImageService.CopyImageAsync(bitmap, sourceUrl, _ => ClipboardWritten?.Invoke()));
+            // Replacing the entire copy command bypasses the per-commit PNG shared with persistence.
+            // Measure at the isolated OLE boundary after the real data object has been built.
+            if (!ClipboardWriter.IsTestOverrideInstalled) throw new InvalidOperationException("Clipboard isolation missing");
+            Commit = new CaptureCommitService(Persistence, () => Settings, () => Paths, NullLogger<CaptureCommitService>.Instance);
+            RecordingClipboard.DataReady += ObserveDataObject;
             Drafts = new EditDraftStore(Path.Combine(root, "edit-drafts"));
             _preferenceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
             _preferenceTimer.Tick += (_, _) =>
@@ -1501,9 +1517,11 @@ internal sealed partial class AppResponsivenessProbe
 
         /// <summary>Called where the clipboard write would happen (the data object is complete).</summary>
         internal Action? ClipboardWritten { get; set; }
+        private void ObserveDataObject() => ClipboardWritten?.Invoke();
 
         public void Dispose()
         {
+            RecordingClipboard.DataReady -= ObserveDataObject;
             _preferenceTimer.Stop();
             AnnotationEditorPreferences.Read = null;
             AnnotationEditorPreferences.ReadShowSourceWindowTitle = null;
