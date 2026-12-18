@@ -27,7 +27,7 @@
                                 <Setter TargetName="Frame" Property="Background" Value="{DynamicResource Surface.Sunken}" />
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Accent.Default}" />
+                                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Stroke.Selected}" />
                                 <Setter TargetName="Frame" Property="Background" Value="{DynamicResource Surface.Selected}" />
                                 <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
                                 <Setter Property="FontWeight" Value="SemiBold" />

@@ -2652,7 +2652,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             (_, _) => ShowOnlyRequested?.Invoke(this, EventArgs.Empty), UiText.Get("Pin_ShowOnlyHelp"));
         _showOnlyItem.IsEnabled = false;
         menu.Items.Add(_showOnlyItem);
-        var groupMenu = new MenuItem { Visibility = Visibility.Collapsed };
+        var groupMenu = new MenuItem { Header = UiText.Get("Pin.Group.Create"), Visibility = Visibility.Collapsed };
         menu.Items.Add(groupMenu);
         menu.Items.Add(new Separator());
         _restoreClosedItem = MenuItemFor(

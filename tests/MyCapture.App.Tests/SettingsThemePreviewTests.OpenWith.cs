@@ -43,12 +43,16 @@ public sealed partial class SettingsThemePreviewTests
                 ContextMenu menu = window.TileMenu;
                 var item = menu.Items.OfType<MenuItem>().Single(candidate => Equals(candidate.Tag, "OpenWith"));
                 MenuItem compare = menu.Items.OfType<MenuItem>().Single(candidate => Equals(candidate.Tag, "Compare"));
-                Assert.Equal(menu.Items.IndexOf(compare) + 1, menu.Items.IndexOf(item));
+                MenuItem combine = menu.Items.OfType<MenuItem>().Single(candidate => Equals(candidate.Tag, "Combine"));
+                Assert.Same(GalleryWindow.CombineCommand, combine.Command);
+                Assert.Equal(menu.Items.IndexOf(compare) + 1, menu.Items.IndexOf(combine));
+                Assert.Equal(menu.Items.IndexOf(combine) + 1, menu.Items.IndexOf(item));
                 Assert.IsType<Separator>(menu.Items[menu.Items.IndexOf(item) + 1]);
                 GalleryItemViewModel image = fixture.ViewModel.FindTile(fixture.Records[0].Id)!;
                 GalleryItemViewModel video = fixture.ViewModel.FindTile(fixture.Records[1].Id)!;
                 window.OpenTileMenu(RealizedCard(rows, image.Id), PlacementMode.Bottom);
                 Assert.True(menu.IsOpen);
+                Assert.Equal(Visibility.Collapsed, combine.Visibility);
                 Assert.Equal(0, source.Queries);
                 Assert.True(item.IsEnabled);
                 Assert.Equal(Visibility.Visible, item.Visibility);
@@ -67,6 +71,7 @@ public sealed partial class SettingsThemePreviewTests
                 fixture.ViewModel.Select(video.Id, control: true);
                 window.OpenTileMenu(RealizedCard(rows, image.Id), PlacementMode.Bottom);
                 Assert.False(item.IsEnabled);
+                Assert.Equal(Visibility.Collapsed, combine.Visibility);
                 Assert.Equal(1, source.Queries);
                 menu.IsOpen = false;
                 OpenWithTestSupport.PumpUntil(() => menu.PlacementTarget is null);
@@ -74,6 +79,7 @@ public sealed partial class SettingsThemePreviewTests
                 source.Set = new OpenWithTestSet([new OpenWithTestHandler("Video sample app", null)]);
                 window.OpenTileMenu(RealizedCard(rows, video.Id), PlacementMode.Bottom);
                 Assert.True(item.IsEnabled);
+                Assert.Equal(Visibility.Collapsed, combine.Visibility);
                 Assert.Equal(Visibility.Visible, item.Visibility);
                 Assert.Equal(1, source.Queries);
                 item.IsSubmenuOpen = true;

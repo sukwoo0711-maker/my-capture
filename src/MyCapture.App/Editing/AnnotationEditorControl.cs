@@ -2653,6 +2653,9 @@ internal sealed partial class AnnotationEditorControl : Grid
         // Keep the numeric inputs' IME contract ready before building the crop chrome.
         _cropWidth = CropDimensionInput();
         _cropHeight = CropDimensionInput();
+        // A caption can be inserted from the canvas before the Text tool opens.
+        // Keep its size model stable while the stepper and other tools stay deferred.
+        _fontSizeSlider = CreateFontSizeModel();
 
         _deleteButton = PropertyButton(BuildIcon("Icon.Delete", () => Geometry.Parse(
             "M3.75,5.75 L16.25,5.75 M7.5,5.75 L7.5,3.75 L12.5,3.75 L12.5,5.75 M5.25,5.75 L6,16.25 L14,16.25 L14.75,5.75 M8.25,8.25 L8.5,13.75 M11.75,8.25 L11.5,13.75"), 20),
@@ -2978,25 +2981,26 @@ internal sealed partial class AnnotationEditorControl : Grid
     /// <summary>The fill transparency the model stores for a fill opacity chosen on the property bar.</summary>
     internal static double FillTransparencyOf(double fillOpacity) => 100 - fillOpacity;
 
+    private Slider CreateFontSizeModel() => new()
+    {
+        Minimum = SettingsRanges.FontSize.Min,
+        Maximum = SettingsRanges.FontSize.Max,
+        Value = _controller.DefaultFontSize,
+        SmallChange = 1,
+        LargeChange = 4,
+        TickFrequency = 1,
+        Margin = new Thickness(8, 0, 0, 0),
+        ToolTip = UiText.Get("Text_5F3A9C8D1E20"),
+        Width = 64,
+        MinHeight = 32,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
     private FrameworkElement BuildFontSizeSection()
     {
         var panel = PropertyGroup("AnnotationFontSizeProperties");
         panel.Children.Add(PropertyLabel(UiText.Get("Text_5F3A9C8D1E20")));
 
-        _fontSizeSlider = new Slider
-        {
-            Minimum = SettingsRanges.FontSize.Min,
-            Maximum = SettingsRanges.FontSize.Max,
-            Value = _controller.DefaultFontSize,
-            SmallChange = 1,
-            LargeChange = 4,
-            TickFrequency = 1,
-            Margin = new Thickness(8, 0, 0, 0),
-            ToolTip = UiText.Get("Text_5F3A9C8D1E20"),
-            Width = 64,
-            MinHeight = 32,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
         AutomationName(_fontSizeSlider, UiText.Get("Text_5F3A9C8D1E20"));
         SliderValueEntry entry = ValueEntry(_fontSizeSlider, UiText.Get("Editor_UnitPx"), UiText.Get("Text_5F3A9C8D1E20"));
         AutomationProperties.SetAutomationId(entry.Box, "AnnotationFontSizeValue");

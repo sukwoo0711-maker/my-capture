@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using MyCapture.App.Themes;
 using MyCapture.Core.Primitives;
 using MyCapture.Platform.Capture;
 using MyCapture.Platform.Display;
@@ -91,7 +92,7 @@ internal sealed class BatchSelectionWindow : Window
         _accept = BatchControls.Add(info, single ? UiText.Get("Batch.Start") : UiText.Get("Batch.Separate"), () => Confirm(false), true);
         BatchControls.Add(info, UiText.Get("Batch.Cancel"), Close);
         var hint = new TextBlock { Text = UiText.Get(single ? "Batch.SingleHint" : "Batch.Hint"),
-            Margin = new Thickness(7, 6, 5, 2), FontSize = 12, TextWrapping = TextWrapping.Wrap };
+            Margin = new Thickness(7, 6, 5, 2), FontSize = TypeScale.Caption, TextWrapping = TextWrapping.Wrap };
         hint.SetResourceReference(TextBlock.ForegroundProperty, "Text.Secondary");
         var stack = new StackPanel();
         stack.Children.Add(info);
@@ -191,7 +192,8 @@ internal sealed class BatchSelectionWindow : Window
 
     private void Draw(RectD area, int i)
     {
-        var accent = TryFindResource("Accent.Default") as Brush ?? SystemColors.HighlightBrush;
+        var selection = TryFindResource("Text.SelectionBackground") as Brush ?? SystemColors.HighlightBrush;
+        var selected = i == _regions.Selected || i == Areas.Count;
         Border Add(Border item)
         {
             item.IsHitTestVisible = false;
@@ -200,13 +202,14 @@ internal sealed class BatchSelectionWindow : Window
         }
         var shadow = Add(new Border { BorderBrush = Brushes.Black,
             BorderThickness = new Thickness(1), Opacity = 0.65 });
-        var outline = Add(new Border { BorderBrush = i == _regions.Selected || i == Areas.Count
-            ? accent : Brushes.White, BorderThickness = new Thickness(2) });
-        var label = Add(new Border { Background = accent, Padding = new Thickness(6, 2, 6, 2),
+        var outline = Add(new Border { BorderBrush = selected ? selection : Brushes.White,
+            BorderThickness = new Thickness(selected ? 3 : 1) });
+        var label = Add(new Border { Background = selection, Padding = new Thickness(6, 2, 6, 2),
             Child = new TextBlock { Text = (i + 1).ToString(System.Globalization.CultureInfo.CurrentCulture),
-                Foreground = TryFindResource("Text.OnAccent") as Brush ?? Brushes.White, FontWeight = FontWeights.SemiBold }
+                Foreground = TryFindResource("Text.SelectionForeground") as Brush ?? SystemColors.HighlightTextBrush,
+                FontWeight = FontWeights.SemiBold }
         });
-        var grip = Add(new Border { Width = 11, Height = 11, Background = accent, BorderBrush = Brushes.White,
+        var grip = Add(new Border { Width = 11, Height = 11, Background = selection, BorderBrush = Brushes.White,
             BorderThickness = new Thickness(1) });
         _visuals.Add((shadow, outline, label, grip));
         PositionRegion(area, i);
