@@ -748,27 +748,17 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             return;
         }
 
-        // The path defines a freeform stroke. Window clicks also need the original
-        // pixels until the motion crosses the drag threshold.
+        // Only freeform and scroll gestures need a sequence of historical pixels.
         if (Mode is CaptureSelectorMode.Freeform or CaptureSelectorMode.Scroll)
         {
             MoveSelection(ButtonPoint(coordinates));
             return;
         }
-        if (_hoverRegion.HasValue && !_dragBeyondClick)
-        {
-            MoveSelection(ButtonPoint(coordinates));
-        }
-        else
-        {
-            // A rectangle only needs its current corner. Don't replay stale moves or
-            // relayout the readout and magnifier when several resolve to the same pixel.
-            PointD previous = _effectivePointer;
-            bool precision = PrecisionActive;
-            PointD point = Pointer();
-            if (_precisionPointer is null || Selection is null || _effectivePointer != previous || precision != PrecisionActive)
-                MoveSelection(point);
-        }
+
+        // Use event pixels until we can distinguish a window click from a drag.
+        // Then draw the latest corner even if WM_MOUSEMOVE is late. A repeated
+        // pointer position can still need a pending magnifier/readout refresh.
+        MoveSelection(_hoverRegion.HasValue && !_dragBeyondClick ? ButtonPoint(coordinates) : Pointer());
 
         // WM_PAINT has lower priority than input. Give pending invalidations a
         // chance to reach the screen even under a continuous stream of moves.
