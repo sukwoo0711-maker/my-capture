@@ -175,11 +175,13 @@ public sealed class NativeSelectorInputTests
         CaptureSelectionCompletedEventArgs? completed = null;
         overlay.SelectionCompleted += (_, result) => completed = result;
         overlay.BeginSelection(overlay.ButtonPoint(new IntPtr((100 << 16) | 100)));
-        cursor = new(-380, -80);
+        // The first queued move crosses the click threshold. The pointer can
+        // already be at rest with no second message to correct a stale corner.
+        cursor = new(-100, 50);
         _ = SendMessage(overlay.Handle, 0x0200, new IntPtr(1), new IntPtr((120 << 16) | 120));
+        Assert.Equal(new Int32Rect(100, 100, 300, 150), overlay.DisplayedRegionForTest);
 
         // A burst of old messages must not walk the rectangle through every stale pixel.
-        cursor = new(-100, 50);
         for (int x = 121; x < 185; x++)
         {
             _ = SendMessage(overlay.Handle, 0x0200, new IntPtr(1), new IntPtr((125 << 16) | x));

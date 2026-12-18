@@ -328,6 +328,71 @@ public sealed class NativeSelectorChromeTests
         Assert.Throws<ArgumentException>(() => ResidentProbeOptions.ReadVariants(["--resident-variant", "selector-native-dib," + strategy + "," + other]));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void RectangleTracksEveryMoveAndChromeCatchesUpAtRestOrCancels(bool detect, bool cancel) => StaTestHost.Run(() =>
+    {
+        using var owner = Owner(NativeSelectorChromeStrategy.Fresh);
+        PointD cursor = new(50, 50);
+        TimeSpan now = TimeSpan.Zero;
+        owner.ReadCursor = () => cursor;
+        owner.ReadClock = () => now;
+        owner.DetectWindows = detect;
+        owner.SourceWindows = [new WindowCandidate(new IntPtr(11), Bounds, "Fixture")];
+        owner.Show();
+        PumpUntil(() => owner.IsChromeReady);
+        var chrome = Assert.IsType<NativeSelectorChrome>(owner.Chrome);
+        chrome.FlushHoverTabForTest();
+        owner.BeginSelection(cursor);
+        void Move(int x)
+        {
+            cursor = new PointD(x, 150);
+            _ = SendMessage(owner.Handle, 0x0200, new IntPtr(1), new IntPtr((150 << 16) | x));
+            Assert.Equal(new Int32Rect(50, 50, x - 50, 100), owner.DisplayedRegionForTest);
+        }
+
+        now += TimeSpan.FromMilliseconds(20);
+        if (detect)
+        {
+            Move(155);
+            Assert.True(chrome.HasPendingReadoutChipForTest);
+            now += TimeSpan.FromMilliseconds(20);
+        }
+        Move(170);
+        Assert.False(chrome.HasPendingReadoutChipForTest);
+        var label = Assert.IsType<TextBlock>(chrome.ReadoutPanelForTest.Child);
+        string first = label.Text;
+        RectD magnifier = chrome.MagnifierImageBoundsForTest;
+        for (int x = 171; x <= 260; x++) Move(x);
+        Assert.Equal(first, label.Text);
+        Assert.Equal(magnifier, chrome.MagnifierImageBoundsForTest);
+
+        if (cancel) _ = SendMessage(owner.Handle, 0x0215, IntPtr.Zero, IntPtr.Zero);
+        now += TimeSpan.FromMilliseconds(20);
+        if (cancel)
+        {
+            Assert.Null(owner.Selection);
+            Assert.False(chrome.IsReadoutVisibleForTest);
+            // A timer already in the queue must not revive the cancelled readout.
+            _ = SendMessage(owner.Handle, 0x0113, (IntPtr)NativeCaptureOverlay.DragChromeTimerId, IntPtr.Zero);
+            Assert.False(chrome.IsReadoutVisibleForTest);
+        }
+        else
+        {
+            // Dispatch the timer before pumping can deliver another mouse move.
+            _ = SendMessage(owner.Handle, 0x0113, (IntPtr)NativeCaptureOverlay.DragChromeTimerId, IntPtr.Zero);
+            Assert.NotEqual(first, label.Text);
+            Assert.Equal(owner.Readout.Replace(" × ", " × ", StringComparison.Ordinal), label.Text);
+            Assert.NotEqual(magnifier, chrome.MagnifierImageBoundsForTest);
+            now += TimeSpan.FromMilliseconds(20);
+            Move(285);
+            Assert.Equal(owner.Readout.Replace(" × ", " × ", StringComparison.Ordinal), label.Text);
+        }
+    });
+
     [Fact]
     public void PointerFollowingChromeDoesNotRestackForAnUnchangedPointer() => StaTestHost.Run(() =>
     {

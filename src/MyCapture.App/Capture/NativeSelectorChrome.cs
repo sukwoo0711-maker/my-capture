@@ -55,6 +55,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
     private const int MaxChipDeferrals = 8;
     private bool _hoverTabPending, _readoutChipPending;
     private int _chipDeferrals;
+    private TimeSpan _chipRequestedAt;
     private PointD _chipPointer;
     private Int32Rect _chipSelection;
     private RectD? _tabRequestedTarget, _tabRequestedShown;
@@ -636,7 +637,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
             // WM_TIMER yields to input, so a few samples may pass before the frame runs; after that the
             // chip would be visibly stale and this sample does the work itself.
             else if (!_sizePanel.ShowsHoverTab || anchor is null
-                || _chipDeferrals >= MaxChipDeferrals || !RequestReadoutChip(size))
+                || _chipDeferrals >= MaxChipDeferrals || !RequestReadoutChip(owner, size))
                 ApplyReadoutChip(owner, size, selection, area);
             else _chipDeferrals++;
         }
@@ -823,9 +824,13 @@ internal sealed partial class NativeSelectorChrome : IDisposable
     /// same one-shot frame timer the hover tab uses, leaving the sample itself to move the selection.
     /// Returns false when the timer cannot be set, so the caller keeps the direct path.
     /// </summary>
-    private bool RequestReadoutChip(Window size)
+    private bool RequestReadoutChip(NativeCaptureOverlay owner, Window size)
     {
-        if (_readoutChipPending) return true;
+        // With coalesced drag updates eight samples may span many frames.
+        // If WM_TIMER is starved, switch from the hover tab on the next frame.
+        TimeSpan now = owner.ReadClock();
+        if (_readoutChipPending) return now - _chipRequestedAt < TimeSpan.FromMilliseconds(8);
+        _chipRequestedAt = now;
         IntPtr handle = _geometry[size].Handle;
         if (handle == IntPtr.Zero) return false;
         _readoutChipPending = NativeSelectorInterop.SetTimer(handle, ReadoutChipTimerId, 1, IntPtr.Zero) != 0;
