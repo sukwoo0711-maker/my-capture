@@ -225,10 +225,10 @@ internal sealed class NativeSelectorDib : IDisposable
 
     /// <summary>
     /// Append the signed triangle between the first, previous and new point. Only runs whose
-    /// nonzero membership changed are recopied or invalidated. Half-open centre samples match
-    /// the winding fill; neither point input nor this raster update allocates a geometry/mask.
+    /// nonzero membership changed are recopied. The overlay batches repaint damage by frame.
+    /// Half-open centre samples match the winding fill without allocating a geometry or mask.
     /// </summary>
-    internal void AppendFreeformTriangle(PointD first, PointD previous, PointD next, IntPtr window)
+    internal void AppendFreeformTriangle(PointD first, PointD previous, PointD next)
     {
         if (!_freeform || _freeformWinding is null) return;
         double cross = (previous.X - first.X) * (next.Y - first.Y) - (next.X - first.X) * (previous.Y - first.Y);
@@ -237,17 +237,8 @@ internal sealed class NativeSelectorDib : IDisposable
         int top = Math.Clamp((int)Math.Ceiling(Math.Min(first.Y, Math.Min(previous.Y, next.Y)) - 0.5), 0, Height);
         int bottom = Math.Clamp((int)Math.Ceiling(Math.Max(first.Y, Math.Max(previous.Y, next.Y)) - 0.5), 0, Height);
         _ = NativeSelectorInterop.GdiFlush();
-        // Keep repaint damage close to the diagonal without a user32 call per scanline.
-        int bandLeft = Width, bandRight = 0, bandTop = top;
         for (int y = top; y < bottom; y++)
         {
-            if (y - bandTop == 32)
-            {
-                InvalidateBand(window, bandLeft, bandTop, bandRight, y);
-                bandLeft = Width;
-                bandRight = 0;
-                bandTop = y;
-            }
             double left = double.PositiveInfinity, right = double.NegativeInfinity;
             TriangleIntersection(first, previous, y + 0.5, ref left, ref right);
             TriangleIntersection(previous, next, y + 0.5, ref left, ref right);
@@ -266,13 +257,12 @@ internal sealed class NativeSelectorDib : IDisposable
                 if (changed && changedStart < 0) changedStart = x;
                 else if (!changed && changedStart >= 0)
                 {
-                    UpdateFreeformRun(changedStart, y, x, ref bandLeft, ref bandRight);
+                    UpdateFreeformRun(changedStart, y, x);
                     changedStart = -1;
                 }
             }
-            if (changedStart >= 0) UpdateFreeformRun(changedStart, y, end, ref bandLeft, ref bandRight);
+            if (changedStart >= 0) UpdateFreeformRun(changedStart, y, end);
         }
-        InvalidateBand(window, bandLeft, bandTop, bandRight, bottom);
     }
 
     private static void TriangleIntersection(PointD a, PointD b, double y, ref double left, ref double right)
@@ -283,7 +273,7 @@ internal sealed class NativeSelectorDib : IDisposable
         right = Math.Max(right, x);
     }
 
-    private unsafe void UpdateFreeformRun(int x, int y, int end, ref int bandLeft, ref int bandRight)
+    private unsafe void UpdateFreeformRun(int x, int y, int end)
     {
         var dirty = new Int32Rect(x, y, end - x, 1);
         var row = new Span<uint>((byte*)Bits + y * Stride + x * 4, dirty.Width);
@@ -291,15 +281,6 @@ internal sealed class NativeSelectorDib : IDisposable
         PaintFreeformRow(row, _freeformWinding!.AsSpan(y * Width + x, dirty.Width));
         PixelsUpdated += dirty.Width;
         CompositeStamps(dirty);
-        bandLeft = Math.Min(bandLeft, x);
-        bandRight = Math.Max(bandRight, end);
-    }
-
-    private static void InvalidateBand(IntPtr window, int left, int top, int right, int bottom)
-    {
-        if (window == IntPtr.Zero || left >= right) return;
-        var native = new NativeSelectorInterop.Rect(left, top, right - left, bottom - top);
-        _ = NativeSelectorInterop.InvalidateRect(window, ref native, false);
     }
 
     private void PaintFreeformRow(Span<uint> row, ReadOnlySpan<int> winding)

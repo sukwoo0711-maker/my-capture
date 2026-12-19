@@ -24,6 +24,7 @@ internal sealed class CaptureFreeformPreview : IDisposable
     private readonly uint[] _sourceRow;
     private readonly (int Offset, uint Color)[] _closingEdge;
     private int _closingCount;
+    private bool _hasCoverage;
     private readonly Tile[] _tiles;
     private readonly int[] _dirtyTiles;
     private readonly MemoryMappedFile _section;
@@ -104,16 +105,26 @@ internal sealed class CaptureFreeformPreview : IDisposable
         if (_scale.ScaleY != y) _scale.ScaleY = y;
     }
 
-    internal void Append(PointD first, PointD previous, PointD next, bool showClosingEdge = false)
+    internal void Append(PointD first, PointD previous, PointD next, bool showClosingEdge = false) =>
+        AppendRange(first, [previous, next], showClosingEdge);
+
+    // The first sample in a batch is the previous endpoint. Apply every directed segment
+    // to the winding buffer, but only the last temporary closing line can reach the screen.
+    internal void AppendRange(PointD first, ReadOnlySpan<PointD> samples, bool showClosingEdge)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
+        if (samples.Length < 2) return;
+        _hasCoverage = true;
         _dirtyCount = 0;
         try
         {
             EraseClosingEdge();
-            AddTriangle(first, previous, next);
-            AddStroke(previous, next);
-            if (showClosingEdge) DrawClosingEdge(first, next);
+            for (int i = 1; i < samples.Length; i++)
+            {
+                AddTriangle(first, samples[i - 1], samples[i]);
+                AddStroke(samples[i - 1], samples[i]);
+            }
+            if (showClosingEdge) DrawClosingEdge(first, samples[^1]);
         }
         finally { PresentChangedTiles(); }
     }
@@ -122,6 +133,7 @@ internal sealed class CaptureFreeformPreview : IDisposable
     {
         Clear();
         if (mask is null) return;
+        _hasCoverage = true;
         _subtract = subtract;
         FreeformWinding.Seed(_winding, _width, mask);
         _dirtyCount = 0;
@@ -136,6 +148,14 @@ internal sealed class CaptureFreeformPreview : IDisposable
     internal unsafe void Clear()
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
+        // BeginFreeform discards any previous stroke, including on a brand new preview.
+        // Avoid touching six bytes per desktop pixel until there is actually work to undo.
+        if (!_hasCoverage)
+        {
+            LastChangedTileCount = 0;
+            LastChangedTileBounds = RectD.Empty;
+            return;
+        }
         _subtract = false;
         Array.Clear(_winding);
         Array.Clear(_borderCoverage);
@@ -155,6 +175,7 @@ internal sealed class CaptureFreeformPreview : IDisposable
                 tile.Include(tile.Width - 1, tile.Height - 1);
                 tile.Used = false;
             }
+            _hasCoverage = false;
         }
         finally { PresentChangedTiles(); }
     }

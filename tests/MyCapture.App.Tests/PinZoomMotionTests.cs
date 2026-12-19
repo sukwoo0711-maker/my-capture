@@ -24,6 +24,36 @@ public sealed class PinZoomMotionTests
 
     // ----- WPF host -----
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public void NotchesWithinAFrameUpdateTheTargetWithoutRepeatingPlacement(int direction) => Run(animations: true, () =>
+    {
+        double now = 1;
+        var (pin, zooms) = NewWpfPin(() => now);
+        try
+        {
+            var before = pin.PhysicalBounds;
+            var anchor = new Point(before.Left + 40, before.Top + 30);
+            pin.ResidentProbeWheelAt(120 * direction, anchor);
+            var first = pin.PhysicalBounds;
+            Assert.NotEqual(before, first);
+            pin.ResidentProbeWheelAt(120 * direction, anchor);
+            pin.ResidentProbeWheelAt(120 * direction, anchor);
+            Assert.Equal(first, pin.PhysicalBounds);
+            double target = Math.Pow(1.1, 3 * direction);
+            Assert.Equal(target, pin.State.Zoom, 9);
+            Assert.Equal(3, zooms.Count);
+            Assert.StartsWith(PinWindow.ZoomPercent(target), pin.FeedbackTextForTest);
+            now += PinZoomMotionTiming.DurationMs + 1;
+            pin.TickZoomMotionForTest();
+            Assert.False(pin.IsZoomMoving);
+            Assert.Equal(Px(pin, 160 * target), Width(pin.PhysicalBounds));
+            AssertAnchorStill(pin, before, anchor);
+        }
+        finally { pin.Close(); }
+    });
+
     [Fact]
     public void WheelTakesTheNewZoomAtOnceAndMovesTheWindowToItWithTheAnchorStill() => Run(animations: true, () =>
     {
@@ -224,6 +254,46 @@ public sealed class PinZoomMotionTests
     });
 
     // ----- Native host -----
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public void NativeNotchesShareAFrameAndOpenTheFirstReadoutAtTheFinalZoom(int direction) => Run(animations: true, () =>
+    {
+        double now = 1;
+        var manager = Manager();
+        try
+        {
+            PinWindow pin = manager.PinImage(PinNativeTestImages.Picture(160, 100));
+            NativePinWindow native = pin.NativeWindowForTest!;
+            native.LiveClipForTest = OffscreenArea;
+            native.CompleteTransitions();
+            native.ZoomMotionClockForTest = () => now;
+            int zooms = 0;
+            pin.UserZoomChanged += _ => zooms++;
+            RectD before = native.Bounds;
+            var anchor = new Point(before.Left + 40, before.Top + 30);
+            native.Wheel(120 * direction, anchor);
+            RectD first = native.Bounds;
+            Assert.NotEqual(before, first);
+            int presented = native.PresentCount;
+            native.Wheel(120 * direction, anchor);
+            native.Wheel(120 * direction, anchor);
+            Assert.Equal(first, native.Bounds);
+            Assert.Equal(presented, native.PresentCount);
+            Assert.Null(pin.FeedbackWindowForTest);
+            double target = Math.Pow(1.1, 3 * direction);
+            Assert.Equal(target, pin.State.Zoom, 9);
+            Assert.Equal(3, zooms);
+            now += PinZoomMotionTiming.DurationMs + 1;
+            native.TickMotionForTest();
+            Assert.False(native.IsZoomMoving);
+            Assert.Equal(Math.Round(160 * target), native.Bounds.Width);
+            PinNativeSpeedTestWait.Until(() => pin.FeedbackWindowForTest?.IsVisible == true);
+            Assert.StartsWith(PinWindow.ZoomPercent(target), pin.FeedbackTextForTest);
+        }
+        finally { manager.CloseAllForExit(); }
+    });
 
     [Fact]
     public void NativeWheelMovesTheSurfaceWithTheAnchorStillAndSettlesOnceAfterwards() => Run(animations: true, () =>

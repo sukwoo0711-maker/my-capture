@@ -205,17 +205,17 @@ public sealed class NativeSelectorFreeformTests(ITestOutputHelper output)
         dib.BeginFreeform();
         long initial = dib.PixelsUpdated;
         PointD a = new(10, 10), b = new(60, 10), c = new(10, 60);
-        dib.AppendFreeformTriangle(a, b, c, IntPtr.Zero);
+        dib.AppendFreeformTriangle(a, b, c);
         long single = dib.PixelsUpdated;
         Assert.InRange(single - initial, 1, 50 * 50);
         AssertPixel(dib, 15, 15, 40, 80, 160);
         AssertPixel(dib, 100, 100, 20, 40, 80);
-        dib.AppendFreeformTriangle(a, b, c, IntPtr.Zero);
+        dib.AppendFreeformTriangle(a, b, c);
         Assert.Equal(single, dib.PixelsUpdated); // Winding 1 -> 2 does not change brightness.
-        dib.AppendFreeformTriangle(a, c, b, IntPtr.Zero);
+        dib.AppendFreeformTriangle(a, c, b);
         Assert.Equal(single, dib.PixelsUpdated); // Winding 2 -> 1 remains selected.
         AssertPixel(dib, 15, 15, 40, 80, 160);
-        dib.AppendFreeformTriangle(a, c, b, IntPtr.Zero);
+        dib.AppendFreeformTriangle(a, c, b);
         AssertPixel(dib, 15, 15, 20, 40, 80);
         Assert.Equal(Pixels(Source()), Pixels(source));
     });
@@ -322,6 +322,61 @@ public sealed class NativeSelectorFreeformTests(ITestOutputHelper output)
         Assert.False(image.IsEmpty);
         Assert.InRange(image.Left, 0, 430 - image.Width);
     });
+
+    [Fact]
+    public void SweptUpdatesMatchAFullRepaintEvenAcrossOldSegmentsAndReversals() => StaTestHost.Run(() =>
+    {
+        using var overlay = Create();
+        overlay.SelectMode(CaptureSelectorMode.Freeform);
+        using var partial = new NativeSelectorDib(overlay.Frame!.Bitmap, new SolidColorBrush(Colors.Transparent));
+        using var complete = new NativeSelectorDib(overlay.Frame.Bitmap, new SolidColorBrush(Colors.Transparent));
+        var updated = new byte[partial.ByteLength];
+        var expected = new byte[complete.ByteLength];
+        PointD At(int i) => new(Math.Round(80 + 79 * Math.Sin(i * Math.Tau / 219)),
+            Math.Round(60 + 59 * Math.Sin(i * Math.Tau / 139)));
+        PointD origin = At(0);
+        overlay.BeginSelection(origin);
+        overlay.PaintTo(partial.Dc);
+        for (int index = 1; index <= 520; index += 13)
+        {
+            var sweep = new NativeCaptureOverlay.FreeformSweep(origin, index == 1 ? At(index) : At(index - 1));
+            for (int i = index; i < index + 13; i++)
+            {
+                PointD tip = At(i);
+                overlay.MoveSelection(tip);
+                sweep = sweep.Include(tip);
+            }
+            for (int i = 0; i < sweep.SliceCount; i++)
+            {
+                var (min, max) = sweep.Slice(i, sweep.SliceCount);
+                int saved = SaveDC(partial.Dc);
+                Assert.NotEqual(0, saved);
+                try
+                {
+                    Assert.NotEqual(0, IntersectClipRect(partial.Dc,
+                        (int)Math.Floor(min.X) - 2, (int)Math.Floor(min.Y) - 2,
+                        (int)Math.Ceiling(max.X) + 3, (int)Math.Ceiling(max.Y) + 3));
+                    overlay.PaintTo(partial.Dc);
+                }
+                finally { Assert.True(RestoreDC(partial.Dc, saved)); }
+            }
+            overlay.PaintTo(complete.Dc);
+            Marshal.Copy(partial.Bits, updated, 0, updated.Length);
+            Marshal.Copy(complete.Bits, expected, 0, expected.Length);
+            Assert.True(updated.AsSpan().SequenceEqual(expected), $"Stale pixel in batch starting at {index}");
+        }
+        var vertices = Enumerable.Range(0, 521).Select(At).ToArray();
+        // Rounding may repeat a pixel at a turn. Preserve every nonconsecutive revisit.
+        Assert.Equal(vertices.Where((point, i) => i == 0 || point != vertices[i - 1]), overlay.FreeformPoints);
+        Assert.True(overlay.DiscardFreeformStroke());
+        overlay.BeginSelection(new PointD(88, 54));
+        overlay.MoveSelection(new PointD(88, 112));
+        Assert.Equal(2, overlay.FreeformPoints.Count);
+    });
+
+    [DllImport("gdi32.dll")] private static extern int SaveDC(IntPtr dc);
+    [DllImport("gdi32.dll")] private static extern bool RestoreDC(IntPtr dc, int saved);
+    [DllImport("gdi32.dll")] private static extern int IntersectClipRect(IntPtr dc, int left, int top, int right, int bottom);
 
     [Fact]
     public void DenseDesktopStrokePreservesTheMaskAndPreview() => StaTestHost.Run(() =>

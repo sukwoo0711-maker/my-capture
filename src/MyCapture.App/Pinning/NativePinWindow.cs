@@ -72,6 +72,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     private double _motionOpacity = 1, _exitStartOpacity = 1, _hideStartOpacity = 1, _opacityFrom = 1,
         _contentScale = 1, _gestureDpi, _gestureZoom;
     private Point _gesturePointer, _lastGesturePointer, _gestureAnchorDip;
+    private PinDragPacer? _dragPacer;
     private RectD _gestureBounds;
     private bool _draggedInGroup;
     private (int Left, int Top)? _groupDestination;
@@ -481,9 +482,9 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         Point anchor = anchorPhysical ?? new Point(_left, _top);
         if (user && live && _product && IsVisible && FluidMotion.AnimationsEnabled)
         {
-            StartZoomMotion(IsZoomMoving ? _shownZoom : old, anchor);
+            bool placed = StartZoomMotion(IsZoomMoving ? _shownZoom : old, anchor);
             LastLiveSubmitMilliseconds = LastLiveUiMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            BoundsChanged?.Invoke();
+            if (placed) BoundsChanged?.Invoke();
             UserZoomChanged?.Invoke();
             return;
         }
@@ -500,18 +501,23 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         if (user) UserZoomChanged?.Invoke();
     }
 
-    // The motion starts (or turns) from the zoom shown now, around the anchor, and draws its first step now.
-    private void StartZoomMotion(double shown, Point anchor)
+    // Start with an immediate frame. Later notches share the running clock's
+    // next frame instead of rebuilding and presenting a DIB between ticks.
+    private bool StartZoomMotion(double shown, Point anchor)
     {
         _zoomMotion ??= PinZoomMotionTiming.Create();
+        bool moving = IsZoomMoving;
         // A notch during the motion starts from the step's exact place, not its rounded pixels, so quick
         // notches do not walk the anchor by a rounding each.
-        (_motionLeft, _motionTop) = IsZoomMoving ? (_stepLeft, _stepTop) : (_left, _top);
+        (_motionLeft, _motionTop) = moving ? (_stepLeft, _stepTop) : (_left, _top);
         _motionZoom = shown; _motionAnchor = anchor;
-        _shownZoom = _zoomMotion.Retarget(shown, Zoom, MotionNow);
+        double first = _zoomMotion.Retarget(shown, Zoom, MotionNow);
+        if (moving && IsZoomMoving) return false;
+        _shownZoom = first;
         ShowZoomStep();
         if (IsZoomMoving) StartMotion();
         else BeginLiveZoom();
+        return true;
     }
 
     // The surface at the shown zoom with the anchor where it was when the motion started, drawn as a live frame.
@@ -1371,8 +1377,13 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         if (IsZoomMoving)
         {
             _shownZoom = _zoomMotion!.Sample(MotionNow);
+            int previousLeft = _left, previousTop = _top;
             PlaceZoomStep();
-            zoomStep = raster = present = true;
+            zoomStep = true;
+            // Ease-out can produce several identical pixel rectangles. The
+            // final settle still runs even if it needs no new live picture.
+            if (_left != previousLeft || _top != previousTop || PixelWidth != DesiredWidth || PixelHeight != DesiredHeight)
+                raster = present = true;
         }
         if (IsExiting)
         {
@@ -1531,6 +1542,20 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     private void ContinueGesture(Point pointer)
     {
         if (!_dragging) return;
+        if (_resizeEdge == PinResizeEdge.None)
+            (_dragPacer ??= new PinDragPacer(PlaceDrag)).Move(pointer, _snapping && SnapBypass?.Invoke() == true);
+        else ApplyGesture(pointer);
+    }
+
+    private void PlaceDrag(Point pointer)
+    {
+        if (!_dragging || IsClosed || _closing) return;
+        try { ApplyGesture(pointer); }
+        catch (Exception error) { RecordCallbackFailure(error); }
+    }
+
+    private void ApplyGesture(Point pointer)
+    {
         double dx = pointer.X - _gesturePointer.X, dy = pointer.Y - _gesturePointer.Y;
         if (dx == 0 && dy == 0 && !_gestureMoved) return;
         _gestureMoved = true;
@@ -1561,6 +1586,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
 
     private void EndGesture(bool notify = true)
     {
+        _dragPacer?.Reset();
         bool wasDragging = _dragging;
         bool wasResizing = _dragging && _resizeEdge != PinResizeEdge.None;
         bool resized = wasResizing && Math.Abs(Zoom - _gestureZoom) >= 1e-9;
@@ -1631,7 +1657,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
                 BeginGesture(screen, new Point(local.X + _view.Left, local.Y + _view.Top), control);
                 return IntPtr.Zero;
             }
-            case 0x0202: EndGesture(); return IntPtr.Zero;
+            case 0x0202: _dragPacer?.Flush(); EndGesture(); return IntPtr.Zero;
             case 0x0215: EndGesture(); return IntPtr.Zero; // WM_CAPTURECHANGED.
             case 0x0200:
             {
@@ -1726,7 +1752,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         }
     }
 
-    private void StopTimers() { StopMotion(); _settleTimer.Stop(); _settlePollTimer.Stop(); }
+    private void StopTimers() { _dragPacer?.Reset(); StopMotion(); _settleTimer.Stop(); _settlePollTimer.Stop(); }
     private void RecordCallbackFailure(Exception error)
     {
         LastPresentError ??= error.GetType().Name + ": " + error.Message;

@@ -1,8 +1,10 @@
 using MyCapture.App.Themes;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using MyCapture.Core.Annotations;
 using MyCapture.Core.Primitives;
 using MyCapture.Platform.Capture;
@@ -65,6 +67,9 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     private Point _deviceOffset;
     private bool _frameLayoutValid;
     private PointD? _pointerPreviewPoint;
+    private DispatcherTimer? _gestureTimer;
+    private long _lastGesturePaint;
+    private static readonly TimeSpan GestureFrame = TimeSpan.FromMilliseconds(6);
 
     internal AnnotationEditorSurface(
         FrozenFrame frame,
@@ -98,7 +103,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         _cropEdgePen = new Pen(_selectionBrush, 2);
 
         AddVisualChild(_previewLayer);
-        _controller.VisualInvalidated += (_, _) => InvalidateVisual();
+        _controller.VisualInvalidated += (_, _) => RequestDocumentPaint();
         _controller.SelectionChanged += (_, _) => InvalidateVisual();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -141,7 +146,9 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
 
         // Hover feedback lives in its own layer above the document: a pointer move redraws only
         // that layer, never the capture, the annotations or their blur layers.
-        if (changed) RedrawPointerPreview();
+        if (changed && !(_controller.IsDrawingStroke && next.HasValue &&
+            (_gestureTimer?.IsEnabled == true || !IsArrangeValid)))
+            RedrawPointerPreview();
     }
 
     private AnnotationItem? _eraserTarget;
@@ -237,7 +244,54 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         RefreshDeviceOffset(invalidateVisual: true);
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e) => LayoutUpdated -= OnLayoutUpdated;
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        LayoutUpdated -= OnLayoutUpdated;
+        if (_gestureTimer?.IsEnabled == true) InvalidateVisual();
+        ResetGesturePaint();
+    }
+
+    // WPF can run layout and OnRender for every raw mouse sample. Keep the first
+    // move immediate, then combine only paints, never points or resize operations.
+    // A one-shot timer paints the last point if the user pauses before releasing.
+    private void RequestDocumentPaint()
+    {
+        if (!IsVisible || !(_controller.IsDrawingStroke || _controller.IsResizingShape))
+        {
+            ResetGesturePaint();
+            InvalidateVisual();
+            return;
+        }
+
+        long now = Stopwatch.GetTimestamp();
+        TimeSpan remaining = GestureFrame - Stopwatch.GetElapsedTime(_lastGesturePaint, now);
+        if (_lastGesturePaint == 0 || remaining <= TimeSpan.Zero)
+        {
+            _gestureTimer?.Stop();
+            _lastGesturePaint = now;
+            InvalidateVisual();
+            return;
+        }
+        if (_gestureTimer is null)
+        {
+            _gestureTimer = new DispatcherTimer(DispatcherPriority.Render, Dispatcher);
+            _gestureTimer.Tick += (_, _) =>
+            {
+                _gestureTimer.Stop();
+                _lastGesturePaint = Stopwatch.GetTimestamp();
+                InvalidateVisual();
+            };
+        }
+        if (_gestureTimer.IsEnabled) return;
+        _gestureTimer.Interval = remaining;
+        _gestureTimer.Start();
+    }
+
+    private void ResetGesturePaint()
+    {
+        _gestureTimer?.Stop();
+        _lastGesturePaint = 0;
+    }
 
     private void OnLayoutUpdated(object? sender, EventArgs e) => RefreshDeviceOffset(invalidateVisual: true);
 

@@ -12,6 +12,37 @@ namespace MyCapture.App.Tests;
 public sealed class CaptureFreeformPreviewTests
 {
     [Fact]
+    public void BatchedSegmentsMatchEveryPixelIncludingCrossingsAndMovingClosingEdge() => StaTestHost.Run(() =>
+    {
+        const int width = 197, height = 151;
+        using var direct = Preview(width, height);
+        using var batched = Preview(width, height);
+        PointD[] samples = [new(12, 9), new(188, 130), new(185, 10), new(12, 136), new(188, 130),
+            new(12, 9), new(192, 6), new(183, 148), new(60, 115), new(12, 97)];
+        for (int start = 0; start < samples.Length - 1; start += 3)
+        {
+            for (int i = start + 1; i <= start + 3; i++)
+                direct.Append(samples[0], samples[i - 1], samples[i], showClosingEdge: i >= 2);
+            batched.AppendRange(samples[0], samples.AsSpan(start, 4), showClosingEdge: true);
+            Assert.Equal(Pixels(direct), Pixels(batched));
+        }
+        Assert.True(batched.PixelsWritten < direct.PixelsWritten);
+        batched.Clear();
+        Assert.True(batched.LastChangedTileCount > 0);
+        batched.Clear();
+        Assert.Equal(0, batched.LastChangedTileCount);
+        Assert.Equal(RectD.Empty, batched.LastChangedTileBounds);
+        Assert.Equal(new byte[width * height * 4], Pixels(batched));
+
+        static byte[] Pixels(CaptureFreeformPreview preview)
+        {
+            byte[] pixels = new byte[width * height * 4];
+            Render(preview, width, height).CopyPixels(pixels, width * 4, 0);
+            return pixels;
+        }
+    });
+
+    [Fact]
     public void BoundedSourceCacheHandlesPartialTilesAndEvictionWithoutMixingCoordinates() => StaTestHost.Run(() =>
     {
         const int width = 1311, height = 1035;

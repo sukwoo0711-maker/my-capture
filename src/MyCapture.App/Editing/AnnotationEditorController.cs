@@ -154,6 +154,7 @@ internal sealed class AnnotationEditorController
     /// True while a pen or highlighter stroke is being drawn, between the press and the release.
     /// </summary>
     internal bool IsDrawingStroke => _gesture == Gesture.PenDraw;
+    internal bool IsResizingShape => _gesture == Gesture.Resize && _selected is ShapeAnnotation or PolylineAnnotation;
     internal bool IsMovingSelection => _gesture == Gesture.Move;
 
     // ---- Eraser ----------------------------------------------------------------------
@@ -855,7 +856,9 @@ internal sealed class AnnotationEditorController
                 }
                 else if (_selected is not null)
                 {
-                    _selected.SetBounds(ApplyResize(_transformBefore, _resizeHandle, resizePoint));
+                    RectD resized = ApplyResize(_transformBefore, _resizeHandle, resizePoint);
+                    if (_selected is ShapeAnnotation && resized == _selected.Bounds) break;
+                    _selected.SetBounds(resized);
                     RaiseVisual();
                 }
 

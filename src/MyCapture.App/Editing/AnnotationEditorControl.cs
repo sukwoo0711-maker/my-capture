@@ -321,6 +321,9 @@ internal sealed partial class AnnotationEditorControl : Grid
         _viewport.MouseLeave += (_, _) => HidePointerPreview();
         _controller.VisualInvalidated += (_, _) =>
         {
+            // A sampled stroke or resize keeps the pointer intent chosen on press.
+            // SurfacePointerMove updates its footprint once, using the current image point.
+            if (_advancingStrokeOrResize) return;
             SyncLiveTextInk();
             RefreshPointerFeedback();
         };
@@ -874,6 +877,7 @@ internal sealed partial class AnnotationEditorControl : Grid
     }
 
     private bool _simulatingPointer;
+    private bool _advancingStrokeOrResize;
     private Point? _lastPointerDip;
     private bool _lastPointerShift;
     private bool _lastPointerControl;
@@ -1129,7 +1133,14 @@ internal sealed partial class AnnotationEditorControl : Grid
                 : _crop.HitTest(image, 7 / Math.Max(double.Epsilon, _surface.DipPerPixel))));
             return;
         }
-        if (leftPressed)
+        if (leftPressed && (_controller.IsDrawingStroke || _controller.IsResizingShape))
+        {
+            _advancingStrokeOrResize = true;
+            try { _controller.PointerMove(image, shift); }
+            finally { _advancingStrokeOrResize = false; }
+            UpdatePointerPreview(image);
+        }
+        else if (leftPressed)
         {
             _controller.PointerMove(image, shift);
             UpdateCursor(image);

@@ -14,6 +14,54 @@ namespace MyCapture.App.Tests;
 public sealed class CaptureOverlayRenderingTests
 {
     [Fact]
+    public void FreeformBatchesVisiblePreviewButConfirmsAllSamplesBeforeTheNextFrame() => StaTestHost.Run(() =>
+    {
+        PointD cursor = new(40, 100);
+        var view = new CaptureOverlayView(Frame(PixelFormats.Bgr32), showMagnifier: false)
+        {
+            ReadCursor = () => cursor,
+            PlaceCursor = _ => false,
+            ShowModeBar = false,
+            SimulatedPointerInside = true,
+        };
+        var window = Host(view);
+        RectD? confirmed = null;
+        view.SelectionConfirmed += (_, selection) => confirmed = selection.FreeformMask?.Bounds;
+        try
+        {
+            window.Show();
+            PumpUntil(() => view.IsLoaded && view.StaticRenderCount > 0);
+            view.SelectMode(CaptureSelectorMode.Freeform);
+            view.SimulatePointerDown();
+            view.FlushFeedbackForTest();
+            var preview = Assert.IsType<CaptureFreeformPreview>(view.FreeformPreviewForTest);
+            cursor = new(270, 100); view.SimulatePointerMove();
+            cursor = new(270, 200); view.SimulatePointerMove();
+            Assert.True(view.HasPendingFeedback);
+            Assert.Equal(0, preview.PixelsWritten);
+            view.FlushFeedbackForTest();
+            Assert.True(preview.PixelsWritten > 0);
+
+            // The selection visual is unchanged. A second frame must still flush new segments.
+            long writes = preview.PixelsWritten;
+            cursor = new(40, 200); view.SimulatePointerMove();
+            view.FlushFeedbackForTest();
+            Assert.True(preview.PixelsWritten > writes);
+            cursor = new(80, 130); view.SimulatePointerMove();
+            view.DiscardFreeform();
+            view.FlushFeedbackForTest();
+            Assert.False(view.FreeformDrawing);
+
+            cursor = new(60, 100); view.SimulatePointerDown();
+            cursor = new(260, 100); view.SimulatePointerMove();
+            cursor = new(260, 190); view.SimulatePointerMove();
+            cursor = new(60, 190); view.SimulatePointerUp();
+            Assert.Equal(new RectD(60, 100, 200, 90), confirmed);
+        }
+        finally { view.ReleaseResources(); window.Close(); }
+    });
+
+    [Fact]
     public void PointerBurst_CoalescesMagnifierWork_WithoutRebuildingDesktop() => StaTestHost.Run(() =>
     {
         var view = new CaptureOverlayView(Frame(PixelFormats.Bgr32));

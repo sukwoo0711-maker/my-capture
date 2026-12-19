@@ -107,6 +107,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     private int _lastDragCursorX = int.MinValue;
     private int _lastDragCursorY = int.MinValue;
     private ModifierKeys _lastDragModifiers;
+    private PinDragPacer? _dragPacer;
     /// <summary>The desktop a drag keeps the pin grabbable inside; tests drag on an off-screen stand-in.</summary>
     internal Func<RectD>? DragDesktopForTest { get; set; }
     private IReadOnlyList<PinSnap.Target> _snapTargets = [];
@@ -1505,7 +1506,14 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             ResizeToCursor();
             return;
         }
-        MovePhysical(cursorX - _dragAnchor.X, cursorY - _dragAnchor.Y);
+        (_dragPacer ??= new PinDragPacer(PlaceDrag)).Move(new Point(cursorX, cursorY),
+            _lastDragModifiers.HasFlag(ModifierKeys.Shift));
+    }
+
+    private void PlaceDrag(Point cursor)
+    {
+        if (_dragging && !_isClosed && _dragInput.HasCapture(this))
+            MovePhysical(cursor.X - _dragAnchor.X, cursor.Y - _dragAnchor.Y);
     }
 
     private void ResizeToCursor()
@@ -1527,6 +1535,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         base.OnMouseLeftButtonUp(e);
         if (_dragging)
         {
+            _dragPacer?.Flush();
             EndDrag();
             e.Handled = true;
         }
@@ -1540,6 +1549,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
 
     private void EndDrag()
     {
+        _dragPacer?.Reset();
         bool wasDragging = _dragging;
         bool resized = !_isClosed && IsPracticeResizeInProgress && Math.Abs(_state.Zoom - _resizeStartZoom) >= 1e-9;
         _dragging = false;
@@ -1805,6 +1815,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
 
     private void MoveBy(double dx, double dy)
     {
+        _dragPacer?.Reset();
         FinishZoomMotion();
         if (GroupId is not null)
         {
@@ -1935,12 +1946,15 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     // A zoom readout stays on one line and inside the pin, down to the smallest pin a user zoom leaves.
     private void ShowZoomReadout(double zoom)
     {
-        string full = ZoomReadout(zoom);
-        string compact = ZoomPercent(zoom);
-        (double fullWidth, double lineHeight) = MeasureFeedbackText(full);
-        FeedbackFit fit = FitZoomReadout(_state.WidthDip, _state.HeightDip, fullWidth,
-            MeasureFeedbackText(compact).Width, lineHeight);
-        ShowFeedback(fit.Full ? full : compact, FeedbackKind.Echo, fit);
+        string text = ZoomReadout(zoom);
+        (double fullWidth, double lineHeight) = MeasureFeedbackText(text);
+        FeedbackFit fit = FitZoomReadout(_state.WidthDip, _state.HeightDip, fullWidth, 0, lineHeight);
+        if (!fit.Full)
+        {
+            text = ZoomPercent(zoom);
+            fit = FitZoomReadout(_state.WidthDip, _state.HeightDip, fullWidth, MeasureFeedbackText(text).Width, lineHeight);
+        }
+        ShowFeedback(text, FeedbackKind.Echo, fit);
     }
 
     /// <summary>The width and line height <paramref name="text"/> takes in the bottom message, in DIP.</summary>
@@ -2416,6 +2430,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     /// </remarks>
     private void ShowFeedback(string text, FeedbackKind kind = FeedbackKind.Echo, FeedbackFit? oneLine = null)
     {
+        _pendingZoomReadout = false;
         // OCR/clipboard completions can arrive after Close detached the timer's stop handler.
         // Never restart that timer or animate a window whose lifetime has ended.
         if (_isClosed) return;

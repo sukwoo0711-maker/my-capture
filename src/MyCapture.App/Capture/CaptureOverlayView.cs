@@ -1386,6 +1386,8 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             using (DrawingContext dc = _revealVisual.RenderOpen())
                 if (_frame?.Bitmap is { } revealBitmap) dc.DrawImage(revealBitmap, new Rect(RenderSize));
         }
+        // Freeform tiles change even when the selection visual and its bounds stay unchanged.
+        if (_freeformMode) FlushFreeformPreview();
         // Instructions first: the detected-target tab is placed clear of the chips they occupy.
         CaptureCueState cue = CueState;
         CaptureSelectorMode mode = Mode;

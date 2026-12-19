@@ -15,6 +15,48 @@ namespace MyCapture.App.Tests;
 public sealed class PinDragLifecycleTests
 {
     [Fact]
+    public void CloselySpacedMovesKeepTheLatestPositionAndRespectGestureBoundaries() => StaTestHost.Run(() =>
+    {
+        long now = 1;
+        var placed = new List<Point>();
+        var pacer = new PinDragPacer(placed.Add, () => now);
+        pacer.Move(new Point(10, 10), false);
+        pacer.Move(new Point(11, 10), false);
+        pacer.Move(new Point(12, 11), false);
+        Assert.Equal(new Point(10, 10), Assert.Single(placed));
+        pacer.Flush();
+        Assert.Equal(new Point(12, 11), placed[^1]);
+        pacer.Move(new Point(13, 11), false);
+        pacer.Move(new Point(18, 11), false); // Fast movement replaces the queued one.
+        pacer.Flush();
+        Assert.Equal(3, placed.Count);
+        Assert.Equal(new Point(18, 11), placed[^1]);
+        pacer.Move(new Point(19, 11), true); // Shift bypasses snapping immediately.
+        Assert.Equal(new Point(19, 11), placed[^1]);
+        now += System.Diagnostics.Stopwatch.Frequency / 100;
+        pacer.Move(new Point(20, 11), true);
+        Assert.Equal(new Point(20, 11), placed[^1]);
+        pacer.Move(new Point(21, 11), true);
+        pacer.Reset(); // Capture lost.
+        pacer.Flush();
+        Assert.Equal(5, placed.Count);
+        pacer.Move(new Point(22, 11), true);
+        Assert.Equal(new Point(22, 11), placed[^1]);
+    });
+
+    [Fact]
+    public void ALastSmallMotionReachesThePinEvenWhenThePointerPauses() => StaTestHost.Run(() =>
+    {
+        var placed = new List<Point>();
+        var pacer = new PinDragPacer(placed.Add, static () => 1);
+        pacer.Move(new Point(10, 10), false);
+        pacer.Move(new Point(9, 8), false);
+        Assert.Single(placed);
+        PinNativeSpeedTestWait.Until(() => placed.Count == 2);
+        Assert.Equal(new Point(9, 8), placed[^1]);
+    });
+
+    [Fact]
     public void CaptureFailure_DoesNotStartGestureOrMoveWindow() => StaTestHost.Run(() =>
     {
         var input = new SyntheticPinDragInput { CaptureSucceeds = false };

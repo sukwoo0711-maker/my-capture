@@ -52,7 +52,8 @@ internal sealed partial class PinWindow : INativeMotionTarget
     /// </summary>
     private void ZoomToState(double oldZoom, double anchorX, double anchorY)
     {
-        double shown = _zoomMotion is { IsActive: true } ? _shownZoom : oldZoom;
+        bool moving = _zoomMotion is { IsActive: true };
+        double shown = moving ? _shownZoom : oldZoom;
         if (!CanMoveZoom)
         {
             StopZoomMotion();
@@ -71,9 +72,15 @@ internal sealed partial class PinWindow : INativeMotionTarget
         }
         CaptureZoomBase(shown, anchorX, anchorY);
         _zoomMotion ??= PinZoomMotionTiming.Create();
-        _shownZoom = _zoomMotion.Retarget(shown, _state.Zoom, MotionNow);
-        BeginLiveZoom(settle: false);
-        ShowZoomStep();
+        double first = _zoomMotion.Retarget(shown, _state.Zoom, MotionNow);
+        // The first notch moves now. A running clock already owns the next frame:
+        // retarget from the actual on-screen step without resizing twice in one frame.
+        if (!moving || !_zoomMotion.IsActive)
+        {
+            _shownZoom = first;
+            BeginLiveZoom(settle: false);
+            ShowZoomStep();
+        }
         if (_zoomMotion.IsActive) StartZoomClock();
         else EndZoomMotion();
         ShowZoomReadout(_state.Zoom);
