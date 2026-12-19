@@ -1,5 +1,6 @@
 using System.IO.MemoryMappedFiles;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -11,6 +12,28 @@ namespace MyCapture.App.Tests;
 
 public sealed class CaptureFreeformPreviewTests
 {
+    [Fact]
+    public void RewindingAcrossEarlierEdgesMatchesAFreshPreviewAtEveryStep() => StaTestHost.Run(() =>
+    {
+        const int width = 197, height = 151;
+        using var live = Preview(width, height);
+        List<PointD> points = [new(10, 10), new(180, 125), new(183, 5), new(9, 134), new(10, 65), new(187, 65)];
+        live.AppendRange(points[0], CollectionsMarshal.AsSpan(points), showClosingEdge: true);
+        var expected = new byte[width * height * 4];
+        var actual = new byte[expected.Length];
+        while (points.Count > 1)
+        {
+            FreeformRewind trim = FreeformRewind.Measure(CollectionsMarshal.AsSpan(points));
+            live.Rewind(CollectionsMarshal.AsSpan(points), trim);
+            trim.Apply(points);
+            using var fresh = Preview(width, height);
+            fresh.AppendRange(points[0], CollectionsMarshal.AsSpan(points), showClosingEdge: points.Count >= 3);
+            Render(fresh, width, height).CopyPixels(expected, width * 4, 0);
+            Render(live, width, height).CopyPixels(actual, width * 4, 0);
+            Assert.Equal(expected, actual);
+        }
+    });
+
     [Fact]
     public void BatchedSegmentsMatchEveryPixelIncludingCrossingsAndMovingClosingEdge() => StaTestHost.Run(() =>
     {

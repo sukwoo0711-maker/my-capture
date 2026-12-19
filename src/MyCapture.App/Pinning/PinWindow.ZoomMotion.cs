@@ -73,9 +73,9 @@ internal sealed partial class PinWindow : INativeMotionTarget
         CaptureZoomBase(shown, anchorX, anchorY);
         _zoomMotion ??= PinZoomMotionTiming.Create();
         double first = _zoomMotion.Retarget(shown, _state.Zoom, MotionNow);
-        // The first notch moves now. A running clock already owns the next frame:
-        // retarget from the actual on-screen step without resizing twice in one frame.
-        if (!moving || !_zoomMotion.IsActive)
+        // A reversal must turn on this input. Same-direction bursts can still share the next frame.
+        bool reversed = (oldZoom - shown) * (_state.Zoom - shown) < 0;
+        if (!moving || reversed || !_zoomMotion.IsActive)
         {
             _shownZoom = first;
             BeginLiveZoom(settle: false);
@@ -187,6 +187,7 @@ internal sealed partial class PinWindow : INativeMotionTarget
         StopZoomClock();
         _zoomSettleTimer.Stop();
         _zoomSettleTimer.Start();
+        ResumeHoverAfterZoom();
     }
 
     /// <summary>Ends a running zoom motion at the state's zoom now (another gesture or change replaces it).</summary>

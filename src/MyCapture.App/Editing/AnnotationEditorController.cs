@@ -38,6 +38,8 @@ internal sealed class AnnotationEditorController
     private PointD _gestureStart;
     private PointD _gesturePointer;
     private (bool Shift, bool Alt) _gestureModifiers;
+    private PointD? _lastSelectionClick;
+    private bool _stationarySelectionPress;
     private RectD _transformBefore;
     private ResizeHandle _resizeHandle = ResizeHandle.None;
     private bool _resizeStarted;
@@ -92,6 +94,7 @@ internal sealed class AnnotationEditorController
             }
 
             CancelGesture();
+            _lastSelectionClick = null;
             _tool = value;
             if (value != EditorTool.Select
                 && !(value == EditorTool.StepNumber && _selection.Count == 1 && _selected is TextAnnotation { IsStepNumber: true }))
@@ -412,7 +415,7 @@ internal sealed class AnnotationEditorController
             return BeginTextAnnotation(point, DefaultFontSize, DefaultFontSize * 1.4);
         }
         return _tool == EditorTool.Select && clickCount == 2
-            && HitTest(point) is TextAnnotation hit && BeginTextEdit(hit) ? hit : null;
+            && (RepeatedClickTarget(point) ?? HitTest(point)) is TextAnnotation hit && BeginTextEdit(hit) ? hit : null;
     }
 
     internal void CancelTextEdit(TextAnnotation text)
@@ -437,9 +440,17 @@ internal sealed class AnnotationEditorController
     /// Pixels within which a click counts as hitting an annotation. Scaled by the caller
     /// to stay constant on screen regardless of zoom.
     /// </summary>
-    internal double HitTolerance { get; set; } = 6;
-    internal double DipPerPixel { get; set; } = 1;
-    internal double HandleTolerance => 8 / Math.Max(0.0001, DipPerPixel);
+    internal double HitTolerance { get; set; } = PointerIntentGeometry.BodyToleranceDip;
+    internal double DipPerPixel
+    {
+        get;
+        set
+        {
+            field = double.IsFinite(value) && value > 0 ? value : 1;
+            HitTolerance = PointerIntentGeometry.BodyToleranceDip / field;
+        }
+    } = 1;
+    internal double HandleTolerance => PointerIntentGeometry.HandleToleranceDip / DipPerPixel;
     internal PointerIntent? ActivePointerIntent => _activePointerIntent;
     internal Func<TextAnnotation, double>? StepFontFitter { get; set; }
 
@@ -452,6 +463,7 @@ internal sealed class AnnotationEditorController
     {
         AnnotationItem[] selection = items.Where(item => item is not PendingMosaicAnnotation).Distinct().ToArray();
         if (_selection.SequenceEqual(selection)) return;
+        _lastSelectionClick = null;
         _selection.Clear();
         _selection.AddRange(selection);
         _selected = _selection.LastOrDefault();
@@ -762,6 +774,9 @@ internal sealed class AnnotationEditorController
         {
             case EditorTool.Select:
                 BeginSelectGesture(point, shift || control, intent);
+                _stationarySelectionPress = !shift && !control && _selection.Count == 1
+                    && _gesture is Gesture.Move or Gesture.Resize;
+                if (!_stationarySelectionPress) _lastSelectionClick = null;
                 break;
             case EditorTool.Rectangle:
             case EditorTool.Ellipse:
@@ -812,6 +827,11 @@ internal sealed class AnnotationEditorController
 
     internal void PointerMove(PointD point, bool shift = false, bool alt = false)
     {
+        if (_stationarySelectionPress && (point != _gestureStart || shift || alt))
+        {
+            _stationarySelectionPress = false;
+            _lastSelectionClick = null;
+        }
         _gesturePointer = point;
         _gestureModifiers = (shift, alt);
         switch (_gesture)
@@ -829,13 +849,11 @@ internal sealed class AnnotationEditorController
             case Gesture.Move:
                 PointD constrained = shift ? AnnotationGestureConstraints.Axis(_gestureStart, point) : point;
                 PointD offset = new(constrained.X - _gestureStart.X, constrained.Y - _gestureStart.Y);
+                if (offset == _moveOffset) break;
                 foreach (AnnotationItem item in _gestureSelection)
                     item.Translate(offset.X - _moveOffset.X, offset.Y - _moveOffset.Y);
-                bool moved = offset != _moveOffset;
                 _moveOffset = offset;
-                // A repeated position (WPF raises MouseMove again after a layout pass, and an
-                // axis-locked drag ignores the other axis) moves nothing, so nothing repaints.
-                if (moved) RaiseVisual();
+                RaiseVisual();
                 break;
             case Gesture.Marquee:
                 RectD? marqueeBefore = MarqueeBounds;
@@ -872,11 +890,14 @@ internal sealed class AnnotationEditorController
                         int moving = _resizeHandle == ResizeHandle.LineStart ? 0 : 1;
                         PointD fixedPoint = original[1 - moving];
                         PointD end = shift ? AnnotationGestureConstraints.Line(fixedPoint, resizePoint) : resizePoint;
+                        if (line.Points[moving] == end && line.Points[1 - moving] == fixedPoint) break;
                         line.Points = moving == 0 ? [end, fixedPoint] : [fixedPoint, end];
+                        if (end != fixedPoint) SetResizeCursor(line, _resizeHandle);
                     }
                     else
                     {
                         RectD target = ApplyResize(_transformBefore, _resizeHandle, resizePoint, normalize: false);
+                        SetResizeCursor(line, PointerIntentGeometry.DraggedHandle(_resizeHandle, _transformBefore, resizePoint, false));
                         line.Points = original.Select(p => new PointD(
                             _transformBefore.Width == 0 ? target.X : target.X + (p.X - _transformBefore.X) / _transformBefore.Width * target.Width,
                             _transformBefore.Height == 0 ? target.Y : target.Y + (p.Y - _transformBefore.Y) / _transformBefore.Height * target.Height)).ToList();
@@ -888,6 +909,8 @@ internal sealed class AnnotationEditorController
                     RectD resized = _selected is ShapeAnnotation && (shift || alt)
                         ? ResizeShape(_transformBefore, _resizeHandle, resizePoint, shift, alt)
                         : ApplyResize(_transformBefore, _resizeHandle, resizePoint);
+                    SetResizeCursor(_selected, PointerIntentGeometry.DraggedHandle(_resizeHandle, _transformBefore,
+                        resizePoint, alt && _selected is ShapeAnnotation));
                     if (_selected is ShapeAnnotation && resized == _selected.Bounds) break;
                     _selected.SetBounds(resized);
                     RaiseVisual();
@@ -960,12 +983,21 @@ internal sealed class AnnotationEditorController
                 break;
         }
 
+        // Only a completed, stationary click advances through overlapping items.
+        // A second press can still drag the previously picked layer or its handle.
+        if (_stationarySelectionPress)
+        {
+            if (RepeatedClickTarget(point) is { } previous && NextOverlappingItem(previous, point) is { } next)
+                SetSelected(next);
+            _lastSelectionClick = point;
+        }
         ResetGesture();
         RaiseVisual();
     }
 
     internal void CancelGesture()
     {
+        if (_gesture != Gesture.None) _lastSelectionClick = null;
         switch (_gesture)
         {
             case Gesture.Move:
@@ -999,6 +1031,7 @@ internal sealed class AnnotationEditorController
 
     private void ResetGesture()
     {
+        _stationarySelectionPress = false;
         _activePointerIntent = null;
         _resizePointsBefore = null;
         _gesture = Gesture.None;
@@ -1411,6 +1444,14 @@ internal sealed class AnnotationEditorController
         return PointerIntentGeometry.NearestHandle(GetSelectionHandles(DipPerPixel), point, handlePixels);
     }
 
+    private void SetResizeCursor(AnnotationItem item, ResizeHandle handle)
+    {
+        // Only the displayed handle follows a crossing. The original handle and
+        // pointer offset keep the opposite edge anchored throughout the drag.
+        if (_activePointerIntent is not { } intent) return;
+        _activePointerIntent = intent with { Handle = handle, Cursor = PointerIntentGeometry.ResizeCursor(item, handle) };
+    }
+
     internal IReadOnlyList<SelectionHandle> GetSelectionHandles(double dipPerPixel) =>
         _selection.Count == 1 && _selected is { SupportsResize: true }
         && (_tool == EditorTool.Select || (_tool == EditorTool.StepNumber && _selected is TextAnnotation { IsStepNumber: true }))
@@ -1429,14 +1470,24 @@ internal sealed class AnnotationEditorController
             bool constrainHandle = shift && !control && _selected is ShapeAnnotation or PolylineAnnotation { Points.Count: 2 };
             // The middle of a short line's body gives way to the item under it (the line itself,
             // unless something is drawn over it), so the line can still be moved once selected.
-            bool lineBody = !toggle && _selection.Count == 1 && _selected is PolylineAnnotation { Points.Count: 2 } selectedLine
+            bool lineBody = _selection.Count == 1 && _selected is PolylineAnnotation { Points.Count: 2 } selectedLine
                 && PointerIntentGeometry.InLineMoveZone(selectedLine, point, DipPerPixel, HitTolerance);
             ResizeHandle handle = (toggle && !constrainHandle) || lineBody ? ResizeHandle.None : HandleAt(point, HandleTolerance);
+            if (handle != ResizeHandle.None && _selected is ShapeAnnotation shape)
+            {
+                // The painted square always resizes. Its extra reach outside the
+                // square must not consume a small shape's body or a neighbour's ink.
+                PointD center = PointerIntentGeometry.HandlePoint(PointerIntentGeometry.SelectionFrame(shape, DipPerPixel), handle);
+                if (Math.Max(Math.Abs(point.X - center.X), Math.Abs(point.Y - center.Y)) * DipPerPixel > 5
+                    && (IsSmallBody(shape, point) || HitTest(point) is { } other && other != shape && other.PaintedDistanceTo(point) <= 1e-9))
+                    handle = ResizeHandle.None;
+            }
             if (handle != ResizeHandle.None)
                 return new(PointerAction.Resize, _selected, handle,
                     PointerIntentGeometry.ResizeCursor(_selected!, handle));
             AnnotationItem? hit = step
-                ? (_selected!.DistanceTo(point) <= HitTolerance ? _selected : null) : HitTest(point);
+                ? (_selected!.DistanceTo(point) <= HitTolerance ? _selected : null)
+                : (toggle ? null : RepeatedClickTarget(point)) ?? HitTest(point);
             // The gap between a selected caption's glyphs and its frame moves the caption rather
             // than starting a marquee; an item drawn there still takes its own press.
             if (hit is null && !step && _selection.Count == 1 && _selected is TextAnnotation { IsStepNumber: false } caption)
@@ -1478,7 +1529,61 @@ internal sealed class AnnotationEditorController
                 ? ResizeHandle.None : handle;
     }
 
-    internal AnnotationItem? HitTest(PointD point) => _document.HitTest(point, HitTolerance);
+    // Use the distance to actual ink here. Domain pick bands include an image-pixel
+    // floor which grows with zoom; the editor adds its tolerance exactly once in DIP.
+    internal AnnotationItem? HitTest(PointD point)
+    {
+        AnnotationItem? nearest = null;
+        double best = double.PositiveInfinity;
+        for (int i = _document.Items.Count - 1; i >= 0; i--)
+        {
+            AnnotationItem item = _document.Items[i];
+            if (item.Opacity <= 0) continue;
+            double distance = item.PaintedDistanceTo(point);
+            if (distance <= 1e-9) return item;
+            if (item is ShapeAnnotation shape && IsSmallBody(shape, point))
+                distance = Math.Min(distance, HitTolerance);
+            if (distance <= HitTolerance && distance < best)
+            {
+                nearest = item;
+                best = distance;
+            }
+        }
+        return nearest;
+    }
+
+    private bool IsSmallBody(ShapeAnnotation shape, PointD point)
+    {
+        if (!shape.HasFill && (shape.Stroke.A == 0 || shape.StrokeThickness <= 0)) return false;
+        RectD bounds = shape.Rect;
+        if (Math.Min(bounds.Width, bounds.Height) * DipPerPixel > PointerIntentGeometry.MinimumFrameDip
+            || bounds.IsEmpty || !bounds.Contains(point)) return false;
+        if (shape is not EllipseAnnotation) return true;
+        double x = (point.X - bounds.Center.X) / bounds.Width;
+        double y = (point.Y - bounds.Center.Y) / bounds.Height;
+        return x * x + y * y <= .25;
+    }
+
+    private bool OverlapsPoint(AnnotationItem item, PointD point) => item.Opacity > 0
+        && (item.PaintedDistanceTo(point) <= 1e-9 || item is ShapeAnnotation shape && IsSmallBody(shape, point));
+
+    private AnnotationItem? RepeatedClickTarget(PointD point) =>
+        _lastSelectionClick is PointD previous && previous.DistanceTo(point) * DipPerPixel <= 2
+        && _selection.Count == 1 && _selected is not null && OverlapsPoint(_selected, point)
+            ? _selected : null;
+
+    private AnnotationItem? NextOverlappingItem(AnnotationItem previous, PointD point)
+    {
+        int index = _document.Items.IndexOf(previous);
+        if (index < 0) return null;
+        for (int i = 1; i < _document.Items.Count; i++)
+        {
+            if (--index < 0) index = _document.Items.Count - 1;
+            AnnotationItem item = _document.Items[index];
+            if (OverlapsPoint(item, point)) return item;
+        }
+        return null;
+    }
 
     private void BeginSelectGesture(PointD point, bool toggle, PointerIntent intent)
     {
@@ -2022,8 +2127,8 @@ internal sealed class AnnotationEditorController
         bool keepRatio, bool fromCenter)
     {
         // A side handle scales its other dimension about the midpoint. A corner
-        // follows the closest point on the original diagonal, including across
-        // the anchor. Always use the press-time box so switching keys is reversible.
+        // follows the axis that changed more relative to the original size.
+        // Always use the press-time box so switching keys is reversible.
         PointD direction = PointerIntentGeometry.HandlePoint(new RectD(-1, -1, 2, 2), handle);
         PointD anchor = fromCenter ? initial.Center : initial.Center.Offset(
             -direction.X * initial.Width / 2, -direction.Y * initial.Height / 2);
@@ -2033,10 +2138,22 @@ internal sealed class AnnotationEditorController
         double height = direction.Y == 0 ? initial.Height : Math.Abs(dy) * span;
         if (keepRatio && !initial.IsEmpty)
         {
-            double scale = direction.X == 0 ? height / initial.Height
-                : direction.Y == 0 ? width / initial.Width
-                : (width * initial.Width + height * initial.Height)
-                    / (initial.Width * initial.Width + initial.Height * initial.Height);
+            double horizontal = width / initial.Width;
+            double vertical = height / initial.Height;
+            // When one dimension grows and the other shrinks, blend the two
+            // near a tie so a tiny movement cannot flip between two distant sizes.
+            double scale = Math.Abs(horizontal - 1) >= Math.Abs(vertical - 1) ? horizontal : vertical;
+            if ((horizontal - 1) * (vertical - 1) < 0)
+            {
+                double difference = Math.Abs(horizontal - 1) - Math.Abs(vertical - 1);
+                double weight = Math.Clamp(.5 + difference / Math.Abs(horizontal - vertical), 0, 1);
+                scale = horizontal * weight + vertical * (1 - weight);
+                // A sign change reflects the box about the anchor. Ease the growing
+                // axis out as the shrinking one approaches zero, so a tall drag
+                // cannot teleport a wide box from one side of the anchor to the other.
+                double shrinking = Math.Min(horizontal, vertical);
+                scale = shrinking + (scale - shrinking) * shrinking * shrinking;
+            }
             width = initial.Width * scale;
             height = initial.Height * scale;
         }

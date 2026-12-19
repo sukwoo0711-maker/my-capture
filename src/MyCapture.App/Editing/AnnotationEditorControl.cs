@@ -321,8 +321,8 @@ internal sealed partial class AnnotationEditorControl : Grid
         _viewport.MouseLeave += (_, _) => HidePointerPreview();
         _controller.VisualInvalidated += (_, _) =>
         {
-            // A sampled stroke or resize keeps the pointer intent chosen on press.
-            // SurfacePointerMove updates its footprint once, using the current image point.
+            // SurfacePointerMove updates the active cursor and footprint once,
+            // using the current image point without another hit test.
             if (_advancingStrokeOrResize) return;
             SyncLiveTextInk();
             RefreshPointerFeedback();
@@ -1149,6 +1149,11 @@ internal sealed partial class AnnotationEditorControl : Grid
             _advancingStrokeOrResize = true;
             try { _controller.PointerMove(image, shift, alt); }
             finally { _advancingStrokeOrResize = false; }
+            if (_controller.ActivePointerIntent is { Action: PointerAction.Resize } resize)
+            {
+                _pointerTarget = new EditorPointerTarget(resize.Handle);
+                if (_canvasCursorKind != resize.Cursor) ApplyCursorKind(resize.Cursor);
+            }
             UpdatePointerPreview(image);
         }
         else if (leftPressed)
@@ -1338,7 +1343,6 @@ internal sealed partial class AnnotationEditorControl : Grid
     {
         double scale = Math.Max(double.Epsilon, _surface.DipPerPixel);
         _controller.DipPerPixel = scale;
-        _controller.HitTolerance = 6 / scale;
         return scale;
     }
 

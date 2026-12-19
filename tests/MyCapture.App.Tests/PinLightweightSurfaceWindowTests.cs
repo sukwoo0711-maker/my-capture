@@ -227,6 +227,15 @@ public sealed class PinLightweightSurfaceWindowTests
         try
         {
             NativePinWindow native = first.NativeWindowForTest!;
+            native.ManualMouseLeaveForTest = true;
+            // The real pointer stays on the user's desktop. Model a quick pass through
+            // the off-screen pin before leaving the synthetic pointer there to dwell.
+            Assert.True(PostMessageW(native.Handle, 0x0200, IntPtr.Zero, new IntPtr(PointParam(10, 10))));
+            PinNativeSpeedTestWait.Until(() => first.IsHoverBarShowPendingForTest);
+            Assert.True(PostMessageW(native.Handle, 0x02A3, IntPtr.Zero, IntPtr.Zero));
+            PinNativeSpeedTestWait.Until(() => !native.IsPointerOver);
+            Assert.False(first.IsHoverBarShowPendingForTest);
+            Assert.False(first.IsHoverBarShown);
             Assert.True(PostMessageW(native.Handle, 0x0200, IntPtr.Zero, new IntPtr(PointParam(10, 10))));
             PinNativeSpeedTestWait.Until(() => first.IsHoverBarShown);
             PinHoverBar bar = first.HoverBarForTest!;
@@ -241,7 +250,11 @@ public sealed class PinLightweightSurfaceWindowTests
             Assert.Equal(PinHoverBar.Place(native.Bounds, placed.Width, placed.Height, OffscreenArea, 1), placed);
 
             // The narrow pin borrows the same bar; it drops every name at once.
+            Assert.True(PostMessageW(native.Handle, 0x02A3, IntPtr.Zero, IntPtr.Zero));
+            PinNativeSpeedTestWait.Until(() => first.IsHoverBarHidePendingForTest);
+            Assert.True(first.IsHoverBarShown);
             NativePinWindow small = second.NativeWindowForTest!;
+            small.ManualMouseLeaveForTest = true;
             Assert.True(PostMessageW(small.Handle, 0x0200, IntPtr.Zero, new IntPtr(PointParam(5, 5))));
             PinNativeSpeedTestWait.Until(() => second.IsHoverBarShown);
             Assert.Same(bar, second.HoverBarForTest);

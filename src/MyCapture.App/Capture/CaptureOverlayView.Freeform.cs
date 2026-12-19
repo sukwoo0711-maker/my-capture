@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
@@ -16,6 +17,7 @@ internal sealed partial class CaptureOverlayView
     private CaptureFreeformPreview? _freeformPreview;
     private int _previewEndpoint;
     private FreeformEditSession? _freeformEdit;
+    private PointD? _rewindPointer;
     private RectD? _freeformStrokeBounds;
 
     internal string? FreeformUnavailableReason
@@ -56,11 +58,12 @@ internal sealed partial class CaptureOverlayView
     }
 
     private static RectD? StrokeBounds(List<PointD> points) => points.Count == 0 ? null :
-        RectD.FromCorners(new PointD(points.Min(p => p.X), points.Min(p => p.Y)),
-            new PointD(points.Max(p => p.X), points.Max(p => p.Y)));
+        FreeformRewind.Bounds(CollectionsMarshal.AsSpan(points));
 
     private void BeginFreeform(PointD point)
     {
+        _rewindPointer = null;
+        _freeformEdit?.ResetFilter();
         if (FreeformDrawing && _interaction == InteractionMode.None)
         {
             if (_freeformEdit?.Polygon != true)
@@ -86,21 +89,51 @@ internal sealed partial class CaptureOverlayView
 
     private void AppendFreeformPoint(PointD point, bool filter = false)
     {
+        if (_freeformPoints is not { Count: > 0 } points) return;
         PointD edge = ClampEdgePoint(point);
-        if (filter && _freeformEdit is { } edit && _freeformPoints is { Count: > 0 } current)
-            edge = edit.Filter(current[^1], edge);
-        if (_freeformPoints is { Count: > 0 } points && points[^1] != edge)
+        if (_rewindPointer.HasValue)
         {
-            points.Add(edge);
-            RectD bounds = _freeformStrokeBounds ?? new RectD(edge.X, edge.Y, 0, 0);
-            double left = Math.Min(bounds.Left, edge.X), top = Math.Min(bounds.Top, edge.Y);
-            _freeformStrokeBounds = new RectD(left, top, Math.Max(bounds.Right, edge.X) - left,
-                Math.Max(bounds.Bottom, edge.Y) - top);
-            // Keep the original points for capture even if the next frame hasn't run yet.
-            // Bound work per live batch and update immediately without a composition host.
-            if (!IsLoaded || points.Count - 1 - _previewEndpoint >= 16) FlushFreeformPreview();
-            else if (!_feedbackScheduler.IsPending) QueueFeedback();
+            if (!FreeformRewind.TryResume(ref _rewindPointer, points[^1], ref edge)) return;
+            _drawnAnchor = null;
+            QueueFeedback();
         }
+        if (_freeformEdit is { Smooth: true, Polygon: false } edit)
+        {
+            edge = edit.Filter(points[^1], edge, Stopwatch.GetTimestamp(), out PointD corner, finish: !filter);
+            if (points[^1] != corner) AppendFreeformVertex(points, corner);
+        }
+        if (points[^1] != edge) AppendFreeformVertex(points, edge);
+    }
+
+    private void AppendFreeformVertex(List<PointD> points, PointD edge)
+    {
+        points.Add(edge);
+        RectD bounds = _freeformStrokeBounds ?? new RectD(edge.X, edge.Y, 0, 0);
+        double left = Math.Min(bounds.Left, edge.X), top = Math.Min(bounds.Top, edge.Y);
+        _freeformStrokeBounds = new RectD(left, top, Math.Max(bounds.Right, edge.X) - left,
+            Math.Max(bounds.Bottom, edge.Y) - top);
+        // Keep the original points for capture even if the next frame hasn't run yet.
+        // Bound work per live batch and update immediately without a composition host.
+        if (!IsLoaded || points.Count - 1 - _previewEndpoint >= 16) FlushFreeformPreview();
+        else if (!_feedbackScheduler.IsPending) QueueFeedback();
+    }
+
+    private void RewindFreeform(List<PointD> points)
+    {
+        if (points.Count <= 1) return;
+        _rewindPointer ??= _freeformEdit?.LastSample ?? points[^1];
+        _freeformEdit?.ResetFilter();
+        FreeformRewind trim = FreeformRewind.Measure(CollectionsMarshal.AsSpan(points));
+        if (_freeformPreview is { } preview)
+        {
+            FlushFreeformPreview();
+            preview.Rewind(CollectionsMarshal.AsSpan(points), trim);
+        }
+        trim.Apply(points);
+        _previewEndpoint = points.Count - 1;
+        _freeformStrokeBounds = StrokeBounds(points);
+        _drawnAnchor = null;
+        QueueFeedback();
     }
 
     private void FlushFreeformPreview()
@@ -169,6 +202,8 @@ internal sealed partial class CaptureOverlayView
 
     internal void DiscardFreeform()
     {
+        _rewindPointer = null;
+        _freeformEdit?.ResetFilter();
         _interaction = InteractionMode.None;
         _freeformPoints?.Clear();
         _previewEndpoint = 0;
@@ -186,6 +221,11 @@ internal sealed partial class CaptureOverlayView
         if (_ended || _freeformPoints is not { } points) return false;
         if (_interaction == InteractionMode.Create)
         {
+            if (key == Key.Back && modifiers == ModifierKeys.None)
+            {
+                RewindFreeform(points);
+                return true;
+            }
             if (key != Key.E || modifiers != ModifierKeys.None) return false;
             _freeformEdit ??= new FreeformEditSession();
         }
@@ -206,6 +246,9 @@ internal sealed partial class CaptureOverlayView
     private void CompleteFreeform(bool pinRequested, bool release = false)
     {
         if (_ended || _copyingColor || _freeformPoints is not { } points) return;
+        if (_interaction == InteractionMode.Create && !release && _freeformEdit?.LastSample is { } end)
+            AppendFreeformPoint(end);
+        _rewindPointer = null;
         FreeformMask? mask;
         if (_freeformEdit is { } edit)
         {

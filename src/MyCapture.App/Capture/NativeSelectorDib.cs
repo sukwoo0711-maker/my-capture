@@ -228,12 +228,13 @@ internal sealed class NativeSelectorDib : IDisposable
     /// nonzero membership changed are recopied. The overlay batches repaint damage by frame.
     /// Half-open centre samples match the winding fill without allocating a geometry or mask.
     /// </summary>
-    internal void AppendFreeformTriangle(PointD first, PointD previous, PointD next)
+    internal void AppendFreeformTriangle(PointD first, PointD previous, PointD next, bool erase = false)
     {
         if (!_freeform || _freeformWinding is null) return;
         double cross = (previous.X - first.X) * (next.Y - first.Y) - (next.X - first.X) * (previous.Y - first.Y);
         if (cross == 0) return;
         int direction = cross > 0 ? FreeformWinding.Step : -FreeformWinding.Step;
+        if (erase) direction = -direction;
         int top = Math.Clamp((int)Math.Ceiling(Math.Min(first.Y, Math.Min(previous.Y, next.Y)) - 0.5), 0, Height);
         int bottom = Math.Clamp((int)Math.Ceiling(Math.Max(first.Y, Math.Max(previous.Y, next.Y)) - 0.5), 0, Height);
         _ = NativeSelectorInterop.GdiFlush();

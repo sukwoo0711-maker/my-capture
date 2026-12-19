@@ -22,6 +22,10 @@ internal readonly record struct SelectionHandle(ResizeHandle Handle, PointD Posi
 
 internal static class PointerIntentGeometry
 {
+    internal const double BodyToleranceDip = 6;
+    internal const double HandleToleranceDip = 8;
+    internal const double MinimumFrameDip = 24;
+
     // The square handle's eight-DIP body and two-DIP pen reach five DIP from its centre.
     internal const double CaptionFrameOffsetDip = 6;
 
@@ -32,8 +36,8 @@ internal static class PointerIntentGeometry
             ? TextAnnotationLayout.InkBounds(caption).Inflate(CaptionFrameOffsetDip / scale)
             : item.Bounds;
         // Leave an eight-DIP move area between the eight-DIP handle hit areas.
-        double width = Math.Max(bounds.Width, 24 / scale);
-        double height = Math.Max(bounds.Height, 24 / scale);
+        double width = Math.Max(bounds.Width, MinimumFrameDip / scale);
+        double height = Math.Max(bounds.Height, MinimumFrameDip / scale);
         return new RectD(bounds.Center.X - width / 2, bounds.Center.Y - height / 2, width, height);
     }
 
@@ -58,9 +62,32 @@ internal static class PointerIntentGeometry
         if (!(length > 0)) return false;
         double scale = double.IsFinite(dipPerPixel) && dipPerPixel > 0 ? dipPerPixel : 1;
         double along = (((point.X - start.X) * dx) + ((point.Y - start.Y) * dy)) / length;
-        return along >= 0 && along <= length
-            && Math.Abs(along - (length / 2)) <= LineMoveZoneDip / 2 / scale
+        // Even when the line fits entirely inside the move zone, leave its
+        // outer quarters for the endpoints. The middle still moves the line.
+        double moveRadius = Math.Min(LineMoveZoneDip / 2 / scale, length / 4);
+        return Math.Abs(along - (length / 2)) <= moveRadius
             && line.DistanceTo(point) <= hitTolerance;
+    }
+
+    internal static ResizeHandle DraggedHandle(ResizeHandle original, RectD box, PointD point, bool fromCenter)
+    {
+        PointD side = HandlePoint(new RectD(-1, -1, 2, 2), original);
+        PointD anchor = fromCenter ? box.Center : box.Center.Offset(
+            -side.X * box.Width / 2, -side.Y * box.Height / 2);
+        double x = side.X == 0 || point.X == anchor.X ? side.X : Math.Sign(point.X - anchor.X);
+        double y = side.Y == 0 || point.Y == anchor.Y ? side.Y : Math.Sign(point.Y - anchor.Y);
+        return (x, y) switch
+        {
+            (-1, -1) => ResizeHandle.TopLeft,
+            (0, -1) => ResizeHandle.TopCenter,
+            (1, -1) => ResizeHandle.TopRight,
+            (1, 0) => ResizeHandle.MiddleRight,
+            (1, 1) => ResizeHandle.BottomRight,
+            (0, 1) => ResizeHandle.BottomCenter,
+            (-1, 1) => ResizeHandle.BottomLeft,
+            (-1, 0) => ResizeHandle.MiddleLeft,
+            _ => original,
+        };
     }
 
     internal static IReadOnlyList<SelectionHandle> SelectionHandles(AnnotationItem item, double dipPerPixel)

@@ -158,9 +158,13 @@ public sealed class PinLightweightRuntimeWindowTests
             Assert.Equal(tt, native.Bounds.Top);
             // Shift held: the same pointer position, no snap.
             host.ReadModifiers = static () => ModifierKeys.Shift;
+            _ = SendMessageW(native.Handle, 0x0100, new IntPtr(0x10), new IntPtr(1));
+            Assert.Equal(tl - width - 5, native.Bounds.Left);
             Drag(native, px + 35, py);
             Assert.Equal(tl - width - 5, native.Bounds.Left);
             host.ReadModifiers = static () => ModifierKeys.None;
+            _ = SendMessageW(native.Handle, 0x0101, new IntPtr(0x10), new IntPtr(1));
+            Assert.Equal(tl - width, native.Bounds.Left);
             Release(native);
             // The targets were read once for the whole drag.
             Assert.Equal(1, reads);

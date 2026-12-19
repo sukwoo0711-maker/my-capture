@@ -24,6 +24,10 @@ Windows 10 버전 22H2의 32비트(x86) 호환판은 Windows 기본 OCR을 사�
 
 **공유 전 주석과 개인정보 가리기.** 이슈에 붙일 화면에는 편집기에서 화살표·텍스트·단계 번호를 넣고 블러나 모자이크로 일부를 가립니다. `Ctrl+Shift+R`을 누르면 화면 속 이메일 주소, 카드번호, IP 주소, 한국 전화번호와 주민등록번호 형태의 숫자, GitHub 토큰·AWS 액세스 키·`sk-`로 시작하는 API 키를 찾아 가림막을 씌웁니다. 가림막은 저장하기 전에 옮기거나 지울 수 있습니다.
 
+**자유형과 편집기 조작**
+
+`F`로 자유형과 사각형을 전환해도 같은 캡처 화면에서는 그리던 영역이 유지됩니다. 마우스를 누른 채 `Backspace`로 윤곽을 조금씩 되감고 남은 끝점부터 이어 그립니다. `G`로 떨림 보정을 켭니다. 편집기에서는 겹친 도형을 같은 자리에서 반복 클릭해 선택합니다. 사각형과 타원 크기를 조절하면서 `Shift`로 비율을, `Alt`로 중심을 고정합니다. 두 키를 함께 사용할 수 있습니다. 핀이나 도형을 옮기거나 크기를 바꾸다가 `Esc`를 누르면 원래 위치와 크기로 돌아갑니다.
+
 **여러 장을 한 번에 캡처하기.** `Ctrl+Shift+C`를 누르고 **더보기**에서 **다중 영역 캡처**나 **연속 캡처**를 선택합니다. 라이브러리에서 여러 이미지를 골라 가로·세로·격자로 합칠 수 있습니다.
 
 ## 핀 조작
@@ -106,6 +110,10 @@ The 32-bit (x86) compatibility edition for Windows 10 version 22H2 uses Windows 
 **Text out of images.** Ctrl+double-click an image pin, such as a datasheet or a web page you captured, to copy its Korean or English text, recognized on this PC. A `Ctrl+Shift+C` capture goes to the clipboard, so `F3` right after it pins the capture. Tables in images can be copied as CSV, Markdown or tab-separated text. The **Translate** view of the text recognition window translates English paragraphs and table cells into Korean on this PC and lists them numbered beside the original. The translation model (about 247 MB) is downloaded once when you first turn translation on, and can be deleted in Settings.
 
 **A library you search by window title and text.** Each capture keeps the title of the window it came from, and the text in the image is recognized on this PC. Find a capture by a file name or a phrase from an error message; screen recordings play in the same library.
+
+**Freeform and editing controls**
+
+Use `F` to switch between a freeform outline and a rectangle without losing either in the current capture. Hold the mouse button and press `Backspace` to rewind a stroke, then continue from its new endpoint. Press `G` for smoothing. In the editor, click repeatedly in place to cycle through overlapping shapes. Hold `Shift` to keep the proportions of a rectangle or ellipse and `Alt` to resize from its center. Both keys work together. Press `Esc` during a move or resize to restore the pin or shape.
 
 **Markup and redaction before you share.** Add arrows, text and step numbers in the editor, and blur or mosaic parts of the image. Press `Ctrl+Shift+R` and Auto-redact covers email addresses, card numbers, IP addresses, Korean phone and resident registration numbers, and secrets such as GitHub tokens, AWS access keys and API keys that start with `sk-`. You can move or delete each cover before you save.
 

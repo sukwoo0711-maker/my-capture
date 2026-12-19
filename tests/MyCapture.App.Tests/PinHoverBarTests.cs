@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Capture;
+using MyCapture.App.Diagnostics;
 using MyCapture.App.Pinning;
 using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
@@ -114,6 +115,86 @@ public sealed class PinHoverBarTests
             pin.Close();
             PinHoverBar.ApplyCaptureExclusion = exclusion;
             FluidMotion.AnimationsEnabledOverrideForTest = motion;
+        }
+    });
+
+    [Fact]
+    public void HoverWaitsForZoomAndRestartsAfterTheDragEnds() => StaTestHost.Run(() =>
+    {
+        Func<Window, bool> exclusion = PinHoverBar.ApplyCaptureExclusion;
+        bool? motion = FluidMotion.AnimationsEnabledOverrideForTest;
+        PinHoverBar.ApplyCaptureExclusion = _ => true;
+        FluidMotion.AnimationsEnabledOverrideForTest = true;
+        var input = new SyntheticPinDragInput();
+        PinWindow pin = Pin(out _, input: input);
+        double now = 0;
+        pin.ZoomMotionClockForTest = () => now;
+        pin.DragDesktopForTest = () => pin.AnchorBounds.Inflate(1000);
+        try
+        {
+            pin.Show();
+            pin.ResidentProbeWheelAt(120, new Point(pin.PhysicalBounds.Left + 100, pin.PhysicalBounds.Top + 50));
+            EnterWithoutWaiting(pin);
+            Assert.True(pin.IsZoomMoving);
+            Assert.True(pin.IsHoverBarShowPendingForTest);
+            Assert.Null(pin.HoverBarForTest);
+            now = 200;
+            pin.TickZoomMotionForTest();
+            Assert.False(pin.IsZoomMoving);
+            Assert.False(pin.IsHoverBarShown);
+            PinNativeSpeedTestWait.Until(() => pin.IsHoverBarShown);
+            PinHoverBar? bar = pin.HoverBarForTest;
+            input.Down(pin);
+            Assert.True(input.Captured);
+            Assert.False(pin.IsHoverBarShown);
+            Assert.False(pin.IsHoverBarShowPendingForTest);
+            input.Up(pin);
+            Assert.True(pin.IsHoverBarShowPendingForTest);
+            Assert.False(pin.IsHoverBarShown);
+            PinNativeSpeedTestWait.Until(() => pin.IsHoverBarShown);
+            Assert.Same(bar, pin.HoverBarForTest);
+        }
+        finally
+        {
+            pin.Close();
+            PinHoverBar.ApplyCaptureExclusion = exclusion;
+            FluidMotion.AnimationsEnabledOverrideForTest = motion;
+        }
+    });
+
+    [Fact]
+    public void AQuickPassDoesNotCreateABarAndDwellDoesNotActivateIt() => StaTestHost.Run(() =>
+    {
+        Func<Window, bool> exclusion = PinHoverBar.ApplyCaptureExclusion;
+        PinHoverBar.ApplyCaptureExclusion = _ => true;
+        PinWindow pin = Pin(out _);
+        try
+        {
+            pin.Show();
+            Assert.Equal(TimeSpan.FromMilliseconds(120), PinWindow.HoverBarShowDelay);
+            EnterWithoutWaiting(pin);
+            Assert.True(pin.IsHoverBarShowPendingForTest);
+            Assert.Null(pin.HoverBarForTest);
+            Leave(pin);
+            Assert.False(pin.IsHoverBarShowPendingForTest);
+            Assert.Null(pin.HoverBarForTest);
+
+            var active = NativePinWindowInterop.GetActiveWindow();
+            Enter(pin);
+            Assert.True(pin.IsHoverBarShown);
+            Assert.False(pin.IsHoverBarShowPendingForTest);
+            Assert.Equal(active, NativePinWindowInterop.GetActiveWindow());
+            Leave(pin);
+            pin.ForceHoverBarHideForTest();
+            EnterWithoutWaiting(pin);
+            pin.HidePin();
+            Assert.False(pin.IsHoverBarShowPendingForTest);
+            Assert.False(pin.IsHoverBarShown);
+        }
+        finally
+        {
+            pin.Close();
+            PinHoverBar.ApplyCaptureExclusion = exclusion;
         }
     });
 
@@ -531,13 +612,13 @@ public sealed class PinHoverBarTests
         }
     }
 
-    private static PinWindow Pin(out BitmapSource image, int width = 360, int height = 220)
+    private static PinWindow Pin(out BitmapSource image, int width = 360, int height = 220, IPinDragInput? input = null)
     {
         byte[] pixels = new byte[width * height * 4];
         Array.Fill(pixels, (byte)0xEE);
         image = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4);
         image.Freeze();
-        return new PinWindow(PinContent.FromImage(image), new PinViewState(width, height, 1, 1, 0.1), -10000, -10000, () => new PinSettings())
+        return new PinWindow(PinContent.FromImage(image), new PinViewState(width, height, 1, 1, 0.1), -10000, -10000, () => new PinSettings(), input)
         {
             ShowActivated = false,
             // Keep the bar beside the off-screen pin instead of on the desktop.
@@ -558,7 +639,13 @@ public sealed class PinHoverBarTests
         }
     }
 
-    private static void Enter(PinWindow pin) =>
+    private static void Enter(PinWindow pin)
+    {
+        EnterWithoutWaiting(pin);
+        if (!pin.State.IsClickThrough) PinNativeSpeedTestWait.Until(() => pin.IsHoverBarShown);
+    }
+
+    private static void EnterWithoutWaiting(PinWindow pin) =>
         pin.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
 
     private static void Leave(PinWindow pin) =>

@@ -37,7 +37,8 @@ internal sealed partial class NativeCaptureOverlay
             CaptureSelectorMode.Scroll => NativePointerStyle.None,
             _ => NativePointerStyle.Crosshair,
         };
-        _visualFeedback.Update(pointer, SelectionAnchor,
+        var marker = _rewindPointer.HasValue && _freeformPoints is { Count: > 0 } points ? points[^1] : SelectionAnchor;
+        _visualFeedback.Update(pointer, marker,
             style == NativePointerStyle.Crosshair && ShowSelectionGrid && !_dragging && Selection is null, overBar, style);
     }
 }

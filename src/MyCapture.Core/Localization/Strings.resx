@@ -5767,6 +5767,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="CaptureScroll_Pane" xml:space="preserve"><value>스크롤 영역 지정</value></data>
   <data name="CaptureFreeform_EditKeys" xml:space="preserve"><value>윤곽 편집 · 다각형 전환</value></data>
   <data name="CaptureFreeform_StrokeKeys" xml:space="preserve"><value>추가와 제외 전환 · 떨림 보정</value></data>
+  <data name="CaptureFreeform_Rewind" xml:space="preserve"><value>되감기 · 원에서 이어 그리기</value></data>
   <data name="CaptureFreeform_UndoMoveKeys" xml:space="preserve"><value>되돌리기 · 윤곽 이동</value></data>
   <data name="CaptureFreeform_Polygon" xml:space="preserve"><value>클릭으로 꼭짓점 지정</value></data>
   <data name="CaptureFreeform_Pen" xml:space="preserve"><value>자유형 편집</value></data>

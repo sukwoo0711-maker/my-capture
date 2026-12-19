@@ -145,6 +145,46 @@ internal sealed class CaptureFreeformPreview : IDisposable
         finally { PresentChangedTiles(); }
     }
 
+    internal void Rewind(ReadOnlySpan<PointD> points, FreeformRewind trim)
+    {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        _dirtyCount = 0;
+        try
+        {
+            EraseClosingEdge();
+            // Invert the same fan triangles, keeping the original intersection order so
+            // rounding at a pixel centre cannot leave residual winding in a dense stroke.
+            for (int i = points.Length - 1; i >= trim.Keep; i--)
+                AddTriangle(points[0], points[i - 1], points[i], erase: true);
+            PointD retained = points[trim.Keep - 1];
+            bool split = retained != trim.End;
+            if (split) AddTriangle(points[0], retained, trim.End);
+
+            // Edge coverage is a maximum, not a sum. Rebuild only the tip neighbourhood,
+            // including any earlier segment crossing the removed stroke.
+            double reach = Math.Max(_borderRadius, _glowRadius) + .5;
+            RectD dirty = trim.Removed.Inflate(reach).ToPixelBounds().ClampTo(new RectD(0, 0, _width, _height));
+            int x = (int)dirty.Left, width = (int)dirty.Width;
+            for (int y = (int)dirty.Top; y < dirty.Bottom; y++)
+            {
+                Array.Clear(_borderCoverage, y * _width + x, width);
+                Array.Clear(_glowCoverage, y * _width + x, width);
+                UpdateRun(x, y, width);
+            }
+            RectD nearby = dirty.Inflate(reach);
+            for (int i = 1; i < trim.Keep; i++)
+            {
+                PointD a = points[i - 1], b = points[i];
+                if (Math.Max(a.X, b.X) < nearby.Left || Math.Min(a.X, b.X) > nearby.Right ||
+                    Math.Max(a.Y, b.Y) < nearby.Top || Math.Min(a.Y, b.Y) > nearby.Bottom) continue;
+                AddStroke(a, b);
+            }
+            if (split) AddStroke(retained, trim.End);
+            if (trim.Keep + (split ? 1 : 0) >= 3) DrawClosingEdge(points[0], trim.End);
+        }
+        finally { PresentChangedTiles(); }
+    }
+
     internal unsafe void Clear()
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
@@ -222,11 +262,12 @@ internal sealed class CaptureFreeformPreview : IDisposable
         _closingCount = 0;
     }
 
-    private void AddTriangle(PointD a, PointD b, PointD c)
+    private void AddTriangle(PointD a, PointD b, PointD c, bool erase = false)
     {
         double cross = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
         if (cross == 0) return;
         int direction = cross > 0 ? FreeformWinding.Step : -FreeformWinding.Step;
+        if (erase) direction = -direction;
         int top = Math.Clamp((int)Math.Ceiling(Math.Min(a.Y, Math.Min(b.Y, c.Y)) - 0.5), 0, _height);
         int bottom = Math.Clamp((int)Math.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y)) - 0.5), 0, _height);
         for (int y = top; y < bottom; y++)

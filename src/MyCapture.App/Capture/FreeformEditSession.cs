@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows.Input;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
@@ -17,14 +18,46 @@ internal sealed class FreeformEditSession
         UiText.Get(Polygon ? "CaptureFreeform_Polygon" : Smooth ? "CaptureFreeform_Smooth" : "CaptureFreeform_Pen"),
         UiText.Get(Subtract ? "CaptureFreeform_Subtract" : "CaptureFreeform_Add"));
 
-    internal PointD Filter(PointD previous, PointD point)
+    private long _lastTime;
+    private PointD _direction;
+    internal PointD? LastSample { get; private set; }
+
+    internal void ResetFilter()
     {
+        LastSample = null;
+        _direction = default;
+    }
+
+    internal PointD Filter(PointD previous, PointD point) =>
+        Filter(previous, point, Stopwatch.GetTimestamp(), out _);
+
+    internal PointD Filter(PointD previous, PointD point, long timestamp, out PointD corner, bool finish = false)
+    {
+        corner = previous;
         if (!Smooth || Polygon) return point;
+        PointD raw = LastSample ?? previous;
+        double dx = point.X - raw.X, dy = point.Y - raw.Y;
+        double travel = Math.Sqrt(dx * dx + dy * dy);
+        if (travel == 0) return finish ? point : previous;
+        // Restore the actual turn before starting a new edge. Filtering across a corner
+        // would clip the preceding edge even when the next sample is exact.
+        double dot = dx * _direction.X + dy * _direction.Y;
+        double priorLength = Math.Sqrt(_direction.X * _direction.X + _direction.Y * _direction.Y);
+        bool turn = travel >= 2 && priorLength >= 2 && dot <= .5 * priorLength * travel;
+        if (turn) corner = raw;
+        double speed = LastSample is null ? 0 :
+            travel * Stopwatch.Frequency / Math.Max(1, timestamp - _lastTime);
+        LastSample = point;
+        _lastTime = timestamp;
+        _direction = new(dx, dy);
+        if (finish || turn) return point;
         double distance = previous.DistanceTo(point);
         if (distance < 2) return previous;
-        // A short dead zone filters hand tremor. Large movements, corners and button-up
-        // samples keep their exact coordinates, including sparse input during a quick drag.
-        return distance > 8 ? point : previous.Offset((point.X - previous.X) * .7, (point.Y - previous.Y) * .7);
+        // Damp deliberate slow work and follow quick movement without lag. Sparse reports
+        // are kept exact regardless of how long the dispatcher took to deliver them.
+        if (distance > 8 || speed >= 650) return point;
+        double gain = .4 + .6 * Math.Clamp((speed - 60) / 590, 0, 1);
+        return previous.Offset((point.X - previous.X) * gain, (point.Y - previous.Y) * gain);
     }
 
     internal bool Add(IReadOnlyList<PointD> points, RectD bounds)
@@ -70,7 +103,7 @@ internal sealed class FreeformEditSession
                 pending.Clear();
                 edit.Polygon = !edit.Polygon;
             }
-            if (key == Key.G) edit.Smooth = !edit.Smooth;
+            if (key == Key.G) { edit.ResetFilter(); edit.Smooth = !edit.Smooth; }
             return true;
         }
         if (edit is null) return false;

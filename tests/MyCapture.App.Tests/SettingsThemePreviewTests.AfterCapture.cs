@@ -200,6 +200,7 @@ public sealed partial class SettingsThemePreviewTests
             pin.Show();
             Drain(pin);
             pin.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
+            PinNativeSpeedTestWait.Until(() => pin.IsHoverBarShown);
             PinHoverBar bar = pin.HoverBarForTest!;
             Drain(bar);
             Drain(pin);

@@ -68,6 +68,7 @@ internal sealed class CaptureKeyPanel : Border
             {
                 Add("E · P", "CaptureFreeform_EditKeys");
                 Add("X · G", "CaptureFreeform_StrokeKeys");
+                Add("Backspace", "CaptureFreeform_Rewind");
                 Add("Ctrl+Z · ← ↑ → ↓", "CaptureFreeform_UndoMoveKeys");
             }
             if (context.ScrollMode || (context.CanDrag && !context.FreeformMode))

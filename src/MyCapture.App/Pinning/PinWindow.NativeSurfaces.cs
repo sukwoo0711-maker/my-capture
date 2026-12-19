@@ -150,6 +150,7 @@ internal sealed partial class PinWindow
     // The shared bar stays for the next native pin; it only stops following this one.
     private void ReleaseNativeHoverBar(bool leaving)
     {
+        CancelHoverBarShow();
         _hoverHideTimer.Stop();
         if (!ReferenceEquals(t_nativeBarPin, this) || t_nativeBar is not { } bar)
         {
@@ -225,11 +226,15 @@ internal sealed partial class PinWindow
         if (_feedback.Parent is Panel panel) panel.Children.Remove(_feedback);
         var surface = new PinFeedbackSurface(_feedback)
         {
-            MoveRequested = point => _native?.Window.BeginMoveAtScreen(point),
+            MoveRequested = point =>
+            {
+                OnNativeGestureStarting();
+                _native?.Window.BeginMoveAtScreen(point);
+            },
             WheelRequested = (delta, point, control) => _native?.Window.Wheel(delta, point, control),
         };
         new WindowInteropHelper(surface).Owner = host.Window.Handle;
-        surface.MouseEnter += (_, _) => _hoverHideTimer.Stop();
+        surface.MouseEnter += (_, _) => ScheduleHoverBarShow();
         surface.MouseLeave += (_, _) => ScheduleHoverBarHide();
         surface.SizeChanged += (_, _) => PlaceFeedbackSurface();
         // It lays itself out at its own monitor's scale; crossing to another one changes its pixel size.
@@ -385,6 +390,7 @@ internal sealed partial class PinWindow
     internal void OnNativeBoundsChanged()
     {
         if (_isClosed) return;
+        ResumeHoverAfterZoom();
         PlaceHoverBar();
         _clickThroughHandle?.Place();
         if (_feedbackSurface is not null)
@@ -412,7 +418,7 @@ internal sealed partial class PinWindow
         if (_isClosed) return;
         if (over)
         {
-            ShowHoverBar();
+            ScheduleHoverBarShow();
             ScheduleNativeToolTip();
         }
         else

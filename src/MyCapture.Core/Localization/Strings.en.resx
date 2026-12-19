@@ -5767,6 +5767,7 @@ Install the model?</value></data>
   <data name="CaptureScroll_Pane" xml:space="preserve"><value>Select a scrolling area</value></data>
   <data name="CaptureFreeform_EditKeys" xml:space="preserve"><value>Edit outline · Toggle polygon</value></data>
   <data name="CaptureFreeform_StrokeKeys" xml:space="preserve"><value>Toggle add/subtract · Smooth strokes</value></data>
+  <data name="CaptureFreeform_Rewind" xml:space="preserve"><value>Rewind · Resume at the circle</value></data>
   <data name="CaptureFreeform_UndoMoveKeys" xml:space="preserve"><value>Undo · Move outline</value></data>
   <data name="CaptureFreeform_Polygon" xml:space="preserve"><value>Click vertices</value></data>
   <data name="CaptureFreeform_Pen" xml:space="preserve"><value>Edit outline</value></data>

@@ -22,6 +22,7 @@ internal sealed partial class NativeCaptureOverlay
     private FreeformSweep? _pendingSweep;
     private long _lastStrokePaint;
     private FreeformEditSession? _freeformEdit;
+    private PointD? _rewindPointer;
     private RectD? _draftBounds;
     internal string? FreeformEditGuide { get; private set; }
 
@@ -46,6 +47,8 @@ internal sealed partial class NativeCaptureOverlay
 
     private void BeginFreeform(PointD point)
     {
+        _rewindPointer = null;
+        _freeformEdit?.ResetFilter();
         _freeformPoints ??= new List<PointD>(256);
         if (_freeformPoints.Count > 0 && !_dragging)
         {
@@ -83,7 +86,16 @@ internal sealed partial class NativeCaptureOverlay
     private void AppendFreeform(PointD point, bool filter = false, bool replay = false)
     {
         if (_freeformPoints is not { Count: > 0 } points) return;
-        if (filter && _freeformEdit is { } edit) point = edit.Filter(points[^1], point);
+        if (!replay && _rewindPointer.HasValue)
+        {
+            _freeformFeedbackPending = true;
+            if (!FreeformRewind.TryResume(ref _rewindPointer, points[^1], ref point)) return;
+        }
+        if (!replay && _freeformEdit is { Smooth: true, Polygon: false } edit)
+        {
+            point = edit.Filter(points[^1], point, Stopwatch.GetTimestamp(), out PointD corner, finish: !filter);
+            if (corner != points[^1]) AppendFreeform(corner, replay: true);
+        }
         if (points[^1] == point) return;
         SelectorTimeline.Mark?.Invoke("freeform-pointer-move");
         PointD previous = points[^1];
@@ -171,6 +183,11 @@ internal sealed partial class NativeCaptureOverlay
     {
         if (_dragging)
         {
+            if (key == Key.Back && modifiers == ModifierKeys.None)
+            {
+                RewindFreeform();
+                return true;
+            }
             if (key != Key.E || modifiers != ModifierKeys.None) return false;
             _freeformEdit ??= new FreeformEditSession();
             FreeformEditGuide = _freeformEdit.Hint;
@@ -183,11 +200,40 @@ internal sealed partial class NativeCaptureOverlay
         return true;
     }
 
+    private void RewindFreeform()
+    {
+        if (_freeformPoints is not { Count: > 1 } points) return;
+        _rewindPointer ??= _freeformEdit?.LastSample ?? points[^1];
+        _freeformEdit?.ResetFilter();
+        FreeformRewind trim = FreeformRewind.Measure(CollectionsMarshal.AsSpan(points));
+        var sweep = _pendingSweep ?? new FreeformSweep(points[0], points[^1]);
+        for (int i = points.Count - 1; i >= trim.Keep; i--)
+        {
+            _dib?.AppendFreeformTriangle(points[0], points[i - 1], points[i], erase: true);
+            sweep = sweep.Include(points[i - 1]);
+        }
+        _freeformOutline.RemoveRange(trim.Keep, points.Count - trim.Keep);
+        PointD retained = points[trim.Keep - 1];
+        if (retained != trim.End)
+        {
+            _dib?.AppendFreeformTriangle(points[0], retained, trim.End);
+            _freeformOutline.Add(OutlinePoint(trim.End));
+        }
+        trim.Apply(points);
+        _freeformBounds = FreeformRewind.Bounds(CollectionsMarshal.AsSpan(points));
+        SetSelection(_freeformBounds);
+        _pendingSweep = sweep.Include(trim.End);
+        PresentFreeformStroke();
+        UpdateVisualFeedback();
+    }
+
     // This is the edit boundary, never the pointer-move path. Restore only the union of the old
     // draft, the new draft and the completed or cancelled outline, then replay pending vertices.
     private void RefreshFreeformDraft()
     {
         _dragging = false;
+        _rewindPointer = null;
+        _freeformEdit?.ResetFilter();
         _freeformFeedbackTimer?.Stop();
         _freeformFeedbackPending = false;
         _pendingSweep = null;
@@ -231,6 +277,8 @@ internal sealed partial class NativeCaptureOverlay
     private void CompleteFreeform(bool pinRequested = false, bool release = false)
     {
         if (_freeformPoints is not { } points || (!FreeformStrokeActive && _freeformEdit?.Mask is null)) return;
+        if (_dragging && !release && _freeformEdit?.LastSample is { } end) AppendFreeform(end);
+        _rewindPointer = null;
         FreeformMask? mask;
         if (_freeformEdit is { } edit)
         {
@@ -255,6 +303,7 @@ internal sealed partial class NativeCaptureOverlay
 
     internal bool DiscardFreeformStroke()
     {
+        _rewindPointer = null;
         if (_freeformEdit is not null)
         {
             bool hadSelection = FreeformStrokeActive || _freeformEdit.Mask is not null;

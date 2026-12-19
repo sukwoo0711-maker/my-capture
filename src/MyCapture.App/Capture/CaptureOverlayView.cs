@@ -1524,7 +1524,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             }
             Cross(_pointerOuterPen);
             Cross(anchor ? _anchorPen : _pointerInnerPen);
-            if (anchor)
+            if (anchor && !_rewindPointer.HasValue)
             {
                 FormattedText text = _anchorText ??= CreateText(UiText.Get("CaptureSelectionStart"), _uiTypeface, TypeScale.Caption, _primaryTextBrush);
                 Rect chip = AnchorChipBounds(p, new Size(text.Width, text.Height), new Size(ActualWidth, ActualHeight));
@@ -1533,7 +1533,8 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
                 dc.DrawText(text, new Point(chip.X + ReadoutPaddingX, chip.Y + ReadoutPaddingY));
             }
         }
-        Target(anchor ? _dragAnchor : _cursorPixel);
+        Target(!anchor ? _cursorPixel :
+            _rewindPointer.HasValue && _freeformPoints is { Count: > 0 } points ? points[^1] : _dragAnchor);
 
         // A stroke centred on a device-pixel edge and an odd number of pixels wide covers whole
         // pixels in its middle and exactly half of the one pixel row or column on each side of

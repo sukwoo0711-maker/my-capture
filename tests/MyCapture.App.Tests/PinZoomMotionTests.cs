@@ -25,6 +25,63 @@ public sealed class PinZoomMotionTests
     // ----- WPF host -----
 
     [Theory]
+    [InlineData(false, 60)]
+    [InlineData(false, 120)]
+    [InlineData(false, 144)]
+    [InlineData(false, 0)]
+    [InlineData(true, 60)]
+    [InlineData(true, 120)]
+    [InlineData(true, 144)]
+    [InlineData(true, 0)]
+    public void ReversingAWheelBurstStartsFromTheVisibleFrame(bool lightweight, int hz) => Run(hz != 0, () =>
+    {
+        double now = 0;
+        var manager = Manager();
+        PinWindow pin = lightweight ? manager.PinImage(PinNativeTestImages.Picture(160, 100)) : NewWpfPin(() => now).Pin;
+        try
+        {
+            if (lightweight)
+            {
+                var native = Assert.IsType<NativePinWindow>(pin.NativeWindowForTest);
+                native.LiveClipForTest = new RectD(-14000, -14000, 6000, 6000);
+                native.CompleteTransitions();
+                native.ZoomMotionClockForTest = () => now;
+            }
+            var before = pin.PhysicalBounds;
+            var anchor = new Point(before.Left + 40, before.Top + 30);
+            Assert.Equal(150, PinZoomMotionTiming.DefaultDurationMs);
+            pin.ResidentProbeWheelAt(360, anchor);
+            double frameMs = hz == 0 ? 0 : 1000d / hz;
+            now += frameMs;
+            pin.TickZoomMotionForTest();
+            double shown = pin.ShownZoom;
+            Assert.Equal(hz != 0, pin.IsZoomMoving);
+            pin.ResidentProbeWheelAt(-120, anchor);
+            Assert.True(pin.ShownZoom < shown);
+            Assert.True(pin.State.Zoom < shown);
+            Assert.Equal(hz != 0, pin.IsZoomMoving);
+            Assert.InRange(pin.ShownZoom, pin.State.Zoom, shown);
+            if (hz != 0) Assert.True(pin.ShownZoom > pin.State.Zoom);
+            double reversedAt = now;
+            while (pin.IsZoomMoving)
+            {
+                double previous = pin.ShownZoom;
+                now += frameMs;
+                Assert.InRange(now - reversedAt, 0, PinZoomMotionTiming.DurationMs + frameMs);
+                pin.TickZoomMotionForTest();
+                Assert.InRange(pin.ShownZoom, pin.State.Zoom - 1e-9, previous + 1e-9);
+            }
+            Assert.Equal(pin.State.Zoom, pin.ShownZoom);
+            AssertAnchorStill(pin, before, anchor);
+        }
+        finally
+        {
+            if (!lightweight) pin.Close();
+            manager.CloseAllForExit();
+        }
+    });
+
+    [Theory]
     [InlineData(1)]
     [InlineData(-1)]
     public void NotchesWithinAFrameUpdateTheTargetWithoutRepeatingPlacement(int direction) => Run(animations: true, () =>
@@ -426,6 +483,8 @@ public sealed class PinZoomMotionTests
             Assert.False(native.IsZoomMoving);
             RectD start = native.Bounds;
             Assert.Equal((176d, 110d), (start.Width, start.Height));
+            Assert.InRange(Math.Abs(press.X - start.Left - (press.X - shown.Left) * start.Width / shown.Width), 0, 1.5);
+            Assert.InRange(Math.Abs(press.Y - start.Top - (press.Y - shown.Top) * start.Height / shown.Height), 0, 1.5);
 
             NativeButton(native, 0x0200, new Point(press.X + 16, press.Y), control: false);
             Assert.Equal(1.2, native.Zoom, 9);
@@ -467,6 +526,8 @@ public sealed class PinZoomMotionTests
             Assert.False(native.IsZoomMoving);
             RectD start = native.Bounds;
             Assert.Equal((176d, 110d), (start.Width, start.Height));
+            Assert.InRange(Math.Abs(press.X - start.Left - (press.X - shown.Left) * start.Width / shown.Width), 0, 1.5);
+            Assert.InRange(Math.Abs(press.Y - start.Top - (press.Y - shown.Top) * start.Height / shown.Height), 0, 1.5);
 
             NativeButton(native, 0x0200, new Point(press.X + 16, press.Y), control);
             Assert.Equal(1.1, native.Zoom, 9);
@@ -503,6 +564,7 @@ public sealed class PinZoomMotionTests
             Assert.Same(PinWindow.ResizeCursor(PinResizeEdge.Right), pin.Cursor);
             var start = pin.PhysicalBounds;
             Assert.Equal(176, Width(start));
+            AssertAnchorStill(pin, shown, new Point(shown.Right - 1, shown.Top + 50));
 
             input.MoveBy(pin, 16, 0);
             Assert.Equal(1.2, pin.State.Zoom, 9);
@@ -537,6 +599,7 @@ public sealed class PinZoomMotionTests
             Assert.True(input.Captured);
             Assert.Null(pin.Cursor);
             var start = pin.PhysicalBounds;
+            AssertAnchorStill(pin, shown, new Point((shown.Left + shown.Right) / 2, (shown.Top + shown.Bottom) / 2));
 
             input.MoveBy(pin, 16, 0);
             Assert.Equal(1.1, pin.State.Zoom, 9);

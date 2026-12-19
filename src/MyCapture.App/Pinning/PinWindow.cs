@@ -88,6 +88,8 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     private readonly DispatcherTimer _ctrlClickTimer;
     private readonly DispatcherTimer _zoomSettleTimer;
     private readonly DispatcherTimer _hoverHideTimer;
+    private DispatcherTimer? _hoverShowTimer;
+    private bool _hoverAfterZoom;
     private PinHoverBar? _hoverBar;
     private PinClickThroughHandle? _clickThroughHandle;
     private bool _clickThroughIntroductionPending;
@@ -112,6 +114,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     internal Func<RectD>? DragDesktopForTest { get; set; }
     private IReadOnlyList<PinSnap.Target> _snapTargets = [];
     private IReadOnlyList<PinDisplayArea> _snapDisplays = [];
+    private PinSnap.Drag _snap;
     internal Func<IReadOnlyList<PinSnap.Target>> ReadSnapTargets { get; set; } = static () => [];
     internal Func<IReadOnlyList<PinDisplayArea>> ReadSnapDisplays { get; set; } = static () =>
         MonitorEnumerator.GetAll().Select(m => new PinDisplayArea(m.DeviceName, m.Bounds, m.WorkArea, m.ScaleFactor)).ToArray();
@@ -329,7 +332,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         MouseEnter += (_, _) =>
         {
             SetChromeHover(true);
-            ShowHoverBar();
+            ScheduleHoverBarShow();
         };
         MouseLeave += (_, _) =>
         {
@@ -406,6 +409,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     /// <see cref="PinHoverBar.EdgeGap"/> outside the pin, so the pointer crosses that gap well within it.
     /// </summary>
     internal static readonly TimeSpan HoverBarHideDelay = TimeSpan.FromMilliseconds(300);
+    internal static readonly TimeSpan HoverBarShowDelay = TimeSpan.FromMilliseconds(120);
 
     /// <summary>The work area the hover bar is kept on; tests keep it off the desktop.</summary>
     internal Func<IntPtr, RectD> ReadWorkArea { get; set; } = handle => MonitorEnumerator.GetFromWindow(handle).WorkArea;
@@ -416,6 +420,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     internal PinHoverBar CreateHoverBarForTest() => _hoverBar ??= CreateHoverBar(attachOwner: false);
 
     internal bool IsHoverBarShown => _hoverBar?.IsVisible == true;
+    internal bool IsHoverBarShowPendingForTest => _hoverShowTimer?.IsEnabled == true || _hoverAfterZoom;
 
     /// <summary>Test hook: the hide timer's tick, without waiting for it.</summary>
     internal void ForceHoverBarHideForTest() => OnHoverHideTick(this, EventArgs.Empty);
@@ -432,8 +437,8 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     /// </summary>
     internal void ShowHoverBar()
     {
-        if (_isClosed || _state.IsCollapsed || _state.IsHidden || _state.IsClickThrough || _dragging || IsTextSelectionMode || !IsShown) return;
-        if (_native is { } host && (host.Window.IsDragging || host.Window.IsExiting)) return;
+        CancelHoverBarShow();
+        if (!CanShowHoverBar) return;
         _hoverHideTimer.Stop();
         // A native pin borrows the one bar its thread's native pins share (PinWindow.NativeSurfaces).
         PinHoverBar bar = _native is not null ? AdoptNativeHoverBar() : _hoverBar ??= CreateHoverBar();
@@ -462,8 +467,53 @@ internal sealed partial class PinWindow : Window, IPinAnchor
 
     internal void HideHoverBar()
     {
+        CancelHoverBarShow();
         _hoverHideTimer.Stop();
         if (_hoverBar is { IsVisible: true } bar) bar.Hide();
+    }
+
+    private bool CanShowHoverBar => !_isClosed && !_state.IsCollapsed && !_state.IsHidden &&
+        !_state.IsClickThrough && !_dragging && !IsTextSelectionMode && IsShown &&
+        _native?.Window.IsDragging != true && _native?.Window.IsExiting != true;
+
+    // Pointer entry alone pays the dwell. Crossing back from the bar and explicit
+    // keyboard commands stay immediate. No timer runs while dragging or zooming.
+    private void ScheduleHoverBarShow()
+    {
+        _hoverHideTimer.Stop();
+        if (!CanShowHoverBar || IsHoverBarShown || ContextMenu?.IsOpen == true) return;
+        if (IsZoomMoving)
+        {
+            _hoverAfterZoom = true;
+            return;
+        }
+        if (_hoverShowTimer is null)
+        {
+            _hoverShowTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+                { Interval = HoverBarShowDelay };
+            _hoverShowTimer.Tick += OnHoverShowTick;
+        }
+        _hoverShowTimer.Start();
+    }
+
+    private void OnHoverShowTick(object? sender, EventArgs args)
+    {
+        _hoverShowTimer?.Stop();
+        if (IsZoomMoving) _hoverAfterZoom = true;
+        else if (ContextMenu?.IsOpen != true) ShowHoverBar();
+    }
+
+    private void ResumeHoverAfterZoom()
+    {
+        if (!_hoverAfterZoom || IsZoomMoving) return;
+        _hoverAfterZoom = false;
+        ScheduleHoverBarShow();
+    }
+
+    private void CancelHoverBarShow()
+    {
+        _hoverShowTimer?.Stop();
+        _hoverAfterZoom = false;
     }
 
     private PinHoverBar CreateHoverBar(bool attachOwner = true)
@@ -526,6 +576,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
 
     private void ScheduleHoverBarHide()
     {
+        CancelHoverBarShow();
         if (_hoverBar is not { IsVisible: true }) return;
         _hoverHideTimer.Stop();
         _hoverHideTimer.Start();
@@ -552,7 +603,8 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             _labeledHoverBarWidth = bar.ActualWidth;
         }
         // Every name or none: Compact hides them all together.
-        bar.Compact = bar.NeedsCompact(_native is null ? Width : _state.WidthDip, _labeledHoverBarWidth);
+        if (!IsZoomMoving)
+            bar.Compact = bar.NeedsCompact(_native is null ? Width : _state.WidthDip, _labeledHoverBarWidth);
         bar.UpdateLayout();
         double scale = AnchorScale;
         // The shared bar of native pins lays itself out at its own monitor's scale, which differs from the
@@ -1212,6 +1264,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         ReleaseTranslationProgress();
         _ctrlClickTimer.Stop();
         _zoomSettleTimer.Stop();
+        CancelHoverBarShow();
         _hoverHideTimer.Stop();
         if (ContextMenu is { IsOpen: true } menu) menu.IsOpen = false;
         CloseStarted?.Invoke(this, EventArgs.Empty);
@@ -1434,10 +1487,19 @@ internal sealed partial class PinWindow : Window, IPinAnchor
 
         EndDrag();
         HideHoverBar();
-        // The edge is the one the user saw under the pointer: a running zoom motion shows a step short of (or
-        // past) the state's size, so it is judged before the press ends the motion. The gesture then starts
-        // from the state's geometry, and a resize follows the pointer's travel from the press.
-        PinResizeEdge pressedEdge = ResizeEdgeAt(_dragInput.LocalAnchor(e, this));
+        // Hit test on the visible step. Finish the remaining zoom around the point just grabbed.
+        Point pressed = _dragInput.LocalAnchor(e, this);
+        PinResizeEdge pressedEdge = ResizeEdgeAt(pressed);
+        if (IsZoomMoving)
+        {
+            var shown = PhysicalBounds;
+            DpiScale scale = VisualTreeHelper.GetDpi(this);
+            _motionLeft = shown.Left / scale.DpiScaleX;
+            _motionTop = shown.Top / scale.DpiScaleY;
+            _motionZoom = _shownZoom;
+            _motionAnchorX = _motionLeft + pressed.X;
+            _motionAnchorY = _motionTop + pressed.Y;
+        }
         FinishZoomMotion();
         try
         {
@@ -1558,6 +1620,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         _dragDesktop = null;
         _snapTargets = [];
         _snapDisplays = [];
+        _snap = default;
         _lastDragCursorX = int.MinValue;
         _lastDragCursorY = int.MinValue;
         if (_dragInput.HasCapture(this)) _dragInput.Release(this);
@@ -1566,7 +1629,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             if (cancelled && !_isClosed) RestoreDragOrigin(_dragOrigin);
             FinishGroupDrag(cancelled);
         }
-        if (wasDragging && !_isClosed && IsMouseOver) ShowHoverBar();
+        if (wasDragging && !_isClosed && (IsMouseOver || _chromeHover)) ScheduleHoverBarShow();
         if (wasDragging && !_isClosed) ViewStateChanged?.Invoke();
         if (resized) NotifyPractice(PracticeEventKind.PinResized);
     }
@@ -1645,8 +1708,22 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             return;
         }
 
+        RefreshDragShift(e.Key);
         // Text controls consume Copy and navigation before the bubbling window handler.
         if (IsTextSelectionMode) HandleKeyDown(e, Keyboard.Modifiers);
+    }
+
+    protected override void OnPreviewKeyUp(KeyEventArgs e)
+    {
+        base.OnPreviewKeyUp(e);
+        RefreshDragShift(e.Key);
+    }
+
+    private void RefreshDragShift(Key key)
+    {
+        if (!_dragging || _resizeEdge != PinResizeEdge.None || key is not (Key.LeftShift or Key.RightShift)) return;
+        _lastDragModifiers = _dragInput.Modifiers;
+        _dragPacer?.RefreshBypass(_lastDragModifiers.HasFlag(ModifierKeys.Shift));
     }
 
     internal void HandleKeyDown(KeyEventArgs e, ModifierKeys modifiers)
@@ -1823,7 +1900,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             SelectionFocus.Restore(this);
         }
         ShowFeedback(UiText.Get("Pin_SelectTextEnded"), FeedbackKind.Confirmation);
-        if (IsMouseOver) ShowHoverBar();
+        if (IsMouseOver) ScheduleHoverBarShow();
     }
 
     // ----- State mirroring -----
@@ -1879,7 +1956,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         if (_dragging)
         {
             if (allowSnap && _settings().SnapWhileDragging)
-                target = PinSnap.Calculate(target, _snapDisplays, _snapTargets, _dragInput.Modifiers.HasFlag(ModifierKeys.Shift));
+                target = _snap.Move(target, _snapDisplays, _snapTargets, _dragInput.Modifiers.HasFlag(ModifierKeys.Shift), MotionNow);
             if (!TryMoveGroup(target.Left, target.Top)) PhysicalWindowPositioner.Move(_handle, target);
         }
         else
@@ -1903,7 +1980,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     {
         if (_state.IsCollapsed) return;
         double oldZoom = _state.Zoom;
-        double newZoom = _state.ApplyZoomStep(notches);
+        double newZoom = _state.ApplyZoomStep(notches, ShownZoom);
         if (Math.Abs(newZoom - oldZoom) < 1e-9)
         {
             ShowZoomReadout(newZoom);
@@ -2074,7 +2151,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     {
         // Project the physical desktop into this window's current local DIP plane.
         // A primary-monitor DIP rectangle clips movement on mixed-DPI desktops.
-        RectD desktop = MonitorEnumerator.GetVirtualDesktopBounds();
+        RectD desktop = DragDesktopForTest?.Invoke() ?? MonitorEnumerator.GetVirtualDesktopBounds();
         DpiScale dpi = VisualTreeHelper.GetDpi(this);
         (int physicalLeft, int physicalTop, _, _) = WindowStyleFacade.GetWindowBounds(_handle);
         return (
@@ -2839,6 +2916,8 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         _zoomSettleTimer.Tick -= OnZoomSettleTick;
         _hoverHideTimer.Stop();
         _hoverHideTimer.Tick -= OnHoverHideTick;
+        CancelHoverBarShow();
+        if (_hoverShowTimer is not null) _hoverShowTimer.Tick -= OnHoverShowTick;
         CloseNativeSurfaces();
         _hoverBar?.Close();
         _hoverBar = null;

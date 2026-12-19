@@ -354,7 +354,7 @@ internal sealed partial class PinWindow
         ViewStateChanged?.Invoke();
         if (resized) NotifyPractice(PracticeEventKind.PinResized);
         // As EndDrag: the bar comes back while the pointer is still over the pin.
-        if (_native is { Window.IsPointerOver: true }) ShowHoverBar();
+        if (_native is { Window.IsPointerOver: true }) ScheduleHoverBarShow();
         NativeInteractionEnded?.Invoke();
     }
 
@@ -413,8 +413,8 @@ internal sealed partial class PinWindow
     /// <summary>The probe's hover: what the native window does when the pointer enters it.</summary>
     internal void ResidentProbeHover()
     {
-        if (_native is not null) OnNativeHoverChanged(true);
-        else ShowHoverBar();
+        ShowHoverBar();
+        if (_native is not null) ScheduleNativeToolTip();
     }
     internal bool ResidentProbeLandingActive => _native is { } host ? host.Window.IsLanding : _landingClock is not null;
     internal bool ResidentProbeBusy => _native is { } native

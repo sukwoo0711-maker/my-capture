@@ -41,6 +41,12 @@ internal sealed class PinDragPacer(Action<Point> place, Func<long>? timestamp = 
 
     private void OnTick(object? sender, EventArgs args) => Flush();
 
+    // A stationary pointer sends no mouse message when Shift changes.
+    internal void RefreshBypass(bool bypass)
+    {
+        if (_placedAt != 0 && bypass != _bypass) Move(_pending ?? _placed, bypass);
+    }
+
     internal void Flush()
     {
         _timer?.Stop();

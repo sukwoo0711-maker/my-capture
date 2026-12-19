@@ -29,6 +29,26 @@ namespace MyCapture.App.Tests;
 public sealed class CaptureKeyPanelTests(ITestOutputHelper output)
 {
     [Theory]
+    [InlineData("ko-KR", "되감기")]
+    [InlineData("en-US", "Rewind")]
+    public void RewindHelpOnlyAppearsForFreeformAndFitsSmallDisplays(string language, string label) => StaTestHost.Run(() =>
+    {
+        using var culture = UiText.UseLanguage(language);
+        var panel = new CaptureKeyPanel(ThemeFonts.Ui, new FontFamily("Consolas"));
+        var context = new CaptureKeyPanelContext(true, true, true, true, false, true, true, false, true,
+            new Hotkey(HotkeyModifiers.None, 0x72), Freeform: true, Scroll: true, Delay: true);
+        panel.Configure(context);
+        Assert.DoesNotContain(panel.RowTexts, row => row.StartsWith("Backspace"));
+        panel.Configure(context with { FreeformMode = true });
+        Assert.Contains(panel.RowTexts, row => row.StartsWith("Backspace") && row.Contains(label));
+        panel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        Assert.InRange(panel.DesiredSize.Height, 1, 600);
+        Assert.InRange(panel.DesiredSize.Width, 1, 480);
+        Assert.False(panel.IsHitTestVisible);
+        panel.ReleaseResources();
+    });
+
+    [Theory]
     [InlineData("ko-KR", 12)]
     [InlineData("en-US", 11)]
     public void LocalizedPointerActionsUseCaptionWhileLatinKeysUseMicro(string language, double pointerSize) => StaTestHost.Run(() =>
