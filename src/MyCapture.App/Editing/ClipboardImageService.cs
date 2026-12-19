@@ -24,9 +24,11 @@ internal static class ClipboardImageService
 {
     private const uint ClipboardCantOpen = 0x800401D0;
     private static readonly SemaphoreSlim CopyGate = new(1, 1);
-    private sealed record CaptureWrite(long Request, uint Version);
-    private static long _nextCapture;
-    private static CaptureWrite? _lastCapture;
+    // Access to _lastWrite is serialized by CopyGate, including the STA callback
+    // awaited by its owner. Track a successful write, never just a request.
+    private sealed record ClipboardWrite(long Request, uint Version, bool Image);
+    private static long _nextWrite;
+    private static ClipboardWrite? _lastWrite;
 
     /// <summary>Copies <paramref name="bitmap"/> without blocking the caller's dispatcher.</summary>
     internal static Task<bool> CopyImageAsync(BitmapSource bitmap) => CopyImageAsync(bitmap, sourceUrl: null);
@@ -51,7 +53,7 @@ internal static class ClipboardImageService
     {
         // Snapshot at invocation, not after an earlier capture's encoder releases the gate.
         // Otherwise a queued frame can silently adopt and overwrite an external copy.
-        long request = Interlocked.Increment(ref _nextCapture);
+        long request = Interlocked.Increment(ref _nextWrite);
         uint initial = requestedAt ?? ClipboardWriter.GetVersion();
         // A direct copy can still belong to the caller's dispatcher until frozen.
         if (rendering.IsCompletedSuccessfully && !rendering.Result.IsFrozen)
@@ -60,15 +62,18 @@ internal static class ClipboardImageService
         {
             BitmapSource image = await rendering.ConfigureAwait(false);
             uint version = ClipboardWriter.GetVersion();
-            // Only our own preceding automatic copy may advance the sequence while
-            // waiting. Explicit batch versions already account for their own series.
-            if (_lastCapture is { } last && last.Request > request) return false;
-            if (version != initial && (requestedAt.HasValue || _lastCapture is not { } previous
-                || !ClipboardAvailability.SameImage(previous.Version, version))) return false;
+            // A manual pin/gallery copy can be ahead of a capture in the same
+            // queue. Only adopt that write if it still owns the observed sequence.
+            // Explicit batch versions already account for their own series.
+            if (_lastWrite is { } last && last.Request > request) return false;
+            if (version != initial && (requestedAt.HasValue || _lastWrite is not { } previous
+                || previous.Version == 0 || (previous.Image
+                    ? !ClipboardAvailability.SameImage(previous.Version, version)
+                    : previous.Version != version))) return false;
             return await CopyFrozenAsync(image, sourceUrl, null, null, provenance, pendingProvenance,
                 png is null ? null : png.Encode, null, written =>
                 {
-                    _lastCapture = new CaptureWrite(request, written);
+                    _lastWrite = new ClipboardWrite(request, written, Image: true);
                     copied?.Invoke(written);
                 }, version).ConfigureAwait(false);
         });
@@ -84,8 +89,16 @@ internal static class ClipboardImageService
     {
         ArgumentNullException.ThrowIfNull(bitmap);
 
+        long request = Interlocked.Increment(ref _nextWrite);
         BitmapSource frozen = Freeze(bitmap);
-        return await RunCopySerializedAsync(() => CopyFrozenAsync(frozen, sourceUrl, originalText, writeData, provenance, pendingProvenance, encodePng, pngCache, copied)).ConfigureAwait(false);
+        return await RunCopySerializedAsync(() => CopyFrozenAsync(frozen, sourceUrl, originalText, writeData,
+            provenance, pendingProvenance, encodePng, pngCache, writeData is null ? Written : copied)).ConfigureAwait(false);
+
+        void Written(uint version)
+        {
+            _lastWrite = new ClipboardWrite(request, version, Image: true);
+            copied?.Invoke(version);
+        }
     }
 
     /// <summary>
@@ -94,7 +107,8 @@ internal static class ClipboardImageService
     internal static async Task<bool> CopyTextAsync(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return await RunCopySerializedAsync(() => CopyTextCoreAsync(text)).ConfigureAwait(false);
+        long request = Interlocked.Increment(ref _nextWrite);
+        return await RunCopySerializedAsync(() => CopyTextCoreAsync(text, request)).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -149,12 +163,12 @@ internal static class ClipboardImageService
         }
     }
 
-    private static async Task<bool> CopyTextCoreAsync(string text)
+    private static async Task<bool> CopyTextCoreAsync(string text, long request)
     {
         try
         {
             return await StaThreadTask.RunAsync(
-                () => TrySetTextOnce(text),
+                () => TrySetTextOnce(text, request),
                 "MyCapture clipboard text writer").ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is COMException or ExternalException)
@@ -214,13 +228,14 @@ internal static class ClipboardImageService
         }
     }
 
-    private static bool TrySetTextOnce(string text)
+    private static bool TrySetTextOnce(string text, long request)
     {
         try
         {
             var data = new DataObject();
             data.SetText(text, TextDataFormat.UnicodeText);
             ClipboardWriter.SetDataObject(data, copy: true);
+            _lastWrite = new ClipboardWrite(request, ClipboardWriter.GetVersion(), Image: false);
             return true;
         }
         catch (COMException ex) when ((uint)ex.HResult == ClipboardCantOpen)

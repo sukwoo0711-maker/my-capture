@@ -11,8 +11,8 @@ namespace MyCapture.App.Pinning;
 
 internal sealed partial class PinManager
 {
-    // The first pin attached to a shared editor owns its saves. If the pin closes,
-    // retain only the association with that editor until it closes or is collected.
+    // A live destination owns the editor's saves. Once it closes, keep observing
+    // the editor for recovery unless another pin explicitly resumes that edit.
     private readonly ConditionalWeakTable<AnnotationEditorWindow, PinEditDestination> _editors = new();
     internal event Action<BitmapSource, PinCaptureLink>? SavedEditUnapplied;
 
@@ -33,7 +33,8 @@ internal sealed partial class PinManager
 
     internal void BindEditor(AnnotationEditorWindow editor, PinWindow pin)
     {
-        if (pin.IsClosed || _editors.TryGetValue(editor, out _) || EditorFor(pin) is not null) return;
+        if (pin.IsClosed || EditorFor(pin) is not null) return;
+        if (_editors.TryGetValue(editor, out var destination) && destination.Pin is not null) return;
         // An existing gallery editor can already contain a pending crop. Anchor
         // from the pixels that produced this pin, even if the editor moved on.
         PinContent content = pin.PinnedContent;
@@ -45,15 +46,17 @@ internal sealed partial class PinManager
             from.CropOrigin.X + content.PixelWidth > (from.RotationTurns % 2 == 0 ? from.BaseWidth : from.BaseHeight) ||
             from.CropOrigin.Y + content.PixelHeight > (from.RotationTurns % 2 == 0 ? from.BaseHeight : from.BaseWidth))
             from = (default, 0, from.BaseWidth, from.BaseHeight);
-        _editors.Add(editor, new PinEditDestination
+        if (destination is null)
         {
-            Pin = pin,
-            Picture = content.Picture,
-            Geometry = from,
-        });
+            destination = new PinEditDestination();
+            _editors.Add(editor, destination);
+            editor.Closed += OnPinEditorClosed;
+            editor.ImageSaved += OnPinImageSaved;
+        }
+        destination.Pin = pin;
+        destination.Picture = content.Picture;
+        destination.Geometry = from;
         pin.CloseStarted += OnEditPinClosed;
-        editor.Closed += OnPinEditorClosed;
-        editor.ImageSaved += OnPinImageSaved;
     }
 
     private void OnEditPinClosed(object? sender, EventArgs args)
@@ -141,6 +144,7 @@ internal readonly record struct PinEditTransform(PointD From, int FromTurns, Poi
 internal sealed partial class PinWindow
 {
     internal event Action? EditRequested;
+    internal Action? BeforeNativeEditRefreshForTest { get; set; }
 
     private bool CanEditImage => !_isClosed && _contentKind == PinContentKind.Image
         && !IsTextSelectionMode && !IsRecognizingSelection;
@@ -228,14 +232,17 @@ internal sealed partial class PinWindow
             _imageElement.Source = null;
             try
             {
+                BeforeNativeEditRefreshForTest?.Invoke();
                 host.Window.ReplacePicture(image, origin);
                 DropPictureCopy(host);
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
-                // The saved image is still available to the ordinary WPF fallback host.
-                OnNativeFailed(error);
-                throw;
+                // This is an editor save on the dispatcher, outside the native
+                // window procedure. A successful handoff already shows the edit.
+                NativeHostFailed?.Invoke(error);
+                if (_isClosed || host.Window.IsClosed || !SwitchToWpf(PinSwitchReason.Failure)
+                    || _isClosed || _native is not null) throw;
             }
         }
         else

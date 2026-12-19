@@ -423,6 +423,72 @@ public sealed class PinImageEditTests
         Assert.Equal(10, f.CopyAttempts);
     });
 
+    [Fact]
+    public void ExplicitlyResumingFromASiblingReplacesOnlyAClosedDestination() => Run(false, f =>
+    {
+        var record = f.Persist();
+        var link = PinCaptureLink.From(record);
+        var first = f.Pins.PinImage(f.Picture, link: link);
+        var sibling = f.Pins.PinImage(f.Picture, link: link);
+        using var edit = f.Open(first);
+        var window = f.Bind(first, edit);
+        Controller(window.Editor).CropDocument(new RectD(10, 5, 60, 40));
+        var expected = Await(window.Editor.RenderCurrentImageAsync());
+        int offered = 0, refreshed = 0;
+        f.Pins.SavedEditUnapplied += (_, _) => offered++;
+        sibling.ContentChanged += () => refreshed++;
+        f.Pins.EditRequested += requested => f.Pins.BindEditor(window, requested);
+        Assert.True(sibling.HandleKey(Key.E, ModifierKeys.Control));
+        Assert.Null(f.Pins.EditorFor(sibling));
+        first.Close();
+        Assert.True(sibling.HandleKey(Key.E, ModifierKeys.Control));
+        Assert.Same(window, f.Pins.EditorFor(sibling));
+        Save(window);
+        Assert.True(window.WasCommitted);
+        Assert.Null(f.Pins.EditorFor(sibling));
+        Assert.Equal(0, offered);
+        Assert.Equal(1, refreshed);
+        Assert.Same(sibling, Assert.Single(f.Pins.SnapshotOpenPinWindows()));
+        Assert.Equal(PinCaptureLink.From(record), sibling.PinnedContent.CaptureLink);
+        EqualPixels(expected, sibling.PinnedContent.Image);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FailedNativeRefreshOffersRecoveryOnlyIfTheWpfDestinationIsLost(bool closeDuringFallback) => Run(true, f =>
+    {
+        var pin = f.Pins.PinImage(f.Picture);
+        Assert.True(pin.IsNativeHosted);
+        using var edit = f.Open(pin);
+        var window = f.Bind(pin, edit);
+        Controller(window.Editor).CropDocument(new RectD(10, 5, 60, 40));
+        var expected = Await(window.Editor.RenderCurrentImageAsync());
+        var offered = new List<BitmapSource>();
+        f.Pins.SavedEditUnapplied += (image, _) => offered.Add(image);
+        pin.BeforeNativeEditRefreshForTest = () => throw new InvalidOperationException("fixture native refresh");
+        int failures = 0;
+        pin.NativeHostFailed += _ =>
+        {
+            failures++;
+            if (closeDuringFallback) pin.Close();
+        };
+        Save(window);
+        Assert.True(window.WasCommitted);
+        Assert.Equal(1, failures);
+        if (closeDuringFallback)
+        {
+            EqualPixels(expected, Assert.Single(offered));
+            Assert.Empty(f.Pins.SnapshotOpenPinWindows());
+            return;
+        }
+        Assert.Empty(offered);
+        Assert.False(pin.IsNativeHosted);
+        Assert.Same(pin, Assert.Single(f.Pins.SnapshotOpenPinWindows()));
+        EqualPixels(expected, pin.PinnedContent.Image);
+        EqualPixels(expected, Assert.IsAssignableFrom<BitmapSource>(pin.ResidentProbeImage.Source));
+    });
+
     [Theory]
     [InlineData("closed")]
     [InlineData("replaced")]
