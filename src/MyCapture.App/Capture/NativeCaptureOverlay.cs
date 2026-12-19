@@ -570,6 +570,10 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         _freeformFeedbackTimer = null;
         _freeformPoints = null;
         _freeformEdit = null;
+        _drafts = default;
+        _freeformOutline.Clear();
+        _draftBounds = null;
+        FreeformEditGuide = null;
         ReleaseDeferredGuides();
         _precisionPointer?.Reset();
         _startup?.Dispose();

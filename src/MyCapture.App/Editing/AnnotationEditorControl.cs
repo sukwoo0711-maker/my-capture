@@ -567,6 +567,8 @@ internal sealed partial class AnnotationEditorControl : Grid
         // unhandled ImeProcessed key to the text services and then never raises KeyDown.
         bool textInput = IsTextInputFocused();
         Key key = ShortcutInput.Resolve(e.Key, e.ImeProcessedKey, textInput);
+        if (key == Key.System && e.SystemKey == Key.Escape && _controller.ActivePointerIntent is not null)
+            key = Key.Escape;
         // A held Escape may cancel an inner layer, but cannot step through to closing.
         if (key == Key.Escape && e.IsRepeat) return true;
         bool handled = HandleShortcut(key, Keyboard.Modifiers);
@@ -631,6 +633,12 @@ internal sealed partial class AnnotationEditorControl : Grid
     internal bool HandleShortcut(Key key, ModifierKeys modifiers)
     {
         if (_commitInProgress) return true;
+        if (key == Key.Escape && _controller.ActivePointerIntent is not null
+            && (modifiers & ~(ModifierKeys.Shift | ModifierKeys.Alt)) == 0)
+        {
+            StepBack();
+            return true;
+        }
         if (IsCustomColorFlyoutOpen && key == Key.Escape && modifiers == ModifierKeys.None)
         {
             _customColorInput.Text = ColorCode(CurrentPropertyColor());
@@ -856,12 +864,12 @@ internal sealed partial class AnnotationEditorControl : Grid
         Simulate(() => SurfacePointerDown(_viewport.TranslatePoint(viewportPoint, _surface), clickCount, shift, control));
 
     /// <inheritdoc cref="SimulatePointerDown"/>
-    internal void SimulatePointerMove(Point viewportPoint, bool leftPressed, bool shift = false, bool control = false) =>
-        Simulate(() => { SurfacePointerMove(_viewport.TranslatePoint(viewportPoint, _surface), leftPressed, shift, control); return true; });
+    internal void SimulatePointerMove(Point viewportPoint, bool leftPressed, bool shift = false, bool control = false, bool alt = false) =>
+        Simulate(() => { SurfacePointerMove(_viewport.TranslatePoint(viewportPoint, _surface), leftPressed, shift, control, alt); return true; });
 
     /// <inheritdoc cref="SimulatePointerDown"/>
-    internal void SimulatePointerUp(Point viewportPoint, bool shift = false) =>
-        Simulate(() => SurfacePointerUp(_viewport.TranslatePoint(viewportPoint, _surface), shift));
+    internal void SimulatePointerUp(Point viewportPoint, bool shift = false, bool alt = false) =>
+        Simulate(() => SurfacePointerUp(_viewport.TranslatePoint(viewportPoint, _surface), shift, alt));
 
     /// <summary>Where image pixel <paramref name="image"/> shows, in <see cref="PointerInputElement"/> coordinates.</summary>
     internal Point ViewportPointOf(PointD image) => _surface.TranslatePoint(_surface.ToSurfacePoint(image), _viewport);
@@ -1091,11 +1099,14 @@ internal sealed partial class AnnotationEditorControl : Grid
         }
     }
 
-    private void OnSurfaceMouseMove(object sender, MouseEventArgs e) =>
+    private void OnSurfaceMouseMove(object sender, MouseEventArgs e)
+    {
+        ModifierKeys modifiers = Keyboard.Modifiers;
         SurfacePointerMove(e.GetPosition(_surface), e.LeftButton == MouseButtonState.Pressed,
-            Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
+            modifiers.HasFlag(ModifierKeys.Shift), modifiers.HasFlag(ModifierKeys.Control), modifiers.HasFlag(ModifierKeys.Alt));
+    }
 
-    private void SurfacePointerMove(Point dip, bool leftPressed, bool shift, bool control = false)
+    private void SurfacePointerMove(Point dip, bool leftPressed, bool shift, bool control, bool alt)
     {
         RememberPointer(dip, shift, control);
         ConfigurePointerScale();
@@ -1136,13 +1147,13 @@ internal sealed partial class AnnotationEditorControl : Grid
         if (leftPressed && (_controller.IsDrawingStroke || _controller.IsResizingShape))
         {
             _advancingStrokeOrResize = true;
-            try { _controller.PointerMove(image, shift); }
+            try { _controller.PointerMove(image, shift, alt); }
             finally { _advancingStrokeOrResize = false; }
             UpdatePointerPreview(image);
         }
         else if (leftPressed)
         {
-            _controller.PointerMove(image, shift);
+            _controller.PointerMove(image, shift, alt);
             UpdateCursor(image);
         }
         else if (!shift && !control && EdgeCropGripAt(image) is CropGrip edge)
@@ -1157,11 +1168,13 @@ internal sealed partial class AnnotationEditorControl : Grid
 
     private void OnSurfaceMouseUp(object sender, MouseButtonEventArgs e)
     {
-        if (SurfacePointerUp(e.GetPosition(_surface), Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))) e.Handled = true;
+        ModifierKeys modifiers = Keyboard.Modifiers;
+        if (SurfacePointerUp(e.GetPosition(_surface), modifiers.HasFlag(ModifierKeys.Shift), modifiers.HasFlag(ModifierKeys.Alt)))
+            e.Handled = true;
     }
 
     /// <summary>A left release on the canvas at <paramref name="dip"/> (surface coordinates); true when handled.</summary>
-    private bool SurfacePointerUp(Point dip, bool shift)
+    private bool SurfacePointerUp(Point dip, bool shift, bool alt)
     {
         using var update = BatchInspectorUpdate();
         RememberPointer(dip, shift, _lastPointerControl);
@@ -1199,7 +1212,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         bool erasing = _controller.IsErasing;
 
         PointD image = _surface.ToImagePoint(dip);
-        _controller.PointerUp(image, shift);
+        _controller.PointerUp(image, shift, alt);
         ReleasePointer();
         SyncToolButtons();
         RefreshPointerFeedback();
@@ -1339,8 +1352,10 @@ internal sealed partial class AnnotationEditorControl : Grid
 
     private void RefreshPointerModifiers()
     {
-        _lastPointerShift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
-        _lastPointerControl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+        ModifierKeys modifiers = Keyboard.Modifiers;
+        _lastPointerShift = modifiers.HasFlag(ModifierKeys.Shift);
+        _lastPointerControl = modifiers.HasFlag(ModifierKeys.Control);
+        _controller.UpdateGestureModifiers(_lastPointerShift, modifiers.HasFlag(ModifierKeys.Alt));
         RefreshPointerFeedback();
     }
 

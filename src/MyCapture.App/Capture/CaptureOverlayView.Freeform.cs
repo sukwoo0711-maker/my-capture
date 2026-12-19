@@ -24,7 +24,7 @@ internal sealed partial class CaptureOverlayView
         set
         {
             _freeformUnavailableReason = value;
-            if (!FreeformAvailable && _freeformMode) LeaveFreeform();
+            if (!FreeformAvailable && _freeformMode) SelectMode(CaptureSelectorMode.Capture);
             ConfigureGuides();
         }
     }
@@ -44,34 +44,30 @@ internal sealed partial class CaptureOverlayView
 
     private void EnterFreeform()
     {
-        if (_freeformMode) return;
-        _freeformMode = true;
-        _textCaptureMode = _colorPickMode = false;
-        _selection = null;
-        _selectedWindow = null;
-        _interaction = InteractionMode.None;
         ClearHover();
         _elements?.Stop();
-        ResetRefitCycle();
+        _drafts.ResumeFreeform(ref _freeformEdit, ref _freeformPoints);
         _freeformPoints ??= new List<PointD>(256);
+        _selection = _freeformEdit?.Mask?.Bounds;
+        _freeformStrokeBounds = StrokeBounds(_freeformPoints);
         UpdateRevealedRegion(null);
-        EnsureFreeformPreview();
-        OnModeChanged();
+        if (_freeformPreview is null) EnsureFreeformPreview();
+        else RestoreFreeformPreview();
     }
 
-    private void LeaveFreeform()
-    {
-        _freeformEdit = null;
-        DiscardFreeform();
-        _freeformMode = false;
-        UpdateRevealedRegion(null);
-        OnModeChanged();
-    }
+    private static RectD? StrokeBounds(List<PointD> points) => points.Count == 0 ? null :
+        RectD.FromCorners(new PointD(points.Min(p => p.X), points.Min(p => p.Y)),
+            new PointD(points.Max(p => p.X), points.Max(p => p.Y)));
 
     private void BeginFreeform(PointD point)
     {
-        if (_freeformEdit?.Polygon == true && FreeformDrawing)
+        if (FreeformDrawing && _interaction == InteractionMode.None)
         {
+            if (_freeformEdit?.Polygon != true)
+            {
+                _dragAnchor = _freeformPoints![0];
+                _interaction = InteractionMode.Create;
+            }
             AppendFreeformPoint(point);
             QueueFeedback();
             return;
@@ -156,6 +152,8 @@ internal sealed partial class CaptureOverlayView
         _freeformPreview = null;
         _freeformPoints = null;
         _freeformEdit = null;
+        _freeformStrokeBounds = null;
+        _drafts = default;
     }
 
     private void RebuildFreeformPreview()
@@ -195,9 +193,7 @@ internal sealed partial class CaptureOverlayView
         {
             if (!FreeformEditSession.Handle(ref _freeformEdit, key, modifiers, points, FrameBounds)) return false;
             _selection = _freeformEdit?.Mask?.Bounds;
-            _freeformStrokeBounds = points.Count == 0 ? null :
-                RectD.FromCorners(new PointD(points.Min(p => p.X), points.Min(p => p.Y)),
-                    new PointD(points.Max(p => p.X), points.Max(p => p.Y)));
+            _freeformStrokeBounds = StrokeBounds(points);
             if (_freeformEdit is null) _freeformPreview?.Clear();
             else RestoreFreeformPreview();
         }

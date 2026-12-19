@@ -47,8 +47,10 @@ internal sealed partial class NativeCaptureOverlay
     private void BeginFreeform(PointD point)
     {
         _freeformPoints ??= new List<PointD>(256);
-        if (_freeformEdit?.Polygon == true && _freeformPoints.Count > 0)
+        if (_freeformPoints.Count > 0 && !_dragging)
         {
+            // A paused pen stroke resumes only on a fresh press, just like the next polygon vertex.
+            _dragging = _freeformEdit?.Polygon != true;
             AppendFreeform(point);
             return;
         }
@@ -216,6 +218,7 @@ internal sealed partial class NativeCaptureOverlay
             PointD[] vertices = pending.ToArray();
             pending.Clear();
             BeginFreeform(vertices[0]);
+            _dragging = false;
             for (int i = 1; i < vertices.Length; i++) AppendFreeform(vertices[i], replay: true);
             PresentFreeformStroke();
         }
@@ -250,12 +253,12 @@ internal sealed partial class NativeCaptureOverlay
         CompleteSelection(mask.Bounds, pinRequested: pinRequested, freeform: mask);
     }
 
-    internal bool DiscardFreeformStroke(bool leaving = false)
+    internal bool DiscardFreeformStroke()
     {
         if (_freeformEdit is not null)
         {
             bool hadSelection = FreeformStrokeActive || _freeformEdit.Mask is not null;
-            if (leaving || !FreeformStrokeActive) _freeformEdit = null;
+            if (!FreeformStrokeActive) _freeformEdit = null;
             _freeformPoints?.Clear();
             RefreshFreeformDraft();
             if (Handle != IntPtr.Zero && NativeSelectorInterop.GetCapture() == Handle) _ = NativeSelectorInterop.ReleaseCapture();

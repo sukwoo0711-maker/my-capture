@@ -98,7 +98,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     private bool _dragging;
     private PinResizeEdge _resizeEdge;
     private RectD _resizeStartBounds;
-    private double _resizeStartZoom;
+    private PinDragOrigin _dragOrigin;
     private DpiScale _resizeStartDpi;
     private (int X, int Y) _resizeStartCursor;
     private Point _dragAnchor;
@@ -1447,12 +1447,12 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             {
                 Point anchor = _dragInput.LocalAnchor(e, this);
                 DpiScale dpi = VisualTreeHelper.GetDpi(this);
+                _dragOrigin = new PinDragOrigin(GroupBounds, _state.Zoom, dpi.DpiScaleX);
                 _resizeEdge = pressedEdge;
                 if (_resizeEdge != PinResizeEdge.None)
                 {
-                    (int left, int top, _, _) = PhysicalBounds;
-                    _resizeStartBounds = new RectD(left, top, Width * dpi.DpiScaleX, Height * dpi.DpiScaleY);
-                    _resizeStartZoom = _state.Zoom;
+                    _resizeStartBounds = new RectD(_dragOrigin.Bounds.Left, _dragOrigin.Bounds.Top,
+                        Width * dpi.DpiScaleX, Height * dpi.DpiScaleY);
                     _resizeStartDpi = dpi;
                     _resizeStartCursor = _dragInput.CursorPosition;
                     Cursor = ResizeCursor(_resizeEdge);
@@ -1521,7 +1521,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         double oldZoom = _state.Zoom;
         (int x, int y) = _dragInput.CursorPosition;
         DpiScale dpi = VisualTreeHelper.GetDpi(this);
-        PinGeometry.Placement placement = PinResize.Calculate(_resizeStartBounds, _resizeStartZoom,
+        PinGeometry.Placement placement = PinResize.Calculate(_resizeStartBounds, _dragOrigin.Zoom,
             _resizeEdge, x - _resizeStartCursor.X, y - _resizeStartCursor.Y,
             dpi.DpiScaleX / _resizeStartDpi.DpiScaleX, dpi.DpiScaleY / _resizeStartDpi.DpiScaleY,
             _state.ImageWidthDip * dpi.DpiScaleX, _state.ImageHeightDip * dpi.DpiScaleY,
@@ -1547,11 +1547,11 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         base.OnLostMouseCapture(e);
     }
 
-    private void EndDrag()
+    private void EndDrag(bool cancelled = false)
     {
         _dragPacer?.Reset();
         bool wasDragging = _dragging;
-        bool resized = !_isClosed && IsPracticeResizeInProgress && Math.Abs(_state.Zoom - _resizeStartZoom) >= 1e-9;
+        bool resized = !cancelled && !_isClosed && IsPracticeResizeInProgress && Math.Abs(_state.Zoom - _dragOrigin.Zoom) >= 1e-9;
         _dragging = false;
         _resizeEdge = PinResizeEdge.None;
         Cursor = null;
@@ -1561,6 +1561,11 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         _lastDragCursorX = int.MinValue;
         _lastDragCursorY = int.MinValue;
         if (_dragInput.HasCapture(this)) _dragInput.Release(this);
+        if (wasDragging)
+        {
+            if (cancelled && !_isClosed) RestoreDragOrigin(_dragOrigin);
+            FinishGroupDrag(cancelled);
+        }
         if (wasDragging && !_isClosed && IsMouseOver) ShowHoverBar();
         if (wasDragging && !_isClosed) ViewStateChanged?.Invoke();
         if (resized) NotifyPractice(PracticeEventKind.PinResized);
@@ -1646,6 +1651,8 @@ internal sealed partial class PinWindow : Window, IPinAnchor
 
     internal void HandleKeyDown(KeyEventArgs e, ModifierKeys modifiers)
     {
+        // Holding Escape must not turn a cancellation into a second press that closes the pin.
+        if (e.Key == Key.Escape && e.IsRepeat) { e.Handled = true; return; }
         if (HandleKey(e.Key, modifiers)) e.Handled = true;
     }
 
@@ -1669,6 +1676,14 @@ internal sealed partial class PinWindow : Window, IPinAnchor
 
             case Key.E when modifiers == ModifierKeys.Control && CanEditImage:
                 EditRequested?.Invoke();
+                return true;
+
+            case Key.Escape when _dragging:
+                EndDrag(cancelled: true);
+                return true;
+
+            case Key.Escape when _native?.Window.IsDragging == true:
+                _native.Window.CancelGesture();
                 return true;
 
             case Key.Escape when IsTextSelectionMode || IsRecognizingSelection:

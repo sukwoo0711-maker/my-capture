@@ -654,6 +654,10 @@ public partial class App : Application
                 else HandleCaptureRequested();
                 break;
             case GlobalHotkeyCommand.OpenLibrary:
+                // RegisterHotKey can consume Ctrl+Shift+Z before WPF sees PreviewKeyDown.
+                if (EditorHotkey.TryRedo(_hotkeys?.GetAssigned(e.Command),
+                    Windows.OfType<Window>().FirstOrDefault(window => window.IsActive),
+                    System.Windows.Input.Keyboard.FocusedElement)) break;
                 _log?.LogInformation("Library hotkey requested");
                 HandleGalleryRequested();
                 break;

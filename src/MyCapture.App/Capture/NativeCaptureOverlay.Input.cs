@@ -21,6 +21,7 @@ internal sealed partial class NativeCaptureOverlay
     private System.Drawing.Size? _presetSize;
     private bool _textCaptureMode;
     private CaptureSelectorMode _mode;
+    private CaptureSelectionDrafts _drafts;
     private bool _detectWindows, _windowSelected, _dragBeyondClick, _hoverWholeMonitor;
     private int _armedDelaySeconds;
     private IntPtr _scrollBoundsHandle;
@@ -61,17 +62,8 @@ internal sealed partial class NativeCaptureOverlay
         get => _textCaptureMode;
         set
         {
-            if (_closed) return;
-            if (Mode == CaptureSelectorMode.Scroll)
-            {
-                SelectMode(value ? CaptureSelectorMode.Text : CaptureSelectorMode.Capture);
-                return;
-            }
-            DiscardFreeformStroke(leaving: true);
-            _textCaptureMode = value;
-            _mode = value ? CaptureSelectorMode.Text : CaptureSelectorMode.Capture;
-            RefreshModeBar();
-            RefreshHover();
+            if (!_closed && _textCaptureMode != value)
+                ChangeMode(value ? CaptureSelectorMode.Text : CaptureSelectorMode.Capture);
         }
     }
     internal bool RecordingSelection
@@ -197,11 +189,7 @@ internal sealed partial class NativeCaptureOverlay
         if (_closed || !DetectWindows || RecordingSelection) return;
         DismissStartGuide();
         _windowSelected = true;
-        ResetRefitCycle();
-        _selectedWindow = null;
-        SetSelection(Int32Rect.Empty);
-        SelectMode(CaptureSelectorMode.Capture);
-        RefreshHover();
+        ChangeMode(CaptureSelectorMode.Capture, window: true);
         ReturnFocusAfterPointer();
     }
 
@@ -243,23 +231,35 @@ internal sealed partial class NativeCaptureOverlay
             || (mode == CaptureSelectorMode.Color && CopyColorText is null)
             || (mode == CaptureSelectorMode.Scroll && !ScrollAvailable)
             || (mode == CaptureSelectorMode.Freeform && !FreeformAvailable)) return;
-        if (mode != Mode)
+        if (mode != Mode || mode == CaptureSelectorMode.Capture) ChangeMode(mode);
+    }
+
+    private void ChangeMode(CaptureSelectorMode mode, bool window = false)
+    {
+        RectD? rectangle = _drafts.SwitchRectangle(Mode, mode, Selection, window);
+        // End the old gesture before releasing the mouse. WM_CAPTURECHANGED and the pending
+        // button-up must neither discard the parked stroke nor finish another tool's selection.
+        _dragging = false;
+        StopDragChromeTimer();
+        SetAnchorChromeStamp(null);
+        if (Handle != IntPtr.Zero && NativeSelectorInterop.GetCapture() == Handle)
+            _ = NativeSelectorInterop.ReleaseCapture();
+        if (Mode == CaptureSelectorMode.Freeform)
         {
-            DiscardFreeformStroke(leaving: true);
-            if (Mode == CaptureSelectorMode.Scroll) _dragging = false;
-            if (Mode == CaptureSelectorMode.Scroll || mode is CaptureSelectorMode.Freeform or CaptureSelectorMode.Scroll or CaptureSelectorMode.Color)
-            {
-                _selectedWindow = null;
-                ClearHover();
-                StopHoverFrames();
-                _shownHover = null;
-                _hoverGlide.Reset();
-                SetSelection(Int32Rect.Empty);
-            }
+            _drafts.PauseFreeform(ref _freeformEdit, ref _freeformPoints);
+            RefreshFreeformDraft();
         }
+        _selectedWindow = null;
+        ClearHover();
+        StopHoverFrames();
+        _shownHover = null;
+        _hoverGlide.Reset();
+        if (rectangle is { } restored) SetSelection(restored);
+        else SetSelection(Int32Rect.Empty);
         _mode = mode;
         _textCaptureMode = mode == CaptureSelectorMode.Text;
-        ClearHover();
+        if (mode == CaptureSelectorMode.Freeform && _drafts.ResumeFreeform(ref _freeformEdit, ref _freeformPoints))
+            RefreshFreeformDraft();
         RefreshModeBar();
         RefreshHover();
         // The pointer changes with the mode: crosshair, eyedropper or the scroll cursor.

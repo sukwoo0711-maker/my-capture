@@ -36,6 +36,8 @@ internal sealed class AnnotationEditorController
     // Live-gesture state.
     private Gesture _gesture = Gesture.None;
     private PointD _gestureStart;
+    private PointD _gesturePointer;
+    private (bool Shift, bool Alt) _gestureModifiers;
     private RectD _transformBefore;
     private ResizeHandle _resizeHandle = ResizeHandle.None;
     private bool _resizeStarted;
@@ -752,6 +754,8 @@ internal sealed class AnnotationEditorController
     internal void PointerDown(PointD point, bool shift = false, bool control = false)
     {
         CancelGesture();
+        _gesturePointer = point;
+        _gestureModifiers = (shift, false);
         PointerIntent intent = ResolvePointerIntent(point, shift, control);
         _activePointerIntent = intent;
         switch (_tool)
@@ -783,8 +787,33 @@ internal sealed class AnnotationEditorController
         if (_gesture == Gesture.None) _activePointerIntent = null;
     }
 
-    internal void PointerMove(PointD point, bool shift = false)
+    // Re-evaluate the last raw image point. A key transition is never another ink
+    // sample, an eraser pass, a selection toggle or the start of a drag.
+    internal void UpdateGestureModifiers(bool shift, bool alt = false)
     {
+        bool shiftChanged = shift != _gestureModifiers.Shift;
+        bool altChanged = alt != _gestureModifiers.Alt;
+        if (!shiftChanged && !altChanged) return;
+        _gestureModifiers = (shift, alt);
+        switch (_gesture)
+        {
+            case Gesture.PenDraw when shiftChanged && _draftPoints is { Count: > 1 }:
+                ShowDraftPen(shift);
+                RaiseVisual();
+                break;
+            case Gesture.Create when shiftChanged && _draftItem is ShapeAnnotation or PolylineAnnotation:
+            case Gesture.Move when shiftChanged:
+            case Gesture.Resize when _selected is ShapeAnnotation
+                || (shiftChanged && _resizeHandle is ResizeHandle.LineStart or ResizeHandle.LineEnd):
+                PointerMove(_gesturePointer, shift, alt);
+                break;
+        }
+    }
+
+    internal void PointerMove(PointD point, bool shift = false, bool alt = false)
+    {
+        _gesturePointer = point;
+        _gestureModifiers = (shift, alt);
         switch (_gesture)
         {
             case Gesture.ModifiedSelect:
@@ -792,7 +821,7 @@ internal sealed class AnnotationEditorController
                     && Math.Abs(point.Y - _gestureStart.Y) <= HitTolerance) break;
                 SetSelection(_gestureSelection);
                 _gesture = Gesture.Move;
-                PointerMove(point, shift);
+                PointerMove(point, shift, alt);
                 break;
             case Gesture.Create:
                 UpdateDraft(point, shift);
@@ -856,7 +885,9 @@ internal sealed class AnnotationEditorController
                 }
                 else if (_selected is not null)
                 {
-                    RectD resized = ApplyResize(_transformBefore, _resizeHandle, resizePoint);
+                    RectD resized = _selected is ShapeAnnotation && (shift || alt)
+                        ? ResizeShape(_transformBefore, _resizeHandle, resizePoint, shift, alt)
+                        : ApplyResize(_transformBefore, _resizeHandle, resizePoint);
                     if (_selected is ShapeAnnotation && resized == _selected.Bounds) break;
                     _selected.SetBounds(resized);
                     RaiseVisual();
@@ -875,9 +906,9 @@ internal sealed class AnnotationEditorController
         }
     }
 
-    internal void PointerUp(PointD point, bool shift = false)
+    internal void PointerUp(PointD point, bool shift = false, bool alt = false)
     {
-        if (_gesture is Gesture.Move or Gesture.ModifiedSelect or Gesture.Marquee or Gesture.Resize) PointerMove(point, shift);
+        if (_gesture is Gesture.Move or Gesture.ModifiedSelect or Gesture.Marquee or Gesture.Resize) PointerMove(point, shift, alt);
         switch (_gesture)
         {
             case Gesture.Create:
@@ -1393,13 +1424,14 @@ internal sealed class AnnotationEditorController
         bool toggle = _tool == EditorTool.Select && (shift || control);
         if (_tool == EditorTool.Select || editingStep)
         {
-            // Shift also constrains endpoint drags, including when held before the press.
-            bool endpointConstraint = shift && !control && _selected is PolylineAnnotation { Points.Count: 2 };
+            // Shift constrains a shape handle or line endpoint even when held before
+            // the press. Ctrl and a Shift press on the body still toggle selection.
+            bool constrainHandle = shift && !control && _selected is ShapeAnnotation or PolylineAnnotation { Points.Count: 2 };
             // The middle of a short line's body gives way to the item under it (the line itself,
             // unless something is drawn over it), so the line can still be moved once selected.
             bool lineBody = !toggle && _selection.Count == 1 && _selected is PolylineAnnotation { Points.Count: 2 } selectedLine
                 && PointerIntentGeometry.InLineMoveZone(selectedLine, point, DipPerPixel, HitTolerance);
-            ResizeHandle handle = (toggle && !endpointConstraint) || lineBody ? ResizeHandle.None : HandleAt(point, HandleTolerance);
+            ResizeHandle handle = (toggle && !constrainHandle) || lineBody ? ResizeHandle.None : HandleAt(point, HandleTolerance);
             if (handle != ResizeHandle.None)
                 return new(PointerAction.Resize, _selected, handle,
                     PointerIntentGeometry.ResizeCursor(_selected!, handle));
@@ -1985,6 +2017,36 @@ internal sealed class AnnotationEditorController
     }
 
     private void RaiseVisual() => VisualInvalidated?.Invoke(this, EventArgs.Empty);
+
+    private static RectD ResizeShape(RectD initial, ResizeHandle handle, PointD point,
+        bool keepRatio, bool fromCenter)
+    {
+        // A side handle scales its other dimension about the midpoint. A corner
+        // follows the closest point on the original diagonal, including across
+        // the anchor. Always use the press-time box so switching keys is reversible.
+        PointD direction = PointerIntentGeometry.HandlePoint(new RectD(-1, -1, 2, 2), handle);
+        PointD anchor = fromCenter ? initial.Center : initial.Center.Offset(
+            -direction.X * initial.Width / 2, -direction.Y * initial.Height / 2);
+        double dx = point.X - anchor.X, dy = point.Y - anchor.Y;
+        double span = fromCenter ? 2 : 1;
+        double width = direction.X == 0 ? initial.Width : Math.Abs(dx) * span;
+        double height = direction.Y == 0 ? initial.Height : Math.Abs(dy) * span;
+        if (keepRatio && !initial.IsEmpty)
+        {
+            double scale = direction.X == 0 ? height / initial.Height
+                : direction.Y == 0 ? width / initial.Width
+                : (width * initial.Width + height * initial.Height)
+                    / (initial.Width * initial.Width + initial.Height * initial.Height);
+            width = initial.Width * scale;
+            height = initial.Height * scale;
+        }
+
+        double x = fromCenter || direction.X == 0 ? anchor.X - width / 2
+            : dx < 0 || (dx == 0 && direction.X < 0) ? anchor.X - width : anchor.X;
+        double y = fromCenter || direction.Y == 0 ? anchor.Y - height / 2
+            : dy < 0 || (dy == 0 && direction.Y < 0) ? anchor.Y - height : anchor.Y;
+        return new RectD(x, y, width, height);
+    }
 
     private static RectD ApplyResize(RectD initial, ResizeHandle handle, PointD point, bool normalize = true)
     {

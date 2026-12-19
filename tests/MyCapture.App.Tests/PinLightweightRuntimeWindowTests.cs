@@ -222,6 +222,103 @@ public sealed class PinLightweightRuntimeWindowTests
         finally { manager.CloseAllForExit(); }
     });
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EscapeRestoresEveryMemberOfAMixedGroupAndDropsLateInput(bool nativeLeader) => Run(() =>
+    {
+        var settings = new PinSettings { SnapWhileDragging = false };
+        var manager = Manager(settings);
+        var input = new SyntheticPinDragInput();
+        manager.CreateDragInputForTest = () => input;
+        manager.BeforeShowForTest = pin =>
+        {
+            pin.ShowActivated = false;
+            pin.DragDesktopForTest = static () => OffscreenArea;
+        };
+        try
+        {
+            PinWindow standard = manager.PinImage(Picture(120, 80));
+            settings.LightweightImagePins = true;
+            PinWindow light = manager.PinImage(Picture(120, 80));
+            var native = Assert.IsType<NativePinWindow>(light.NativeWindowForTest);
+            native.LiveClipForTest = OffscreenArea;
+            light.NativeHostForTest!.ReadModifiers = static () => ModifierKeys.None;
+            standard.PlaceInGroup(-11600, -11700);
+            light.PlaceInGroup(-11300, -11600);
+            manager.GroupWith(standard, light.PracticeId);
+            var start = (standard.PhysicalBounds, light.PhysicalBounds);
+            int x = start.Item2.Left + 50, y = start.Item2.Top + 30;
+            if (nativeLeader)
+            {
+                Press(native, x, y);
+                Drag(native, x + 45, y + 25);
+                Drag(native, x + 46, y + 26);
+            }
+            else
+            {
+                input.Down(standard);
+                PinSnapTests.MoveTo(standard, input, start.Item1.Left + 45, start.Item1.Top + 25);
+                PinSnapTests.MoveTo(standard, input, start.Item1.Left + 46, start.Item1.Top + 26);
+            }
+            Assert.NotEqual(start.Item1, standard.PhysicalBounds);
+            Assert.NotEqual(start.Item2, light.PhysicalBounds);
+            if (nativeLeader)
+            {
+                _ = SendMessageW(native.Handle, 0x0100, new IntPtr(0x1B), new IntPtr(1));
+                Assert.False(native.IsDragging);
+                Assert.NotEqual(native.Handle, NativePinWindowInterop.GetCapture());
+                _ = SendMessageW(native.Handle, 0x0100, new IntPtr(0x1B), new IntPtr(0x40000001));
+                Drag(native, x + 90, y + 60);
+                Release(native);
+            }
+            else
+            {
+                Assert.True(standard.HandleKey(Key.Escape, ModifierKeys.None));
+                Assert.False(input.Captured);
+                Assert.Equal(1, input.ReleaseCount);
+                PinSnapTests.MoveTo(standard, input, start.Item1.Left + 90, start.Item1.Top + 60);
+                input.Up(standard);
+            }
+            Assert.Equal(start, (standard.PhysicalBounds, light.PhysicalBounds));
+            Assert.True(manager.HasGroup(standard));
+            Assert.True(light.IsNativeHosted);
+            Assert.Equal(2, manager.Count);
+        }
+        finally { manager.CloseAllForExit(); }
+    });
+
+    [Fact]
+    public void EscapeRestoresNativeResizeAtItsOriginalScaleThroughSettle() => Run(() =>
+    {
+        var manager = Manager(new PinSettings { LightweightImagePins = true });
+        manager.BeforeShowForTest = pin => pin.ShowActivated = false;
+        try
+        {
+            PinWindow pin = manager.PinImage(Picture(240, 120));
+            var native = Assert.IsType<NativePinWindow>(pin.NativeWindowForTest);
+            native.LiveClipForTest = OffscreenArea;
+            pin.PlaceInGroup(-11500, -11600);
+            var start = (native.Bounds, native.Zoom, native.DpiScale);
+            int x = (int)native.Bounds.Left + 1, y = (int)native.Bounds.Top + 1;
+            Press(native, x, y);
+            Assert.True(native.IsResizing);
+            Drag(native, x - 120, y - 60);
+            Assert.True(native.Zoom > start.Zoom);
+            native.SetDpiScale(start.DpiScale * 1.5);
+            _ = SendMessageW(native.Handle, 0x0100, new IntPtr(0x1B), new IntPtr(1));
+            Assert.False(native.IsDragging);
+            Assert.NotEqual(native.Handle, NativePinWindowInterop.GetCapture());
+            Release(native);
+            PinNativeSpeedTestWait.Complete(native.WaitForSettledAsync());
+            Assert.Equal(start, (native.Bounds, native.Zoom, native.DpiScale));
+            Assert.Equal(start.Bounds, pin.GetCurrentPlacement()!.Value.Bounds);
+            Assert.Null(native.LastPresentError);
+            Assert.False(pin.IsClosed);
+        }
+        finally { manager.CloseAllForExit(); }
+    });
+
     private static void Press(NativePinWindow pin, int x, int y)
     {
         _ = SendMessageW(pin.Handle, 0x0201, new IntPtr(1), Client(pin, x, y));

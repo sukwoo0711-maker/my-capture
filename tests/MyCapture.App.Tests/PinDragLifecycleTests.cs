@@ -130,6 +130,32 @@ public sealed class PinDragLifecycleTests
     });
 
     [Fact]
+    public void EscapeCancelsTheDragBeforeDismissingFeedbackOrClosingThePin() => StaTestHost.Run(() =>
+    {
+        var input = new SyntheticPinDragInput();
+        var pin = NewPin(input);
+        try
+        {
+            pin.Show();
+            pin.ReportCopyResult(copied: false);
+            var before = pin.PhysicalBounds;
+            input.Down(pin);
+            PinSnapTests.MoveTo(pin, input, before.Left + 80, before.Top + 50);
+            Assert.NotEqual(before, pin.PhysicalBounds);
+            Assert.True(pin.HandleKey(Key.Escape, ModifierKeys.Shift));
+            Assert.Equal(before, pin.PhysicalBounds);
+            Assert.False(input.Captured);
+            Assert.True(pin.FeedbackForTest.Dismissible);
+            Assert.True(pin.HandleKey(Key.Escape, ModifierKeys.None));
+            Assert.False(pin.IsClosed);
+            Assert.False(pin.FeedbackForTest.Dismissible);
+            Assert.True(pin.HandleKey(Key.Escape, ModifierKeys.None));
+            Assert.True(pin.IsClosed);
+        }
+        finally { if (!pin.IsClosed) pin.Close(); }
+    });
+
+    [Fact]
     public void CloseDuringGesture_ReleasesCapture() => StaTestHost.Run(() =>
     {
         var input = new SyntheticPinDragInput();

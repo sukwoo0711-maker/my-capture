@@ -122,6 +122,7 @@ internal sealed partial class CaptureOverlayView
     {
         _ended = true;
         _elements?.Dispose(); _elements = null; CreateElementSource = null;
+        ReleaseFreeformPreview();
         ReleaseKeyPanel();
     }
 

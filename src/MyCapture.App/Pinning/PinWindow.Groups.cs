@@ -8,8 +8,13 @@ using MyCapture.Platform.Display;
 
 namespace MyCapture.App.Pinning;
 
+// Keep the original physical rectangle separate from the drag anchor, which
+// can be rebased as Windows changes the monitor DPI during the gesture.
+internal readonly record struct PinDragOrigin(RectD Bounds, double Zoom, double Dpi);
+
 internal sealed partial class PinWindow
 {
+    private (PinWindow Pin, PinDragOrigin Origin)[]? _dragFollowers;
     internal PinManager? GroupManager { get; set; }
     internal Guid? GroupId { get; set; }
     internal RectD GroupDesktop => _dragDesktop ?? DragDesktopForTest?.Invoke() ?? MonitorEnumerator.GetVirtualDesktopBounds();
@@ -27,8 +32,52 @@ internal sealed partial class PinWindow
         }
     }
 
-    internal bool TryMoveGroup(double left, double top) =>
-        GroupId is not null && GroupManager?.MoveGroup(this, left, top) == true;
+    internal bool TryMoveGroup(double left, double top)
+    {
+        if (GroupId is null || GroupManager is not { } manager) return false;
+        if (_dragFollowers is null && (_dragging || _native?.Window.IsDragging == true))
+        {
+            _dragFollowers = manager.GroupMembers(this)
+                .Where(pin => pin != this && !pin.State.IsHidden)
+                .Select(pin => (pin, new PinDragOrigin(pin.GroupBounds, pin.State.Zoom, pin.GroupScale)))
+                .ToArray();
+        }
+        return manager.MoveGroup(this, left, top);
+    }
+
+    private void FinishGroupDrag(bool cancelled)
+    {
+        var followers = _dragFollowers;
+        _dragFollowers = null;
+        if (!cancelled || followers is null) return;
+        // Reversing a clamped or snapped displacement can lose pixels, especially
+        // after crossing monitors. Restore each member without snapping again.
+        foreach (var (pin, origin) in followers)
+        {
+            if (!pin.IsClosed && !pin.State.IsHidden) pin.RestoreDragOrigin(origin);
+        }
+    }
+
+    private void RestoreDragOrigin(PinDragOrigin origin)
+    {
+        if (_native is { } host)
+        {
+            host.Window.RestoreDragOrigin(origin);
+            return;
+        }
+        bool zoomChanged = _state.Zoom != origin.Zoom || IsZoomMoving;
+        if (zoomChanged)
+        {
+            StopZoomMotion();
+            _state.SetZoom(origin.Zoom);
+            Width = _state.WidthDip;
+            Height = _state.HeightDip;
+            BeginLiveZoom();
+        }
+        if (_handle != IntPtr.Zero) PhysicalWindowPositioner.MoveAndResize(_handle, origin.Bounds);
+        else (Left, Top) = (origin.Bounds.Left, origin.Bounds.Top);
+        if (zoomChanged) ShowZoomReadout(origin.Zoom);
+    }
 
     internal void FinishGroupMotion()
     {

@@ -157,6 +157,8 @@ internal sealed partial class PinWindow
         _switchWasActive = native.IsActive || NativePinWindowInterop.GetActiveWindow() == native.Handle;
         // 1. Freeze: no gesture, no settle; every transition ends at its final value.
         native.FreezeInput();
+        // The detached host no longer delivers GestureEnded to clear these references.
+        FinishGroupDrag(cancelled: false);
         native.CompleteTransitions();
         bool hidden = _state.IsHidden || !native.IsVisible;
         // 2. The whole surface and its scale give the WPF geometry.
@@ -343,9 +345,10 @@ internal sealed partial class PinWindow
         if (active && !_isClosed) ViewStateChanged?.Invoke();
     }
 
-    internal void OnNativeGestureEnded(bool moved, bool resized)
+    internal void OnNativeGestureEnded(bool moved, bool resized, bool cancelled)
     {
         _ = moved;
+        FinishGroupDrag(cancelled);
         if (_isClosed) return;
         // As EndDrag: the session records the place, the practice records a resize.
         ViewStateChanged?.Invoke();
