@@ -1,10 +1,13 @@
 using System.IO;
+using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Editing;
 using MyCapture.App.Gallery;
 using MyCapture.App.Pinning;
 using MyCapture.Core.Annotations;
+using MyCapture.Core.Localization;
 using MyCapture.Core.Primitives;
 using MyCapture.Core.Queue;
 using MyCapture.Core.Settings;
@@ -18,6 +21,32 @@ namespace MyCapture.App.Tests;
 
 public sealed class PinEditRecoveryTests
 {
+    [Theory]
+    [InlineData("ko-KR", "새 핀으로 열기")]
+    [InlineData("en-US", "Open as new pin")]
+    public void SavedEditOpensOnlyWithExplicitAction(string language, string label) => StaTestHost.Run(() =>
+    {
+        using var culture = UiText.UseLanguage(language);
+        var prompt = App.CreateSavedPinPrompt();
+        try
+        {
+            var scroll = Assert.IsType<ScrollViewer>(prompt.Content);
+            var panel = Assert.IsType<StackPanel>(scroll.Content);
+            var actions = panel.Children.OfType<Panel>().Last();
+            var buttons = actions.Children.OfType<Button>().ToArray();
+            Assert.Equal(MessageBoxResult.Cancel, prompt.Result);
+            var close = Assert.Single(buttons, button => button.IsCancel);
+            Assert.True(close.IsDefault);
+            Assert.Equal(UiText.Get("Dialog.Close"), close.Content);
+            var open = Assert.Single(buttons, button => !button.IsCancel);
+            Assert.False(open.IsDefault);
+            Assert.Equal(label, open.Content);
+            open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(MessageBoxResult.OK, prompt.Result);
+        }
+        finally { if (prompt.Result != MessageBoxResult.OK) prompt.Close(); }
+    });
+
     [Theory]
     [InlineData("layers.json")]
     [InlineData("asset-01.png")]

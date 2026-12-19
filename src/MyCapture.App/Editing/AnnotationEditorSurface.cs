@@ -65,6 +65,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     private Size _cachedRenderSize;
     private double _pixelsPerDip;
     private Point _deviceOffset;
+    private Vector _panOffset;
     private bool _frameLayoutValid;
     private PointD? _pointerPreviewPoint;
     private DispatcherTimer? _gestureTimer;
@@ -208,6 +209,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     {
         _frame = frame ?? throw new ArgumentNullException(nameof(frame));
         _cropRegion = cropRegion.Normalized();
+        _panOffset = default;
         _frameLayoutValid = false;
         InvalidateVisual();
     }
@@ -220,6 +222,16 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     /// <summary>Top-left DIP of the fitted, letterboxed frame.</summary>
     internal Point FrameOrigin => FrameLayout.Origin;
 
+    internal Vector PanOffset => _panOffset;
+
+    internal void PanTo(Vector offset)
+    {
+        if (_panOffset == offset) return;
+        _panOffset = offset;
+        _frameLayoutValid = false;
+        InvalidateVisual();
+    }
+
     private (double Scale, Point Origin) FrameLayout
     {
         get
@@ -231,11 +243,29 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
             {
                 _cachedFrameLayout = CalculateFrameLayout(renderSize,
                     new Size(_frame.PixelWidth, _frame.PixelHeight), _pixelsPerDip, _deviceOffset);
+                if (_panOffset != default)
+                {
+                    // Retain enough of the image to pick it back up. Snap the
+                    // translation to device pixels just like the fitted origin.
+                    (double scale, Point origin) = _cachedFrameLayout;
+                    _panOffset = new Vector(
+                        ClampPan(_panOffset.X, origin.X, _frame.PixelWidth * scale, renderSize.Width),
+                        ClampPan(_panOffset.Y, origin.Y, _frame.PixelHeight * scale, renderSize.Height));
+                    _cachedFrameLayout = (scale, origin + _panOffset);
+                }
                 _cachedRenderSize = renderSize;
                 _frameLayoutValid = true;
             }
             return _cachedFrameLayout;
         }
+    }
+
+    private double ClampPan(double offset, double origin, double frame, double viewport)
+    {
+        double visible = Math.Min(48, Math.Min(frame, viewport));
+        double lower = Math.Ceiling((visible - frame - origin) * _pixelsPerDip);
+        double upper = Math.Floor((viewport - visible - origin) * _pixelsPerDip);
+        return Math.Clamp(Math.Round(offset * _pixelsPerDip), Math.Min(0, lower), Math.Max(0, upper)) / _pixelsPerDip;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)

@@ -5742,6 +5742,10 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Pin_CollapseGesture" xml:space="preserve"><value>Shift+더블클릭</value></data>
   <data name="Pin_CollapsedTip" xml:space="preserve"><value>더블클릭하면 핀을 펼칩니다.</value></data>
   <data name="Tray_PinCollapsed" xml:space="preserve"><value>접힘</value></data>
+  <data name="Pin_EditSaved" xml:space="preserve"><value>편집본 저장됨</value></data>
+  <data name="Pin_EditUnapplied" xml:space="preserve"><value>편집본을 라이브러리에 저장했지만 원래 핀에 반영할 수 없습니다. 새 핀으로 여시겠습니까?</value></data>
+  <data name="Pin_EditReopen" xml:space="preserve"><value>새 핀으로 열기</value></data>
+  <data name="Pin_EditReopenFailed" xml:space="preserve"><value>새 핀을 열 수 없습니다. 라이브러리에서 편집본을 확인하십시오.</value></data>
   <data name="Pin_SnapWhileDragging" xml:space="preserve"><value>끌 때 가장자리와 다른 핀에 붙이기</value></data>
   <data name="Pin_LightweightLabel" xml:space="preserve"><value>그림 핀을 적은 메모리로 띄우기</value></data>
   <data name="Pin_LightweightDescription" xml:space="preserve"><value>그림 핀이 쓰는 메모리를 줄이며, 글자 선택이나 번역을 시작한 핀은 일반 핀으로 바뀝니다.</value></data>

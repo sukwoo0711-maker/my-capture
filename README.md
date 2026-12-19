@@ -28,6 +28,12 @@ Windows 10 버전 22H2의 32비트(x86) 호환판은 Windows 기본 OCR을 사�
 
 `F`로 자유형과 사각형을 전환해도 같은 캡처 화면에서는 그리던 영역이 유지됩니다. 마우스를 누른 채 `Backspace`로 윤곽을 조금씩 되감고 남은 끝점부터 이어 그립니다. `G`로 떨림 보정을 켭니다. 편집기에서는 겹친 도형을 같은 자리에서 반복 클릭해 선택합니다. 사각형과 타원 크기를 조절하면서 `Shift`로 비율을, `Alt`로 중심을 고정합니다. 두 키를 함께 사용할 수 있습니다. 핀이나 도형을 옮기거나 크기를 바꾸다가 `Esc`를 누르면 원래 위치와 크기로 돌아갑니다.
 
+**도구를 잠시 사용하기**
+
+편집기에서 `Space`를 누른 채 드래그하면 이미지를 옮겨 볼 수 있습니다. 기본 키인 `V`는 선택, `Shift+E`는 지우개입니다. 짧게 누르면 도구를 바꿉니다. 누른 채 작업하거나 0.3초 이상 누르면 키를 놓은 뒤 이전 도구로 복귀합니다. 드래그 중이면 마우스를 놓을 때 복귀합니다.
+
+핀에서 편집을 다시 요청하면 작업 중인 편집기가 열립니다. 이미지를 잘라 저장하면 같은 핀에서 보던 부분을 가능한 한 같은 자리에 유지합니다. 원래 핀이 닫혔거나 바뀐 경우 라이브러리에 저장된 편집본을 **새 핀으로 열기**로 불러올 수 있습니다.
+
 **여러 장을 한 번에 캡처하기.** `Ctrl+Shift+C`를 누르고 **더보기**에서 **다중 영역 캡처**나 **연속 캡처**를 선택합니다. 라이브러리에서 여러 이미지를 골라 가로·세로·격자로 합칠 수 있습니다.
 
 ## 핀 조작
@@ -114,6 +120,12 @@ The 32-bit (x86) compatibility edition for Windows 10 version 22H2 uses Windows 
 **Freeform and editing controls**
 
 Use `F` to switch between a freeform outline and a rectangle without losing either in the current capture. Hold the mouse button and press `Backspace` to rewind a stroke, then continue from its new endpoint. Press `G` for smoothing. In the editor, click repeatedly in place to cycle through overlapping shapes. Hold `Shift` to keep the proportions of a rectangle or ellipse and `Alt` to resize from its center. Both keys work together. Press `Esc` during a move or resize to restore the pin or shape.
+
+**Temporary tools**
+
+Hold `Space` and drag to pan the image. The default shortcuts are `V` for selection and `Shift+E` for the eraser. Tap to switch tools. Use the tool while holding its key, or hold for at least 300 ms, to return to the previous tool on release. A drag in progress finishes first.
+
+Editing a pin again returns to the open editor. Saving a crop keeps the visible image area in place where possible. If the original pin closed or changed, choose **Open as new pin** to bring the saved edit back from the library.
 
 **Markup and redaction before you share.** Add arrows, text and step numbers in the editor, and blur or mosaic parts of the image. Press `Ctrl+Shift+R` and Auto-redact covers email addresses, card numbers, IP addresses, Korean phone and resident registration numbers, and secrets such as GitHub tokens, AWS access keys and API keys that start with `sk-`. You can move or delete each cover before you save.
 

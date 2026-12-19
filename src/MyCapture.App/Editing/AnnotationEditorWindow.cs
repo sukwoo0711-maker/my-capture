@@ -849,6 +849,17 @@ internal partial class AnnotationEditorWindow : Window
         base.OnPreviewKeyDown(e);
     }
 
+    protected override void OnPreviewKeyUp(KeyEventArgs e)
+    {
+        // A shortcut can start while window chrome outside the editor owns focus.
+        if (!_editor.IsKeyboardFocusWithin && _editor.HandleToolKeyUp(e))
+        {
+            e.Handled = true;
+            return;
+        }
+        base.OnPreviewKeyUp(e);
+    }
+
     private void OnContentRendered(object? sender, EventArgs e)
     {
         _editor.BeginWorkspaceEntrance();

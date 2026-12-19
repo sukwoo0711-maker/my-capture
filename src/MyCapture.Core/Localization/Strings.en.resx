@@ -5742,6 +5742,10 @@ Install the model?</value></data>
   <data name="Pin_CollapseGesture" xml:space="preserve"><value>Shift+double-click</value></data>
   <data name="Pin_CollapsedTip" xml:space="preserve"><value>Double-click to expand the pin.</value></data>
   <data name="Tray_PinCollapsed" xml:space="preserve"><value>Collapsed</value></data>
+  <data name="Pin_EditSaved" xml:space="preserve"><value>Edit saved</value></data>
+  <data name="Pin_EditUnapplied" xml:space="preserve"><value>Your edit was saved to the library, but the original pin could not be updated. Open the edited image in a new pin?</value></data>
+  <data name="Pin_EditReopen" xml:space="preserve"><value>Open as new pin</value></data>
+  <data name="Pin_EditReopenFailed" xml:space="preserve"><value>Could not open a new pin. You can find the saved edit in the library.</value></data>
   <data name="Pin_SnapWhileDragging" xml:space="preserve"><value>Snap to edges and other pins while dragging</value></data>
   <data name="Pin_LightweightLabel" xml:space="preserve"><value>Show picture pins with less memory</value></data>
   <data name="Pin_LightweightDescription" xml:space="preserve"><value>Picture pins use less memory, and a pin that starts text selection or translation becomes a standard pin.</value></data>

@@ -1,4 +1,8 @@
+using System.Windows;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
+using MyCapture.App.Themes;
 using MyCapture.App.Editing;
 using MyCapture.App.Gallery;
 using MyCapture.App.Pinning;
@@ -83,6 +87,38 @@ public partial class App
             _openingPinEditors.Remove(pin);
         }
     }
+
+    // The save is already durable. Let the editor finish closing before offering
+    // a new pin. An ordinary dismissal must leave the old pin closed.
+    private void OfferSavedPin(BitmapSource image, PinCaptureLink link)
+    {
+        if (_preparingExit || _storeInstallationPending || Dispatcher.HasShutdownStarted) return;
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (_preparingExit || _storeInstallationPending || _pins is null) return;
+            try
+            {
+                if (ThemedDialog.Present(null, CreateSavedPinPrompt(), MessageBoxImage.Information) != MessageBoxResult.OK
+                    || _preparingExit || _storeInstallationPending || Dispatcher.HasShutdownStarted) return;
+                // Another edit may have won while the prompt was open. Never attach
+                // the saved pixels to a different revision of the library entry.
+                if (_queue?.Find(link.Id) is { } record && record.ContentRevision == link.Revision)
+                    _pins.PinImage(image, Core.Capture.CaptureProvenance.FromRecord(record), link);
+                else
+                    _pins.PinImage(image);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                _log?.LogWarning(error, "Could not open the saved edit as a new pin");
+                ShowCommandNotice(UiText.Get("Pin_EditSaved"), UiText.Get("Pin_EditReopenFailed"), TrayBalloonKind.Warning);
+            }
+        }, DispatcherPriority.Background);
+    }
+
+    internal static ThemedDialog CreateSavedPinPrompt() => new(
+        UiText.Get("Pin_EditUnapplied"), UiText.Get("Pin_EditSaved"),
+        MessageBoxButton.OKCancel, MessageBoxResult.Cancel,
+        okLabel: UiText.Get("Pin_EditReopen"), cancelLabel: UiText.Get("Dialog.Close"));
 
     private void OnPinEditorCommitted(object? sender, AnnotationEditingResult result)
     {

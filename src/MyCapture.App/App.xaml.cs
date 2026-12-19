@@ -315,6 +315,7 @@ public partial class App : Application
         _pins.PinCreated += ShowFirstPinTip;
         _pins.PinCreated += OnPinCreatedForStoreRating;
         _pins.EditRequested += EditPin;
+        _pins.SavedEditUnapplied += OfferSavedPin;
         // No Markdown warm-up at startup: it kept the document text stack and its fonts resident
         // (+20 MB idle, +80 MB after a capture in the 4.11.0 gate) for users who never pin Markdown.
         // The first Markdown pin pays its layout cost instead.
@@ -987,6 +988,7 @@ public partial class App : Application
                 && _overlay.IsPersistingSelection && !_preparingExit && !_storeInstallationPending)
             {
                 if (_overlay.QueueAfterPersistence() is not { } next) return;
+                DismissPendingReceiptForQueuedRegion();
                 // The same temporary Esc claim used for scrolling. It cancels only the
                 // waiting command. The confirmed original continues to disk.
                 using var escape = ScrollCaptureEscape.TryClaim(_services?.GetService<NativeMessageWindow>(), _overlay.CancelQueuedRegion);

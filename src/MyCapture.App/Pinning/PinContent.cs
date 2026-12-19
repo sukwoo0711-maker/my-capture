@@ -3,20 +3,30 @@ using System.Windows.Media.Imaging;
 using MyCapture.App.Editing;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Pin;
+using MyCapture.Core.Primitives;
 using MyCapture.Core.Queue;
 
 namespace MyCapture.App.Pinning;
 
+// A draft may be cropped again between pinning it and requesting its editor.
+internal sealed class PinDraftSource(AnnotationEditorControl editor)
+{
+    private readonly WeakReference<AnnotationEditorControl> _editor = new(editor);
+    internal (PointD CropOrigin, int RotationTurns, int BaseWidth, int BaseHeight) Geometry { get; } = editor.PinSourceGeometry;
+
+    internal bool Matches(AnnotationEditorControl candidate) =>
+        _editor.TryGetTarget(out var original) && ReferenceEquals(original, candidate);
+}
+
 /// <summary>The library generation the picture came from. A live draft can only be resumed in its editor.</summary>
-internal readonly record struct PinCaptureLink(Guid Id, long Revision, WeakReference<AnnotationEditorControl>? Draft = null)
+internal readonly record struct PinCaptureLink(Guid Id, long Revision, PinDraftSource? Draft = null)
 {
     internal static PinCaptureLink From(CaptureRecord record, AnnotationEditorControl? editor = null) =>
         new(record.Id, record.ContentRevision, editor is { HasUnsavedChanges: true } ? new(editor) : null);
 
     internal Action<uint>? OnClipboardCopy => Draft is null ? new ClipboardCapture(Id, Revision).Publish : null;
 
-    internal bool CanResume(AnnotationEditorControl editor) =>
-        Draft is null || Draft.TryGetTarget(out var original) && ReferenceEquals(original, editor);
+    internal bool CanResume(AnnotationEditorControl editor) => Draft is null || Draft.Matches(editor);
 }
 
 /// <summary>The semantic kind retained behind a visually rendered pinned bitmap.</summary>

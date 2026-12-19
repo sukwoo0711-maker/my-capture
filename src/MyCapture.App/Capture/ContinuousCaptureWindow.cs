@@ -11,10 +11,22 @@ namespace MyCapture.App.Capture;
 internal sealed class CaptureSeries
 {
     private Task _tail = Task.CompletedTask;
+    private int _capacity = 3;
     internal int Pending { get; private set; }
     internal int Count { get; private set; }
-    internal bool CanTake => Pending < 3 && Count + Pending < 50;
+    internal bool CanTake => Pending < _capacity && Count + Pending < 50;
     internal Task Drained => _tail;
+
+    // A region grab produces one 32-bit bitmap. Keep at most 96 MiB of uncommitted
+    // frames, or just one if a single large desktop exceeds that budget. The strip
+    // cannot change area until the previous region's writes have drained.
+    internal void SetArea(RectD area)
+    {
+        if (Pending != 0) throw new InvalidOperationException("Cannot change area during a capture.");
+        double bytes = Math.Ceiling(area.Width) * Math.Ceiling(area.Height) * 4;
+        _capacity = bytes > 0 && double.IsFinite(bytes)
+            ? (int)Math.Clamp(96 * 1024 * 1024 / bytes, 1, 12) : 1;
+    }
 
     internal bool TryTake(Func<Task<BitmapSource>> acquire, Func<BitmapSource, Task> persist, Action<Exception?> completed)
     {
@@ -66,6 +78,7 @@ internal sealed class ContinuousCaptureWindow : Window
         Func<Task<RectD?>> select, Func<BitmapSource, uint, Task> save, Action<Exception> error)
     {
         _area = area;
+        _series.SetArea(area);
         _grab = grab;
         _select = select;
         _save = save;
@@ -149,7 +162,11 @@ internal sealed class ContinuousCaptureWindow : Window
         try
         {
             await Task.Delay(110);
-            if (!_closed && await _select() is { } area) _area = area;
+            if (!_closed && await _select() is { } area)
+            {
+                _series.SetArea(area);
+                _area = area;
+            }
         }
         catch (Exception ex) { _error(ex); }
         finally

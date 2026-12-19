@@ -24,6 +24,87 @@ namespace MyCapture.App.Tests;
 public sealed class GalleryWindowsInputTests
 {
     [Fact]
+    public Task ClipboardAndIncomingCaptureKeepFilteredMultiSelectionAndAnIndependentKeyboardTarget() =>
+        Run(nameof(ClipboardAndIncomingCaptureKeepFilteredMultiSelectionAndAnIndependentKeyboardTarget), fixture =>
+        {
+            var window = fixture.Window;
+            var model = fixture.Model;
+            foreach (CaptureRecord record in fixture.Queue.Records) record.Title = "design review";
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.Left = window.Top = -10000;
+            window.Width = 1280;
+            window.Height = 760;
+            window.ShowInTaskbar = window.ShowActivated = false;
+            window.Show();
+            window.Activate();
+            model.ShowView(GalleryFilter.Images);
+            model.SearchQuery = "review";
+            fixture.SettleLayout();
+
+            var rows = model.Rows.OfType<GalleryTileRow>().ToArray();
+            Assert.True(rows.Length >= 8);
+            var cards = rows.SelectMany(row => row.Tiles).ToArray();
+            model.Select(cards[0].Id);
+            model.Select(cards[1].Id, control: true);
+            model.Select(cards[2].Id, control: true);
+            Guid[] picked = model.Selection.SelectedIds.ToArray();
+            Guid? anchor = model.Selection.Anchor;
+            var target = rows[6].Tiles[0];
+            fixture.Rows.ScrollIntoView(rows[6]);
+            fixture.SettleLayout();
+            Assert.True(fixture.RealizedCard(target).Focus());
+            fixture.WaitForFocus(target);
+            double offset = fixture.RowsScroller.VerticalOffset;
+            Assert.True(offset > 0);
+
+            void CheckWorkingSet()
+            {
+                Assert.Equal(picked, model.Selection.SelectedIds);
+                Assert.Equal(3, model.SelectedTiles.Count);
+                Assert.Equal(anchor, model.Selection.Anchor);
+                Assert.False(target.IsSelected);
+                Assert.True(model.IsImagesView);
+                Assert.Equal("review", model.SearchQuery);
+                Assert.Same(target, Assert.IsType<ListBoxItem>(Keyboard.FocusedElement).DataContext);
+            }
+
+            // A copied selected card, a copied unselected card, and external clipboard ownership.
+            foreach (GalleryItemViewModel? copied in new GalleryItemViewModel?[] { cards[1], cards[4], null })
+            {
+                model.SetClipboardCapture(copied is null ? null : ClipboardCapture.From(copied.Record));
+                fixture.SettleLayout();
+                Assert.Equal(offset, fixture.RowsScroller.VerticalOffset, 3);
+                Assert.Equal(copied is null ? Array.Empty<Guid>() : new[] { copied.Id },
+                    cards.Where(item => item.IsOnClipboard).Select(item => item.Id));
+                CheckWorkingSet();
+            }
+
+            var incoming = new CaptureRecord
+            {
+                Title = "design review", CreatedAt = DateTimeOffset.Now.AddMinutes(1),
+                RelativeDirectory = Guid.NewGuid().ToString("N"),
+            };
+            fixture.Queue.Add(incoming);
+            model.SetClipboardCapture(ClipboardCapture.From(incoming));
+            window.RefreshFromQueue(incoming.Id);
+            fixture.SettleLayout();
+            Assert.True(model.FindTile(incoming.Id)!.IsOnClipboard);
+            Assert.True(fixture.IsCardInViewport(target));
+            CheckWorkingSet();
+
+            // An OS update followed by an OLE notification coalesces. A new focus
+            // decision made before the refresh settles must win.
+            Invoke(window, "OnClipboardPublished");
+            Invoke(window, "OnClipboardPublished");
+            window.RefreshFromQueue();
+            var search = Assert.IsType<TextBox>(window.FindName("SearchBox"));
+            Assert.True(search.Focus());
+            fixture.SettleLayout();
+            Assert.True(search.IsKeyboardFocusWithin);
+            Assert.Equal(picked, model.Selection.SelectedIds);
+        }, imageCount: 65);
+
+    [Fact]
     public Task ControlArrowsMoveRealKeyboardFocusAcrossRowsWithoutChangingSelection() =>
         Run(nameof(ControlArrowsMoveRealKeyboardFocusAcrossRowsWithoutChangingSelection), fixture =>
         {

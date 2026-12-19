@@ -31,7 +31,8 @@ namespace MyCapture.App.Editing;
 /// index and the per-capture recovery metadata as one logical, ordered step.
 /// </para>
 /// <para>
-/// Image encoding and durable file flushes run on isolated STA workers. Queue collection
+/// Durable file flushes run on isolated STA workers. An opaque screen capture can also
+/// prepare its small gallery JPEG in memory on the thread pool. Queue collection
 /// mutation returns to the caller context, keeping WPF state thread-affine while
 /// capture-to-editor transitions remain responsive. In <see cref="FinalizeAsync"/> the journal
 /// inspection, the staged-file swap, its rollback and the cleanup run on background threads as
@@ -53,6 +54,7 @@ internal sealed class CapturePersistenceService
     private readonly Dictionary<Guid, IDisposable> _blockedEvictionLeases = [];
     private readonly ConcurrentDictionary<Guid, int> _activeEditSessions = new();
     private readonly ConcurrentDictionary<Guid, Task> _sourceBackfills = new();
+    private int _preparingThumbnail;
 
     /// <summary>How long a late source waits for a write of its capture (an original, an editor save).</summary>
     internal static readonly TimeSpan SourceBackfillWriteWait = TimeSpan.FromSeconds(30);
@@ -81,6 +83,8 @@ internal sealed class CapturePersistenceService
     /// run off the caller's dispatcher and hold one step to show that the dispatcher stays free.
     /// </summary>
     internal Action<string>? FileStepForTest { get; set; }
+
+    internal Action? ParallelThumbnailReadyForTest { get; set; }
 
     internal CapturePersistenceService(
         CaptureQueue queue,
@@ -422,6 +426,66 @@ internal sealed class CapturePersistenceService
                 JsonSerializer.Serialize(record));
         }
 
+        Task<byte[]>? thumbnail = png is not null && initialRendered is null
+            && record.InitialRenderShowsSourceWindowTitle == false
+            ? StartOriginalThumbnail(original) : null;
+        long bytes;
+        byte[]? jpeg = null;
+        try
+        {
+            (bytes, initialRendered) = WriteOriginalAndLayers(record, original, directory, rewriteOriginal,
+                initialRendered, preserveRendered, png);
+        }
+        finally
+        {
+            // Join on the persistence STA even when a PNG or layers write fails. The
+            // thumbnail is speculative, so a failure here leaves the serial path intact.
+            if (thumbnail is not null)
+            {
+                try { jpeg = thumbnail.GetAwaiter().GetResult(); }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    _log.LogDebug(error, "Could not prepare the original thumbnail in parallel");
+                }
+                finally { Volatile.Write(ref _preparingThumbnail, 0); }
+            }
+        }
+
+        if (jpeg is null || !ReferenceEquals(initialRendered, original))
+            return bytes + WriteThumbnail(initialRendered, directory);
+
+        AtomicFile.WriteAllBytes(Path.Combine(directory, CaptureFileNames.Thumbnail), jpeg);
+        return bytes + jpeg.Length;
+    }
+
+    private Task<byte[]>? StartOriginalThumbnail(BitmapSource original)
+    {
+        // Only detached, opaque screen pixels. Alpha compositing needs the STA, and
+        // small captures do not justify scheduling another operation.
+        const int minPixels = 512 * 512, maxPixels = 4096 * 2160;
+        if (!original.IsFrozen || original.Format != System.Windows.Media.PixelFormats.Bgr32
+            || original is BitmapFrame or TransformedBitmap or FormatConvertedBitmap or CroppedBitmap
+            || (long)original.PixelWidth * original.PixelHeight is < minPixels or > maxPixels)
+            return null;
+
+        int edge = Math.Max(16, _queueSettings().ThumbnailLongEdge);
+        if (edge > 512 || Math.Max(original.PixelWidth, original.PixelHeight) <= edge
+            || Interlocked.CompareExchange(ref _preparingThumbnail, 1, 0) != 0)
+            return null;
+
+        return Task.Run(() =>
+        {
+            BitmapSource tile = ImageCodec.CreateThumbnail(original, edge);
+            byte[] jpeg = ImageCodec.EncodeJpeg(tile, ImageCodec.ThumbnailJpegQuality);
+            ParallelThumbnailReadyForTest?.Invoke();
+            return jpeg;
+        });
+    }
+
+    private static (long Bytes, BitmapSource Rendered) WriteOriginalAndLayers(CaptureRecord record,
+        BitmapSource original, string directory, bool rewriteOriginal, BitmapSource? initialRendered,
+        bool preserveRendered, CapturePng? png)
+    {
         long bytes = 0;
 
         // original.png — the unmodified capture.
@@ -460,10 +524,7 @@ internal sealed class CapturePersistenceService
         AtomicFile.WriteAllText(Path.Combine(directory, CaptureFileNames.Layers), layersJson);
         bytes += ByteLength(layersJson);
 
-        // thumb.jpg — gallery tile.
-        bytes += WriteThumbnail(initialRendered ?? original, directory);
-
-        return bytes;
+        return (bytes, initialRendered ?? original);
     }
 
     private static BitmapSource RenderInitialImage(CaptureRecord record, BitmapSource original, CapturePng? png)

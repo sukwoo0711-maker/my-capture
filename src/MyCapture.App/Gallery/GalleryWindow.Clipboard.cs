@@ -10,6 +10,7 @@ namespace MyCapture.App.Gallery;
 internal sealed partial class GalleryWindow
 {
     private HwndSource? _clipboardSource;
+    private int _refreshClipboardPending;
 
     private void InitializeClipboardTracking()
     {
@@ -54,7 +55,7 @@ internal sealed partial class GalleryWindow
     private nint OnClipboardMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
         const int WmClipboardUpdate = 0x031D;
-        if (message == WmClipboardUpdate && IsVisible) RefreshClipboardCapture();
+        if (message == WmClipboardUpdate && IsVisible) OnClipboardPublished();
         return 0;
     }
 
@@ -62,8 +63,14 @@ internal sealed partial class GalleryWindow
     {
         // An OLE writer runs on its own STA. Re-read the sequence on the UI thread
         // rather than displaying an older notification after a newer write.
-        if (!Dispatcher.HasShutdownStarted)
-            Dispatcher.InvokeAsync(RefreshClipboardCapture, DispatcherPriority.DataBind);
+        // OLE publication and WM_CLIPBOARDUPDATE often announce the same copy.
+        // Touch only the previous and current badges once per dispatcher turn.
+        if (Dispatcher.HasShutdownStarted || Interlocked.Exchange(ref _refreshClipboardPending, 1) != 0) return;
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            Interlocked.Exchange(ref _refreshClipboardPending, 0);
+            RefreshClipboardCapture();
+        }, DispatcherPriority.DataBind);
     }
 
     private void RefreshClipboardCapture()

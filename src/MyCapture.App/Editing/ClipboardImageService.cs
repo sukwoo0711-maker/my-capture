@@ -24,6 +24,9 @@ internal static class ClipboardImageService
 {
     private const uint ClipboardCantOpen = 0x800401D0;
     private static readonly SemaphoreSlim CopyGate = new(1, 1);
+    private sealed record CaptureWrite(long Request, uint Version);
+    private static long _nextCapture;
+    private static CaptureWrite? _lastCapture;
 
     /// <summary>Copies <paramref name="bitmap"/> without blocking the caller's dispatcher.</summary>
     internal static Task<bool> CopyImageAsync(BitmapSource bitmap) => CopyImageAsync(bitmap, sourceUrl: null);
@@ -46,17 +49,28 @@ internal static class ClipboardImageService
     internal static Task<bool> CopyCaptureAsync(Task<BitmapSource> rendering, string? sourceUrl,
         CaptureProvenance? provenance, Task<CaptureProvenance>? pendingProvenance, CapturePng? png, Action<uint>? copied = null, uint? requestedAt = null)
     {
+        // Snapshot at invocation, not after an earlier capture's encoder releases the gate.
+        // Otherwise a queued frame can silently adopt and overwrite an external copy.
+        long request = Interlocked.Increment(ref _nextCapture);
+        uint initial = requestedAt ?? ClipboardWriter.GetVersion();
         // A direct copy can still belong to the caller's dispatcher until frozen.
         if (rendering.IsCompletedSuccessfully && !rendering.Result.IsFrozen)
             rendering = Task.FromResult(Freeze(rendering.Result));
         return RunCopySerializedAsync(async () =>
         {
-            // Earlier copies by this app have finished. Preserve a newer external copy
-            // made while the image or legacy fallback is being prepared.
-            uint version = requestedAt ?? ClipboardWriter.GetVersion();
             BitmapSource image = await rendering.ConfigureAwait(false);
+            uint version = ClipboardWriter.GetVersion();
+            // Only our own preceding automatic copy may advance the sequence while
+            // waiting. Explicit batch versions already account for their own series.
+            if (_lastCapture is { } last && last.Request > request) return false;
+            if (version != initial && (requestedAt.HasValue || _lastCapture is not { } previous
+                || !ClipboardAvailability.SameImage(previous.Version, version))) return false;
             return await CopyFrozenAsync(image, sourceUrl, null, null, provenance, pendingProvenance,
-                png is null ? null : png.Encode, null, copied, version).ConfigureAwait(false);
+                png is null ? null : png.Encode, null, written =>
+                {
+                    _lastCapture = new CaptureWrite(request, written);
+                    copied?.Invoke(written);
+                }, version).ConfigureAwait(false);
         });
     }
 
