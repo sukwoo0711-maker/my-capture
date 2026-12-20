@@ -50,7 +50,8 @@ public sealed class HotfixUxRegressionTests
         recorder.HandleRecordedKey(Key.A, ModifierKeys.None);
         Assert.Equal(string.Empty, draft.ScrollingCaptureHotkey);
         recorder.HandleRecordedKey(Key.OemQuestion, ModifierKeys.Control | ModifierKeys.Shift);
-        Assert.Equal("Ctrl+Shift+VK_0xBF", draft.ScrollingCaptureHotkey);
+        Assert.Equal("Ctrl+Shift+/", draft.ScrollingCaptureHotkey);
+        Assert.Equal(0xBFu, draft.ToHotkeySettings().ScrollingCapture.VirtualKey);
     });
 
     [Fact]

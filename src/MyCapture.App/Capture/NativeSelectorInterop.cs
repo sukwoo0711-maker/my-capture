@@ -78,6 +78,17 @@ internal static class NativeSelectorInterop
     [DllImport("user32.dll")] internal static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] internal static extern IntPtr LoadCursor(IntPtr instance, IntPtr name);
     [DllImport("user32.dll")] internal static extern IntPtr SetCursor(IntPtr cursor);
+    [DllImport("user32.dll")] internal static extern IntPtr GetCursor();
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct IconInfo
+    {
+        internal int IsIcon;
+        internal uint HotspotX, HotspotY;
+        internal IntPtr Mask, Color;
+    }
+    [DllImport("user32.dll")] internal static extern IntPtr CreateIconIndirect(ref IconInfo info);
+    [DllImport("user32.dll")] internal static extern bool DestroyCursor(IntPtr cursor);
+    [DllImport("gdi32.dll")] internal static extern IntPtr CreateBitmap(int width, int height, uint planes, uint bitCount, IntPtr bits);
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(CursorPoint point);
     internal static IntPtr WindowFromPoint(MyCapture.Core.Primitives.PointD point) =>
         WindowFromPoint(new CursorPoint((int)Math.Round(point.X), (int)Math.Round(point.Y)));

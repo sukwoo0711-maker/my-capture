@@ -110,7 +110,16 @@ internal sealed class PrivacyRedactionService : IPrivacyRedactionService
         }
 
         RectD imageBounds = new(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
-        IReadOnlyList<RectD> regions = _detector.Detect(tokens)
+        IReadOnlyList<PrivacyMatch> matches;
+        try
+        {
+            matches = _detector.Detect(tokens);
+        }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
+        {
+            return new PrivacyRedactionResult(PrivacyRedactionStatus.Failed, [], "개인정보 검색 시간이 초과되었습니다.");
+        }
+        IReadOnlyList<RectD> regions = matches
             .Select(match => match.Bounds.Inflate(PaddingPixels).ClampTo(imageBounds).ToPixelBounds())
             .Where(static region => !region.IsEmpty)
             .Distinct()

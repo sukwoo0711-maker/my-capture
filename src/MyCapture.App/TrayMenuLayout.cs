@@ -173,7 +173,7 @@ internal static class TrayMenuLayout
 
     private static string Gesture(Hotkey key) => key.IsAssigned ? key.ToString() : string.Empty;
 
-    private static string OpenPinLabel(PinContent content)
+    internal static string OpenPinLabel(PinContent content)
     {
         string kind = UiText.Get(content.Kind switch
         {
@@ -185,7 +185,7 @@ internal static class TrayMenuLayout
         string title = OpenPinTitle(content.OriginalText, content.Kind == PinContentKind.Table);
         if (title.Length == 0) title = OpenPinTitle(content.Provenance.WindowTitle, isTable: false);
         if (title.Length == 0)
-            title = UiText.Format("Tray_PinImageTitle", content.Image.PixelWidth, content.Image.PixelHeight);
+            title = UiText.Format("Tray_PinImageTitle", content.PixelWidth, content.PixelHeight);
         return $"{title} · {kind}";
     }
 

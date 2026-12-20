@@ -1,5 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
 using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -16,11 +18,85 @@ internal sealed partial class PinWindow
     private BitmapSource? _thumbnail;
     private MenuItem? _collapseItem;
 
+    private Popup? _peek;
+    private DispatcherTimer? _peekWatch;
+    internal bool IsPeeking => _peek?.IsOpen == true;
+
+    // A folded reference need not own keyboard focus. Watch Alt only during this hover.
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int key);
+
+    private void WatchCollapsedPin()
+    {
+        if (!_state.IsCollapsed || _isClosed || _state.IsClickThrough || !IsVisible) return;
+        if (_peekWatch is null)
+        {
+            _peekWatch = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(60),
+            };
+            _peekWatch.Tick += (_, _) => UpdatePeek();
+        }
+        _peekWatch.Start();
+        UpdatePeek();
+    }
+
+    private void UpdatePeek()
+    {
+        if (!_state.IsCollapsed || !IsVisible || _isClosed || _state.IsHidden || _state.IsClickThrough || _dragging || _readingBehindPin)
+        {
+            StopPeek();
+            return;
+        }
+        bool alt = _dragInput is NativePinDragInput
+            ? GetAsyncKeyState(0x12) < 0 && GetAsyncKeyState(0x11) >= 0 && GetAsyncKeyState(0x10) >= 0
+            : _dragInput.Modifiers == ModifierKeys.Alt;
+        if (!alt || ContextMenu?.IsOpen == true)
+        {
+            StopPeek(stopWatching: false);
+            return;
+        }
+        if (IsPeeking) return;
+        // Leave the thumbnail, active HWND, group and saved placement untouched. WPF chooses
+        // the side of the anchor with room and the preview itself never takes pointer input.
+        RectD area = ReadWorkArea(Handle);
+        DpiScale dpi = VisualTreeHelper.GetDpi(this);
+        double width = _state.ImageWidthDip * _state.Zoom, height = _state.ImageHeightDip * _state.Zoom;
+        double fit = Math.Min(1, Math.Min(area.Width / (dpi.DpiScaleX * width), area.Height / (dpi.DpiScaleY * height)));
+        if (!double.IsFinite(fit) || fit <= 0) return;
+        var image = new Image
+        {
+            Source = DisplayContent.Display, Width = width * fit, Height = height * fit,
+            Stretch = Stretch.Uniform, IsHitTestVisible = false, Focusable = false,
+        };
+        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+        ToolTipService.SetIsEnabled(this, false);
+        _peek = new Popup
+        {
+            Child = image, PlacementTarget = this, Placement = PlacementMode.Bottom,
+            AllowsTransparency = true, IsHitTestVisible = false, Focusable = false,
+            StaysOpen = true, PopupAnimation = PopupAnimation.None,
+        };
+        _peek.IsOpen = true;
+    }
+
+    private void StopPeek(bool stopWatching = true)
+    {
+        if (stopWatching) _peekWatch?.Stop();
+        if (_peek is null) return;
+        _peek.IsOpen = false;
+        _peek.Child = null;
+        _peek = null;
+        ToolTipService.SetIsEnabled(this, true);
+        if (_state.IsCollapsed) DisplayContent.ReleaseDisplayCache();
+    }
+
     internal void ToggleCollapsed()
     {
         if (_isClosed || _state.IsClickThrough) return;
         // A folded pin is a WPF thumbnail; a native pin moves to its WPF window first.
         if (_native is not null) { SwitchToWpf(PinSwitchReason.Command, ToggleCollapsed); return; }
+        StopPeek();
         FinishZoomMotion();
         var origin = PhysicalBounds;
         LeaveTextSelection(restoreFocus: false);
@@ -63,11 +139,13 @@ internal sealed partial class PinWindow
             PhysicalWindowPositioner.Move(_handle, new RectD(left, top, Width, Height));
         }
         RefreshCollapseMenu();
+        if (IsMouseOver) WatchCollapsedPin();
         ViewStateChanged?.Invoke();
     }
 
     protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
     {
+        StopPeek();
         base.OnPreviewMouseLeftButtonDown(e);
         HandleCollapseDoubleClick(e);
     }

@@ -1681,8 +1681,8 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
             case 0x0100: // WM_KEYDOWN, scoped to this HWND; no global hook or keyboard injection.
             {
                 int key = unchecked((int)wparam.ToInt64());
-                // WM_KEYDOWN bit 30 marks an auto-repeat, not another Escape press.
-                if (key == 0x1B && (lparam.ToInt64() & (1L << 30)) != 0) return IntPtr.Zero;
+                // Escape and F5 are one-shot commands. Bit 30 marks an auto-repeat.
+                if (key is 0x1B or 0x74 && (lparam.ToInt64() & (1L << 30)) != 0) return IntPtr.Zero;
                 if (KeyHandler is { } handler)
                 {
                     if (handler(key)) return IntPtr.Zero;

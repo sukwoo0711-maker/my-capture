@@ -39,6 +39,7 @@ internal sealed partial class AnnotationEditorControl
         if (key == Key.Space && modifiers == ModifierKeys.None && Keyboard.FocusedElement is not ButtonBase)
         {
             if (e.IsRepeat || _spaceHeld || PointerBusy) return true;
+            CancelColorPicking();
             _spaceHeld = true;
             RefreshPointerFeedback();
             return true;
@@ -120,6 +121,7 @@ internal sealed partial class AnnotationEditorControl
 
     private bool CancelTemporaryInput()
     {
+        if (CancelColorPicking()) return true;
         if (!_spaceHeld && _panStart is null && _heldTool is null) return false;
         _spaceHeld = false;
         EndPan(cancel: true);

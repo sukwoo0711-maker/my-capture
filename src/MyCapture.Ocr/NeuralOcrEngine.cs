@@ -48,7 +48,8 @@ internal sealed class NeuralOcrEngine : IDisposable
     private readonly Timer _rowIdle;
     private RapidOcr? _engine;
     private TextRecognizer? _rowReader;
-    private bool _initFailed;
+    private long _retryInitializationAt;
+    internal Func<long> InitializationClock { get; init; } = static () => Environment.TickCount64;
     private bool _disposed;
 
     internal NeuralOcrEngine(
@@ -245,7 +246,7 @@ internal sealed class NeuralOcrEngine : IDisposable
             return true;
         }
 
-        if (_disposed || _initFailed || !_store.HasRequiredModels)
+        if (_disposed || InitializationClock() < _retryInitializationAt || !_store.HasRequiredModels)
         {
             return false;
         }
@@ -263,14 +264,15 @@ internal sealed class NeuralOcrEngine : IDisposable
                 "Bundled PP-OCR detector or classifier was not found. BaseDirectory={BaseDirectory}; Process={Process}",
                 AppContext.BaseDirectory,
                 Environment.ProcessPath);
-            _initFailed = true;
+            _retryInitializationAt = InitializationClock() + 30_000;
             return false;
         }
 
+        RapidOcr? engine = null;
         try
         {
             _runtime.EnsureInitialized();
-            var engine = new RapidOcr();
+            engine = new RapidOcr();
             using SessionOptions options = RapidOcr.GetDefaultSessionOptions();
             // Every capture has its own size, and the arena kept what the largest reading had needed,
             // grown in powers of two, for as long as the session lived: 2.7 GB after six screen
@@ -292,8 +294,9 @@ internal sealed class NeuralOcrEngine : IDisposable
         }
         catch (Exception ex)
         {
+            if (!ReferenceEquals(_engine, engine)) engine?.Dispose();
             _log.LogWarning(ex, "PP-OCR session could not be created det={Det} rec={Rec} keys={Keys}", det, rec, keys);
-            _initFailed = true;
+            _retryInitializationAt = InitializationClock() + 30_000;
             return false;
         }
     }

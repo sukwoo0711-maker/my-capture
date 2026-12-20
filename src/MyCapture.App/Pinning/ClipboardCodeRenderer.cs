@@ -63,13 +63,13 @@ internal static class ClipboardCodeRenderer
             XElement root = XElement.Load(reader);
             var text = new StringBuilder();
             var colors = new List<PinCodeRun>();
-            const string foreground = "#DCDCDC";
+            string foreground = "#DCDCDC";
             string background = "#1E1E1E";
             double? fontSize = null, lineHeight = null;
             string? fontFamily = null;
             bool metricsRead = false;
             int visitedNodes = 0;
-            void Visit(XNode node, string inherited, int depth = 0)
+            void Visit(XNode node, string? inherited, int depth = 0)
             {
                 if (depth > 64 || ++visitedNodes > 4096)
                 {
@@ -78,7 +78,7 @@ internal static class ClipboardCodeRenderer
                 if (node is XText value)
                 {
                     string decoded = value.Value.Replace('\u00a0', ' ').Replace("\t", "    ", StringComparison.Ordinal);
-                    colors.Add(new PinCodeRun(text.Length, decoded.Length, inherited));
+                    colors.Add(new PinCodeRun(text.Length, decoded.Length, inherited ?? foreground));
                     text.Append(decoded);
                     return;
                 }
@@ -87,8 +87,15 @@ internal static class ClipboardCodeRenderer
                 if (tag is not ("root" or "div" or "span" or "pre" or "code" or "br")) return;
                 if (tag == "br") { text.Append('\n'); return; }
                 string style = (string?)element.Attribute("style") ?? "";
-                string color = ReadColor(style, "color") ?? inherited;
-                if (tag is "div" or "pre" or "code") background = ReadColor(style, "background-color") ?? background;
+                if (tag is "div" or "pre" or "code" && ReadColor(style, "background-color", background) is { } fill)
+                {
+                    background = fill;
+                    // A browser can provide just the paper colour, leaving text to the reader.
+                    uint rgb = uint.Parse(fill.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                    foreground = (rgb >> 16) * 299 + ((rgb >> 8) & 255) * 587 + (rgb & 255) * 114 > 128000
+                        ? "#202020" : "#DCDCDC";
+                }
+                string? color = ReadColor(style, "color", background) ?? inherited;
                 // The editor's block names its font once, on the outermost element that sets one.
                 if (!metricsRead && tag is ("div" or "pre" or "code") && ReadDeclaration(style, "font-size") is not null)
                 {
@@ -98,7 +105,7 @@ internal static class ClipboardCodeRenderer
                 foreach (XNode child in element.Nodes()) Visit(child, color, depth + 1);
                 if (tag == "div" && text.Length > 0 && text[^1] != '\n') text.Append('\n');
             }
-            Visit(root, foreground);
+            Visit(root, null);
             string preview = text.ToString().TrimEnd('\r', '\n');
             // Markup must describe the Unicode payload. Hidden/script text cannot replace it.
             static string Compact(string value) => string.Concat(value.Where(static c => !char.IsWhiteSpace(c)));
@@ -134,18 +141,30 @@ internal static class ClipboardCodeRenderer
         // The drawing retains vector glyphs until RenderTargetBitmap rasterises them.
         var formatted = new FormattedText(document.DisplayText, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
             new Typeface(FontFamilyFor(document), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), FontSizeFor(document), ColorBrush(document.Foreground), 1)
-        { MaxTextWidth = 1152, MaxTextHeight = 852, LineHeight = LineHeightFor(document), Trimming = TextTrimming.CharacterEllipsis };
+        { MaxTextWidth = 1152, MaxTextHeight = 852 + LineHeightFor(document), LineHeight = LineHeightFor(document), Trimming = TextTrimming.CharacterEllipsis };
         foreach (PinCodeRun run in document.Runs)
         {
             formatted.SetForegroundBrush(ColorBrush(run.Color), run.Start, run.Length);
         }
-        int width = Math.Clamp((int)Math.Ceiling(formatted.WidthIncludingTrailingWhitespace) + (2 * HorizontalPaddingDip), 240, 1200);
-        int height = Math.Clamp((int)Math.Ceiling(formatted.Height) + (2 * VerticalPaddingDip), 80, 900);
+        // Measure one extra line because wrapping and editor line height decide the actual cut.
+        FormattedText? continuation = null;
+        if (formatted.Height > 852)
+        {
+            formatted.MaxTextHeight = 820;
+            continuation = new FormattedText(UiText.Get("Pin_MarkdownContinued"), UiText.Culture, FlowDirection.LeftToRight,
+                new Typeface(SystemFonts.MessageFontFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
+                TypeScale.Content.MarkdownFallback, ColorBrush(document.Foreground), 1);
+        }
+        double textWidth = Math.Max(formatted.WidthIncludingTrailingWhitespace, continuation?.Width ?? 0);
+        int width = Math.Clamp((int)Math.Ceiling(textWidth) + (2 * HorizontalPaddingDip), 240, 1200);
+        int height = Math.Clamp((int)Math.Ceiling(formatted.Height) + (2 * VerticalPaddingDip) + (continuation is null ? 0 : 32), 80, 900);
         var visual = new DrawingVisual();
         using (DrawingContext drawing = visual.RenderOpen())
         {
             drawing.DrawRectangle(ColorBrush(document.Background), null, ClipboardTextRenderer.PixelBounds(width, height, scale));
             drawing.DrawText(formatted, new Point(HorizontalPaddingDip, VerticalPaddingDip));
+            if (continuation is not null)
+                drawing.DrawText(continuation, new Point(HorizontalPaddingDip, height - VerticalPaddingDip - continuation.Height));
         }
         return ClipboardTextRenderer.RenderFrozen(visual, width, height, scale);
     }
@@ -256,16 +275,50 @@ internal static class ClipboardCodeRenderer
         return null;
     }
 
-    private static string? ReadColor(string style, string property)
+    private static string? ReadColor(string style, string property, string backdrop)
     {
-        foreach (string declaration in style.Split(';'))
-        {
-            string[] pair = declaration.Split(':', 2);
-            if (pair.Length != 2 || !pair[0].Trim().Equals(property, StringComparison.OrdinalIgnoreCase)) continue;
-            string value = pair[1].Trim();
-            if (value.Length != 7 || value[0] != '#' || !uint.TryParse(value.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint rgb)) continue;
+        string? value = ReadDeclaration(style, property);
+        if (value is null) return null;
+        if (value.Length == 7 && value[0] == '#' && uint.TryParse(value.AsSpan(1),
+                NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint rgb))
             return $"#{rgb:X6}";
+
+        int prefix = value.StartsWith("rgb(", StringComparison.OrdinalIgnoreCase) ? 4
+            : value.StartsWith("rgba(", StringComparison.OrdinalIgnoreCase) ? 5 : 0;
+        if (prefix == 0 || !value.EndsWith(')') || value.Length > 128) return null;
+        string channels = value[prefix..^1];
+        string[] parts;
+        if (channels.Contains(','))
+        {
+            parts = channels.Split(',', StringSplitOptions.TrimEntries);
         }
-        return null;
+        else
+        {
+            string[] pair = channels.Split('/');
+            parts = pair[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 3 || pair.Length > 2) return null;
+            if (pair.Length == 2) parts = [.. parts, pair[1].Trim()];
+        }
+
+        if (parts.Length is not (3 or 4)) return null;
+        Span<double> rgba = stackalloc double[] { 0, 0, 0, 1 };
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string part = parts[i];
+            bool percent = part.EndsWith('%');
+            double limit = i == 3 ? 1 : 255;
+            if (!double.TryParse(percent ? part[..^1] : part, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)
+                || !double.IsFinite(number) || number < 0 || number > (percent ? 100 : limit)) return null;
+            rgba[i] = percent ? number * limit / 100 : number;
+        }
+
+        // Persist an opaque #RRGGBB run. F2, zoom rendering and session restore all use that same colour.
+        int result = 0;
+        for (int i = 0; i < 3; i++)
+        {
+            int under = int.Parse(backdrop.AsSpan(1 + i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            result = (result << 8) | (int)Math.Round(rgba[i] * rgba[3] + under * (1 - rgba[3]), MidpointRounding.AwayFromZero);
+        }
+        return $"#{result:X6}";
     }
 }

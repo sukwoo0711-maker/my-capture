@@ -20,7 +20,7 @@ internal sealed partial class AnnotationEditorControl
     // without producing a new history entry. Re-arm just that skipped snapshot.
     private void ResumeDeferredDraft()
     {
-        if (!_draftDeferred || _completed || _commitInProgress || _redactionInProgress || _mosaicClosed) return;
+        if (!_draftDeferred || _completed || _commitInProgress || RedactionBusy || _mosaicClosed) return;
         _draftDeferred = false;
         DraftChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -28,7 +28,7 @@ internal sealed partial class AnnotationEditorControl
     internal Task<DraftSnapshot?> CaptureDraftAsync()
     {
         if (_completed) return Task.FromResult<DraftSnapshot?>(null);
-        if (_commitInProgress || _redactionInProgress)
+        if (_commitInProgress || RedactionBusy)
         {
             _draftDeferred = true;
             return Task.FromResult<DraftSnapshot?>(null);

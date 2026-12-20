@@ -452,13 +452,17 @@ internal sealed partial class PinManager
     }
 
     /// <summary>Places the captured pixels back at their physical screen origin, at 100%.</summary>
-    internal PinWindow PinImageAtRegion(BitmapSource image, CaptureProvenance provenance, RectD region, PinCaptureLink? link = null)
+    internal PinWindow PinImageAtRegion(BitmapSource image, CaptureProvenance provenance, RectD region, PinCaptureLink? link = null,
+        RegionHistoryEntry? source = null)
     {
         MonitorInfo monitor = MonitorWindowPlacement.MonitorFor(
             ReadRestoreMonitorsForTest?.Invoke() ?? MonitorEnumerator.GetAll(), region)
             ?? ReadPlacementMonitorForTest?.Invoke() ?? MonitorEnumerator.GetFromCursor();
         return OpenPin(PinContent.FromImage(image, provenance: provenance) with { CaptureLink = link }, activate: true,
-            screenOrigin: region, captureMonitor: monitor);
+            screenOrigin: region, captureMonitor: monitor,
+            refreshTarget: source is not null && CaptureOriginalArea is not null && source.ScreenRegion == region
+                && region.Width == image.PixelWidth && region.Height == image.PixelHeight
+                ? new PinRefreshTarget(this, source) : null);
     }
 
     /// <summary>
@@ -468,7 +472,7 @@ internal sealed partial class PinManager
         OpenPin(PinContent.FromText(image, originalText, isTable), activate: true);
 
     private PinWindow OpenPin(PinContent content, bool activate, RectD? screenOrigin = null, MonitorInfo? captureMonitor = null,
-        SpreadsheetSelectionView? spreadsheetView = null)
+        SpreadsheetSelectionView? spreadsheetView = null, PinRefreshTarget? refreshTarget = null)
     {
         PinSettings settings = _settings();
         MonitorInfo monitor = captureMonitor ?? ReadPlacementMonitorForTest?.Invoke() ?? MonitorEnumerator.GetFromCursor();
@@ -520,7 +524,8 @@ internal sealed partial class PinManager
             settings.InitialOpacity,
             settings.ZoomStep);
 
-        var pin = new PinWindow(content, state, placement.Left, placement.Top, _settings, dragInput: CreateDragInputForTest?.Invoke(), recognizeSelection: RecognizeSelection);
+        var pin = new PinWindow(content, state, placement.Left, placement.Top, _settings, dragInput: CreateDragInputForTest?.Invoke(), recognizeSelection: RecognizeSelection,
+            refreshTarget: refreshTarget);
         TryUseNativeHost(pin, content, settings, state,
             screenOrigin?.Left ?? placement.Left * scale, screenOrigin?.Top ?? placement.Top * scale, scale);
         if (screenOrigin is { } origin)

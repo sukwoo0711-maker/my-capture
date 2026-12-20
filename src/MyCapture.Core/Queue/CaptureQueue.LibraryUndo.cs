@@ -40,7 +40,7 @@ public sealed partial class CaptureQueue
                 before[i].Apply(records[i]);
                 records[i].UpdatedAt = now;
             }
-            try { await PublishTagsAsync(records, reservation); }
+            try { await PublishMetadataBatchAsync(records, reservation); }
             catch
             {
                 for (int i = 0; i < after.Length; i++)
@@ -48,7 +48,7 @@ public sealed partial class CaptureQueue
                     after[i].Apply(records[i]);
                     if (records[i].UpdatedAt == now) records[i].UpdatedAt = times[i];
                 }
-                await CorrectTagsAsync(records);
+                await CorrectMetadataBatchAsync(records);
                 throw;
             }
             UpdatePinPressureFlag();
@@ -80,12 +80,12 @@ public sealed partial class CaptureQueue
             DateTimeOffset time = record.UpdatedAt;
             DateTimeOffset now = DateTimeOffset.Now;
             after.Apply(record); record.UpdatedAt = now;
-            try { await PublishTagsAsync([record], reservation); }
+            try { await PublishMetadataBatchAsync([record], reservation); }
             catch (Exception originalFailure)
             {
                 before.Apply(record);
                 if (record.UpdatedAt == now) record.UpdatedAt = time;
-                try { await CorrectTagsAsync([record]); }
+                try { await CorrectMetadataBatchAsync([record]); }
                 catch (Exception correctionFailure)
                 {
                     throw new AggregateException("Organization publication and its corrective write failed.",
@@ -114,12 +114,12 @@ public sealed partial class CaptureQueue
             DateTimeOffset time = record.UpdatedAt;
             DateTimeOffset now = DateTimeOffset.Now;
             after.Apply(record); record.UpdatedAt = now;
-            try { await PublishTagsAsync([record], reservation); }
+            try { await PublishMetadataBatchAsync([record], reservation); }
             catch
             {
                 before.Apply(record);
                 if (record.UpdatedAt == now) record.UpdatedAt = time;
-                await CorrectTagsAsync([record]);
+                await CorrectMetadataBatchAsync([record]);
                 throw;
             }
             LibraryUndo.Record(LibraryUndoKind.Pin, () => RestoreMetadataAsync([before], [after]));

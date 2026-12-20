@@ -147,7 +147,7 @@ internal sealed partial class PinWindow
     internal Action? BeforeNativeEditRefreshForTest { get; set; }
 
     private bool CanEditImage => !_isClosed && _contentKind == PinContentKind.Image
-        && !IsTextSelectionMode && !IsRecognizingSelection;
+        && !_readingBehindPin && !IsTextSelectionMode && !IsRecognizingSelection;
 
     // A small picture fits inside the work area. An oversized one may slide across it
     // while keeping the work area covered and the picture reachable.
@@ -184,6 +184,20 @@ internal sealed partial class PinWindow
 
     internal void ReplaceEditedPicture(BitmapSource image, PinCaptureLink link, PinEditTransform? transform = null)
     {
+        PinContent source = PinnedContent;
+        PreviousCapture = null;
+        RefreshTarget = null;
+        ReplacePicture(PinContent.FromImage(image, source.SourcePageUrl, source.Provenance) with
+        {
+            CaptureLink = link,
+            PendingProvenance = source.PendingProvenance,
+        }, transform);
+    }
+
+    private void ReplacePicture(PinContent replacement, PinEditTransform? transform)
+    {
+        BitmapSource image = replacement.Image;
+        InvalidateDelayedTextCopy();
         PinContent original = PinnedContent;
         var (width, height, zoom) = TranslationSourceView;
         bool resized = image.PixelWidth != original.PixelWidth || image.PixelHeight != original.PixelHeight;
@@ -203,11 +217,7 @@ internal sealed partial class PinWindow
         _naturalSizeBeforeTranslation = null;
         _pictureViewBeforeDocument = null;
         _chrome.Background = null;
-        _content = PinContent.FromImage(image, original.SourcePageUrl, original.Provenance) with
-        {
-            CaptureLink = link,
-            PendingProvenance = original.PendingProvenance,
-        };
+        _content = replacement;
         // The original's DIP-to-pixel ratio follows its creation monitor, even after a move.
         _state.ReplaceImageSize(resized ? width * image.PixelWidth / oldPixels.Width : width,
             resized ? height * image.PixelHeight / oldPixels.Height : height);

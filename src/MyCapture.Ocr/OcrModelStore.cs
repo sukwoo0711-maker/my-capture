@@ -300,7 +300,7 @@ internal sealed class OcrModelStore
             stall.CancelAfter(Timeout.InfiniteTimeSpan);
             await WriteVerifiedAsync(source, temp, file, stall, cancellationToken, progress).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            CopyModelFile(temp, destination);
+            CommitModelFile(temp, destination);
             _log.LogInformation("Stored OCR model {File}", file.FileName);
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
@@ -367,6 +367,7 @@ internal sealed class OcrModelStore
             progress?.Invoke(length);
         }
         await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+        output.Flush(flushToDisk: true);
         return (length, Convert.ToHexString(hash.GetHashAndReset()));
     }
 
@@ -405,7 +406,7 @@ internal sealed class OcrModelStore
         }
     }
 
-    private void CopyModelFile(string source, string destination)
+    private void CommitModelFile(string source, string destination)
     {
         VerificationState state = VerificationFor(destination);
         lock (state)
@@ -413,7 +414,9 @@ internal sealed class OcrModelStore
             state.Verified = null;
             source = ValidateModelPath(source);
             destination = ValidateModelPath(destination);
-            File.Copy(source, destination, overwrite: true);
+            // Both names are siblings. A verified model becomes visible in one rename,
+            // so other readers can never open a partially copied model.
+            File.Move(source, destination, overwrite: true);
         }
     }
 

@@ -1494,6 +1494,7 @@
     <comment>src\MyCapture.App\App.xaml.cs</comment>
   </data>
   <data name="ScrollCapture_CancelHintEsc" xml:space="preserve"><value>취소하려면 Esc 키를 누르거나 트레이 메뉴에서 ‘스크롤 캡처 취소’를 선택하십시오.</value></data>
+  <data name="ScrollCapture_FinishHint" xml:space="preserve"><value>Enter를 누르면 이어 붙인 부분까지 저장합니다.</value></data>
   <data name="Text_8300472A5BE3" xml:space="preserve">
     <value>설정된 빠른 저장 폴더에 원본 해상도의 PNG 파일로 저장합니다.</value>
     <comment>src\MyCapture.App\Pinning\PinWindow.cs</comment>
@@ -3368,8 +3369,8 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Pin.Group.Help" xml:space="preserve"><value>핀을 드래그하거나 방향키로 옮기면 같은 그룹의 보이는 핀도 함께 이동합니다.</value></data>
   <data name="Pin.Group.Add" xml:space="preserve"><value>그룹에 핀 추가</value></data>
   <data name="Pin.Group.All" xml:space="preserve"><value>그룹이 없는 핀 모두 추가</value></data>
-  <data name="Pin.Group.Candidate" xml:space="preserve"><value>핀 {0} · {1} × {2}</value></data>
-  <data name="Pin.Group.Join" xml:space="preserve"><value>핀 {0}의 그룹에 참여 · {1} × {2}</value></data>
+  <data name="Pin.Group.Candidate" xml:space="preserve"><value>핀 {0} · {1}</value></data>
+  <data name="Pin.Group.Join" xml:space="preserve"><value>핀 {0}의 그룹에 참여 · {1}</value></data>
   <data name="Pin.Group.Row" xml:space="preserve"><value>가로로 정렬</value></data>
   <data name="Pin.Group.Column" xml:space="preserve"><value>세로로 정렬</value></data>
   <data name="Pin.Group.SpaceAcross" xml:space="preserve"><value>가로 간격 균등 배분</value></data>
@@ -4135,6 +4136,9 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="SettingsStructure_Backup" xml:space="preserve"><value>백업·이전 데이터</value></data>
   <data name="SettingsStructure_AdditionalShortcuts" xml:space="preserve"><value>추가 단축키</value></data>
   <data name="SettingsStructure_ShortcutConflicts" xml:space="preserve"><value>키 우선권·충돌</value></data>
+  <data name="Hotkey.Exclusions" xml:space="preserve"><value>단축키를 사용하지 않을 프로그램</value></data>
+  <data name="Hotkey.ExclusionsHint" xml:space="preserve"><value>지정한 프로그램을 사용하는 동안 MyCapture 단축키를 끕니다. Code.exe, WindowsTerminal.exe처럼 실행 파일 이름을 쉼표로 구분해 입력하십시오.</value></data>
+  <data name="Hotkey.ExclusionsInvalid" xml:space="preserve"><value>경로를 제외한 .exe 파일 이름을 쉼표로 구분해 입력하십시오.</value></data>
   <data name="SettingsStructure_Library" xml:space="preserve"><value>라이브러리</value></data>
   <data name="SettingsStructure_Guide" xml:space="preserve"><value>변화 보기</value></data>
   <data name="SettingsStructure_Compare" xml:space="preserve"><value>결과 비교</value></data>
@@ -4311,6 +4315,21 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Combine.Grid" xml:space="preserve"><value>격자</value></data>
   <data name="Combine.Gap" xml:space="preserve"><value>간격 (px)</value></data>
   <data name="Combine.Columns" xml:space="preserve"><value>열 개수</value></data>
+  <data name="Editor.Eyedropper" xml:space="preserve"><value>스포이드</value></data>
+  <data name="Editor.EyedropperHint" xml:space="preserve"><value>캔버스에서 사용할 색을 선택합니다. Esc로 취소합니다.</value></data>
+  <data name="Editor.ZoomHint" xml:space="preserve"><value>Ctrl+휠로 확대하거나 축소합니다. Ctrl+0으로 화면에 맞추고 Ctrl+1로 원본 크기를 봅니다.</value></data>
+  <data name="Editor.PasteUnavailable" xml:space="preserve"><value>클립보드에서 이미지나 텍스트를 가져올 수 없습니다.</value></data>
+  <data name="Editor.Paste" xml:space="preserve"><value>이미지 또는 텍스트 붙여넣기</value></data>
+  <data name="Combine.Height" xml:space="preserve"><value>높이 맞춤 (px)</value></data>
+  <data name="Combine.InvalidHeight" xml:space="preserve"><value>높이는 1~{0}px 사이의 정수로 입력합니다.</value></data>
+  <data name="Gallery.Preview.Hint" xml:space="preserve"><value>← → 이미지 이동    F3 핀    E 편집    Esc 닫기</value></data>
+  <data name="GifExport.CopyFile" xml:space="preserve"><value>GIF 파일 복사</value></data>
+  <data name="GifExport.CopiedFile" xml:space="preserve"><value>GIF 파일을 복사했습니다.</value></data>
+  <data name="GifExport.CopyFailed" xml:space="preserve"><value>GIF 파일을 복사하지 못했습니다.</value></data>
+  <data name="Gallery.Compare.Diff" xml:space="preserve"><value>차이 강조</value></data>
+  <data name="Gallery.Compare.Count" xml:space="preserve"><value>다른 픽셀 {0:N0}개</value></data>
+  <data name="Gallery.Compare.Same" xml:space="preserve"><value>일치</value></data>
+  <data name="Gallery.Compare.Calculating" xml:space="preserve"><value>비교 중</value></data>
   <data name="Combine.Width" xml:space="preserve"><value>너비 맞춤 (px)</value></data>
   <data name="Combine.Numbered" xml:space="preserve"><value>이미지 위에 번호 표시</value></data>
   <data name="Combine.Preview" xml:space="preserve"><value>합친 이미지 미리보기</value></data>
@@ -5740,7 +5759,22 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Pin_Collapse" xml:space="preserve"><value>접기</value></data>
   <data name="Pin_Expand" xml:space="preserve"><value>펼치기</value></data>
   <data name="Pin_CollapseGesture" xml:space="preserve"><value>Shift+더블클릭</value></data>
-  <data name="Pin_CollapsedTip" xml:space="preserve"><value>더블클릭하면 핀을 펼칩니다.</value></data>
+  <data name="Pin_CollapsedTip" xml:space="preserve"><value>더블클릭하면 핀을 펼칩니다. 핀 위에서 Alt를 누르는 동안 내용을 미리 봅니다.</value></data>
+  <data name="Pin_Peek" xml:space="preserve"><value>접힌 핀 미리 보기</value></data>
+  <data name="Pin_PeekGesture" xml:space="preserve"><value>Alt+마우스 올리기</value></data>
+  <data name="Pin_Extract" xml:space="preserve"><value>텍스트·표 추출</value></data>
+  <data name="Pin_ExportTable" xml:space="preserve"><value>형식 지정 복사</value></data>
+  <data name="Pin_MarkdownTable" xml:space="preserve"><value>Markdown 표</value></data>
+  <data name="Pin_CsvTable" xml:space="preserve"><value>CSV</value></data>
+  <data name="Pin_JsonTable" xml:space="preserve"><value>JSON 배열</value></data>
+  <data name="Pin_ExportLarge" xml:space="preserve"><value>표가 너무 큽니다. F2에서 일부 셀을 선택한 뒤 다시 시도하십시오.</value></data>
+  <data name="Pin_Refresh" xml:space="preserve"><value>원본 영역 다시 캡처</value></data>
+  <data name="Pin_UndoRefresh" xml:space="preserve"><value>다시 캡처 취소</value></data>
+  <data name="Pin_RefreshUnavailable" xml:space="preserve"><value>원본 화면이나 배율이 변경되어 다시 캡처할 수 없습니다.</value></data>
+  <data name="Pin_RefreshFailed" xml:space="preserve"><value>원본 영역을 다시 캡처할 수 없습니다.</value></data>
+  <data name="Pin_RefreshEdited" xml:space="preserve"><value>편집기를 닫은 후 다시 시도하십시오.</value></data>
+  <data name="Pin_Refreshed" xml:space="preserve"><value>다시 캡처됨 · Ctrl+Z로 실행 취소</value></data>
+  <data name="Pin_Undone" xml:space="preserve"><value>이전 이미지 복원됨</value></data>
   <data name="Tray_PinCollapsed" xml:space="preserve"><value>접힘</value></data>
   <data name="Pin_EditSaved" xml:space="preserve"><value>편집본 저장됨</value></data>
   <data name="Pin_EditUnapplied" xml:space="preserve"><value>편집본을 라이브러리에 저장했지만 원래 핀에 반영할 수 없습니다. 새 핀으로 여시겠습니까?</value></data>
@@ -5849,8 +5883,8 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Batch.Count" xml:space="preserve"><value>{0}  ·  {1}개</value></data>
   <data name="Batch.Cancel" xml:space="preserve"><value>취소</value></data>
   <data name="Batch.Undo" xml:space="preserve"><value>실행 취소</value></data>
-  <data name="Batch.Hint" xml:space="preserve"><value>드래그로 추가·이동  ·  오른쪽 아래로 크기 조절  ·  Ctrl 드래그로 겹쳐 선택  ·  Delete 삭제  ·  Tab 도구 이동</value></data>
-  <data name="Batch.SingleHint" xml:space="preserve"><value>드래그로 영역 지정  ·  오른쪽 아래로 크기 조절  ·  Tab 도구 이동</value></data>
+  <data name="Batch.Hint" xml:space="preserve"><value>드래그로 추가·이동  ·  오른쪽 아래로 크기 조절  ·  Ctrl 드래그로 겹쳐 선택  ·  Delete 삭제  ·  F6 도구 이동</value></data>
+  <data name="Batch.SingleHint" xml:space="preserve"><value>드래그로 영역 지정  ·  오른쪽 아래로 크기 조절  ·  F6 도구 이동</value></data>
   <data name="Batch.Next" xml:space="preserve"><value>다음 캡처</value></data>
   <data name="Batch.Reset" xml:space="preserve"><value>영역 변경</value></data>
   <data name="Batch.Done" xml:space="preserve"><value>완료</value></data>

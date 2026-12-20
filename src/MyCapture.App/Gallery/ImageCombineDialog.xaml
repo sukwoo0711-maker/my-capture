@@ -125,6 +125,12 @@
                     <TextBox x:Name="WidthPixels" IsEnabled="{Binding IsChecked, ElementName=MatchWidth}"
                              Grid.Column="1" MaxLength="5" AutomationProperties.Name="{loc:Text Combine.Width}" />
                 </Grid>
+                <Grid x:Name="HeightRow" Margin="0,0,0,4" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="92" /></Grid.ColumnDefinitions>
+                    <CheckBox x:Name="MatchHeight" Content="{loc:Text Combine.Height}" VerticalAlignment="Center" />
+                    <TextBox x:Name="HeightPixels" IsEnabled="{Binding IsChecked, ElementName=MatchHeight}"
+                             Grid.Column="1" MaxLength="5" AutomationProperties.Name="{loc:Text Combine.Height}" />
+                </Grid>
                 <CheckBox x:Name="Numbered" Content="{loc:Text Combine.Numbered}" />
                 <Border Height="1" Margin="0,15,0,15" Background="{DynamicResource Border.Subtle}" />
                 <TextBlock Text="{loc:Text ContactSheet.Order}" Style="{StaticResource Section}" Margin="0,0,0,8" />

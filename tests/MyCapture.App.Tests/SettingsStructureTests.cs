@@ -33,7 +33,7 @@ public sealed class SettingsStructureTests
         (SettingsSection.Pins, "RestoreOpenPinsOnLaunch CloseOnDoubleClick SnapWhileDragging InitialOpacity ZoomStep ClosedWindowRestoreLimit LightweightImagePins"),
         (SettingsSection.Text, "OcrQuality PreferredLanguages CacheResults"),
         (SettingsSection.Storage, "QuickSaveDirectoryOverride FileNamePattern CapturesDirectoryOverride ImageRetentionHours UseCurrentFolderForNewCaptures FolderFilePrefix MaxItems ThumbnailLongEdge ShowSourceWindowTitle GitHubIssueUrl GitHubToken"),
-        (SettingsSection.Shortcuts, "AlwaysShowShortcutHints CaptureHotkey RecordRegionHotkey CaptureTextHotkey PasteToScreenHotkey HideAllPinsHotkey CaptureWindowHotkey CaptureFullScreenHotkey RepeatLastRegionHotkey ScrollingCaptureHotkey DelayedCaptureHotkey PauseRecordingHotkey OpenLibraryHotkey ToggleClickThroughHotkey RestoreClosedPinHotkey UploadGitHubImageHotkey ForceCoreShortcuts"),
+        (SettingsSection.Shortcuts, "AlwaysShowShortcutHints CaptureHotkey RecordRegionHotkey OpenLibraryHotkey CaptureTextHotkey PasteToScreenHotkey HideAllPinsHotkey ForceCoreShortcuts CaptureWindowHotkey CaptureFullScreenHotkey RepeatLastRegionHotkey ScrollingCaptureHotkey DelayedCaptureHotkey PauseRecordingHotkey ToggleClickThroughHotkey RestoreClosedPinHotkey UploadGitHubImageHotkey ExcludedHotkeyPrograms"),
         (SettingsSection.General, "Language Theme LaunchAtLogin"),
         (SettingsSection.About, "AutoCheckUpdates"),
     ];
@@ -41,7 +41,7 @@ public sealed class SettingsStructureTests
     [Fact]
     public void EveryOriginalBindingAndManualControlSurvives()
     {
-        const string original = "AbortOnFocusLoss AfterCapture AlwaysShowKeyPanel AlwaysShowShortcutHints AutoCheckUpdates AutoDetectWindows BlurRadius CacheResults CaptureFullScreenHotkey CaptureGuideColorHex CaptureGuideColorMode CaptureHotkey CaptureTextHotkey CaptureWindowHotkey CapturesDirectoryOverride CloseOnDoubleClick ClosedWindowRestoreLimit ColorFormat DelaySeconds DelayedCaptureHotkey FileNamePattern FolderFilePrefix FontSize ForceCoreShortcuts GitHubIssueUrl Header HideAllPinsHotkey HighlighterOpacityPercent IncludeCursor InitialOpacity IsCustomCaptureGuideColor IsExpanded IsKeyboardFocused IsMouseOver Language LaunchAtLogin LightweightImagePins MaxItems MosaicBlockSize NotifyOnQuickSave OcrQuality OpenLibraryHotkey PasteToScreenHotkey PauseRecordingHotkey PlayCaptureSound PreferredLanguages QuickSaveDirectoryOverride RecordRegionHotkey RecordingCaptureMode RecordingCursorHighlight RecordingFrameRate RecordingIncludeCursor RecordingPresetHeight RecordingPresetWidth RecordingStartDelaySeconds RecordingWatermarkEnabled RegionHistoryLimit RepeatLastRegionHotkey RestoreClosedPinHotkey RestoreOpenPinsOnLaunch ScrollingCaptureHotkey ShowMagnifier ShowSelectionGrid ShowSourceWindowTitle SnapWhileDragging StrokeThickness Text Theme ThumbnailLongEdge ToggleClickThroughHotkey UploadGitHubImageHotkey UseCurrentFolderForNewCaptures UseRecordingDraggedSize UseRecordingFixedSize UseRecordingStartDelay ZoomStep";
+        const string original = "AbortOnFocusLoss AfterCapture AlwaysShowKeyPanel AlwaysShowShortcutHints AutoCheckUpdates AutoDetectWindows BlurRadius CacheResults CaptureFullScreenHotkey CaptureGuideColorHex CaptureGuideColorMode CaptureHotkey CaptureTextHotkey CaptureWindowHotkey CapturesDirectoryOverride CloseOnDoubleClick ClosedWindowRestoreLimit ColorFormat DelaySeconds DelayedCaptureHotkey ExcludedHotkeyPrograms FileNamePattern FolderFilePrefix FontSize ForceCoreShortcuts GitHubIssueUrl Header HideAllPinsHotkey HighlighterOpacityPercent IncludeCursor InitialOpacity IsCustomCaptureGuideColor IsExpanded IsKeyboardFocused IsMouseOver Language LaunchAtLogin LightweightImagePins MaxItems MosaicBlockSize NotifyOnQuickSave OcrQuality OpenLibraryHotkey PasteToScreenHotkey PauseRecordingHotkey PlayCaptureSound PreferredLanguages QuickSaveDirectoryOverride RecordRegionHotkey RecordingCaptureMode RecordingCursorHighlight RecordingFrameRate RecordingIncludeCursor RecordingPresetHeight RecordingPresetWidth RecordingStartDelaySeconds RecordingWatermarkEnabled RegionHistoryLimit RepeatLastRegionHotkey RestoreClosedPinHotkey RestoreOpenPinsOnLaunch ScrollingCaptureHotkey ShowMagnifier ShowSelectionGrid ShowSourceWindowTitle SnapWhileDragging StrokeThickness Text Theme ThumbnailLongEdge ToggleClickThroughHotkey UploadGitHubImageHotkey UseCurrentFolderForNewCaptures UseRecordingDraggedSize UseRecordingFixedSize UseRecordingStartDelay ZoomStep";
         using Stream stream = typeof(SettingsStructureTests).Assembly.GetManifestResourceStream("SettingsFixture.Window.xaml")!;
         using var reader = new StreamReader(stream);
         string markup = reader.ReadToEnd();
@@ -51,7 +51,7 @@ public sealed class SettingsStructureTests
         XElement root = XDocument.Parse(markup).Root!;
         foreach (string name in new[] { "FontFamilyBox", "RetentionChoiceBox", "GitHubTokenBox", "RecordingWatermarkSettingsButton" })
             Assert.Single(root.Descendants(), element => (string?)element.Attribute(x + "Name") == name);
-        Assert.Equal(74, SettingsSectionCatalog.Fields.Count);
+        Assert.Equal(75, SettingsSectionCatalog.Fields.Count);
         Assert.Equal(SettingsSectionCatalog.Fields.Count, SettingsSectionCatalog.Fields.Select(field => field.DraftProperty).Distinct().Count());
     }
 
@@ -120,7 +120,7 @@ public sealed class SettingsStructureTests
     [Fact]
     public Task SearchRevealsFoldedRowsAndNeverIndexesSecretValues() => Isolated(nameof(SearchRevealsFoldedRowsAndNeverIndexesSecretValues), () => WithWindow(window =>
     {
-        foreach (string property in new[] { "DelaySeconds", "RecordingCaptureMode", "ZoomStep", "MaxItems", "ShowSourceWindowTitle", "GitHubIssueUrl", "CaptureWindowHotkey", "ForceCoreShortcuts" })
+        foreach (string property in new[] { "DelaySeconds", "RecordingCaptureMode", "ZoomStep", "MaxItems", "ShowSourceWindowTitle", "GitHubIssueUrl", "CaptureWindowHotkey", "ExcludedHotkeyPrograms" })
         {
             SettingsFieldDefinition field = SettingsSectionCatalog.Find(property)!;
             var fold = (Expander)window.FindName(field.GroupName!);
@@ -136,6 +136,9 @@ public sealed class SettingsStructureTests
             Assert.NotNull(window.FirstSearchMatch);
         }
         var draft = (SettingsDraft)window.DataContext;
+        draft.ExcludedHotkeyPrograms = "synthetic-private-app-427.exe";
+        window.FilterSettings(draft.ExcludedHotkeyPrograms);
+        Assert.Null(window.FirstSearchMatch);
         draft.GitHubToken = "synthetic-private-token-427";
         window.FilterSettings(draft.GitHubToken);
         Assert.Null(((TabControl)window.FindName("CategoryTabs")).SelectedItem);

@@ -38,7 +38,7 @@ public sealed class PinCollapseTests
             Assert.Equal(54, pin.Height);
             var thumbnail = Assert.IsAssignableFrom<BitmapSource>(pin.ImageSourceForTest);
             Assert.True(thumbnail.PixelWidth <= 160 * VisualTreeHelper.GetDpi(pin).DpiScaleX);
-            Assert.Equal("Double-click to expand the pin.", pin.ToolTip);
+            Assert.Equal("Double-click to expand the pin. Hold Alt over the pin for a preview.", pin.ToolTip);
             input.Modifiers = ModifierKeys.None;
             input.DoubleClick(pin);
             Assert.False(pin.IsClosed);

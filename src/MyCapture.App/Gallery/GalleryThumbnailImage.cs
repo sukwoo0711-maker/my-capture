@@ -1,5 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using System.Windows.Media.Animation;
 using MyCapture.App.Themes;
 
@@ -30,7 +32,78 @@ public sealed class GalleryThumbnailImage : Image
 
     private AnimationTimeline? _fade;
 
-    public GalleryThumbnailImage() => Unloaded += (_, _) => StopFade();
+    private GalleryItemViewModel? _tile;
+    private ScrollViewer? _viewport;
+    private bool _inViewport;
+
+    public GalleryThumbnailImage()
+    {
+        Loaded += (_, _) =>
+        {
+            for (DependencyObject? node = VisualTreeHelper.GetParent(this); node is not null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (node is not ScrollViewer viewer || viewer.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled) continue;
+                _viewport = viewer;
+            }
+            // The inner tile row may have its own ScrollViewer. The outer one moves
+            // the rows and determines whether this card is in the library viewport.
+            if (_viewport is not null) _viewport.ScrollChanged += OnScrollChanged;
+            Track(DataContext as GalleryItemViewModel);
+        };
+        Unloaded += (_, _) =>
+        {
+            if (_viewport is not null) _viewport.ScrollChanged -= OnScrollChanged;
+            _viewport = null;
+            Track(null);
+            StopFade();
+        };
+        DataContextChanged += (_, args) =>
+        {
+            if (IsLoaded) Track(args.NewValue as GalleryItemViewModel);
+        };
+        IsVisibleChanged += (_, _) => UpdateViewport();
+        SizeChanged += (_, _) => UpdateViewport();
+    }
+
+    private void OnScrollChanged(object sender, ScrollChangedEventArgs e) => UpdateViewport();
+
+    private void Track(GalleryItemViewModel? tile)
+    {
+        if (ReferenceEquals(_tile, tile))
+        {
+            UpdateViewport();
+            return;
+        }
+        _tile?.ChangeVisiblePresenters(_inViewport ? -1 : 0);
+        _tile = tile;
+        _inViewport = false;
+        UpdateViewport();
+    }
+
+    private void UpdateViewport()
+    {
+        if (_tile is null) return;
+        // Image has zero desired size until the first decode. Use the preview slot
+        // for that first visibility check.
+        Rect slot = LayoutInformation.GetLayoutSlot(this);
+        bool visible = IsVisible && slot.Width > 0 && slot.Height > 0;
+        if (visible && _viewport is { } viewer)
+        {
+            visible = viewer.IsAncestorOf(this);
+            if (visible)
+            {
+                var parent = (Visual)VisualTreeHelper.GetParent(this);
+                Rect bounds = parent == viewer ? slot : parent.TransformToAncestor(viewer).TransformBounds(slot);
+                visible = bounds.Right > 0 && bounds.Bottom > 0
+                    && bounds.Left < viewer.ActualWidth && bounds.Top < viewer.ActualHeight;
+            }
+        }
+        // A realized row just ahead of the viewport may preload at low priority.
+        // Once the user scrolls past it, cancel until the card returns.
+        if (_inViewport == visible) return;
+        _inViewport = visible;
+        _tile.ChangeVisiblePresenters(visible ? 1 : -1);
+    }
 
     /// <summary>Whether the arrival fade is playing.</summary>
     internal bool IsFading => _fade is not null;

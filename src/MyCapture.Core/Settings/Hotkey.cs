@@ -162,8 +162,29 @@ public sealed record Hotkey
             return true;
         }
 
+        if (upper.Length == 7 && upper.StartsWith("NUMPAD", StringComparison.Ordinal) && upper[6] is >= '0' and <= '9')
+        {
+            virtualKey = 0x60u + (uint)(upper[6] - '0');
+            return true;
+        }
+
         virtualKey = upper switch
         {
+            "NUMPADMULTIPLY" => 0x6A,
+            "NUMPADADD" => 0x6B,
+            "NUMPADSEPARATOR" => 0x6C,
+            "NUMPADSUBTRACT" => 0x6D,
+            "NUMPADDECIMAL" => 0x6E,
+            "NUMPADDIVIDE" => 0x6F,
+            "OEMSEMICOLON" or ";" => 0xBA,
+            "OEMPLUS" or "=" => 0xBB,
+            "OEMMINUS" or "-" => 0xBD,
+            "OEMQUESTION" or "/" => 0xBF,
+            "OEMOPENBRACKETS" or "[" => 0xDB,
+            "OEMPIPE" or "\\" => 0xDC,
+            "OEMCLOSEBRACKETS" or "]" => 0xDD,
+            "OEMQUOTES" or "'" => 0xDE,
+            "OEMBACKSLASH" => 0xE2,
             "INSERT" or "INS" => 0x2D,
             "DELETE" or "DEL" => 0x2E,
             "HOME" => 0x24,
@@ -203,6 +224,22 @@ public sealed record Hotkey
 
         return virtualKey switch
         {
+            >= 0x60 and <= 0x69 => string.Create(CultureInfo.InvariantCulture, $"NumPad{virtualKey - 0x60}"),
+            0x6A => "NumPadMultiply",
+            0x6B => "NumPadAdd",
+            0x6C => "NumPadSeparator",
+            0x6D => "NumPadSubtract",
+            0x6E => "NumPadDecimal",
+            0x6F => "NumPadDivide",
+            0xBA => ";",
+            0xBB => "=",
+            0xBD => "-",
+            0xBF => "/",
+            0xDB => "[",
+            0xDC => "\\",
+            0xDD => "]",
+            0xDE => "'",
+            0xE2 => "OemBackslash",
             0x2D => "Insert",
             0x2E => "Delete",
             0x24 => "Home",

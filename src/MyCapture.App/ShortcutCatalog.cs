@@ -31,6 +31,16 @@ internal static class ShortcutCatalog
         Add(ShortcutScope.Annotation, "EditText", Key.Enter, "Enter");
         Add(ShortcutScope.Annotation, "EditText", Key.F2, "F2");
         Add(ShortcutScope.Annotation, "Copy", Key.C, "Ctrl+C", ModifierKeys.Control);
+        Add(ShortcutScope.Annotation, "Paste", Key.V, "Ctrl+V", ModifierKeys.Control);
+        Add(ShortcutScope.Annotation, "ZoomIn", Key.OemPlus, "Ctrl++", ModifierKeys.Control);
+        Add(ShortcutScope.Annotation, "ZoomIn", Key.OemPlus, "Ctrl++", ModifierKeys.Control | ModifierKeys.Shift);
+        Add(ShortcutScope.Annotation, "ZoomIn", Key.Add, "Ctrl++", ModifierKeys.Control);
+        Add(ShortcutScope.Annotation, "ZoomOut", Key.OemMinus, "Ctrl+−", ModifierKeys.Control);
+        Add(ShortcutScope.Annotation, "ZoomOut", Key.Subtract, "Ctrl+−", ModifierKeys.Control);
+        Add(ShortcutScope.Annotation, "ZoomFit", Key.D0, "Ctrl+0", ModifierKeys.Control);
+        Add(ShortcutScope.Annotation, "ZoomFit", Key.NumPad0, "Ctrl+0", ModifierKeys.Control);
+        Add(ShortcutScope.Annotation, "ZoomActual", Key.D1, "Ctrl+1", ModifierKeys.Control);
+        Add(ShortcutScope.Annotation, "ZoomActual", Key.NumPad1, "Ctrl+1", ModifierKeys.Control);
         Add(ShortcutScope.Annotation, "Save", Key.S, "Ctrl+S", ModifierKeys.Control);
         Add(ShortcutScope.Annotation, "SaveAs", Key.S, "Ctrl+Shift+S", ModifierKeys.Control | ModifierKeys.Shift);
         Add(ShortcutScope.Annotation, "Privacy", Key.R, "Ctrl+Shift+R", ModifierKeys.Control | ModifierKeys.Shift);
@@ -144,6 +154,8 @@ internal static class ShortcutCatalog
         Add(ShortcutScope.Pin, "Edit", Key.E, "Ctrl+E", ModifierKeys.Control);
         Add(ShortcutScope.Pin, "Save", Key.S, "Ctrl+S", ModifierKeys.Control);
         Add(ShortcutScope.Pin, "SelectText", Key.F2, "F2");
+        Add(ShortcutScope.Pin, "Recapture", Key.F5, "F5");
+        Add(ShortcutScope.Pin, "UndoRecapture", Key.Z, "Ctrl+Z", ModifierKeys.Control);
         Add(ShortcutScope.Pin, "Close", Key.Escape, "Esc");
         return definitions.AsReadOnly();
     }
@@ -171,6 +183,8 @@ internal static class ShortcutCatalog
                 Row("EditorObscure_Pixelate", "Mosaic"), Row("EditorBlur_Name", "Blur"),
                 Row("EditorUx_RotateLeftHint", "RotateLeft"), Row("EditorUx_RotateRightHint", "RotateRight"),
                 Row("EditorFlow_CopyAndClose", "Copy"), Row("Shortcuts.DoneInText", "Done"),
+                Row("Editor.Paste", "Paste"), Row("Text_11C2E8E755E4", "ZoomIn"), Row("Text_69D1C5307298", "ZoomOut"),
+                Row("Video.PreviewFit", "ZoomFit"), Row("ExportOptions.OriginalSize", "ZoomActual"),
                 Row("Shortcuts.EditText", "EditText"), Row("QuickAccess.Save", "Save"), Row("Text_57950AFF46BC", "SaveAs"),
                 Row("Shortcuts.Privacy", "Privacy"), Row("Shortcuts.StepBack", "Cancel"),
                 Row("Shortcuts.Undo", "Undo"), Row("Shortcuts.Redo", "Redo"),

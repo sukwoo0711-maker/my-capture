@@ -147,7 +147,7 @@ internal sealed partial class PinWindow
                 Guid window = other.PracticeId;
                 PinContent content = other.PinnedContent;
                 string label = UiText.Format(inGroup ? "Pin.Group.Join" : "Pin.Group.Candidate",
-                    ++ordinal, content.PixelWidth, content.PixelHeight);
+                    ++ordinal, TrayMenuLayout.OpenPinLabel(content).Replace("_", "__", StringComparison.Ordinal));
                 MenuItem choice = MenuItemFor(label, (_, _) => manager.GroupWith(this, window));
                 // Use the same cue as the tray to disambiguate pins of the same dimensions.
                 // Retaining an open menu must not keep a closed pin's bitmap alive.

@@ -66,6 +66,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     private double _pixelsPerDip;
     private Point _deviceOffset;
     private Vector _panOffset;
+    private double? _deviceZoom;
     private bool _frameLayoutValid;
     private PointD? _pointerPreviewPoint;
     private DispatcherTimer? _gestureTimer;
@@ -210,6 +211,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         _frame = frame ?? throw new ArgumentNullException(nameof(frame));
         _cropRegion = cropRegion.Normalized();
         _panOffset = default;
+        _deviceZoom = null;
         _frameLayoutValid = false;
         InvalidateVisual();
     }
@@ -223,6 +225,35 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     internal Point FrameOrigin => FrameLayout.Origin;
 
     internal Vector PanOffset => _panOffset;
+
+    // Physical screen pixels per image pixel. Null follows the fitted layout through
+    // resizes and DPI transitions. Explicit zoom keeps 100% at one device pixel.
+    internal double DeviceZoom => DipPerPixel * _pixelsPerDip;
+
+    internal void ZoomAt(Point anchor, double? zoom)
+    {
+        if (zoom is not null && (!double.IsFinite(zoom.Value) || zoom <= 0)) return;
+        (double scale, Point origin) = FrameLayout;
+        if (zoom is not null)
+        {
+            double fit = CalculateFrameLayout(RenderSize, new Size(_frame.PixelWidth, _frame.PixelHeight),
+                _pixelsPerDip, _deviceOffset).Scale * _pixelsPerDip;
+            zoom = Math.Clamp(zoom.Value, Math.Min(0.05, fit), 16);
+            if (_deviceZoom == zoom) return;
+        }
+        _deviceZoom = zoom;
+        _panOffset = default;
+        _frameLayoutValid = false;
+        if (zoom is not null && scale > 0)
+        {
+            // Preserve the source point under the cursor through the same transform
+            // used by drawing, hit tests, crop handles and live captions.
+            Point target = anchor - (anchor - origin) * (DipPerPixel / scale);
+            PanTo(target - FrameOrigin);
+        }
+        InvalidateVisual();
+        FrameLayoutChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     internal void PanTo(Vector offset)
     {
@@ -241,8 +272,18 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
             // This cheap size check also covers that interval without consulting the tree.
             if (!_frameLayoutValid || _cachedRenderSize != renderSize)
             {
-                _cachedFrameLayout = CalculateFrameLayout(renderSize,
-                    new Size(_frame.PixelWidth, _frame.PixelHeight), _pixelsPerDip, _deviceOffset);
+                if (_deviceZoom is double zoom)
+                {
+                    double x = Math.Round((renderSize.Width * _pixelsPerDip - _frame.PixelWidth * zoom) / 2 + _deviceOffset.X);
+                    double y = Math.Round((renderSize.Height * _pixelsPerDip - _frame.PixelHeight * zoom) / 2 + _deviceOffset.Y);
+                    _cachedFrameLayout = (zoom / _pixelsPerDip,
+                        new Point((x - _deviceOffset.X) / _pixelsPerDip, (y - _deviceOffset.Y) / _pixelsPerDip));
+                }
+                else
+                {
+                    _cachedFrameLayout = CalculateFrameLayout(renderSize,
+                        new Size(_frame.PixelWidth, _frame.PixelHeight), _pixelsPerDip, _deviceOffset);
+                }
                 if (_panOffset != default)
                 {
                     // Retain enough of the image to pick it back up. Snap the
@@ -475,6 +516,27 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
                 _cropRegion.Width * scale,
                 _cropRegion.Height * scale);
         }
+    }
+
+    /// <summary>Sample the visible document, including privacy layers but not editor handles or pointer feedback.</summary>
+    internal ColorRgba SampleCanvasPixel(int x, int y)
+    {
+        // Render just one source pixel at its native resolution. Compositing the same
+        // layers as the live canvas also keeps a pending blur's opaque cover in place.
+        var visual = new DrawingVisual();
+        using (DrawingContext dc = visual.RenderOpen())
+        {
+            dc.PushTransform(new TranslateTransform(-x, -y));
+            dc.DrawImage(_frame.Bitmap, new Rect(0, 0, _frame.PixelWidth, _frame.PixelHeight));
+            _renderer.Render(dc, _controller.Document, _pixelsPerDip, blurSource: _frame.Bitmap);
+            SourceWindowTitleRenderer.Draw(dc, SourceWindowTitle, _cropRegion.Width, _cropRegion.Height);
+            dc.Pop();
+        }
+        var target = new RenderTargetBitmap(1, 1, 96, 96, PixelFormats.Pbgra32);
+        target.Render(visual);
+        var pixel = new byte[4];
+        new FormatConvertedBitmap(target, PixelFormats.Bgra32, null, 0).CopyPixels(pixel, 4, 0);
+        return new ColorRgba(pixel[3], pixel[2], pixel[1], pixel[0]);
     }
 
     protected override void OnRender(DrawingContext dc)

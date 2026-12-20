@@ -36,7 +36,7 @@ public sealed partial class CaptureQueue
                 update.Record.Tags = update.After;
                 update.Record.UpdatedAt = now;
             }
-            try { await PublishTagsAsync(updates.Select(update => update.Record), reservation); }
+            try { await PublishMetadataBatchAsync(updates.Select(update => update.Record), reservation); }
             catch (Exception originalFailure)
             {
                 foreach (var update in updates)
@@ -47,7 +47,7 @@ public sealed partial class CaptureQueue
                 }
                 // A queued OCR/folder save may include tentative tags. Correct only tag state,
                 // after those jobs, while preserving their other metadata and new captures.
-                try { await CorrectTagsAsync(updates.Select(update => update.Record)); }
+                try { await CorrectMetadataBatchAsync(updates.Select(update => update.Record)); }
                 catch (Exception correctionFailure)
                 {
                     throw new AggregateException("Tag publication and its corrective write failed.",
@@ -67,13 +67,13 @@ public sealed partial class CaptureQueue
         }
     }
 
-    private Task PublishTagsAsync(IEnumerable<CaptureRecord> records, CaptureWriteReservation? reservation)
+    private Task PublishMetadataBatchAsync(IEnumerable<CaptureRecord> records, CaptureWriteReservation? reservation)
     {
         lock (_writeGate)
             return EnqueuePublication(reservation, [.. records.Select(DetachedMetaWrite), .. DetachedIndexWrites()]);
     }
 
-    private async Task CorrectTagsAsync(IEnumerable<CaptureRecord> records)
+    private async Task CorrectMetadataBatchAsync(IEnumerable<CaptureRecord> records)
     {
         var corrections = new List<Task>();
         lock (_writeGate)

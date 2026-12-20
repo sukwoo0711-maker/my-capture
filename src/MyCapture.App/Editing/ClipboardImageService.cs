@@ -28,6 +28,7 @@ internal static class ClipboardImageService
     // awaited by its owner. Track a successful write, never just a request.
     private sealed record ClipboardWrite(long Request, uint Version, bool Image);
     private static long _nextWrite;
+    internal static long IssuedWritesForTest => Volatile.Read(ref _nextWrite);
     private static ClipboardWrite? _lastWrite;
 
     /// <summary>Copies <paramref name="bitmap"/> without blocking the caller's dispatcher.</summary>
@@ -112,6 +113,18 @@ internal static class ClipboardImageService
     }
 
     /// <summary>
+    /// A conversion or OCR request began before entering CopyGate. Its caller's clipboard
+    /// snapshot remains authoritative through the gate wait and the STA handoff.
+    /// </summary>
+    internal static Task<bool> CopyTextAtVersionAsync(string text, uint version, Func<bool> stillCurrent)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(stillCurrent);
+        long request = Interlocked.Increment(ref _nextWrite);
+        return RunCopySerializedAsync(() => CopyTextCoreAsync(text, request, version, stillCurrent));
+    }
+
+    /// <summary>
     /// Preserves user invocation order across independent encodes and OLE retries, so a slow
     /// earlier copy can never overwrite a newer clipboard selection after it completes.
     /// </summary>
@@ -163,12 +176,18 @@ internal static class ClipboardImageService
         }
     }
 
-    private static async Task<bool> CopyTextCoreAsync(string text, long request)
+    private static async Task<bool> CopyTextCoreAsync(string text, long request, uint? version = null, Func<bool>? stillCurrent = null)
     {
         try
         {
             return await StaThreadTask.RunAsync(
-                () => TrySetTextOnce(text, request),
+                () =>
+                {
+                    if (version is not { } expected) return TrySetTextOnce(text, request);
+                    if (!ClipboardWriter.TrySetTextAtVersion(text, expected, stillCurrent, out uint written)) return false;
+                    _lastWrite = new ClipboardWrite(request, written, Image: false);
+                    return true;
+                },
                 "MyCapture clipboard text writer").ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is COMException or ExternalException)

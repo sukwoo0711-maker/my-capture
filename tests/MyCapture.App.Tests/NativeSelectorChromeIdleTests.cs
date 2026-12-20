@@ -47,7 +47,7 @@ public sealed class NativeSelectorChromeIdleTests
 
             if (failBlend)
             {
-                chrome.PaintFreeformPreview(IntPtr.Zero, new NativeSelectorInterop.Rect(
+                chrome.PaintDragPreview(IntPtr.Zero, new NativeSelectorInterop.Rect(
                     chip.X, chip.Y, chip.Width, chip.Height));
                 owner.FlushFreeformFeedback();
                 Assert.False(chrome.FreeformPreviewVisible);

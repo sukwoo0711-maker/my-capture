@@ -114,7 +114,7 @@ internal sealed class EditorDocumentService
     /// </summary>
     private static IReadOnlyList<string> ReadSelectedTabs(WindowCandidate candidate, CancellationToken cancellation)
     {
-        if (!StillMatches(candidate)) return [];
+        if (!StillMatches(candidate) || BoundedNativeProbe.IsHungAppWindow(candidate.Handle)) return [];
         var texts = new List<string>();
         AutomationElement root = AutomationElement.FromHandle(candidate.Handle);
         TreeWalker walker = TreeWalker.ControlViewWalker;

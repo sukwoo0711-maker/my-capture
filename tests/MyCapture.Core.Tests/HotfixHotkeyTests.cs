@@ -7,6 +7,43 @@ namespace MyCapture.Core.Tests;
 
 public sealed class HotfixHotkeyTests
 {
+    [Fact]
+    public void FriendlyKeysAlsoReadLegacyNumericCodesWithoutChangingThePhysicalKey()
+    {
+        foreach (uint vk in Enumerable.Range(0x60, 16).Select(value => (uint)value)
+                     .Concat([0xBAu, 0xBBu, 0xBDu, 0xBFu, 0xDBu, 0xDCu, 0xDDu, 0xDEu, 0xE2u]))
+        {
+            Assert.True(Hotkey.TryParse($"Ctrl+VK_0x{vk:X2}", out var legacy));
+            Assert.DoesNotContain("VK_", legacy.ToString());
+            Assert.True(Hotkey.TryParse(legacy.ToString(), out var friendly));
+            Assert.Equal(legacy, friendly);
+            Assert.Equal(vk, friendly.VirtualKey);
+        }
+        Assert.Equal("Ctrl+NumPad9", new Hotkey(HotkeyModifiers.Control, 0x69).ToString());
+        Assert.False(Hotkey.TryParse("Ctrl+NumPad10", out _));
+    }
+
+    [Fact]
+    public void ExclusionsAreOptionalValidatedAndPreservedByTheSettingsDraft()
+    {
+        var draft = new SettingsDraft(new AppSettings());
+        Assert.Empty(draft.ExcludedHotkeyPrograms);
+        foreach (string invalid in new[] { "C:\\tools\\Code.exe", "*.exe", "code", ".exe" })
+        {
+            draft.ExcludedHotkeyPrograms = invalid;
+            Assert.True(draft.HasErrors);
+        }
+        draft.ExcludedHotkeyPrograms = "Code.exe, My App.exe, code.EXE";
+        Assert.False(draft.HasErrors);
+        string settings = draft.ToHotkeySettings().ExcludedPrograms;
+        Assert.True(HotkeySettings.TryParseExcludedPrograms(settings, out var parsed));
+        Assert.Equal(["Code.exe", "My App.exe"], parsed);
+        AppSettings cloned = draft.ToAppSettings().DeepClone();
+        Assert.Equal(draft.ExcludedHotkeyPrograms, cloned.Hotkeys.ExcludedPrograms);
+        string json = System.Text.Json.JsonSerializer.Serialize(cloned.Hotkeys);
+        Assert.Equal(settings, System.Text.Json.JsonSerializer.Deserialize<HotkeySettings>(json)!.ExcludedPrograms);
+    }
+
     [Theory]
     [InlineData("Shift+A", false)]
     [InlineData("Shift+1", false)]

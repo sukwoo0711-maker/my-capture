@@ -14,7 +14,8 @@ internal sealed class FreeformPreviewWorker<TInput, TOutput> : IDisposable
     private readonly Func<TInput, TOutput> _render;
     private readonly Action<TOutput> _present;
     private readonly Action<Exception> _failed;
-    private volatile Dispatcher? _worker;
+    private Dispatcher? _worker;
+    internal Task Completion { get; }
     private TInput? _input;
     private TOutput? _output;
     private int _renderQueued, _presentQueued;
@@ -31,7 +32,7 @@ internal sealed class FreeformPreviewWorker<TInput, TOutput> : IDisposable
         _failed = failed;
         dispatcher.ShutdownStarted += OnShutdown;
         if (dispatcher.HasShutdownStarted) Dispose();
-        else _ = StartAsync();
+        Completion = Active ? StartAsync() : Task.CompletedTask;
     }
 
     private async Task StartAsync()
@@ -42,7 +43,10 @@ internal sealed class FreeformPreviewWorker<TInput, TOutput> : IDisposable
             // also tears down a lazily created MediaContext on an exceptional exit.
             await StaThreadTask.RunAsync(() =>
             {
-                _worker = Dispatcher.CurrentDispatcher;
+                // Pair with Dispose's exchange before Stop reads the dispatcher.
+                // Either shutdown sees the pump, or this thread sees cancellation
+                // before entering Run. Publication also pairs with Submit's input.
+                Interlocked.Exchange(ref _worker, Dispatcher.CurrentDispatcher);
                 if (Active)
                 {
                     QueueRender();
@@ -52,7 +56,7 @@ internal sealed class FreeformPreviewWorker<TInput, TOutput> : IDisposable
             }, "MyCapture freeform preview").ConfigureAwait(false);
         }
         catch (Exception error) { Fail(error); }
-        finally { _worker = null; }
+        finally { Volatile.Write(ref _worker, null); }
     }
 
     internal void Submit(TInput input)
@@ -65,7 +69,7 @@ internal sealed class FreeformPreviewWorker<TInput, TOutput> : IDisposable
 
     private void QueueRender()
     {
-        if (_worker is { } worker && Volatile.Read(ref _input) is not null &&
+        if (Volatile.Read(ref _worker) is { } worker && Volatile.Read(ref _input) is not null &&
             Interlocked.CompareExchange(ref _renderQueued, 1, 0) == 0)
             _ = worker.InvokeAsync(Render, DispatcherPriority.Input);
     }
@@ -131,7 +135,7 @@ internal sealed class FreeformPreviewWorker<TInput, TOutput> : IDisposable
         _dispatcher.ShutdownStarted -= OnShutdown;
         Interlocked.Exchange(ref _input, null);
         Interlocked.Exchange(ref _output, null);
-        if (_worker is { HasShutdownStarted: false } worker)
+        if (Volatile.Read(ref _worker) is { HasShutdownStarted: false } worker)
             worker.BeginInvokeShutdown(DispatcherPriority.Send);
     }
 }

@@ -63,6 +63,7 @@ public static class AppSettingsClone
         CaptureText = s.CaptureText,
         PauseRecording = s.PauseRecording,
         ForceCoreShortcuts = s.ForceCoreShortcuts,
+        ExcludedPrograms = s.ExcludedPrograms,
         CoreShortcutsAsked = s.CoreShortcutsAsked,
     };
 

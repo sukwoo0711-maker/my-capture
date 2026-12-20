@@ -307,7 +307,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         _dispatcher.VerifyAccess();
         if (_closed || Frame is null || _copyingColor) return;
         DismissStartGuide();
-        if (Mode == CaptureSelectorMode.Color) { _ = CopyColorAtPointerAsync(); return; }
+        if (Mode == CaptureSelectorMode.Color) { _ = CopyColorAtPointerAsync(bitmapPoint); return; }
         if (Mode == CaptureSelectorMode.Freeform) { BeginFreeform(Clamp(bitmapPoint)); return; }
         if (Mode == CaptureSelectorMode.Scroll)
         {
@@ -354,6 +354,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             // before the pointer rests, so draw the current corner immediately.
             if (refreshCorner) bitmapPoint = Pointer();
         }
+        else if (bitmapPoint != _anchor) _dragBeyondClick = true;
         ResetRefitCycle();
         SetSelection((CaptureOverlayView.ResolvePresetSelection(_anchor, PresetSize, FrameBounds)
             ?? SelectionRatios.FitDrag(_anchor, Clamp(bitmapPoint), FrameBounds, ActiveRatio, RecordingSelection)).ToPixelBounds());
@@ -383,7 +384,10 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         _lastDragChrome = null;
         UpdateVisualFeedback();
         SetAnchorChromeStamp(null);
-        _chrome?.Update(ReadCursor(), _selection);
+        // A completed drag hides the selector. Do not bring the parked WPF
+        // windows back on screen for one synchronous layout before hiding them.
+        bool preview = _chrome?.HasRectanglePreview == true;
+        if (!preview) _chrome?.Update(ReadCursor(), _selection);
         if (_hoverRegion is { } hover && !_dragBeyondClick && IsWindowClick(Clamp(bitmapPoint)))
         {
             _selectedWindow = _hoverWindow;
@@ -396,6 +400,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         if ((CaptureOverlayView.ResolvePresetSelection(_anchor, PresetSize, FrameBounds)
             ?? CaptureOverlayView.ResolveCompletedDrag(_anchor, Clamp(bitmapPoint), FrameBounds, ActiveRatio, RecordingSelection)) is { Width: >= 2, Height: >= 2 } region)
             CompleteSelection(region);
+        else if (preview) _chrome?.Update(EffectivePointer, _selection);
         }
         finally { SelectorTimeline.Mark?.Invoke("selector-end-selection"); }
     }
@@ -429,21 +434,33 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         UpdateVisualFeedback();
     }
 
-    // Moving the readout and magnifier HWNDs at mouse polling rates can
-    // saturate DWM even when every GDI paint finishes promptly. Let the
-    // rectangle follow every sample. Only the two companion windows share
-    // a frame budget. WM_TIMER delivers the final sample if input stops.
+    // Let the rectangle and eyedropper follow every sample. Only the magnifier and readout
+    // share a frame budget. WM_TIMER delivers the final sample if input stops.
     internal const nuint DragChromeTimerId = 0x5a04;
     private static readonly TimeSpan DragChromeInterval = TimeSpan.FromSeconds(1d / 120);
     private TimeSpan? _lastDragChrome;
     private bool _dragChromePending;
+    // Keep window-click detection and an idle press on the ordinary hover path.
+    // A drag can go back through zero width/height without ending its preview.
+    internal bool UseRectanglePreview => !_closed && _dragging && !RecordingSelection
+        && ChromeStrategy == NativeSelectorChromeStrategy.Retained
+        && Mode is (CaptureSelectorMode.Capture or CaptureSelectorMode.Text)
+        && !_hoverRegion.HasValue && (_dragBeyondClick || Selection is not null);
 
     private void UpdateSelectionChrome(Int32Rect region)
     {
         if (_chrome is null) return;
-        if (_dragging && Mode is (CaptureSelectorMode.Capture or CaptureSelectorMode.Text) &&
-            (Selection is not null || _lastDragChrome.HasValue))
+        if (Mode == CaptureSelectorMode.Color ||
+            (_dragging && Mode is (CaptureSelectorMode.Capture or CaptureSelectorMode.Text) &&
+             (Selection is not null || _lastDragChrome.HasValue || UseRectanglePreview)))
         {
+            // Show the first corner before creating the preview STA or moving
+            // the hover tab. Subsequent moves use the ordinary WM_PAINT budget.
+            if (!_lastDragChrome.HasValue && UseRectanglePreview && Selection is not null && IsVisible)
+            {
+                _ = NativeSelectorInterop.UpdateWindow(Handle);
+                if (_closed || !_dragging || _chrome is null) return;
+            }
             TimeSpan now = ReadClock();
             if (_lastDragChrome is { } last && now - last < DragChromeInterval)
             {
@@ -684,7 +701,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 Paint(hwnd);
                 return IntPtr.Zero;
             case 0x0020 when (lParam.ToInt64() & 0xffff) == 1 && Mode is CaptureSelectorMode.Scroll or CaptureSelectorMode.Color:
-                // WM_SETCURSOR over the client: the scroll cursor, or none under the drawn eyedropper.
+                // Windows tracks the eyedropper even while the preview is still drawing.
                 // The message already names this window, so no lookup runs on the move path.
                 _ = NativeSelectorInterop.SetCursor(ModeCursor());
                 return new IntPtr(1);
@@ -694,7 +711,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             case 0x0201: // WM_LBUTTONDOWN
                 KeyboardFocusCue.NotifyPointerInput();
                 BeginSelection(ButtonPoint(lParam));
-                _ = NativeSelectorInterop.SetCapture(hwnd);
+                if (!_closed && Mode != CaptureSelectorMode.Color) _ = NativeSelectorInterop.SetCapture(hwnd);
                 return IntPtr.Zero;
             case 0x0200: // WM_MOUSEMOVE
                 HandlePointerMove(lParam);
@@ -752,12 +769,12 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
 
     private static IntPtr _scrollCursor;
 
-    /// <summary>The system cursor the mode asks for while the pointer is over the selector (shared, never destroyed).</summary>
+    /// <summary>The selector borrows the colour cursor from its per-monitor feedback profile.</summary>
     private IntPtr ModeCursor() => Mode switch
     {
         // The Windows vertical scroll (pan) cursor, else the vertical resize arrows.
         CaptureSelectorMode.Scroll => _scrollCursor != IntPtr.Zero ? _scrollCursor : _scrollCursor = LoadScrollCursor(),
-        CaptureSelectorMode.Color => IntPtr.Zero,
+        CaptureSelectorMode.Color when _visualFeedback is not null => _visualFeedback.ColorCursor(ReadCursor()),
         _ => NativeSelectorInterop.LoadCursor(IntPtr.Zero, new IntPtr(32515)),
     };
 
@@ -794,7 +811,14 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         if (!_dragging)
         {
             _ = Pointer();
-            RefreshHover();
+            if (Mode == CaptureSelectorMode.Color)
+            {
+                // Colour mode has no hover targets or reveal. Use the same physical
+                // pixel for the lens and the software pointer if a cursor is unavailable.
+                UpdateSelectionChrome(Int32Rect.Empty);
+                UpdateVisualFeedback();
+            }
+            else RefreshHover();
             return;
         }
 
@@ -855,7 +879,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         if (Mode == CaptureSelectorMode.Freeform) PaintFreeform(dc);
         else if (revealed.Width > 0 && revealed.Height > 0)
             NativeSelectorFrame.Paint(dc, revealed, _dib.Width, _dib.Height, _frameStroke, _frameKeyline);
-        if (Mode == CaptureSelectorMode.Freeform) _chrome?.PaintFreeformPreview(dc, r);
+        _chrome?.PaintDragPreview(dc, r);
         _visualFeedback?.Paint(dc);
         if (!NativeSelectorInterop.GdiFlush()) throw new Win32Exception(Marshal.GetLastWin32Error());
     }

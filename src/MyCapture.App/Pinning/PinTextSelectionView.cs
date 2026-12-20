@@ -72,6 +72,9 @@ internal sealed class PinTextSelectionView : Grid
         _isCode = content.TextStyle == PinTextStyle.Code;
         _code = _isCode ? content.CodeDocument : null;
         Color background = SampleBackground(content.Image);
+        // Keep the rendered card's exact border colour. A spreadsheet's dark header pixel
+        // does not describe the white grid behind the F2 scroll bars.
+        if (content.Kind == PinContentKind.Table && Luminance(background) <= 0.179) background = Colors.White;
         _background = background;
         var backgroundBrush = new SolidColorBrush(background);
         backgroundBrush.Freeze();
@@ -245,6 +248,8 @@ internal sealed class PinTextSelectionView : Grid
     internal TextBox? TextBox { get; }
     internal RichTextBox? MarkdownBox { get; }
     internal DataGrid? TableGrid { get; }
+    internal (string Text, bool IncludesHeader)? TableExportSource() =>
+        _table is { } table ? (table.ExportSource(), table.IncludesHeader) : null;
 
     internal string? SelectedOriginalText
     {

@@ -2,6 +2,7 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Capture;
@@ -13,6 +14,40 @@ namespace MyCapture.App.Tests;
 
 public sealed class BatchCaptureTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void F6MovesTheBarAndTabRemainsAvailableForFocus(bool single) => StaTestHost.Run(() =>
+    {
+        var window = new BatchSelectionWindow(WindowDetectOverlayTests.Frame(), single, false);
+        try
+        {
+            var root = Assert.IsType<Grid>(window.Content);
+            root.Measure(new Size(640, 360));
+            root.Arrange(new Rect(0, 0, 640, 360));
+            root.UpdateLayout();
+            var toolbar = Assert.Single(root.Children.OfType<Viewbox>());
+            var rows = Assert.IsType<StackPanel>(Assert.IsType<Border>(toolbar.Child).Child);
+            Assert.Equal(KeyboardNavigationMode.Cycle, KeyboardNavigation.GetTabNavigation(rows.Children[0]));
+            Assert.Contains("F6", Assert.IsType<TextBlock>(rows.Children[1]).Text);
+            double top = toolbar.Margin.Top;
+            bool Press(Key key)
+            {
+                var args = new KeyEventArgs(Keyboard.PrimaryDevice, new WindowDetectOverlayTests.TestPresentationSource(), 0, key)
+                    { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                window.RaiseEvent(args);
+                return args.Handled;
+            }
+            Assert.False(Press(Key.Tab));
+            Assert.Equal(top, toolbar.Margin.Top);
+            Assert.True(Press(Key.F6));
+            Assert.True(toolbar.Margin.Top > top);
+            Assert.True(Press(Key.F6));
+            Assert.Equal(top, toolbar.Margin.Top);
+        }
+        finally { window.Close(); }
+    });
+
     [Fact]
     public void RegionsRememberPhysicalPixelsOrderAndHistory()
     {

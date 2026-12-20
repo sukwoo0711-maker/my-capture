@@ -8,6 +8,35 @@ namespace MyCapture.App.Tests;
 public sealed class EditorHotkeyTests
 {
     [Fact]
+    public void EditableTextInAnActiveNonEditorWindowOwnsTheDefaultRedoChord() => StaTestHost.Run(() =>
+    {
+        var text = new TextBox();
+        var owner = new System.Windows.Window
+        {
+            Content = text, ShowActivated = false, ShowInTaskbar = false,
+            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual, Left = -20000, Top = -20000
+        };
+        try
+        {
+            owner.Show();
+            text.BeginChange();
+            text.SelectedText = "typed";
+            text.EndChange();
+            Assert.True(text.CanUndo);
+            text.Undo();
+            Assert.True(text.CanRedo);
+            Assert.False(EditorHotkey.TryRedo(CoreShortcuts.Capture, owner, text));
+            Assert.False(EditorHotkey.TryRedo(CoreShortcuts.OpenLibrary, null, text));
+            Assert.True(EditorHotkey.TryRedo(CoreShortcuts.OpenLibrary, owner, text));
+            Assert.Equal("typed", text.Text);
+            Assert.True(EditorHotkey.TryRedo(CoreShortcuts.OpenLibrary, owner, text));
+            text.IsReadOnly = true;
+            Assert.False(EditorHotkey.TryRedo(CoreShortcuts.OpenLibrary, owner, text));
+        }
+        finally { owner.Close(); }
+    });
+
+    [Fact]
     public void OnlyAnActiveEditorOwnsTheDefaultLibraryChord() => StaTestHost.Run(() =>
     {
         using var host = EditorWindowHost.Create();

@@ -89,6 +89,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     private string _captureTextHotkey = string.Empty;
     private string _pauseRecordingHotkey = string.Empty;
     private bool _forceCoreShortcuts;
+    private string _excludedHotkeyPrograms = string.Empty;
 
     // ----- Storage -----
     private string _maxItems = string.Empty;
@@ -385,6 +386,15 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
 
     /// <summary>Claims assigned core chords ahead of other programs without reassigning keys.</summary>
     public bool ForceCoreShortcuts { get => _forceCoreShortcuts; set => Set(ref _forceCoreShortcuts, value); }
+
+    public string ExcludedHotkeyPrograms
+    {
+        get => _excludedHotkeyPrograms;
+        set { if (Set(ref _excludedHotkeyPrograms, value)) ValidateExcludedPrograms(); }
+    }
+
+    private void ValidateExcludedPrograms() => SetErrorState(nameof(ExcludedHotkeyPrograms),
+        HotkeySettings.TryParseExcludedPrograms(_excludedHotkeyPrograms, out _), UiText.Get("Hotkey.ExclusionsInvalid"));
 
     // ================= Storage =================
 
@@ -756,6 +766,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _captureTextHotkey = s.Hotkeys.CaptureText.ToString();
         _pauseRecordingHotkey = s.Hotkeys.PauseRecording.ToString();
         _forceCoreShortcuts = s.Hotkeys.ForceCoreShortcuts;
+        _excludedHotkeyPrograms = s.Hotkeys.ExcludedPrograms;
 
         _maxItems = Int(s.Queue.MaxItems);
         _preservedMaxBytes = s.Queue.MaxBytes;
@@ -881,7 +892,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _captureHotkey, _openLibraryHotkey, _pasteToScreenHotkey, _hideAllPinsHotkey, _toggleClickThroughHotkey,
         _repeatLastRegionHotkey, _captureWindowHotkey, _captureFullScreenHotkey, _recordRegionHotkey,
         _scrollingCaptureHotkey, _delayedCaptureHotkey, _uploadGitHubImageHotkey, _restoreClosedPinHotkey,
-        _captureTextHotkey, _pauseRecordingHotkey, B(_forceCoreShortcuts), B(_preservedCoreShortcutsAsked),
+        _captureTextHotkey, _pauseRecordingHotkey, B(_forceCoreShortcuts), _excludedHotkeyPrograms, B(_preservedCoreShortcutsAsked),
         Int(_preservedPracticeRevisionOffered),
         _maxItems, _preservedMaxBytes.ToString(CultureInfo.InvariantCulture), _thumbnailLongEdge, _capturesDirectoryOverride,
         _imageRetentionHours, _folderFilePrefix,
@@ -992,6 +1003,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
                 CaptureText = ParseHotkey(_captureTextHotkey),
                 PauseRecording = ParseHotkey(_pauseRecordingHotkey),
                 ForceCoreShortcuts = _forceCoreShortcuts,
+                ExcludedPrograms = _excludedHotkeyPrograms,
                 CoreShortcutsAsked = _preservedCoreShortcutsAsked,
             },
             Queue =
@@ -1096,6 +1108,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         CaptureText = ParseHotkey(_captureTextHotkey),
         PauseRecording = ParseHotkey(_pauseRecordingHotkey),
         ForceCoreShortcuts = _forceCoreShortcuts,
+        ExcludedPrograms = _excludedHotkeyPrograms,
         CoreShortcutsAsked = _preservedCoreShortcutsAsked,
     };
 
@@ -1153,6 +1166,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         ValidateInt(_highlighterAlpha, SettingsRanges.HighlighterAlpha, nameof(HighlighterAlpha));
         ValidateInt(_highlighterOpacityPercent, SettingsRanges.HighlighterOpacityPercent, nameof(HighlighterOpacityPercent));
         ValidateInt(_blurRadius, SettingsRanges.BlurRadius, nameof(BlurRadius));
+        ValidateExcludedPrograms();
         ValidateAllHotkeys();
     }
 

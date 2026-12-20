@@ -256,10 +256,16 @@ internal sealed partial class NativeCaptureOverlay
         _hoverGlide.Reset();
         if (rectangle is { } restored) SetSelection(restored);
         else SetSelection(Int32Rect.Empty);
+        StopDragChromeTimer();
+        _lastDragChrome = null;
         _mode = mode;
         _textCaptureMode = mode == CaptureSelectorMode.Text;
-        if (mode == CaptureSelectorMode.Freeform && _drafts.ResumeFreeform(ref _freeformEdit, ref _freeformPoints))
-            RefreshFreeformDraft();
+        if (mode == CaptureSelectorMode.Freeform)
+        {
+            if (_drafts.ResumeFreeform(ref _freeformEdit, ref _freeformPoints)) RefreshFreeformDraft();
+            // No freeform timer runs until the first stroke. Retire the previous lens now.
+            else _chrome?.Update(EffectivePointer, _selection);
+        }
         RefreshModeBar();
         RefreshHover();
         // The pointer changes with the mode: crosshair, eyedropper or the scroll cursor.
@@ -408,10 +414,11 @@ internal sealed partial class NativeCaptureOverlay
         }
     }
 
-    internal async Task<string?> CopyColorAtPointerAsync()
+    internal async Task<string?> CopyColorAtPointerAsync(PointD? clickedPixel = null)
     {
         if (_closed || _completing || _copyingColor || CopyColorText is not { } copy || Frame is not { } frame) return null;
-        PointD pointer = Pointer();
+        // A mouse press carries the exact pixel at button-down. Enter samples the live pointer.
+        PointD pointer = clickedPixel ?? Pointer();
         var rect = new Int32Rect(Math.Clamp((int)Math.Floor(pointer.X), 0, frame.PixelWidth - 1),
             Math.Clamp((int)Math.Floor(pointer.Y), 0, frame.PixelHeight - 1), 1, 1);
         byte[] sample = new byte[4];

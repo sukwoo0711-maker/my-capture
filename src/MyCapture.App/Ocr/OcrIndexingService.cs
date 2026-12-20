@@ -48,8 +48,7 @@ public enum OcrIndexingOutcome
 /// <para>
 /// Deliberately gentle so it never competes with the capture hotkey on a weak PC: it runs one
 /// record at a time on a background task, yields between records, honours cancellation, and
-/// stops immediately if the OS engine is unavailable. Persistence reuses
-/// <see cref="GalleryController.CacheOcr"/> so an indexed result is written to the record, its
+/// stops immediately if the OS engine is unavailable. Bounded batches write each indexed result to its record, its
 /// recovery metadata, and the on-disk index exactly like a manual OCR — surviving restart.
 /// </para>
 /// </remarks>
@@ -61,6 +60,8 @@ public sealed class OcrIndexingService
     private readonly Func<OcrSettings> _settings;
     private readonly ILogger<OcrIndexingService> _log;
     private readonly Dispatcher? _mutationDispatcher;
+    private const int BatchSize = 8;
+    private readonly Dictionary<Guid, (long Revision, long Modified, long Until)> _retry = [];
     private readonly SemaphoreSlim _indexingGate = new(1, 1);
 
     /// <summary>Test-only observation point executed immediately before the dispatcher-owned cache mutation.</summary>
@@ -94,9 +95,13 @@ public sealed class OcrIndexingService
     /// </summary>
     /// <param name="progress">Optional progress sink, invoked after each record.</param>
     /// <param name="cancellationToken">Stops the pass; already-indexed records are kept.</param>
-    public async Task<OcrIndexingOutcome> IndexMissingAsync(
-        IProgress<OcrIndexingProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+    public Task<OcrIndexingOutcome> IndexMissingAsync(
+        IProgress<OcrIndexingProgress>? progress = null, CancellationToken cancellationToken = default) =>
+        IndexMissingAsync(false, progress, cancellationToken);
+
+    // Only automatic passes back off after transient failures. A manual request always retries.
+    internal async Task<OcrIndexingOutcome> IndexMissingAsync(bool automatic,
+        IProgress<OcrIndexingProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -110,7 +115,7 @@ public sealed class OcrIndexingService
         {
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             using var activity = _gallery.Queue.Activities.Start(LibraryActivityKind.Ocr, cancellation.Cancel);
-            return await IndexMissingCoreAsync(new ActivityProgress(activity, progress), cancellation.Token);
+            return await IndexMissingCoreAsync(new ActivityProgress(activity, progress), cancellation.Token, automatic);
         }
         finally
         {
@@ -143,7 +148,7 @@ public sealed class OcrIndexingService
 
     private async Task<OcrIndexingOutcome> IndexMissingCoreAsync(
         IProgress<OcrIndexingProgress>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool automatic)
     {
         if (!_ocr.IsAvailable)
         {
@@ -167,126 +172,98 @@ public sealed class OcrIndexingService
 
         _log.LogInformation("OCR indexing started for {Count} capture(s)", work.Count);
 
-        foreach (CaptureRecord record in work)
+        var pending = new List<OcrCacheEntry>(BatchSize);
+        long lastFlush = Environment.TickCount64;
+        if (_retry.Count != 0)
         {
-            if (cancellationToken.IsCancellationRequested)
+            var current = work.Select(record => record.Id).ToHashSet();
+            foreach (Guid key in _retry.Keys.Where(id => !current.Contains(id)).ToArray()) _retry.Remove(key);
+        }
+
+        async Task FlushAsync()
+        {
+            if (pending.Count == 0) return;
+            OcrCacheEntry[] batch = [.. pending];
+            pending.Clear();
+            Task<int> Publish()
             {
-                progress?.Report(new OcrIndexingProgress(processed, work.Count, indexed));
-                _log.LogInformation("OCR indexing cancelled after {Processed}/{Total}", processed, work.Count);
-                return OcrIndexingOutcome.Cancelled;
+                BeforeCacheOcrForTest?.Invoke();
+                return _gallery.Queue.CacheMissingOcrAsync(batch, cancellationToken);
             }
-
-            string? imagePath = ResolveImagePath(record);
-            if (imagePath is not null)
+            try
             {
-                try
-                {
-                    Guid recordId = record.Id;
-                    long requestedContentRevision = record.ContentRevision;
-                    OcrRequest request = OcrRequestFactory.FromFile(
-                        imagePath,
-                        settings,
-                        searchRotatedOrientations: false);
-
-                    OcrResult result = await _ocr.RecognizeAsync(request, cancellationToken).ConfigureAwait(false);
-
-                    if (result.Status == OcrStatus.Success && result.HasText)
-                    {
-                        bool cached = await CacheOcrOnOwnerAsync(
-                                recordId,
-                                result.Text,
-                                result.LanguageTag,
-                                requestedContentRevision,
-                                cancellationToken, OcrQualityProfile.FromUpscale(request.UpscaleFactor))
-                            .ConfigureAwait(false);
-                        if (cached)
-                        {
-                            indexed++;
-                        }
-                    }
-                    else if (result.Status == OcrStatus.NoText)
-                    {
-                        // Persist a generation-scoped empty result so a genuinely text-free
-                        // image is not reprocessed on every pass. It is indexed but naturally
-                        // contributes no words to full-text search.
-                        bool cached = await CacheOcrOnOwnerAsync(
-                                recordId,
-                                string.Empty,
-                                result.LanguageTag,
-                                requestedContentRevision,
-                                cancellationToken, OcrQualityProfile.FromUpscale(request.UpscaleFactor))
-                            .ConfigureAwait(false);
-                        if (cached)
-                        {
-                            indexed++;
-                        }
-
-                        _log.LogDebug("Capture {Id} contains no recognisable text", recordId);
-                    }
-                    else if (result.Status == OcrStatus.Unavailable)
-                    {
-                        // Engine went away mid-pass (language pack removed): stop cleanly.
-                        _log.LogWarning("OCR engine became unavailable during indexing");
-                        progress?.Report(new OcrIndexingProgress(processed, work.Count, indexed));
-                        return OcrIndexingOutcome.Unavailable;
-                    }
-                    else if (result.Status == OcrStatus.Cancelled)
-                    {
-                        progress?.Report(new OcrIndexingProgress(processed, work.Count, indexed));
-                        _log.LogInformation(
-                            "OCR indexing cancelled during recognition after {Processed}/{Total}",
-                            processed,
-                            work.Count);
-                        return OcrIndexingOutcome.Cancelled;
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    return OcrIndexingOutcome.Cancelled;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    _log.LogWarning(ex, "OCR indexing could not read image for {Id}", record.Id);
-                }
+                // Admission, revision checks and mutation all belong to the same owner.
+                indexed += _mutationDispatcher is null || _mutationDispatcher.CheckAccess()
+                    ? await Publish()
+                    : await _mutationDispatcher.InvokeAsync(Publish, DispatcherPriority.Background, cancellationToken)
+                        .Task.Unwrap().ConfigureAwait(false);
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException ||
+                ex is AggregateException aggregate && aggregate.Flatten().InnerExceptions
+                    .All(error => error is IOException or UnauthorizedAccessException))
+            {
+                _log.LogWarning(ex, "Could not persist {Count} OCR results", batch.Length);
+            }
+            lastFlush = Environment.TickCount64;
+        }
 
-            processed++;
-            progress?.Report(new OcrIndexingProgress(processed, work.Count, indexed));
-
-            // Yield so a burst of recognitions never monopolises the machine.
-            await Task.Yield();
+        try
+        {
+            foreach (CaptureRecord record in work)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Guid id = record.Id;
+                long revision = record.ContentRevision;
+                string? imagePath = ResolveImagePath(record);
+                long modified = 0;
+                if (imagePath is not null && _retry.ContainsKey(id))
+                {
+                    try { modified = File.GetLastWriteTimeUtc(imagePath).Ticks; }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { modified = -1; }
+                }
+                bool coolingDown = _retry.TryGetValue(id, out var retry) && retry.Revision == revision
+                    && (retry.Modified == 0 || retry.Modified == modified) && retry.Until > Environment.TickCount64;
+                if (imagePath is not null && !(automatic && coolingDown))
+                {
+                    try
+                    {
+                        OcrRequest request = OcrRequestFactory.FromFile(imagePath, settings, searchRotatedOrientations: false);
+                        OcrResult result = await _ocr.RecognizeAsync(request, cancellationToken).ConfigureAwait(false);
+                        if (result.Status == OcrStatus.Cancelled) return OcrIndexingOutcome.Cancelled;
+                        if (result.Status == OcrStatus.Unavailable)
+                        {
+                            await FlushAsync().ConfigureAwait(false);
+                            progress?.Report(new(processed, work.Count, indexed));
+                            return OcrIndexingOutcome.Unavailable;
+                        }
+                        if (result.Status == OcrStatus.NoText || result.Status == OcrStatus.Success && result.HasText)
+                        {
+                            _retry.Remove(id);
+                            pending.Add(new(id, revision, result.Status == OcrStatus.NoText ? string.Empty : result.Text,
+                                result.LanguageTag, OcrQualityProfile.FromUpscale(request.UpscaleFactor)));
+                        }
+                        else _retry[id] = (revision, File.GetLastWriteTimeUtc(imagePath).Ticks, Environment.TickCount64 + 30_000);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        _retry[id] = (revision, modified, Environment.TickCount64 + 10_000);
+                        _log.LogWarning(ex, "OCR indexing could not read image for {Id}", id);
+                    }
+                }
+                processed++;
+                if (pending.Count >= BatchSize || processed == work.Count || Environment.TickCount64 - lastFlush >= 400)
+                    await FlushAsync().ConfigureAwait(false);
+                progress?.Report(new(processed, work.Count, indexed));
+                await Task.Yield();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return OcrIndexingOutcome.Cancelled;
         }
 
         _log.LogInformation("OCR indexing finished: {Indexed}/{Total} current generations indexed", indexed, work.Count);
         return OcrIndexingOutcome.Completed;
-    }
-
-    private async Task<bool> CacheOcrOnOwnerAsync(
-        Guid id,
-        string text,
-        string? languageTag,
-        long expectedContentRevision,
-        CancellationToken cancellationToken, OcrQuality quality)
-    {
-        if (_mutationDispatcher is null || _mutationDispatcher.CheckAccess())
-        {
-            BeforeCacheOcrForTest?.Invoke();
-            return await _gallery.CacheOcrAsync(id, text, languageTag, expectedContentRevision, cancellationToken, quality);
-        }
-
-        // Recognition deliberately finishes off-thread. Queue records and their observable
-        // collection belong to WPF's dispatcher, so generation-neutral OCR metadata must join
-        // the same serial UI mutation stream as editor finalisation before writing meta/index.
-        return await _mutationDispatcher.InvokeAsync(
-                () =>
-                {
-                    BeforeCacheOcrForTest?.Invoke();
-                    return _gallery.CacheOcrAsync(id, text, languageTag, expectedContentRevision, cancellationToken, quality);
-                },
-                DispatcherPriority.Background)
-            .Task
-            .Unwrap()
-            .ConfigureAwait(false);
     }
 
     private string? ResolveImagePath(CaptureRecord record)

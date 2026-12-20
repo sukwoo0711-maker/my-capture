@@ -27,6 +27,40 @@ public sealed class EditDraftAutosaveDispatcherTests
     private const double PromptMs = 250;
 
     [Fact]
+    public void EmptySessionDoesNotCreateAPathAndRestoredSessionStillRetires() => StaTestHost.Run(() =>
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        string root = Path.Combine(TestRecycleBin.CreateTempSubdirectory("mc-empty-draft-").FullName, "drafts");
+        int recycled = 0;
+        var store = new EditDraftStore(root, _ => recycled++);
+        var pristine = new EditDraftSession(store, Dispatcher.CurrentDispatcher,
+            () => Task.FromResult<DraftSnapshot?>(Snapshot("pristine")), error => throw error);
+        Task exiting = pristine.FlushAsync(protectCurrentState: false);
+        PumpUntil(() => exiting.IsCompleted);
+        exiting.GetAwaiter().GetResult();
+        Assert.True(Await(pristine.RetireAsync()));
+        Assert.False(Directory.Exists(root));
+        var session = new EditDraftSession(store, Dispatcher.CurrentDispatcher,
+            () => Task.FromResult<DraftSnapshot?>(null), error => throw error);
+        session.Changed();
+        Task flush = session.FlushAsync();
+        PumpUntil(() => flush.IsCompleted);
+        Assert.True(Await(session.RetireAsync()));
+        Assert.True(Await(session.RetireAsync()));
+        Assert.False(Directory.Exists(root));
+        Assert.Equal(0, recycled);
+
+        Guid restoredId = Guid.NewGuid();
+        store.WriteAsync(restoredId, 5, "image", "restored", [], new Dictionary<string, byte[]>(), () => true)
+            .GetAwaiter().GetResult();
+        var restored = new EditDraftSession(store, Dispatcher.CurrentDispatcher,
+            () => Task.FromResult<DraftSnapshot?>(null), error => throw error, restoredId, 5);
+        Assert.True(Await(restored.RetireAsync()));
+        Assert.True(store.IsRetired(restoredId));
+        Assert.Equal(1, recycled);
+    });
+
+    [Fact]
     public void EditDuringASlowPublication_DoesNotWaitForTheDisk_AndTheNewerRevisionIsRecovered() => StaTestHost.Run(() =>
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));

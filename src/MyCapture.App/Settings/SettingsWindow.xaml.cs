@@ -327,8 +327,7 @@ internal sealed partial class SettingsWindow : Window
         {
             AppSettings imported = _settingsStore().ImportFrom(path);
             AppSettings current = _currentSettings();
-            // Exports never carry the GitHub PAT, so the import must not wipe the live one.
-            imported.GitHub.Token = current.GitHub.Token;
+            PreserveUploadTarget(imported, current);
             imported.Hotkeys.CoreShortcutsAsked = current.Hotkeys.CoreShortcutsAsked;
             imported.General.PracticeRevisionOffered = current.General.PracticeRevisionOffered;
             // The whole-draft notification schedules validation and saving after replacement completes.
@@ -380,6 +379,14 @@ internal sealed partial class SettingsWindow : Window
     }
 
     // ---- GitHub token ---------------------------------------------------------------
+
+    internal static void PreserveUploadTarget(AppSettings imported, AppSettings current)
+    {
+        // A portable settings file must not redirect uploads authenticated by this PC.
+        imported.GitHub.Token = current.GitHub.Token;
+        if (!string.IsNullOrWhiteSpace(current.GitHub.Token))
+            imported.GitHub.IssueUrl = current.GitHub.IssueUrl;
+    }
 
     private bool _syncingGitHubToken;
 

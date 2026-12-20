@@ -15,7 +15,7 @@ internal sealed record ImageCombineResult(BitmapSource Image, BitmapSource Backg
 
 internal enum ImageArrangement { Vertical, Horizontal, Grid }
 internal readonly record struct ImageCombineOptions(ImageArrangement Arrangement, int Columns, int Gap,
-    int? MatchWidth, bool Numbered);
+    int? MatchWidth, bool Numbered, int? MatchHeight = null);
 
 /// <summary>One pixel layout for both the scaled preview and the editable, full-size result.</summary>
 internal sealed record ImageCombineLayout(AnnotationDocument Document, IReadOnlyDictionary<string, BitmapSource> Assets)
@@ -37,7 +37,8 @@ internal sealed record ImageCombineLayout(AnnotationDocument Document, IReadOnly
         layout = null;
         int count = images.Count;
         if (count is < 2 or > MaximumImages || options.Gap is < 0 or > MaxGap
-            || options.MatchWidth is < 1 or > MaxSide) return false;
+            || options.MatchWidth is < 1 or > MaxSide || options.MatchHeight is < 1 or > MaxSide
+            || (options.MatchHeight.HasValue && (options.MatchWidth.HasValue || options.Arrangement != ImageArrangement.Horizontal))) return false;
         int columns = options.Arrangement switch
         {
             ImageArrangement.Vertical => 1,
@@ -56,9 +57,13 @@ internal sealed record ImageCombineLayout(AnnotationDocument Document, IReadOnly
             BitmapSource source = images[i];
             sourcePixels += (long)source.PixelWidth * source.PixelHeight;
             if (!CanRead(count, sourcePixels)) return false;
-            int width = options.MatchWidth ?? source.PixelWidth;
-            long scaled = ((long)width * source.PixelHeight + source.PixelWidth / 2) / source.PixelWidth;
-            if (width > MaxSide || scaled > MaxSide) return false;
+            long targetWidth = options.MatchHeight is int fixedHeight
+                ? ((long)fixedHeight * source.PixelWidth + source.PixelHeight / 2) / source.PixelHeight
+                : options.MatchWidth ?? source.PixelWidth;
+            if (targetWidth > MaxSide) return false;
+            int width = Math.Max(1, (int)targetWidth);
+            long scaled = options.MatchHeight ?? ((long)width * source.PixelHeight + source.PixelWidth / 2) / source.PixelWidth;
+            if (scaled > MaxSide) return false;
             int height = Math.Max(1, (int)scaled);
             sizes[i] = (width, height);
             widths[i % columns] = Math.Max(widths[i % columns], width);

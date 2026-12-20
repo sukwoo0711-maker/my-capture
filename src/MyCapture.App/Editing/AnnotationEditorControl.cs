@@ -170,6 +170,8 @@ internal sealed partial class AnnotationEditorControl : Grid
     private bool _commitInProgress;
     private bool _redactionInProgress;
     private CancellationTokenSource? _redactionCts;
+    // Reserve the command during a pending insert as well as the actual search.
+    private bool RedactionBusy => _redactionInProgress || _redactionCts is not null;
 
     internal AnnotationEditorControl(FrozenFrame frame, RectD bitmapRegion, BitmapSource selectedBitmap)
         : this(
@@ -315,6 +317,8 @@ internal sealed partial class AnnotationEditorControl : Grid
         _controller.Undo.Changed += (_, _) => OnHistoryChanged();
 
         _viewport.MouseLeftButtonDown += OnSurfaceMouseDown;
+        _viewport.PreviewMouseWheel += OnCanvasMouseWheel;
+        AutomationProperties.SetHelpText(_viewport, UiText.Get("Editor.ZoomHint"));
         _viewport.MouseMove += OnSurfaceMouseMove;
         _viewport.MouseLeftButtonUp += OnSurfaceMouseUp;
         _viewport.MouseRightButtonDown += OnSurfaceRightDown;
@@ -486,10 +490,13 @@ internal sealed partial class AnnotationEditorControl : Grid
     {
         Dispatcher.VerifyAccess();
         if (HasUnsettledMosaicWork) return RenderCurrentImageAfterMosaicsAsync();
-        AnnotationDocument snapshot = CreateCurrentImageSnapshot();
+        return RenderSnapshotAsync(CreateCurrentImageSnapshot(), _showSourceWindowTitle ? _sourceWindowTitle : null);
+    }
+
+    private Task<BitmapSource> RenderSnapshotAsync(AnnotationDocument snapshot, string? title)
+    {
         var assets = _imageStore.DecodedFor(snapshot.Items.OfType<ImageAnnotation>().Select(item => item.AssetFileName));
         BitmapSource bitmap = _surface.Frame.Bitmap;
-        string? title = _showSourceWindowTitle ? _sourceWindowTitle : null;
         return Threading.StaThreadTask.RunAsync(() => CaptureCommitService.Flatten(bitmap, snapshot, assets, title),
             "MyCapture Quick Access renderer");
     }
@@ -512,10 +519,10 @@ internal sealed partial class AnnotationEditorControl : Grid
     /// because the synchronous insert it replaced had always finished before the window could
     /// close or the app could flush its drafts.
     /// </summary>
-    internal bool IsEditingOperationInProgress => IsCommitInProgress || _redactionInProgress || _pendingImageInserts > 0;
+    internal bool IsEditingOperationInProgress => IsCommitInProgress || RedactionBusy || _pendingImageInserts > 0;
 
     /// <summary>Reading picked pictures is the only operation in progress, so a close can wait for it.</summary>
-    internal bool IsOnlyReadingPictures => _pendingImageInserts > 0 && !IsCommitInProgress && !_redactionInProgress;
+    internal bool IsOnlyReadingPictures => _pendingImageInserts > 0 && !IsCommitInProgress && !RedactionBusy;
 
     internal bool CapturePointer()
     {
@@ -583,6 +590,8 @@ internal sealed partial class AnnotationEditorControl : Grid
         // A held Escape may cancel an inner layer, but cannot step through to closing.
         if (key == Key.Escape && e.IsRepeat) return true;
         ModifierKeys modifiers = Keyboard.Modifiers;
+        if (e.IsRepeat && !textInput && ShortcutCatalog.Match(ShortcutScope.Annotation, key, modifiers) == "Paste")
+            return true;
         bool handled = HandleToolKeyDown(e, key, modifiers, textInput) || HandleShortcut(key, modifiers);
         _hangulRelay.NoteKeyDown(e.Key, key, handled);
         if (!handled && ShortcutInput.IsUnidentifiedImeKey(e.Key, e.ImeProcessedKey, textInput))
@@ -731,6 +740,11 @@ internal sealed partial class AnnotationEditorControl : Grid
         // it): copying is how people finish an edit, so Copy and Ctrl+C save, copy and close
         // like Done. Do not turn this into a copy-only command without asking the owner.
         _shortcutActions["Copy"] = () => Commit(EditorCommitAction.Done);
+        _shortcutActions["Paste"] = () => _ = PasteCanvasAsync();
+        _shortcutActions["ZoomIn"] = () => ZoomCanvas(CanvasCentre, 1);
+        _shortcutActions["ZoomOut"] = () => ZoomCanvas(CanvasCentre, -1);
+        _shortcutActions["ZoomFit"] = () => SetCanvasZoom(CanvasCentre, null);
+        _shortcutActions["ZoomActual"] = () => SetCanvasZoom(CanvasCentre, 1);
         _shortcutActions["Save"] = () => Commit(EditorCommitAction.QuickSave);
         _shortcutActions["SaveAs"] = () => Commit(EditorCommitAction.SaveAs);
         _shortcutActions["Privacy"] = () => _ = ApplyPrivacyRedactionsAsync();
@@ -922,6 +936,11 @@ internal sealed partial class AnnotationEditorControl : Grid
         PointD image = _surface.ToImagePoint(dip);
         RememberPointer(dip, shift, control);
         ConfigurePointerScale();
+        if (_pickingColor)
+        {
+            PickCanvasColor(image);
+            return true;
+        }
         if (_spaceHeld)
         {
             BeginPan(dip);
@@ -1135,7 +1154,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             else EndPan(cancel: true);
             return;
         }
-        if (_spaceHeld) return;
+        if (_spaceHeld || _pickingColor) return;
         ConfigurePointerScale();
         if (_activeTextBox is not null)
         {
@@ -1405,6 +1424,12 @@ internal sealed partial class AnnotationEditorControl : Grid
     private void RefreshPointerFeedback()
     {
         if (_viewport is null || _surface is null) return;
+        if (_pickingColor)
+        {
+            _viewport.Cursor = Cursors.Cross;
+            _surface.UpdatePointerPreview(null);
+            return;
+        }
         if (_spaceHeld || _panStart.HasValue)
         {
             _viewport.Cursor = Cursors.Hand;
@@ -1844,7 +1869,7 @@ internal sealed partial class AnnotationEditorControl : Grid
     {
         Dispatcher.VerifyAccess();
         EnsureMosaicsReadyForSnapshot();
-        if (_redactionInProgress)
+        if (RedactionBusy)
             throw UserFacingError.Mark(new InvalidOperationException(UiText.Get("Text_D0FD12A01E4A")));
         AnnotationDocument snapshot = CaptureCommitService.CreatePersistenceSnapshot(_controller.Document);
         if (_activeTextBox is { } box && _editingText is { } editing
@@ -2122,6 +2147,12 @@ internal sealed partial class AnnotationEditorControl : Grid
         }
 
         (BitmapSource Bitmap, string AssetFileName) loaded = _imageStore.Register(decoded);
+        AddRegisteredImage(loaded, image, asStamp);
+    }
+
+    private void AddRegisteredImage((BitmapSource Bitmap, string AssetFileName) loaded, PointD image, bool asStamp,
+        bool keepInside = false)
+    {
         BitmapSource bitmap = loaded.Bitmap;
         int sourceWidth = bitmap.PixelWidth;
         int sourceHeight = bitmap.PixelHeight;
@@ -2147,6 +2178,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         }
 
         var rect = new RectD(image.X - (width / 2), image.Y - (height / 2), width, height);
+        if (keepInside) rect = rect.ClampTo(new RectD(0, 0, _canvasWidth, _canvasHeight));
         _controller.AddImageAnnotation(loaded.AssetFileName, sourceWidth, sourceHeight, rect);
         _insertedPng.Schedule(loaded.AssetFileName, bitmap, Dispatcher);
         SyncToolButtons();
@@ -2182,7 +2214,8 @@ internal sealed partial class AnnotationEditorControl : Grid
     /// picture has already finished the caption, gesture and crop, so the picture goes in.
     /// </summary>
     private bool ImageInsertMustWait => !_commitAwaitingImages && (_commitInProgress || _activeTextBox is not null
-        || _crop is not null || _mosaicDragging || _edgeCropStart is not null || _viewport.IsMouseCaptured);
+        || (_crop is not null && _redactionCts is not { IsCancellationRequested: false })
+        || _mosaicDragging || _edgeCropStart is not null || _viewport.IsMouseCaptured);
 
     /// <summary>
     /// Decodes a picked file off the UI thread. Tests substitute it to decide when decoding
@@ -3554,6 +3587,7 @@ internal sealed partial class AnnotationEditorControl : Grid
 
     private void SelectTool(EditorTool tool)
     {
+        CancelColorPicking();
         using var update = BatchInspectorUpdate();
         _heldTool = _startingHeldTool;
         _spaceHeld = false;
@@ -4047,7 +4081,7 @@ internal sealed partial class AnnotationEditorControl : Grid
     /// <summary>Runs local OCR and adds every high-confidence privacy cover as one undo step.</summary>
     internal async Task ApplyPrivacyRedactionsAsync()
     {
-        if (_redactionInProgress || _commitInProgress)
+        if (RedactionBusy || _commitInProgress || _completed || _mosaicClosed)
         {
             return;
         }
@@ -4059,34 +4093,53 @@ internal sealed partial class AnnotationEditorControl : Grid
         }
 
         CommitActiveText();
-        _redactionInProgress = true;
+        var operation = _redactionCts = new CancellationTokenSource();
+        CancellationToken token = operation.Token;
         RefreshRedactAvailability();
-        _redactionCts?.Dispose();
-        _redactionCts = new CancellationTokenSource();
-        CancellationTokenSource operation = _redactionCts;
-        BitmapSource source = DisplayedBitmap;
-        long revision = _documentRevision;
-        CropSelection? crop = _crop;
-        RectD? cropRegion = crop?.Region;
         SetStatus(UiText.Get("Text_3B5DD12EE3D1"));
 
         try
         {
-            // Detect on the base the user currently sees so covers land in document space
-            // even after a rotation or crop.
-            PrivacyRedactionResult result = await _privacyRedactionService.FindAsync(
-                source,
-                operation.Token);
-            if (operation.IsCancellationRequested)
+            // A paste may still be decoding when Ctrl+Shift+R follows Ctrl+V.
+            // Wait for the whole queue, including a later text paste behind the PNG.
+            while (_pendingImageInserts > 0 || HasUnsettledMosaicWork)
             {
+                await Task.WhenAll(ImageInsertsSettledAsync(), MosaicOperationsSettledAsync()).WaitAsync(token);
+                if (token.IsCancellationRequested || _completed || _mosaicClosed) return;
+            }
+            if (!MosaicsReadyForExport)
+            {
+                SetStatus(UiText.Get("Text_06F58809C083"));
                 return;
             }
-
-            // Regions belong to the exact base and coordinate system sent to OCR.
-            // Undo can restore dimensions while changing the content or its origin.
-            if (revision != _documentRevision || !ReferenceEquals(source, DisplayedBitmap)
+            _redactionInProgress = true;
+            BitmapSource source = DisplayedBitmap;
+            long revision = _documentRevision;
+            CropSelection? crop = _crop;
+            RectD? cropRegion = crop?.Region;
+            bool Changed() => revision != _documentRevision || !ReferenceEquals(source, DisplayedBitmap)
                 || !ReferenceEquals(crop, _crop) || cropRegion != _crop?.Region
-                || _activeTextBox is not null || _mosaicDragging || _viewport.IsMouseCaptured)
+                || _activeTextBox is not null || PointerBusy || _pendingImageInserts > 0 || !MosaicsReadyForExport;
+            // Composite editable layers at document resolution, without viewport zoom,
+            // handles, or the export title painted above even the redaction covers.
+            BitmapSource pixels = source;
+            if (_controller.Document.Items.Count > 0)
+            {
+                AnnotationDocument snapshot = CaptureCommitService.CreatePersistenceSnapshot(_controller.Document);
+                snapshot.NormalizeZIndices();
+                pixels = await RenderSnapshotAsync(snapshot, title: null);
+                if (token.IsCancellationRequested) return;
+            }
+            if (Changed())
+            {
+                SetStatus(UiText.Get("EditorFlow_RedactChanged"));
+                return;
+            }
+            SetStatus(UiText.Get("Text_3B5DD12EE3D1"));
+            PrivacyRedactionResult result = await _privacyRedactionService.FindAsync(pixels, token);
+            if (token.IsCancellationRequested) return;
+            // Undo can restore dimensions while changing the content or origin.
+            if (Changed())
             {
                 SetStatus(UiText.Get("EditorFlow_RedactChanged"));
                 return;
@@ -4114,6 +4167,11 @@ internal sealed partial class AnnotationEditorControl : Grid
                     break;
             }
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (!token.IsCancellationRequested) SetStatus(UiText.Get("Text_6D63E8966A24"));
+        }
         finally
         {
             if (ReferenceEquals(_redactionCts, operation))
@@ -4135,9 +4193,9 @@ internal sealed partial class AnnotationEditorControl : Grid
     private void RefreshRedactAvailability()
     {
         bool available = _privacyRedactionService?.IsAvailable == true;
-        _redactButton.IsEnabled = available && !_redactionInProgress;
+        _redactButton.IsEnabled = available && !RedactionBusy;
         _redactButton.ToolTip = UiText.Get(!available ? "Text_39E626945336"
-            : _redactionInProgress ? "EditorFlow_RedactBusy" : "Text_A31A72A338DD");
+            : RedactionBusy ? "EditorFlow_RedactBusy" : "Text_A31A72A338DD");
         // The tooltip names the key after the command; setting a new text must keep that.
         ShortcutPresentation.Describe(_redactButton, ShortcutScope.Annotation, "Privacy");
         AutomationProperties.SetHelpText(_redactButton,
@@ -4219,7 +4277,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             return;
         }
 
-        if (_redactionInProgress)
+        if (RedactionBusy)
         {
             SetStatus(UiText.Get("Text_D0FD12A01E4A"));
             return;
@@ -4405,7 +4463,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         }
 
         // The running search announces "취소하려면 Esc"; honour it before any other step back.
-        if (_redactionInProgress && _redactionCts is { IsCancellationRequested: false } search)
+        if (_redactionCts is { IsCancellationRequested: false } search)
         {
             search.Cancel();
             SetStatus(UiText.Get("Text_6AE98E57E121"));

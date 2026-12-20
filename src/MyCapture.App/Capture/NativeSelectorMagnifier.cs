@@ -292,12 +292,6 @@ internal sealed class NativeSelectorMagnifier : Adorner
             _drawnColor = _color;
             LabelLayoutCountForTest++;
         }
-        if (_coordinateText is null || _drawnX != _x || _drawnY != _y)
-        {
-            _coordinateText = Text($"{_x}, {_y}", CoordinateFontSize, _mutedBrush, _profile.Scale, _coordinateTypeface);
-            _drawnX = _x; _drawnY = _y;
-            LabelLayoutCountForTest++;
-        }
         double pixel = 1 / _profile.Scale, inset = _profile.Inset, image = _profile.Image;
         // The panel spans the window: from -inset to the image's far side plus the rest of the 6-DIP band.
         double panelLeft = -inset, panelRight = image + 6 - inset, panelBottom = image + Footer + 6 - inset;
@@ -351,6 +345,12 @@ internal sealed class NativeSelectorMagnifier : Adorner
             ColorBoundsForTest = new Rect(colorAt, new Size(_colorText.Width, _colorText.Height));
             CoordinateBoundsForTest = Rect.Empty;
             return;
+        }
+        if (_coordinateText is null || _drawnX != _x || _drawnY != _y)
+        {
+            _coordinateText = Text($"{_x}, {_y}", CoordinateFontSize, _mutedBrush, _profile.Scale, _coordinateTypeface);
+            _drawnX = _x; _drawnY = _y;
+            LabelLayoutCountForTest++;
         }
         Point valueAt, coordinateAt;
         if (_profile.OneLine)

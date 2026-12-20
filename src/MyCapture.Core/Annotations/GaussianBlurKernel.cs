@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace MyCapture.Core.Annotations;
 
 /// <summary>
@@ -26,6 +28,8 @@ namespace MyCapture.Core.Annotations;
 public static class GaussianBlurKernel
 {
     private const int Passes = 3;
+    // Keep one tile per size class. Whole-image buffers above 8 MiB are never retained.
+    private static readonly ArrayPool<byte> Scratch = ArrayPool<byte>.Create(8 * 1024 * 1024, 1);
 
     // Below this many pixels the fork/join overhead outweighs the work.
     private const int ParallelThreshold = 256 * 1024;
@@ -166,69 +170,51 @@ public static class GaussianBlurKernel
         bool parallel = (long)width * height >= ParallelThreshold;
         int rowLength = width * 4;
 
-        // Horizontal: every row is independent; ping-pong through two row buffers so the
-        // three passes leave the result back in the image row.
-        void BlurRow(int row, byte[] first, byte[] second)
+        // Both directions have three passes. The row result lands in scratch, then the
+        // column result lands back in pixels. Each pass overwrites every byte it reads next.
+        int size = checked(rowLength * height);
+        byte[] scratch = Scratch.Rent(size);
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            Span<byte> line = pixels.AsSpan(row * rowLength, rowLength);
-            BoxLine(line, first, width, radii[0]);
-            BoxLine(first, second, width, radii[1]);
-            BoxLine(second, line, width, radii[2]);
-        }
-
-        if (parallel)
-        {
-            Parallel.For(
-                0,
-                height,
-                new ParallelOptions { CancellationToken = cancellationToken },
-                () => (First: new byte[rowLength], Second: new byte[rowLength]),
-                (row, _, buffers) =>
-                {
-                    BlurRow(row, buffers.First, buffers.Second);
-                    return buffers;
-                },
-                static _ => { });
-        }
-        else
-        {
-            byte[] first = new byte[rowLength];
-            byte[] second = new byte[rowLength];
-            for (int row = 0; row < height; row++)
+            void BlurRow(int row)
             {
-                BlurRow(row, first, second);
+                cancellationToken.ThrowIfCancellationRequested();
+                Span<byte> line = pixels.AsSpan(row * rowLength, rowLength);
+                Span<byte> temp = scratch.AsSpan(row * rowLength, rowLength);
+                BoxLine(line, temp, width, radii[0]);
+                BoxLine(temp, line, width, radii[1]);
+                BoxLine(line, temp, width, radii[2]);
+            }
+
+            const int band = 1024;
+            int bands = (rowLength - 1) / band + 1;
+            void BlurBand(int index)
+            {
+                int start = index * band;
+                int length = Math.Min(band, rowLength - start);
+                BoxColumns(scratch, pixels, rowLength, height, start, length, radii[0], cancellationToken);
+                BoxColumns(pixels, scratch, rowLength, height, start, length, radii[1], cancellationToken);
+                BoxColumns(scratch, pixels, rowLength, height, start, length, radii[2], cancellationToken);
+            }
+
+            if (parallel)
+            {
+                var options = new ParallelOptions { CancellationToken = cancellationToken };
+                Parallel.For(0, height, options, BlurRow);
+                Parallel.For(0, bands, options, BlurBand);
+            }
+            else
+            {
+                for (int row = 0; row < height; row++) BlurRow(row);
+                for (int index = 0; index < bands; index++) BlurBand(index);
             }
         }
-
-        // Vertical: a running sum per byte column walks down the rows, which keeps memory
-        // access sequential. Columns are split into independent bands for parallelism.
-        byte[] scratch = new byte[pixels.Length];
-        const int band = 1024;
-        int bands = (rowLength + band - 1) / band;
-
-        void BlurBand(int index)
+        finally
         {
-            int start = index * band;
-            int length = Math.Min(band, rowLength - start);
-            BoxColumns(pixels, scratch, rowLength, height, start, length, radii[0], cancellationToken);
-            BoxColumns(scratch, pixels, rowLength, height, start, length, radii[1], cancellationToken);
-            BoxColumns(pixels, scratch, rowLength, height, start, length, radii[2], cancellationToken);
+            // Never retain partially blurred pixels, including on cancellation or failure.
+            scratch.AsSpan(0, size).Clear();
+            Scratch.Return(scratch);
         }
-
-        if (parallel)
-        {
-            Parallel.For(0, bands, new ParallelOptions { CancellationToken = cancellationToken }, BlurBand);
-        }
-        else
-        {
-            for (int index = 0; index < bands; index++)
-            {
-                BlurBand(index);
-            }
-        }
-
-        Buffer.BlockCopy(scratch, 0, pixels, 0, checked(rowLength * height));
     }
 
     /// <summary>One centred box pass along a row of <paramref name="count"/> pixels.</summary>
@@ -295,7 +281,7 @@ public static class GaussianBlurKernel
 
         Divider divide = new(radius);
         int last = height - 1;
-        int[] sums = new int[length];
+        Span<int> sums = stackalloc int[length]; // band length is at most 1024
         for (int c = 0; c < length; c++)
         {
             sums[c] = (radius + 1) * source[start + c];

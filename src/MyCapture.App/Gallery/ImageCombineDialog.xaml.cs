@@ -46,6 +46,7 @@ internal sealed partial class ImageCombineDialog : Window
         }
         Columns.Text = ((int)Math.Ceiling(Math.Sqrt(images.Count))).ToString(CultureInfo.InvariantCulture);
         WidthPixels.Text = images.Max(item => item.PixelWidth).ToString(CultureInfo.InvariantCulture);
+        HeightPixels.Text = images.Max(item => item.PixelHeight).ToString(CultureInfo.InvariantCulture);
         Order.ItemsSource = _items;
         Order.SelectionChanged += (_, _) =>
         {
@@ -56,12 +57,14 @@ internal sealed partial class ImageCombineDialog : Window
         if (_items.Count > 3) GridMode.IsChecked = true;
         foreach (var mode in new[] { VerticalMode, HorizontalMode, GridMode })
             mode.Checked += (_, _) => UpdatePreview();
-        foreach (var option in new[] { MatchWidth, Numbered })
+        MatchWidth.Checked += (_, _) => MatchHeight.IsChecked = false;
+        MatchHeight.Checked += (_, _) => MatchWidth.IsChecked = false;
+        foreach (var option in new[] { MatchWidth, MatchHeight, Numbered })
         {
             option.Checked += (_, _) => UpdatePreview();
             option.Unchecked += (_, _) => UpdatePreview();
         }
-        foreach (var field in new[] { Gap, Columns, WidthPixels })
+        foreach (var field in new[] { Gap, Columns, WidthPixels, HeightPixels })
             field.TextChanged += (_, _) => UpdatePreview();
         DpiChanged += (_, _) => UpdateZoom();
         UpdatePreview();
@@ -105,7 +108,11 @@ internal sealed partial class ImageCombineDialog : Window
         if (_rendering) return;
         ImageArrangement mode = GridMode.IsChecked == true ? ImageArrangement.Grid
             : HorizontalMode.IsChecked == true ? ImageArrangement.Horizontal : ImageArrangement.Vertical;
-        int columns = 1, width = 0;
+        bool horizontal = mode == ImageArrangement.Horizontal;
+        HeightRow.Visibility = horizontal ? Visibility.Visible : Visibility.Collapsed;
+        // Keep the reordering buttons in view at the default window height.
+        Order.Height = horizontal ? 140 : 188;
+        int columns = 1, width = 0, height = 0;
         if (!Number(Gap, 0, ImageCombineLayout.MaxGap, out int gap))
         {
             ShowIssue(UiText.Format("Combine.InvalidGap", ImageCombineLayout.MaxGap));
@@ -121,7 +128,14 @@ internal sealed partial class ImageCombineDialog : Window
             ShowIssue(UiText.Format("Combine.InvalidWidth", ImageCombineLayout.MaxSide));
             return;
         }
-        var options = new ImageCombineOptions(mode, columns, gap, width > 0 ? width : null, Numbered.IsChecked == true);
+        if (mode == ImageArrangement.Horizontal && MatchHeight.IsChecked == true
+            && !Number(HeightPixels, 1, ImageCombineLayout.MaxSide, out height))
+        {
+            ShowIssue(UiText.Format("Combine.InvalidHeight", ImageCombineLayout.MaxSide));
+            return;
+        }
+        var options = new ImageCombineOptions(mode, columns, gap, width > 0 ? width : null,
+            Numbered.IsChecked == true, height > 0 ? height : null);
         if (!ImageCombineLayout.TryCreate(_items.Select(item => item.Source).ToArray(), options, out _layout))
         {
             ShowIssue(UiText.Format("Combine.OutputLimit", ImageCombineLayout.MaxSide, ImageCombineLayout.MaxOutputPixels / 1_000_000));

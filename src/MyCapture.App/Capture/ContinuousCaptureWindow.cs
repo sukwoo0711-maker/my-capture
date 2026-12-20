@@ -2,8 +2,10 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using MyCapture.Core.Primitives;
+using MyCapture.Platform.Display;
 
 namespace MyCapture.App.Capture;
 
@@ -73,6 +75,7 @@ internal sealed class ContinuousCaptureWindow : Window
     private bool _ending;
     private bool _excluded;
     private bool _closed;
+    internal ReceiptKeyboardRouter? KeyboardRouter { get; init; }
 
     internal ContinuousCaptureWindow(RectD area, string shortcut, Func<RectD, Task<BitmapSource>> grab,
         Func<Task<RectD?>> select, Func<BitmapSource, uint, Task> save, Action<Exception> error)
@@ -101,10 +104,81 @@ internal sealed class ContinuousCaptureWindow : Window
         _change = BatchControls.Add(panel, UiText.Get("Batch.Reset"), ChangeArea);
         BatchControls.Add(panel, UiText.Get("Batch.Done"), Close);
         Content = BatchControls.Bar(panel);
-        SourceInitialized += (_, _) => _excluded = CaptureWindowExclusion.TryApply(this);
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
+        ConfigureKeyboard(panel);
         Closed += (_, _) => _closed = true;
         Refresh();
+    }
+
+    private void ConfigureKeyboard(StackPanel panel)
+    {
+        var buttons = panel.Children.OfType<Button>().ToArray();
+        KeyboardNavigation.SetTabNavigation(panel, KeyboardNavigationMode.Cycle);
+        nint handle = 0, returnTarget = 0;
+        bool keyboard = false, fallback = false;
+        void SetPassive(bool passive)
+        {
+            keyboard = !passive;
+            foreach (Button button in buttons) button.Focusable = keyboard;
+            if (handle != 0 && !_closed) WindowStyleFacade.SetNoActivate(handle, passive && !fallback);
+        }
+        bool FocusFirst() => buttons.FirstOrDefault(button => button.IsEnabled)?.Focus() == true;
+        var session = new ReceiptKeyboardSession(ReceiptForeground.Get, SetPassive, Activate, FocusFirst, ReceiptForeground.Restore);
+        bool Enter() => !_closed && !_ending && IsVisible && session.Enter(handle);
+        SourceInitialized += (_, _) =>
+        {
+            handle = new WindowInteropHelper(this).Handle;
+            SetPassive(true);
+            _excluded = CaptureWindowExclusion.TryApply(this);
+            HwndSource.FromHwnd(handle)?.AddHook((nint hwnd, int message, nint wParam, nint lParam, ref bool handled) =>
+            {
+                if (message == 0x0021 && !keyboard) // WM_MOUSEACTIVATE
+                {
+                    handled = true;
+                    return 3; // MA_NOACTIVATE, deliver the click to its button.
+                }
+                if (KeyboardRouter?.MatchesMessage(hwnd, message, wParam) == true)
+                {
+                    handled = true;
+                    _ = Dispatcher.InvokeAsync(Enter);
+                }
+                return 0;
+            });
+            // On the very first Show WPF can signal visibility before the
+            // HWND has been initialized. Bind once both are available.
+            if (IsVisible || Visibility == Visibility.Visible) UpdateRoute(true);
+        };
+        IsVisibleChanged += (_, e) => UpdateRoute(e.NewValue is true);
+        void UpdateRoute(bool visible)
+        {
+            if (KeyboardRouter is null || handle == 0) return;
+            if (!visible) { KeyboardRouter.Remove(this); return; }
+            KeyboardRouter.SetTarget(this, handle, true, 110, Enter);
+            // If another program owns Alt+Q, leave an Alt+Tab route. Mouse
+            // clicks still get MA_NOACTIVATE and cannot focus a WPF Button.
+            if (!fallback && !KeyboardRouter.IsRegisteredFor(this))
+            {
+                fallback = true;
+                WindowStyleFacade.SetNoActivate(handle, false);
+                ShowInTaskbar = true;
+            }
+            panel.ToolTip = UiText.Get(fallback ? "Onboard_ReceiptKeyboardFallback" : "Onboard_ReceiptKeyboard");
+        }
+        Activated += (_, _) =>
+        {
+            if (fallback && !keyboard) { SetPassive(false); FocusFirst(); }
+        };
+        Deactivated += (_, _) => { if (keyboard) SetPassive(true); };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; Close(); }
+            else if (e.Key == Key.Enter && Keyboard.FocusedElement is Button { IsEnabled: true } button)
+            {
+                e.Handled = true;
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+        };
+        Closing += (_, e) => { if (!e.Cancel) returnTarget = session.TakeReturnTarget(handle); };
+        Closed += (_, _) => { KeyboardRouter?.Remove(this); session.Return(returnTarget); };
     }
 
     internal Task Drained => _series.Drained;

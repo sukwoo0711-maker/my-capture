@@ -15,6 +15,7 @@ public sealed partial class PinTextSelectionViewTests
 {
     [Theory]
     [InlineData(AppTheme.Midnight, AppTheme.Daylight, false, false)]
+    [InlineData(AppTheme.Midnight, AppTheme.Daylight, false, false, true)]
     [InlineData(AppTheme.Workspace, AppTheme.Daylight, false, false)]
     [InlineData(AppTheme.Glass, AppTheme.GlassLight, false, false)]
     [InlineData(AppTheme.Daylight, AppTheme.Daylight, false, false)]
@@ -22,7 +23,7 @@ public sealed partial class PinTextSelectionViewTests
     [InlineData(AppTheme.HighContrast, AppTheme.HighContrast, false, false)]
     [InlineData(AppTheme.Midnight, AppTheme.Midnight, false, true)]
     [InlineData(AppTheme.Midnight, AppTheme.Midnight, true, false)]
-    public void ScrollBarPaletteIsScopedToLightPins(AppTheme theme, AppTheme expected, bool contrast, bool darkCode) => StaTestHost.Run(() =>
+    public void ScrollBarPaletteIsScopedToLightPins(AppTheme theme, AppTheme expected, bool contrast, bool darkCode, bool darkHeader = false) => StaTestHost.Run(() =>
     {
         AppTheme previous = ThemeService.Current;
         bool? previousContrast = ThemeService.SystemHighContrastOverrideForTest;
@@ -35,6 +36,7 @@ public sealed partial class PinTextSelectionViewTests
             string text = string.Join("\r\n", Enumerable.Range(0, 30).Select(row => string.Join('\t', Enumerable.Repeat($"Row {row} extended column", 15))));
             var code = new PinCodeDocument(string.Join("\r\n", Enumerable.Repeat(new string('w', 200), 50)), [], "#1E1E1E", "#DCDCDC");
             PinContent content = darkCode ? PinContent.FromCode(ClipboardCodeRenderer.Render(code), code.DisplayText, code)
+                : darkHeader ? PinContent.FromTablePicture(ClipboardCodeRenderer.Render(code), text)
                 : PinContent.FromText(ClipboardTextRenderer.Render(text, true), text, true);
             var view = new PinTextSelectionView(content);
             var host = new Grid { Resources = resources };

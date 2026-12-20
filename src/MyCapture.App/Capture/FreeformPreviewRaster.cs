@@ -4,6 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Runtime.InteropServices;
 using MyCapture.App.Themes;
+using MyCapture.Core.Settings;
 
 namespace MyCapture.App.Capture;
 
@@ -44,6 +45,7 @@ internal sealed class FreeformPreviewRaster
         RenderOptions.SetBitmapScalingMode(_lens.Visual, BitmapScalingMode.NearestNeighbor);
     }
 
+    internal string? ColorReadout => _magnifier.ColorReadoutForTest;
     internal double MagnifierInset => _magnifier.ImageOffsetForTest.X;
     internal double MagnifierImageWidth => _magnifier.ImageSizeForTest.Width;
 
@@ -65,8 +67,10 @@ internal sealed class FreeformPreviewRaster
     }
 
     internal BitmapSource Magnifier(double scale, bool rounded, int pointerX, int pointerY,
-        int cropX, int cropY, int columns, int rows, byte[] sample)
+        int cropX, int cropY, int columns, int rows, byte[] sample, ColorFormat? format = null)
     {
+        if (format.HasValue) _magnifier.Format = format.Value;
+        _magnifier.ColorMode = format.HasValue;
         _magnifier.WindowRounded = rounded;
         _magnifier.Update(scale, pointerX, pointerY, cropX, cropY, columns, rows, sample);
         Size size = _lens.Prepare(_magnifier.LogicalSize, scale);

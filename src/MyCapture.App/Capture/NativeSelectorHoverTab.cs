@@ -145,6 +145,9 @@ internal sealed class NativeSelectorHoverTab
     internal void Clear()
     {
         if (_drawing.Children.Count > 0) _drawing.Children.Clear();
+        _sizeText?.Dispose();
+        _sizeText = null;
+        _labelText = null;
         Bounds = null;
         TargetLabel = null;
         _labelIndex = -1;

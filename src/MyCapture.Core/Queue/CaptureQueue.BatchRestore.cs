@@ -33,7 +33,7 @@ public sealed partial class CaptureQueue
             DateTimeOffset now = DateTimeOffset.Now;
             foreach (CaptureRecord record in admitted)
             {
-                if (record.FolderId is { } folder && FindFolder(folder) is null) record.FolderId = null;
+                if (record.FolderId is { } folder && FindFolder(folder) is null) ClearFolderAssignment(record);
                 record.FolderDestinationResolved = true;
                 record.RetentionStartedAt = now;
                 record.UpdatedAt = now;

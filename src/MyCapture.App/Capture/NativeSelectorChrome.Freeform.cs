@@ -2,27 +2,54 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Themes;
+using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
+using MyCapture.Core.Settings;
 
 namespace MyCapture.App.Capture;
 
 internal sealed partial class NativeSelectorChrome
 {
     // A WPF composition fence on the mouse dispatcher can hold back even a native
-    // WM_PAINT. During a stroke render only the two small moving surfaces on an STA.
+    // WM_PAINT. Render the moving surfaces on an STA during drags and colour sampling.
     // The capture bitmap never leaves this thread. Only a 15 x 15 sample is sent.
     private sealed record PreviewInput(CaptureGuideArea Area, PointD Pointer, Int32Rect Selection,
         string Text, double Width, bool Rounded, bool LensRounded, byte[]? Sample,
         int X, int Y, int CropX, int CropY, int Columns, int Rows);
     private sealed record PreviewFrame(PreviewInput Input, BitmapSource? Chip, BitmapSource? Lens,
-        double Inset, double ImageWidth);
+        double Inset, double ImageWidth, string? ColorReadout);
+    private enum PreviewKind { None, Rectangle, Freeform, Color }
+    private PreviewKind _previewKind;
+
+    private PreviewKind RequestedPreview(NativeCaptureOverlay owner)
+    {
+        if (!_showingWindows || _sizeWindow is null || _previewUnavailable || owner.IsClosed)
+            return PreviewKind.None;
+        if (owner.UseRectanglePreview) return PreviewKind.Rectangle;
+        if (owner.UseFreeformPreview) return PreviewKind.Freeform;
+        return owner.Mode == CaptureSelectorMode.Color && owner.ChromeStrategy == NativeSelectorChromeStrategy.Retained
+            && _magnifierWindow is not null && _magnifierSource is not null ? PreviewKind.Color : PreviewKind.None;
+    }
+
+    private readonly record struct PreviewKey(PointD Pointer, Int32Rect Selection,
+        SelectionRatio Ratio, CaptureGuideArea Area, bool Magnifier, int GuideRevision);
     private FreeformPreviewWorker<PreviewInput, PreviewFrame>? _preview;
+    private PreviewKey? _lastPreview;
     private bool _previewUnavailable, _parkedForStroke;
     private readonly PreviewPart _chipPreview = new(), _lensPreview = new();
     internal int FreeformFrames { get; private set; }
-    internal bool FreeformPreviewVisible => _parkedForStroke;
+    internal int RectangleFrames { get; private set; }
+    internal bool HasRectanglePreview => _previewKind == PreviewKind.Rectangle;
+    internal bool FreeformPreviewVisible => _parkedForStroke && _previewKind == PreviewKind.Freeform;
+    internal bool ColorPreviewVisible => _parkedForStroke && _previewKind == PreviewKind.Color;
+    internal string? PresentedColorForTest { get; private set; }
+    internal bool RectanglePreviewVisible => _parkedForStroke && HasRectanglePreview;
     internal Int32Rect PreviewChipBounds => _chipPreview.Bounds;
     internal Int32Rect PreviewLensBounds => _lensPreview.Bounds;
+    internal Action? BeforePreviewRenderForTest { get; set; }
+    internal bool PreviewUnavailableForTest => _previewUnavailable;
+    internal Int32Rect PresentedSelectionForTest { get; private set; }
+    internal PointD? PresentedPointerForTest { get; private set; }
 
     private static (double X, double Y) MagnifierOrigin(NativeCaptureOverlay owner, PointD pointer,
         Int32Rect selection, CaptureGuideArea area, double imageWidth, double imageHeight)
@@ -54,29 +81,43 @@ internal sealed partial class NativeSelectorChrome
         CaptureGuideArea[] areas = _pointerAreas.ToArray();
         double scale = _scale;
         int width = (int)owner.ScreenBounds.Width, height = (int)owner.ScreenBounds.Height;
+        var beforeRender = BeforePreviewRenderForTest;
+        ColorFormat? format = _previewKind == PreviewKind.Color ? owner.ReadColorFormat() : null;
         FreeformPreviewRaster? raster = null;
-        return new(_size.Dispatcher, Render, PresentFreeformPreview, PreviewFailed);
+        return new(_size.Dispatcher, Render, PresentDragPreview, PreviewFailed);
 
         PreviewFrame Render(PreviewInput input)
         {
+            beforeRender?.Invoke();
             raster ??= new FreeformPreviewRaster(palette, ui, mono, reticle, width, height, areas, scale);
             double dpi = input.Area.Scale;
             var chip = input.Width > 0 ? raster.SizeChip(input.Text, input.Width, dpi, input.Rounded) : null;
             var lens = input.Sample is { } pixels ? raster.Magnifier(dpi, input.LensRounded, input.X, input.Y,
-                input.CropX, input.CropY, input.Columns, input.Rows, pixels) : null;
-            return new(input, chip, lens, raster.MagnifierInset, raster.MagnifierImageWidth);
+                input.CropX, input.CropY, input.Columns, input.Rows, pixels, format) : null;
+            return new(input, chip, lens, raster.MagnifierInset, raster.MagnifierImageWidth, raster.ColorReadout);
         }
     }
 
-    private bool SubmitFreeformPreview(NativeCaptureOverlay owner, PointD pointer, Int32Rect selection,
+    private bool SubmitDragPreview(PreviewKind kind, NativeCaptureOverlay owner, PointD pointer, Int32Rect selection,
         CaptureGuideArea area, bool rounded)
     {
         try
         {
-            _preview ??= CreatePreview(owner);
-            string text = CaptureOverlayView.FormatReadout(selection.Width, selection.Height, owner.ActiveRatio)
+            bool color = kind == PreviewKind.Color;
+            PreviewKey? key = kind is PreviewKind.Rectangle or PreviewKind.Color
+                ? new(pointer, selection, owner.ActiveRatio, area, owner.MagnifierShown, _guideRevision) : null;
+            if (key.HasValue && key == _lastPreview) return true;
+            if (_preview is null)
+            {
+                StopReadoutChipFrame();
+                StopHoverTabFrame();
+                _tabRequestedTarget = _tabRequestedShown = null;
+                _previewKind = kind;
+                _preview = CreatePreview(owner);
+            }
+            string text = color ? string.Empty : CaptureOverlayView.FormatReadout(selection.Width, selection.Height, owner.ActiveRatio)
                 .Replace(" × ", " × ", StringComparison.Ordinal);
-            double width = selection.Width > 0 && selection.Height > 0
+            double width = !color && selection.Width > 0 && selection.Height > 0
                 ? Math.Ceiling((ReadoutTextWidth(text) + 2 * ReadoutPaddingX) * area.Scale - 0.0001) / area.Scale : 0;
             int x = 0, y = 0, cropX = 0, cropY = 0, columns = 0, rows = 0;
             bool lensRounded = false;
@@ -93,8 +134,16 @@ internal sealed partial class NativeSelectorChrome
                 sample = new byte[15 * 15 * 4];
                 source.CopyPixels(new Int32Rect(cropX, cropY, columns, rows), sample, 15 * 4, 0);
             }
+            _lastPreview = key;
             _preview.Submit(new(area, pointer, selection, text, width, rounded, lensRounded, sample,
                 x, y, cropX, cropY, columns, rows));
+            // A hover tab names the old window, not this rectangle. Retire it
+            // as soon as the drag clears the click threshold, even on a cold STA.
+            if (_readoutVisible && (color || (HasRectanglePreview && _sizePanel.ShowsHoverTab)))
+            {
+                _readoutVisible = false;
+                ParkPreviewWindow(_sizeWindow!, owner.ScreenBounds);
+            }
             return true;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -106,15 +155,28 @@ internal sealed partial class NativeSelectorChrome
 
     private void PreviewFailed(Exception error)
     {
-        System.Diagnostics.Trace.TraceWarning("Freeform preview fallback: {0}", error.GetType().Name);
+        System.Diagnostics.Trace.TraceWarning("Selector preview fallback: {0}", error.GetType().Name);
         _previewUnavailable = true;
-        StopFreeformPreview();
-        _owner?.RetryFreeformFeedback();
+        StopDragPreview();
+        if (_owner is not { } owner) return;
+        if (owner.UseFreeformPreview) owner.RetryFreeformFeedback();
+        else if (owner.UseRectanglePreview || owner.Mode == CaptureSelectorMode.Color)
+        {
+            // A failed blend may be inside WM_PAINT, and a stationary pointer
+            // will send no more messages. Restore WPF on the next dispatcher turn.
+            _ = _size.Dispatcher.InvokeAsync(() =>
+            {
+                if (_previewUnavailable && ReferenceEquals(_owner, owner) && _showingWindows &&
+                    (owner.UseRectanglePreview || owner.Mode == CaptureSelectorMode.Color))
+                    Update(owner.EffectivePointer, owner.SelectionRectangle);
+            }, System.Windows.Threading.DispatcherPriority.Input);
+        }
     }
 
-    private void PresentFreeformPreview(PreviewFrame frame)
+    private void PresentDragPreview(PreviewFrame frame)
     {
-        if (_owner is not { UseFreeformPreview: true } owner || _preview is null || !_showingWindows) return;
+        if (_owner is not { } owner || _preview is not { } worker || !_showingWindows ||
+            _previewKind != RequestedPreview(owner)) return;
         var f = frame.Input;
         var area = f.Area;
         RectD screen = owner.ScreenBounds;
@@ -123,8 +185,10 @@ internal sealed partial class NativeSelectorChrome
             _parkedForStroke = true;
             StopReadoutChipFrame();
             StopHoverTabFrame();
-            Park(_sizeWindow!);
-            if (_magnifierWindow is { } window) Park(window);
+            if (_readoutVisible || !HasRectanglePreview) ParkPreviewWindow(_sizeWindow!, screen);
+            if (!ReferenceEquals(_preview, worker)) return;
+            if (_magnifierWindow is { } window) ParkPreviewWindow(window, screen);
+            if (!ReferenceEquals(_preview, worker)) return;
             _magnifierParked = true;
         }
         var s = f.Selection;
@@ -143,18 +207,23 @@ internal sealed partial class NativeSelectorChrome
             top = Math.Clamp(top, area.WorkArea.Top, Math.Max(area.WorkArea.Top, area.WorkArea.Bottom - lens.PixelHeight));
         }
         _lensPreview.Replace(owner, frame.Lens, left, top);
-        FreeformFrames++;
-
-        void Park(Window window)
-        {
-            ChromeGeometry g = _geometry[window];
-            g.Bounds = new RectD(screen.Left - g.Size.Width * g.Scale - 64, screen.Top,
-                g.Size.Width * g.Scale, g.Size.Height * g.Scale).ToPixelBounds();
-            ApplyPhysicalBounds(window, g, Follow(window));
-        }
+        PresentedSelectionForTest = f.Selection;
+        PresentedPointerForTest = f.Pointer;
+        PresentedColorForTest = frame.ColorReadout;
+        if (HasRectanglePreview) RectangleFrames++;
+        else if (_previewKind == PreviewKind.Freeform) FreeformFrames++;
+        if (owner.ShowKeyPanel) owner.UpdateDeferredGuides();
     }
 
-    internal void PaintFreeformPreview(IntPtr dc, NativeSelectorInterop.Rect clip)
+    private void ParkPreviewWindow(Window window, RectD screen)
+    {
+        ChromeGeometry g = _geometry[window];
+        g.Bounds = new RectD(screen.Left - g.Size.Width * g.Scale - 64, screen.Top,
+            g.Size.Width * g.Scale, g.Size.Height * g.Scale).ToPixelBounds();
+        ApplyPhysicalBounds(window, g, Follow(window));
+    }
+
+    internal void PaintDragPreview(IntPtr dc, NativeSelectorInterop.Rect clip)
     {
         if (!_parkedForStroke) return;
         try
@@ -169,11 +238,16 @@ internal sealed partial class NativeSelectorChrome
         }
     }
 
-    private void StopFreeformPreview()
+    private void StopDragPreview()
     {
+        _previewKind = PreviewKind.None;
         if (_preview is null) return;
         _preview.Dispose();
         _preview = null;
+        _lastPreview = null;
+        PresentedSelectionForTest = Int32Rect.Empty;
+        PresentedPointerForTest = null;
+        PresentedColorForTest = null;
         _chipPreview.Clear(_owner);
         _lensPreview.Clear(_owner);
         _parkedForStroke = false;

@@ -183,6 +183,7 @@ public sealed class CaptureTagTests
 
     private static CaptureRecord Record(string tags) => new()
     {
+        Width = 1, Height = 1,
         Id = Guid.NewGuid(), RelativeDirectory = Guid.NewGuid().ToString("N"), Tags = tags, IsPinned = true,
     };
 

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
@@ -12,6 +13,87 @@ namespace MyCapture.App.Tests;
 
 public sealed class GalleryAsyncThumbnailTests
 {
+    [Fact]
+    public async Task VisibleWaiterOvertakesOlderBackgroundWithoutRestartingCurrentDecode()
+    {
+        using var entered = new CountdownEvent(2);
+        using var release = new ManualResetEventSlim();
+        using var other = new ManualResetEventSlim();
+        var order = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var loader = new GalleryThumbnailLoader((path, _) =>
+        {
+            if (path is "one" or "two")
+            {
+                entered.Signal();
+                Assert.True((path == "one" ? release : other).Wait(TimeSpan.FromSeconds(15)));
+            }
+            else order.Enqueue(path);
+            return Bitmap(8);
+        });
+        var a = loader.LoadAsync("one", 8, default);
+        var b = loader.LoadAsync("two", 8, default);
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+            var older = loader.LoadAsync("older", 8, default);
+            var visible = new GalleryThumbnailLoader.Priority();
+            var newer = loader.LoadAsync(() => "visible", 8, default, visible);
+            visible.InViewport = true;
+            release.Set();
+            await Task.WhenAll(older, newer);
+            Assert.Equal(["visible", "older"], order.ToArray());
+        }
+        finally { release.Set(); other.Set(); await Task.WhenAll(a, b); }
+    }
+
+    [Fact]
+    public void ScrollingOutAndRecyclingCancelOldRequestsAndReturningResumesLoading() => StaTestHost.Run(() =>
+    {
+        using var release = new ManualResetEventSlim();
+        using var entered = new ManualResetEventSlim();
+        int decoded = 0;
+        var loader = new GalleryThumbnailLoader((_, _) => { Interlocked.Increment(ref decoded); return Bitmap(13); });
+        var tile = Tile(loader);
+        tile.ConfigureAsyncLoading(loader, Dispatcher.CurrentDispatcher, _ => () =>
+        {
+            entered.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(15)));
+            return "first";
+        });
+        var image = new GalleryThumbnailImage { DataContext = tile, Width = 50, Height = 50 };
+        image.SetBinding(Image.SourceProperty, new Binding(nameof(GalleryItemViewModel.Thumbnail)));
+        var content = new StackPanel { Children = { image, new Border { Height = 600 } } };
+        var viewer = new ScrollViewer { Content = content };
+        var window = new Window
+        {
+            Content = viewer, Width = 180, Height = 160, Left = -10000, Top = -10000,
+            ShowInTaskbar = false, ShowActivated = false,
+        };
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+            Task first = tile.PendingThumbnailLoad;
+            viewer.ScrollToEnd();
+            viewer.UpdateLayout();
+            PumpUntil(() => viewer.VerticalOffset > 100);
+            release.Set();
+            PumpUntil(() => first.IsCompleted);
+            Assert.Equal(0, Volatile.Read(ref decoded));
+            Assert.Null(image.Source);
+            viewer.ScrollToTop();
+            viewer.UpdateLayout();
+            PumpUntil(() => image.Source is not null);
+            Assert.Equal(1, Volatile.Read(ref decoded));
+            var second = Tile(new GalleryThumbnailLoader((_, _) => Bitmap(31)));
+            image.DataContext = second;
+            PumpUntil(() => (image.Source as BitmapSource)?.PixelWidth == 31);
+            Assert.Equal(13, tile.Thumbnail!.PixelWidth);
+        }
+        finally { release.Set(); window.Close(); }
+    });
+
     [Fact]
     public void SlowPathInspection_AllowsInput_AndHidePreventsDecode() => StaTestHost.Run(() =>
     {

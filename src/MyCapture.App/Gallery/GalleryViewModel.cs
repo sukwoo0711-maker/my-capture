@@ -101,6 +101,9 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
     private double _compactFolderReasonTrackWidth;
     private bool _hasFolderReason;
     private bool _publishedCanCompareSelected;
+    private readonly Dictionary<string, object> _publishedValues = [];
+    private IReadOnlyList<GalleryItemViewModel> _publishedSelection = [];
+    private (string Text, bool Reduce, bool Gif, bool Pdf, bool Compare) _selectionState;
 
     public GallerySelection Selection { get; } = new();
     public IReadOnlyList<GalleryItemViewModel> SelectedTiles => Selection.SelectedIds
@@ -162,13 +165,18 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
         PublishSelection();
     }
 
-    private void PublishSelection()
+    private void PublishSelection(bool refreshing = false)
     {
         foreach (GalleryItemViewModel tile in _tileCache.Values) tile.IsSelected = Selection.Contains(tile.Id);
+        var selected = SelectedTiles;
+        bool canCompare = CanCompareSelected;
+        var state = (SelectionText, CanReduceSelected, CanGifSelected, selected.Any(tile => tile.IsImage), canCompare);
+        if (refreshing && _selectionState == state && _publishedSelection.SequenceEqual(selected)) return;
+        _selectionState = state;
+        _publishedSelection = selected;
         Raise(nameof(SelectedTiles)); Raise(nameof(HasSelection)); Raise(nameof(SelectionText));
         Raise(nameof(SingleSelectedTile)); Raise(nameof(HasSingleSelection)); Raise(nameof(CanReduceSelected)); Raise(nameof(CanGifSelected));
         Raise(nameof(CanCreatePdfSelected));
-        bool canCompare = CanCompareSelected;
         if (_publishedCanCompareSelected != canCompare)
         {
             _publishedCanCompareSelected = canCompare;
@@ -357,7 +365,8 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
         // captures only, each naming the folder it lives in (see GalleryController.RecordsInView).
         bool showFolders = string.IsNullOrWhiteSpace(_searchQuery) && _filter == GalleryFilter.All && _selectedTag is null;
         var searchMatchFields = prepared?.MatchFields ?? new Dictionary<Guid, CaptureMatchField>();
-        IReadOnlyList<GalleryGroupedRecords> grouped = prepared?.Groups ?? _controller.BuildGroups(_searchQuery, _clock(), _scope, _sortOrder,
+        DateTimeOffset now = _clock();
+        IReadOnlyList<GalleryGroupedRecords> grouped = prepared?.Groups ?? _controller.BuildGroups(_searchQuery, now, _scope, _sortOrder,
             showFolders, searchMatchFields);
 
         var seenTiles = new HashSet<Guid>();
@@ -375,7 +384,7 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
             foreach (CaptureRecord record in group.Records)
             {
                 if (_leaving.Contains(record.Id) || !MatchesMediaFilter(record) || !MatchesTagFilter(record)) continue;
-                GalleryItemViewModel tile = GetOrCreateTile(record);
+                GalleryItemViewModel tile = GetOrCreateTile(record, now);
                 tile.IsOnClipboard = MatchesClipboard(record);
                 tile.SetSearchMatch(HasSearchQuery, searchMatchFields.GetValueOrDefault(record.Id));
                 // Only a capture listed outside its own folder carries the badge; while browsing
@@ -428,7 +437,7 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
         RebuildRows(layoutChanged);
 
         Selection.SetVisible(_groups.SelectMany(g => g.Items).Select(t => t.Id));
-        PublishSelection();
+        PublishSelection(refreshing: true);
 
         Raise(nameof(IsEmpty));
         Raise(nameof(QueueIsEmpty));
@@ -581,20 +590,16 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
         return badge;
     }
 
-    private GalleryItemViewModel GetOrCreateTile(CaptureRecord record)
+    private GalleryItemViewModel GetOrCreateTile(CaptureRecord record, DateTimeOffset? now = null)
     {
         if (_tileCache.TryGetValue(record.Id, out GalleryItemViewModel? existing))
         {
-            existing.RaiseMetaChanged();
+            existing.PublishMetadata(now ?? _clock());
             return existing;
         }
 
-        var tile = new GalleryItemViewModel(record, _thumbnailPathResolver, _decodePixelWidth)
-        {
-            Clock = _clock,
-            RetentionHours = _retentionHours,
-            FolderFileName = _controller.Queue.GetExportFileName,
-        };
+        var tile = new GalleryItemViewModel(record, _thumbnailPathResolver, _decodePixelWidth, _clock,
+            _retentionHours, _controller.Queue.GetExportFileName);
         if (_thumbnailLoader is not null && _thumbnailDispatcher is not null)
             tile.ConfigureAsyncLoading(_thumbnailLoader, _thumbnailDispatcher, _thumbnailPathRequestFactory);
         tile.SetThumbnailLoadingEnabled(_thumbnailLoadingEnabled);
@@ -620,8 +625,30 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
         return $"{gb:0.00} GB";
     }
 
-    private void Raise([CallerMemberName] string? name = null) =>
+    private void Raise([CallerMemberName] string? name = null)
+    {
+        // These values can change even when row identities do not (for example after
+        // a retention, capacity or shortcut change). Compare the displayed values.
+        object? value = name switch
+        {
+            nameof(IsEmpty) => IsEmpty,
+            nameof(QueueIsEmpty) => QueueIsEmpty,
+            nameof(EmptyStateText) => EmptyStateText,
+            nameof(EmptyStateTitle) => EmptyStateTitle,
+            nameof(CanResetEmptySearch) => CanResetEmptySearch,
+            nameof(VisibleCount) => VisibleCount,
+            nameof(ResultCountText) => ResultCountText,
+            nameof(SearchHiddenCount) => SearchHiddenCount,
+            nameof(SummaryText) => SummaryText,
+            _ => null,
+        };
+        if (value is not null && name is not null)
+        {
+            if (_publishedValues.TryGetValue(name, out object? prior) && value.Equals(prior)) return;
+            _publishedValues[name] = value;
+        }
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
 }
 
 /// <summary>A date group with its heading, folder cards and tiles, for the grouped item control.</summary>

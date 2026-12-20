@@ -14,14 +14,15 @@ internal static class EditorHotkey
     // Even an empty redo stack belongs to this editor and must not steal focus.
     internal static bool TryRedo(Hotkey? assigned, Window? active, IInputElement? focused)
     {
-        if (assigned != CoreShortcuts.OpenLibrary || active is not (AnnotationEditorWindow or VideoEditorWindow))
-            return false;
-        const ModifierKeys modifiers = ModifierKeys.Control | ModifierKeys.Shift;
-        if (focused is TextBoxBase text)
+        if (assigned != CoreShortcuts.OpenLibrary || active is null) return false;
+        if (focused is TextBoxBase { IsReadOnly: false } text && Window.GetWindow(text) == active)
         {
-            if (!text.IsReadOnly && text.CanRedo) text.Redo();
+            if (text.CanRedo) text.Redo();
+            return true;
         }
-        else if (focused is not PasswordBox)
+        if (active is not (AnnotationEditorWindow or VideoEditorWindow)) return false;
+        const ModifierKeys modifiers = ModifierKeys.Control | ModifierKeys.Shift;
+        if (focused is not (PasswordBox or TextBoxBase))
         {
             if (active is AnnotationEditorWindow image) image.Editor.HandleShortcut(Key.Z, modifiers);
             else if (active is VideoEditorWindow video) video.HandleShortcut(Key.Z, modifiers, focused);

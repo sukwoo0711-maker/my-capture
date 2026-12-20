@@ -132,7 +132,8 @@ public partial class App
 
             var first = await Task.Run(() => ScreenCaptureEngine.Crop(frame, frame.ToBitmapSpace(areas[0])));
             var strip = new ContinuousCaptureWindow(areas[0], _hotkeys?.GetAssigned(GlobalHotkeyCommand.CaptureRegion)?.ToString() ?? "", Grab,
-                Reselect, (image, version) => Save(image, true, version), ex => ReportBatchError(ex, 0));
+                Reselect, (image, version) => Save(image, true, version), ex => ReportBatchError(ex, 0))
+                { KeyboardRouter = _receiptKeyboard };
             var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             strip.Closed += (_, _) => closed.TrySetResult();
             _series = strip;

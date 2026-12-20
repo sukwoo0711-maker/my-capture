@@ -171,7 +171,23 @@ internal sealed partial class AnnotationEditorControl
         };
         var content = new StackPanel();
         content.Children.Add(SectionLabel(UiText.Get("EditorProperty_Hex")));
-        content.Children.Add(_customColorInput);
+        // Match the capture selector's eyedropper and leave the Apply target in
+        // its existing row. The colour code keeps all nine characters at 100%.
+        var eyedropper = PropertyButton(BuildIcon("Icon.Eyedropper", static () => Geometry.Parse(
+            "M12.4,3.6 A2.1,2.1 0 0 1 16.4,7.6 L14.6,9.4 L10.6,5.4 Z M11.6,8.4 L5.2,14.8 L4.2,16.8 L6.2,15.8 L12.6,9.4 M9.6,4.4 L15.6,10.4"),
+            18), UiText.Get("Editor.Eyedropper"));
+        eyedropper.Margin = new Thickness(6, 0, 0, 8);
+        eyedropper.ToolTip = UiText.Get("Editor.EyedropperHint");
+        AutomationProperties.SetHelpText(eyedropper, UiText.Get("Editor.EyedropperHint"));
+        AutomationProperties.SetAutomationId(eyedropper, "AnnotationEyedropper");
+        eyedropper.Click += (_, _) => StartColorPicking();
+        var entry = new Grid
+        {
+            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } },
+            Children = { _customColorInput, eyedropper },
+        };
+        Grid.SetColumn(eyedropper, 1);
+        content.Children.Add(entry);
         content.Children.Add(apply);
         var flyout = new Border
         {

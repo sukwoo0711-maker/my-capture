@@ -12,6 +12,20 @@ namespace MyCapture.App.Tests;
 public sealed class ImageCombineLayoutTests
 {
     [Fact]
+    public void MatchHeightRescalesProportionallyAndPreservesTheOriginals() => StaTestHost.Run(() =>
+    {
+        BitmapSource[] sources = [Solid(12, 8, Colors.Red), Solid(8, 10, Colors.Blue)];
+        var options = new ImageCombineOptions(ImageArrangement.Horizontal, 2, 3, null, false, 20);
+        Assert.True(ImageCombineLayout.TryCreate(sources, options, out var layout));
+        Assert.Equal((49, 20), (layout.Document.CanvasWidth, layout.Document.CanvasHeight));
+        Assert.Equal([new RectD(0, 0, 30, 20), new RectD(33, 0, 16, 20)],
+            layout.Document.Items.OfType<ImageAnnotation>().Select(image => image.Rect));
+        Assert.False(ImageCombineLayout.TryCreate(sources, options with { MatchWidth = 8 }, out _));
+        Assert.False(ImageCombineLayout.TryCreate(sources, options with { MatchHeight = 32767 }, out _));
+        Assert.Equal(8, sources[0].PixelHeight);
+    });
+
+    [Fact]
     public void EachLayout_KeepsSourceDimensionsAndOrder_WithOnlyInnerGaps() => StaTestHost.Run(() =>
     {
         BitmapSource[] sources = [Solid(12, 8, Colors.Red), Solid(8, 10, Colors.Blue), Solid(10, 4, Colors.Lime)];

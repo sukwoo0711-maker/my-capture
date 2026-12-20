@@ -9,7 +9,7 @@ public sealed partial class CaptureQueue
 {
     private readonly ObservableCollection<CaptureSavedSearch> _savedSearches = [];
     private readonly SemaphoreSlim _savedSearchGate = new(1, 1);
-    public ReadOnlyObservableCollection<CaptureSavedSearch> SavedSearches => new(_savedSearches);
+    public ReadOnlyObservableCollection<CaptureSavedSearch> SavedSearches { get; }
 
     public Task<CaptureSavedSearch?> SaveSearchAsync(string name, string query, Guid? id = null,
         CancellationToken cancellationToken = default)

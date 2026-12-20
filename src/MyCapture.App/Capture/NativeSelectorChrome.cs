@@ -588,15 +588,8 @@ internal sealed partial class NativeSelectorChrome : IDisposable
         if (_closed || _owner is not { } owner) return;
         owner.UpdateGuidePointer();
         bool hover = _static is null && owner.Selection is null && owner.HoverRegion.HasValue;
-        bool freehand = _showingWindows && owner.UseFreeformPreview && _sizeWindow is not null && !_previewUnavailable;
-        if (!freehand) StopFreeformPreview();
-        if (!freehand && !hover && (_readoutWidth != selection.Width || _readoutHeight != selection.Height || _readoutRatio != owner.ActiveRatio))
-        {
-            _readoutWidth = selection.Width; _readoutHeight = selection.Height; _readoutRatio = owner.ActiveRatio;
-            // Thin spaces around the sign, as the hover tab draws its size; the shared format keeps plain ones.
-            _size.Text = CaptureOverlayView.FormatReadout(selection.Width, selection.Height, owner.ActiveRatio)
-                .Replace(" × ", " × ", StringComparison.Ordinal);
-        }
+        PreviewKind preview = RequestedPreview(owner);
+        if (preview != _previewKind) StopDragPreview();
         bool precision = owner.PrecisionActive && owner.ToastMessage is null;
         string guideText = owner.ToastMessage ?? (precision ? _precisionGuide : owner.Mode switch
         {
@@ -624,11 +617,18 @@ internal sealed partial class NativeSelectorChrome : IDisposable
         bool roundedChips = _sizeWindow is { } readoutWindow && _geometry[readoutWindow].Rounded;
         if (_anchorChip.Update(anchor, owner.ScreenBounds, anchorScale, anchorPointer, roundedChips))
             owner.SetAnchorChromeStamp(_anchorChip.Stamp);
-        if (freehand && SubmitFreeformPreview(owner, pointer, selection, area, roundedChips))
+        if (preview != PreviewKind.None && SubmitDragPreview(preview, owner, pointer, selection, area, roundedChips))
         {
             owner.UpdateVisualFeedback();
             owner.UpdateDeferredGuides();
             return;
+        }
+        if (!hover && (_readoutWidth != selection.Width || _readoutHeight != selection.Height || _readoutRatio != owner.ActiveRatio))
+        {
+            _readoutWidth = selection.Width; _readoutHeight = selection.Height; _readoutRatio = owner.ActiveRatio;
+            // Thin spaces around the sign, as the hover tab draws its size; the shared format keeps plain ones.
+            _size.Text = CaptureOverlayView.FormatReadout(selection.Width, selection.Height, owner.ActiveRatio)
+                .Replace(" × ", " × ", StringComparison.Ordinal);
         }
         if (_sizeWindow is { } size)
         {
@@ -862,7 +862,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
     private void RenderReadoutChip()
     {
         StopReadoutChipFrame();
-        if (_closed || _owner is not { } owner || _sizeWindow is not { } size) return;
+        if (_closed || _preview is not null || _owner is not { } owner || _sizeWindow is not { } size) return;
         // Hover came back before the frame ran, so the tab is right where it should be: its own
         // callback owns the chip again.
         if (_static is null && owner.Selection is null && owner.HoverRegion.HasValue) return;
@@ -1051,7 +1051,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
 
     internal void Hide()
     {
-        StopFreeformPreview();
+        StopDragPreview();
         _showingWindows = false;
         _bar?.DismissMenus();
         foreach (Window window in _windows.ToArray()) window.Hide();
@@ -1059,7 +1059,8 @@ internal sealed partial class NativeSelectorChrome : IDisposable
 
     internal void Detach()
     {
-        StopFreeformPreview();
+        StopDragPreview();
+        BeforePreviewRenderForTest = null;
         _previewUnavailable = false;
         StopHoverTabFrame();
         StopReadoutChipFrame();

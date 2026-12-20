@@ -41,7 +41,16 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
     private Func<CaptureRecord, Func<string>>? _pathRequestFactory;
     private CancellationTokenSource? _loadCancellation;
     private int _generation;
+    private readonly GalleryThumbnailLoader.Priority _priority = new();
+    private int _visiblePresenters;
+    private bool _tracksViewport;
     private (bool IsFile, bool IsUnsaved, string Action) _publishedSourceLocation;
+    private readonly record struct SourceFields(string? Url, string? Title, string? AppName, string? AppPath,
+        string? AppId, string? Document, string? Origin, string? Imported, CaptureMediaKind Kind);
+    private readonly record struct CardFields(SourceFields Source, string Culture, string Caption, string Tags,
+        bool Pinned, bool Annotated, int Width, int Height, DateTime Created, string Duration,
+        bool Expiring, string Retention);
+    private CardFields _published;
     internal Task PendingThumbnailLoad { get; private set; } = Task.CompletedTask;
 
     internal void ConfigureAsyncLoading(GalleryThumbnailLoader loader, Dispatcher dispatcher,
@@ -53,6 +62,21 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
         _pathRequestFactory = pathRequestFactory;
     }
     internal Action<GalleryItemViewModel>? ThumbnailAccessed { get; set; }
+
+    internal void ChangeVisiblePresenters(int delta)
+    {
+        _tracksViewport = true;
+        _visiblePresenters += delta;
+        _priority.InViewport = _visiblePresenters > 0;
+        if (!_priority.InViewport)
+        {
+            if (_loadCancellation is not null && _thumbnail is null && !_isBroken) ReleaseThumbnail();
+        }
+        else if (!_thumbnailRequested && _loader is not null)
+        {
+            EnsureThumbnail();
+        }
+    }
     internal long CachedThumbnailBytes => _thumbnail is null ? 0
         : (long)_thumbnail.PixelWidth * _thumbnail.PixelHeight * ((_thumbnail.Format.BitsPerPixel + 7) / 8);
 
@@ -78,14 +102,23 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
     public GalleryItemViewModel(
         CaptureRecord record,
         Func<CaptureRecord, string> thumbnailPathResolver,
-        int decodePixelWidth)
+        int decodePixelWidth) : this(record, thumbnailPathResolver, decodePixelWidth, null, null, null)
+    {
+    }
+
+    internal GalleryItemViewModel(CaptureRecord record, Func<CaptureRecord, string> thumbnailPathResolver,
+        int decodePixelWidth, Func<DateTimeOffset>? clock, Func<int>? retentionHours, Func<CaptureRecord, string>? folderFileName)
     {
         Record = record ?? throw new ArgumentNullException(nameof(record));
         _thumbnailPathResolver = thumbnailPathResolver ?? throw new ArgumentNullException(nameof(thumbnailPathResolver));
         _decodePixelWidth = Math.Max(1, decodePixelWidth);
+        if (clock is not null) Clock = clock;
+        if (retentionHours is not null) RetentionHours = retentionHours;
+        FolderFileName = folderFileName;
         SourceProvenance = CaptureProvenance.FromRecord(record);
         SourcePageDisplayText = PageDisplayText(SourceProvenance.Url);
         _publishedSourceLocation = (IsSourceDocumentFile, HasUnsavedSourceDocument, SourceLocationAction);
+        _published = ReadCard(Clock());
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -309,14 +342,27 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
 
     internal Func<DateTimeOffset> Clock { get; set; } = static () => DateTimeOffset.Now;
 
+    private int? _retentionHours;
+    private TimeSpan _ttl;
+    private TimeSpan TimeToLive()
+    {
+        int hours = RetentionHours();
+        if (_retentionHours != hours)
+        {
+            _ttl = CaptureRetention.TimeToLive(new QueueSettings { ImageRetentionHours = hours });
+            _retentionHours = hours;
+        }
+        return _ttl;
+    }
+
     public bool IsExpiringSoon => IsImage && !IsPinned && Record.FolderId is null && CaptureRetention.Remaining(
-        Record.RetentionReference, CaptureRetention.TimeToLive(new QueueSettings { ImageRetentionHours = RetentionHours() }),
+        Record.RetentionReference, TimeToLive(),
         Clock()) < TimeSpan.FromHours(24);
 
     /// <summary>TTL countdown matching the configured gallery retention.</summary>
     public string RetentionCaption => CaptureRetention.FormatCountdown(
         Record.RetentionReference,
-        CaptureRetention.TimeToLive(new QueueSettings { ImageRetentionHours = RetentionHours() }),
+        TimeToLive(),
         Clock(),
         IsImage,
         IsPinned,
@@ -358,74 +404,129 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
         EnsureThumbnail();
         Raise(nameof(Thumbnail));
         Raise(nameof(IsBroken));
-        Raise(nameof(IsPinned));
-        Raise(nameof(HasAnnotations));
-        Raise(nameof(IsVideo));
-        Raise(nameof(IsImage));
-        Raise(nameof(ActionLabel));
-        Raise(nameof(EditToolTip));
-        Raise(nameof(EditGestureText));
-        Raise(nameof(ExportToolTip));
-        Raise(nameof(PreviewUnavailableText));
-        Raise(nameof(DurationCaption));
-        Raise(nameof(Caption));
-        Raise(nameof(HasCaption));
-        Raise(nameof(CompactCaption));
-        Raise(nameof(ContextLabel));
-        Raise(nameof(AccessibleName));
-        Raise(nameof(RetentionCaption));
-        Raise(nameof(IsExpiringSoon));
-        Raise(nameof(MetadataCaption));
+        RaiseMetaChanged();
     }
 
-    /// <summary>Notifies the view that pin/meta changed without re-decoding the image.</summary>
-    public void RaiseMetaChanged()
+    private CardFields ReadCard(DateTimeOffset now)
     {
-        SourceProvenance = CaptureProvenance.FromRecord(Record);
-        SourcePageDisplayText = PageDisplayText(SourceProvenance.Url);
-        Raise(nameof(SourceProvenance));
-        Raise(nameof(HasSourceBadge));
-        Raise(nameof(SourceBadgeText));
-        Raise(nameof(SourceBadgeToolTip));
-        Raise(nameof(SourceSearchQuery));
-        Raise(nameof(Caption));
-        Raise(nameof(HasCaption));
-        Raise(nameof(CompactCaption));
-        Raise(nameof(ContextLabel));
-        Raise(nameof(TagsCaption));
-        Raise(nameof(HasTags));
-        Raise(nameof(SourcePageUrl));
-        Raise(nameof(SourcePageDisplayText));
-        Raise(nameof(HasSourcePageUrl));
-        Raise(nameof(SourcePageUrlAutomationName));
-        Raise(nameof(HasSource));
-        Raise(nameof(SourceAppName));
-        Raise(nameof(HasSourceApp));
-        Raise(nameof(SourceAppPath));
-        Raise(nameof(SourceAppToolTip));
-        Raise(nameof(SourceAppAutomationName));
-        Raise(nameof(SourceWindowTitle));
-        Raise(nameof(HasSourceWindowTitle));
-        Raise(nameof(SourceWindowTitleAutomationName));
-        Raise(nameof(SourceDocumentPath));
-        Raise(nameof(HasSourceDocumentPath));
+        TimeSpan ttl = TimeToLive();
+        bool expiring = IsImage && !IsPinned && Record.FolderId is null
+            && CaptureRetention.Remaining(Record.RetentionReference, ttl, now) < TimeSpan.FromHours(24);
+        return new CardFields(
+            new SourceFields(Record.SourcePageUrl, Record.SourceWindowTitle, Record.SourceAppName, Record.SourceAppPath,
+                Record.SourceAppUserModelId, Record.SourceDocumentPath, Record.SourceDocumentOrigin,
+                Record.ImportedFileName, Record.MediaKind),
+            UiText.Culture.Name, Caption, TagsCaption, IsPinned, HasAnnotations, Record.Width, Record.Height,
+            Record.CreatedAt.DateTime, DurationCaption, expiring,
+            CaptureRetention.FormatCountdown(Record.RetentionReference, ttl, now, IsImage, IsPinned, Record.FolderId is not null));
+    }
+
+    /// <summary>Notify only the bindings affected by a change to this mutable capture record.</summary>
+    public void RaiseMetaChanged() => PublishMetadata(Clock());
+
+    internal void PublishMetadata(DateTimeOffset now)
+    {
+        CardFields previous = _published;
+        CardFields current = ReadCard(now);
+        if (previous == current) return;
+        _published = current;
+        bool language = current.Culture != previous.Culture;
+        bool media = current.Source.Kind != previous.Source.Kind;
+        bool time = previous.Created != current.Created || language;
+        bool caption = previous.Caption != current.Caption;
+        bool dimensions = previous.Width != current.Width || previous.Height != current.Height;
+        bool retention = previous.Retention != current.Retention;
+
+        if (previous.Source != current.Source || language) RefreshSource(current, previous);
+        if (previous.Pinned != current.Pinned) Raise(nameof(IsPinned));
+        if (previous.Annotated != current.Annotated) Raise(nameof(HasAnnotations));
+        if (media)
+        {
+            Raise(nameof(IsVideo));
+            Raise(nameof(IsImage));
+            Raise(nameof(EditGestureText));
+        }
+        if (media || language)
+        {
+            Raise(nameof(ActionLabel));
+            Raise(nameof(EditToolTip));
+            Raise(nameof(ExportToolTip));
+            Raise(nameof(PreviewUnavailableText));
+        }
+        if (dimensions) Raise(nameof(DetailDimensions));
+        if (previous.Duration != current.Duration) Raise(nameof(DurationCaption));
+        if (time) Raise(nameof(TimeCaption));
+        if (caption) Raise(nameof(Caption));
+        if (string.IsNullOrWhiteSpace(previous.Caption) != string.IsNullOrWhiteSpace(current.Caption)) Raise(nameof(HasCaption));
+        if (caption || (time && !HasCaption)) Raise(nameof(CompactCaption));
+        if (caption || ((time || media) && !HasCaption)) Raise(nameof(ContextLabel));
+        if (previous.Tags != current.Tags) Raise(nameof(TagsCaption));
+        if (string.IsNullOrWhiteSpace(previous.Tags) != string.IsNullOrWhiteSpace(current.Tags)) Raise(nameof(HasTags));
+        if (caption || time || media || dimensions || previous.Duration != current.Duration || previous.Pinned != current.Pinned)
+            Raise(nameof(AccessibleName));
+        if (retention) Raise(nameof(RetentionCaption));
+        if (previous.Expiring != current.Expiring) Raise(nameof(IsExpiringSoon));
+        if (!HasSearchMatch && (previous.Expiring != current.Expiring || (current.Expiring && retention)))
+            Raise(nameof(MetadataCaption));
+    }
+
+    private void RefreshSource(CardFields current, CardFields previous)
+    {
+        var before = SourceProvenance;
+        var after = CaptureProvenance.FromRecord(Record);
+        SourceProvenance = after;
+        string oldDisplay = SourcePageDisplayText;
+        SourcePageDisplayText = PageDisplayText(after.Url);
+        if (before != after) Raise(nameof(SourceProvenance));
+        if (before.HasSource != after.HasSource) Raise(nameof(HasSourceBadge));
+        if (before.BadgeText != after.BadgeText) Raise(nameof(SourceBadgeText));
+        if (before.Tooltip != after.Tooltip) Raise(nameof(SourceBadgeToolTip));
+        if (before.SearchQuery != after.SearchQuery) Raise(nameof(SourceSearchQuery));
+        if (current.Source.Url != previous.Source.Url) Raise(nameof(SourcePageUrl));
+        if (oldDisplay != SourcePageDisplayText) Raise(nameof(SourcePageDisplayText));
+        if ((before.Url.Length > 0) != HasSourcePageUrl) Raise(nameof(HasSourcePageUrl));
+        if (oldDisplay != SourcePageDisplayText || current.Culture != previous.Culture)
+            Raise(nameof(SourcePageUrlAutomationName));
+        bool imported = current.Source.Imported != previous.Source.Imported;
+        bool media = current.Source.Kind != previous.Source.Kind;
+        bool language = current.Culture != previous.Culture;
+        if (before.HasSource != after.HasSource || imported || media || before.WindowTitle != after.WindowTitle)
+            Raise(nameof(HasSource));
+        if (before.AppName != after.AppName || imported || language || media)
+        {
+            Raise(nameof(SourceAppName));
+            Raise(nameof(HasSourceApp));
+            Raise(nameof(SourceAppAutomationName));
+        }
+        if (before.AppExecutablePath != after.AppExecutablePath || media)
+        {
+            Raise(nameof(SourceAppPath));
+            Raise(nameof(SourceAppToolTip));
+        }
+        if (current.Source.Title != previous.Source.Title || imported || language || media)
+        {
+            Raise(nameof(SourceWindowTitle));
+            Raise(nameof(HasSourceWindowTitle));
+            Raise(nameof(SourceWindowTitleAutomationName));
+        }
+        if (current.Source.Document != previous.Source.Document || current.Source.Url != previous.Source.Url || language || media)
+        {
+            Raise(nameof(SourceDocumentPath));
+            Raise(nameof(HasSourceDocumentPath));
+            Raise(nameof(SourceDocumentPathAutomationName));
+        }
         var sourceLocation = (IsFile: IsSourceDocumentFile, IsUnsaved: HasUnsavedSourceDocument, Action: SourceLocationAction);
         if (_publishedSourceLocation.IsFile != sourceLocation.IsFile) Raise(nameof(IsSourceDocumentFile));
         if (_publishedSourceLocation.IsUnsaved != sourceLocation.IsUnsaved) Raise(nameof(HasUnsavedSourceDocument));
         if (_publishedSourceLocation.Action != sourceLocation.Action) Raise(nameof(SourceLocationAction));
+        if (before.IsAppOnly != after.IsAppOnly || imported || media || _publishedSourceLocation.IsUnsaved != sourceLocation.IsUnsaved)
+            Raise(nameof(IsSourceAppOnly));
         _publishedSourceLocation = sourceLocation;
-        Raise(nameof(SourceDocumentPathAutomationName));
-        Raise(nameof(IsSourceAppOnly));
-        Raise(nameof(IsPinned));
-        Raise(nameof(AccessibleName));
-        Raise(nameof(RetentionCaption));
-        Raise(nameof(IsExpiringSoon));
-        Raise(nameof(MetadataCaption));
     }
 
     private void EnsureThumbnail()
     {
-        if (!_thumbnailLoadingEnabled || _thumbnailRequested)
+        if (!_thumbnailLoadingEnabled || _thumbnailRequested || (_tracksViewport && !_priority.InViewport && _loader is not null))
         {
             return;
         }
@@ -466,7 +567,7 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
         BitmapSource? decoded;
         try
         {
-            decoded = await loader.LoadAsync(request, _decodePixelWidth, cancellationToken).ConfigureAwait(false);
+            decoded = await loader.LoadAsync(request, _decodePixelWidth, cancellationToken, _priority).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { return; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
@@ -480,6 +581,8 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
             await dispatcher.InvokeAsync(() =>
             {
                 if (generation != _generation || !_thumbnailLoadingEnabled || cancellationToken.IsCancellationRequested) return;
+                _loadCancellation?.Dispose();
+                _loadCancellation = null;
                 _thumbnail = decoded;
                 _isBroken = decoded is null;
                 if (decoded is not null) ThumbnailAccessed?.Invoke(this);

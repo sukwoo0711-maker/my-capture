@@ -52,14 +52,50 @@ public sealed class GitHubTokenUploadServiceTests
     };
 
     private static GitHubTokenUploadService CreateService(AppSettings settings, StubHandler handler) =>
-        new(() => settings, NullLogger.Instance, () => new HttpClient(handler));
+        new(() => settings, NullLogger.Instance, new HttpClient(handler));
+
+    [Theory]
+    [InlineData("http://uploads.github.com/signed")]
+    [InlineData("https://uploads.github.com.evil.test/signed")]
+    [InlineData("https://uploads.github.com@evil.test/signed")]
+    [InlineData("https://me@uploads.github.com/signed")]
+    [InlineData("https://uploads.github.com:8443/signed")]
+    [InlineData("https://upload.example.com/signed")]
+    [InlineData("https://bucket.s3.amazonaws.com/signed")]
+    [InlineData("/signed")]
+    public async Task RejectsUntrustedPoliciesBeforeSendingPixels(string destination)
+    {
+        var handler = new StubHandler(_ => Json(new { upload_url = destination, asset_id = Guid.NewGuid() }));
+        var result = await CreateService(Settings("https://github.com/a/b/issues/7"), handler).UploadAsync(TinyImage());
+        Assert.False(result.Success);
+        Assert.Equal("unsafe-destination", result.Error);
+        Assert.Equal("api.github.com", Assert.Single(handler.Requests).Uri.Host);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RejectsRedirectsWithoutReplayingEitherPost(bool policy)
+    {
+        var handler = new StubHandler(request => !policy && request.Headers.Authorization is not null
+            ? Json(new { upload_url = "https://uploads.github.com/signed", asset_id = Guid.NewGuid() })
+            : new HttpResponseMessage(HttpStatusCode.TemporaryRedirect)
+            {
+                Headers = { Location = new Uri("https://elsewhere.test/replay") },
+            });
+        var result = await CreateService(Settings("https://github.com/a/b/issues/7"), handler).UploadAsync(TinyImage());
+        Assert.False(result.Success);
+        Assert.Equal("unsafe-destination", result.Error);
+        Assert.Equal(policy ? 1 : 2, handler.Requests.Count);
+        Assert.DoesNotContain(handler.Requests, entry => entry.Uri.Host == "elsewhere.test");
+    }
 
     [Fact]
     public async Task EnterpriseIssue_UploadsAgainstApiV3AndBuildsEnterpriseAssetUrl()
     {
         var handler = new StubHandler(request => Json(new
         {
-            upload_url = "https://upload.example.com/signed",
+            upload_url = "https://github.samsung.com/signed",
             asset_id = "0f1e2d3c-1111-2222-3333-444455556666",
         }));
         GitHubTokenUploadService service = CreateService(
@@ -72,7 +108,8 @@ public sealed class GitHubTokenUploadServiceTests
         Assert.Equal(2, handler.Requests.Count);
         Assert.Equal("https://github.samsung.com/api/v3/upload/policies", handler.Requests[0].Uri.ToString());
         Assert.Equal("Bearer tok", handler.Requests[0].Authorization);
-        Assert.Equal("https://upload.example.com/signed", handler.Requests[1].Uri.ToString());
+        Assert.Equal("https://github.samsung.com/signed", handler.Requests[1].Uri.ToString());
+        Assert.Null(handler.Requests[1].Authorization);
         Assert.Equal("image/png", handler.Requests[1].ContentType);
     }
 
@@ -81,7 +118,7 @@ public sealed class GitHubTokenUploadServiceTests
     {
         var handler = new StubHandler(request => Json(new
         {
-            upload_url = "https://upload.example.com/signed",
+            upload_url = "https://uploads.github.com/signed",
             asset_id = "a1b2c3d4-1111-2222-3333-444455556666",
         }));
         GitHubTokenUploadService service = CreateService(
@@ -91,6 +128,7 @@ public sealed class GitHubTokenUploadServiceTests
 
         Assert.True(result.Success, result.Error);
         Assert.Equal("https://github.com/user-attachments/assets/a1b2c3d4-1111-2222-3333-444455556666", result.Url);
+        Assert.Null(handler.Requests[1].Authorization);
         Assert.Equal("https://api.github.com/upload/policies", handler.Requests[0].Uri.ToString());
     }
 
@@ -136,7 +174,7 @@ public sealed class GitHubTokenUploadServiceTests
 
             return Json(new
             {
-                upload_url = "https://upload.example.com/signed",
+                upload_url = "https://github-production-user-asset-6210df.s3.amazonaws.com/signed",
                 asset_id = "0f1e2d3c-1111-2222-3333-444455556666",
             });
         });

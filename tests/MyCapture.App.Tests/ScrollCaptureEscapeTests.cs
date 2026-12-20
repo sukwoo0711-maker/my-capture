@@ -38,6 +38,26 @@ public sealed class ScrollCaptureEscapeTests
     });
 
     [Fact]
+    public void EnterAndEscapeAreIndependentOneShotClaims() => StaTestHost.Run(() =>
+    {
+        using var window = new NativeMessageWindow();
+        int kept = 0, cancelled = 0, released = 0;
+        using var esc = ScrollCaptureEscape.TryClaim(window, () => cancelled++, _ => true, _ => released++)!;
+        using var enter = ScrollCaptureEscape.TryClaimFinish(window, () => kept++, _ => true, _ => released++)!;
+        Assert.True(window.Post(WmHotkey, ScrollCaptureEscape.FinishId, 0));
+        Assert.True(window.Post(WmHotkey, ScrollCaptureEscape.FinishId, 0));
+        Pump();
+        Assert.Equal((1, 0, 1), (kept, cancelled, released));
+        Assert.True(esc.IsClaimed);
+        Assert.False(enter.IsClaimed);
+        Assert.True(window.Post(WmHotkey, ScrollCaptureEscape.HotkeyId, 0));
+        Pump();
+        Assert.Equal((1, 1, 2), (kept, cancelled, released));
+        Assert.Null(ScrollCaptureEscape.TryClaimFinish(window, () => { }, _ => false));
+        Assert.Null(ScrollCaptureEscape.TryClaimFinish(window, () => { }));
+    });
+
+    [Fact]
     public void OtherHotkeysOnTheMessageWindowDoNotCancel() => StaTestHost.Run(() =>
     {
         using var window = new NativeMessageWindow();

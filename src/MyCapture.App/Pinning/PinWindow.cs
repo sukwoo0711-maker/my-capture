@@ -12,6 +12,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using MyCapture.App.Themes;
 using MyCapture.App.Editing;
+using MyCapture.App.Ocr;
 using MyCapture.App.Sources;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Pin;
@@ -148,14 +149,15 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         double initialTop,
         Func<PinSettings>? settings = null,
         IPinDragInput? dragInput = null,
-        Func<BitmapSource, CancellationToken, Task<OcrResult>>? recognizeSelection = null)
+        Func<BitmapSource, CancellationToken, Task<OcrResult>>? recognizeSelection = null,
+        PinRefreshTarget? refreshTarget = null)
     {
         ArgumentNullException.ThrowIfNull(content);
         _content = content;
         _mermaidMonitorScale = (content.HasOverlay ? content.Image.DpiX : content.Picture.DpiX) / 96;
         _contentKind = content.Kind;
         _originalText = content.OriginalText;
-        SourcePageUrl = content.SourcePageUrl;
+        RefreshTarget = refreshTarget;
         _state = state ?? throw new ArgumentNullException(nameof(state));
         _settings = settings ?? (static () => new PinSettings());
         _dragInput = dragInput ?? NativePinDragInput.Instance;
@@ -305,7 +307,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         _progressReveal = new FeedbackCountdown(Dispatcher, static () => false, RevealProgress);
         IsVisibleChanged += (_, args) =>
         {
-            if (args.NewValue is false) CancelPendingProgress();
+            if (args.NewValue is false) { CancelPendingProgress(); StopPeek(); }
             UpdateClickThroughHandle();
             AnchorShownChanged?.Invoke(args.NewValue is true);
         };
@@ -332,11 +334,13 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         Loaded += OnPinLoaded;
         MouseEnter += (_, _) =>
         {
+            WatchCollapsedPin();
             SetChromeHover(true);
             ScheduleHoverBarShow();
         };
         MouseLeave += (_, _) =>
         {
+            StopPeek();
             if (!_dragging) Cursor = null;
             SetChromeHover(false);
             ScheduleHoverBarHide();
@@ -473,7 +477,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         if (_hoverBar is { IsVisible: true } bar) bar.Hide();
     }
 
-    private bool CanShowHoverBar => !_isClosed && !_state.IsCollapsed && !_state.IsHidden &&
+    private bool CanShowHoverBar => !_readingBehindPin && !_isClosed && !_state.IsCollapsed && !_state.IsHidden &&
         !_state.IsClickThrough && !_dragging && !IsTextSelectionMode && IsShown &&
         _native?.Window.IsDragging != true && _native?.Window.IsExiting != true;
 
@@ -703,7 +707,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     internal IPinSelectionFocus SelectionFocus { get; set; } = NativePinSelectionFocus.Instance;
 
     /// <summary>The source page this pin came from, if the clipboard carried one.</summary>
-    internal string SourcePageUrl { get; } = string.Empty;
+    internal string SourcePageUrl => TranslationSourceContent.SourcePageUrl;
 
     internal CaptureProvenance Provenance => _content.Provenance;
 
@@ -845,6 +849,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
 
         if (enabled)
         {
+            StopPeek();
             EndDrag();
             Cursor = null;
             HideHoverBar();
@@ -916,6 +921,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     internal void HidePin()
     {
         if (_isClosed || _state.IsHidden) return;
+        StopPeek();
         FinishHostSwitch();
         if (_native is { } host)
         {
@@ -1244,12 +1250,16 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     private void StartClosing()
     {
         if (_closeStarted) return;
+        StopPeek();
         if (IsTextSelectionMode || IsRecognizingSelection) LeaveTextSelection(restoreFocus: false);
         // Recognized text is remembered per bitmap instance; a picture without one has nothing to forget.
         if (TranslationSourceContent.ImageIfPresent is { } recognized) PinTextCopyService.Forget(recognized);
         // The closed placement is the zoom the pin has, not a step of its motion towards it.
         FinishZoomMotion();
         _closeStarted = true;
+        InvalidateDelayedTextCopy();
+        RefreshTarget = null;
+        PreviousCapture = null;
         // Snapshot while the native window still exists and nothing has moved it.
         ClosedPlacement = CaptureClosedPlacement();
         _isClosed = true;
@@ -1733,7 +1743,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     internal void HandleKeyDown(KeyEventArgs e, ModifierKeys modifiers)
     {
         // Holding Escape must not turn a cancellation into a second press that closes the pin.
-        if (e.Key == Key.Escape && e.IsRepeat) { e.Handled = true; return; }
+        if (e.Key is Key.Escape or Key.F5 && e.IsRepeat) { e.Handled = true; return; }
         if (HandleKey(e.Key, modifiers)) e.Handled = true;
     }
 
@@ -1751,8 +1761,20 @@ internal sealed partial class PinWindow : Window, IPinAnchor
                 if (_hoverBar is { IsVisible: true } opacityBar) opacityBar.OpenOpacityMenu(keyboard: true);
                 return true;
 
+            case Key.Escape when IsPeeking:
+                StopPeek();
+                return true;
+
             case Key.F2:
                 ToggleTextSelection();
+                return true;
+
+            case Key.F5 when modifiers == ModifierKeys.None && RefreshTarget is not null:
+                RequestRecapture(undo: false, fromMenu: false);
+                return true;
+
+            case Key.Z when modifiers == ModifierKeys.Control && PreviousCapture is not null:
+                RequestRecapture(undo: true, fromMenu: false);
                 return true;
 
             case Key.E when modifiers == ModifierKeys.Control && CanEditImage:
@@ -2171,6 +2193,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
 
     private void CopyImageToClipboard()
     {
+        InvalidateDelayedTextCopy();
         if (_textSelection?.SelectedOriginalText is { } selection)
         {
             ShowFeedback(UiText.Get("Text_BDB7C68F7452"), FeedbackKind.Progress);
@@ -2192,6 +2215,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     /// <summary>Copies only the picture the pin shows, never its text.</summary>
     private void CopyImageOnlyToClipboard()
     {
+        InvalidateDelayedTextCopy();
         ShowFeedback(UiText.Get("Text_4C160257F02C"), FeedbackKind.Progress);
         CopyRequested?.Invoke(this, new PinImageCopyRequest(DisplayContent.Image, SourcePageUrl, null));
     }
@@ -2234,6 +2258,69 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         RequestOcr();
     }
 
+    private void ExtractTextAndTables()
+    {
+        if (_isClosed) return;
+        if (!TextRecognitionRoute.CanShow || TextRecognitionRoute.Show is not { } show)
+        {
+            ShowFeedback(UiText.Get("TextCapture_Unavailable"), FeedbackKind.Warning);
+            return;
+        }
+        show(TranslationSourceContent.Image, UiText.Get("Tray_PinKindImage"));
+    }
+
+    private MenuItem TableFormatMenu()
+    {
+        var formats = new MenuItem { Header = UiText.Get("Pin_ExportTable") };
+        formats.Items.Add(MenuItemFor(UiText.Get("Pin_MarkdownTable"), async (_, _) => await CopyTableAsync(PinTableFormat.Markdown)));
+        formats.Items.Add(MenuItemFor(UiText.Get("Pin_CsvTable"), async (_, _) => await CopyTableAsync(PinTableFormat.Csv)));
+        formats.Items.Add(MenuItemFor(UiText.Get("Pin_JsonTable"), async (_, _) => await CopyTableAsync(PinTableFormat.Json)));
+        return formats;
+    }
+
+    // Only generation is read from the clipboard STA. A round trip through F5 and
+    // Undo can restore exactly the same PinPicture but must never revive old work.
+    private long _textCopyGeneration;
+    internal void InvalidateDelayedTextCopy() => Interlocked.Increment(ref _textCopyGeneration);
+
+    internal sealed class DelayedTextCopy(PinWindow owner)
+    {
+        private readonly long _generation = Interlocked.Increment(ref owner._textCopyGeneration);
+        private readonly PinPicture _picture = owner.PinnedContent.Picture;
+        private readonly uint _version = ClipboardWriter.GetVersion();
+
+        private bool CurrentGeneration() => _generation == Volatile.Read(ref owner._textCopyGeneration);
+        internal bool Current => CurrentGeneration() && !owner.IsClosed && ReferenceEquals(owner.PinnedContent.Picture, _picture);
+
+        internal Task<bool> CommitAsync(string text) => Current && _version == ClipboardWriter.GetVersion()
+            ? ClipboardImageService.CopyTextAtVersionAsync(text, _version, CurrentGeneration)
+            : Task.FromResult(false);
+    }
+
+    internal async Task CopyTableAsync(PinTableFormat format)
+    {
+        if (_isClosed || _contentKind != PinContentKind.Table || _originalText is null) return;
+        var request = new DelayedTextCopy(this);
+        var (source, includesHeader) = _textSelection?.TableExportSource() ?? (_originalText, true);
+        ShowFeedback(UiText.Get("Text_BDB7C68F7452"), FeedbackKind.Progress);
+        try
+        {
+            string? text = await Task.Run(() => PinTableSelection.Export(source, format, includesHeader));
+            if (!request.Current) return;
+            if (text is null)
+            {
+                ShowFeedback(UiText.Get("Pin_ExportLarge"), FeedbackKind.Warning);
+                return;
+            }
+            bool copied = await request.CommitAsync(text);
+            if (request.Current) ReportOriginalTextCopyResult(copied);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (request.Current) ReportOriginalTextCopyResult(false);
+        }
+    }
+
     private void RequestOriginalTextCopy()
     {
         if (_originalText is null)
@@ -2241,6 +2328,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             return;
         }
 
+        InvalidateDelayedTextCopy();
         ShowFeedback(UiText.Get("Text_BDB7C68F7452"), FeedbackKind.Progress);
         OriginalTextCopyRequested?.Invoke(this, _originalText);
     }
@@ -2692,12 +2780,23 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         AddMarkdownViewMenuItem(menu);
 
         MenuItem? edit = null;
+        MenuItem? refresh = null, undoRefresh = null;
         if (_contentKind == PinContentKind.Image)
         {
             edit = MenuItemFor(UiText.Get("QuickAccess.Edit"),
                 (_, _) => { if (CanEditImage) EditRequested?.Invoke(); },
                 inputGestureText: ShortcutCatalog.Hints(ShortcutScope.Pin, "Edit"));
             menu.Items.Add(edit);
+            if (RefreshTarget is not null)
+            {
+                refresh = MenuItemFor(UiText.Get("Pin_Refresh"),
+                    (_, _) => RequestRecapture(undo: false, fromMenu: true), inputGestureText: ShortcutCatalog.Hints(ShortcutScope.Pin, "Recapture"));
+                undoRefresh = MenuItemFor(UiText.Get("Pin_UndoRefresh"),
+                    (_, _) => RequestRecapture(undo: true, fromMenu: true), inputGestureText: ShortcutCatalog.Hints(ShortcutScope.Pin, "UndoRecapture"));
+                undoRefresh.Visibility = Visibility.Collapsed;
+                menu.Items.Add(refresh);
+                menu.Items.Add(undoRefresh);
+            }
         }
 
         menu.Items.Add(MenuItemFor(
@@ -2727,10 +2826,13 @@ internal sealed partial class PinWindow : Window, IPinAnchor
                 UiText.Get("Text_C7011B8D345C")));
             // While the translation is shown, its own copy item (at the top) is the one this follows.
             if (!TranslationCopyItemShown) menu.Items.Add(CopyImageOnlyMenuItem());
+            if (_contentKind == PinContentKind.Table) menu.Items.Add(TableFormatMenu());
         }
         else
         {
             menu.Items.Add(MenuItemFor(UiText.Get("Text_03A1596F1681"), (_, _) => RequestOcr(), iconResourceKey: "Icon.Ocr", inputGestureText: UiText.Get("Text_C7011B8D345C")));
+            if (_contentKind == PinContentKind.Image)
+                menu.Items.Add(MenuItemFor(UiText.Get("Pin_Extract"), (_, _) => ExtractTextAndTables()));
         }
         int selectTextIndex = menu.Items.Count;
         RefreshTextSelectionMenuItem(menu, selectTextIndex);
@@ -2783,6 +2885,12 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         {
             // A selection made since the menu was built changes what the first copy item copies.
             if (edit is not null) edit.IsEnabled = CanEditImage;
+            if (refresh is not null && undoRefresh is not null)
+            {
+                refresh.Visibility = RefreshTarget is null ? Visibility.Collapsed : Visibility.Visible;
+                undoRefresh.Visibility = PreviousCapture is null ? Visibility.Collapsed : Visibility.Visible;
+                refresh.IsEnabled = undoRefresh.IsEnabled = ReadyForRecapture;
+            }
             copyItem.Header = CopyActionName;
             AutomationProperties.SetName(copyItem, CopyActionName);
             RefreshTextSelectionMenuItem(menu, selectTextIndex);

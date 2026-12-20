@@ -118,6 +118,7 @@ public sealed partial class CaptureQueue
         _log = log ?? throw new ArgumentNullException(nameof(log));
 
         Records = new ReadOnlyObservableCollection<CaptureRecord>(_records);
+        SavedSearches = new(_savedSearches);
     }
 
     /// <summary>
@@ -636,6 +637,52 @@ public sealed partial class CaptureQueue
         return PublishRecord(record, reservation);
     }
 
+    /// <summary>
+    /// Completes the first publication of a newly captured image. The pending sidecar
+    /// is also the staged metadata file. Keep its discoverable name until the index is
+    /// durable, then give it its final name within the same serialized writer job.
+    /// </summary>
+    public Task PublishPendingOriginalAsync(CaptureRecord record, CaptureWriteReservation reservation)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(reservation);
+        lock (_writeGate)
+        {
+            string pending = GetFilePath(record, CaptureFileNames.OriginalPending);
+            DetachedWrite meta = DetachedMetaWrite(record);
+            ReadOnlyMemory<byte> staged = default;
+            return EnqueuePublication(reservation, [meta, .. DetachedIndexWrites()], Commit, Write);
+
+            void Write(string path, ReadOnlyMemory<byte> content)
+            {
+                if (path != meta.Path)
+                {
+                    WritePublicationBytes(path, content);
+                    return;
+                }
+
+                BeforePublicationWriteForTest?.Invoke(path, System.Text.Encoding.UTF8.GetString(content.Span));
+                // An atomic update preserves either the provisional JSON or the complete
+                // record. Both are understood by Load's pending-only recovery pass.
+                if (File.Exists(path) || (File.GetAttributes(pending) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("The new capture's metadata destination is not available.");
+                AtomicFile.WritePendingMetadata(pending, content.Span);
+                staged = content;
+            }
+
+            void Commit()
+            {
+                // A failed or conflicting save must not promote unrelated bytes or
+                // overwrite metadata that appeared during publication of the index.
+                var file = new FileInfo(pending);
+                if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length != staged.Length
+                    || !staged.Span.SequenceEqual(File.ReadAllBytes(pending)))
+                    throw new IOException("The pending capture metadata was replaced.");
+                File.Move(pending, meta.Path);
+            }
+        }
+    }
+
     private Task PublishRecord(CaptureRecord record, CaptureWriteReservation? reservation)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -730,16 +777,17 @@ public sealed partial class CaptureQueue
     // leaves every file untouched and faults only this job. A failed predecessor does not poison
     // later writes: each caller observes its own failure, and recovery may publish next.
     private Task EnqueuePublication(CaptureWriteReservation? reservation, DetachedWrite[] files,
-        Action? afterDurableWrite = null)
+        Action? afterDurableWrite = null, Action<string, ReadOnlyMemory<byte>>? writeFile = null)
         => EnqueuePublication(reservation, () => Array.ConvertAll(files, file => (file.Path, file.Serialize())),
-            WritePublicationBytes, afterDurableWrite);
+            writeFile ?? WritePublicationBytes, afterDurableWrite);
 
     private void WritePublicationBytes(string path, ReadOnlyMemory<byte> content)
     {
         // Keep the existing correctness seam without re-creating strings in normal runs.
         if (BeforePublicationWriteForTest is { } observe)
             observe(path, System.Text.Encoding.UTF8.GetString(content.Span));
-        AtomicFile.WriteAllBytes(path, content.Span);
+        if (path == _paths.IndexFile) AtomicFile.WriteCaptureIndex(path, content.Span);
+        else AtomicFile.WriteAllBytes(path, content.Span);
     }
 
     private Task EnqueuePublication<T>(CaptureWriteReservation? reservation, Func<(string Path, T Content)[]> files,
@@ -1235,6 +1283,17 @@ public sealed partial class CaptureQueue
                     record.RelativeDirectory = Path.GetRelativePath(_paths.CapturesRoot, directory);
                 }
 
+                if (!IsValidIndexedRecord(record))
+                {
+                    if (directory is null || record.MediaKind != CaptureMediaKind.Image
+                        || Path.GetFileName(metaPath) != CaptureFileNames.OriginalPending
+                        || !TryRecoverDimensions(directory, record) || !IsValidIndexedRecord(record))
+                    {
+                        _log.LogWarning("Skipped invalid recovery metadata for {Id}", record.Id);
+                        continue;
+                    }
+                }
+
                 recovered[record.Id] = record;
             }
             catch (JsonException)
@@ -1244,9 +1303,27 @@ public sealed partial class CaptureQueue
             catch (IOException)
             {
             }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
 
         _log.LogInformation("Discovered {Count} capture recovery sidecar record(s)", recovered.Count);
         return recovered.Values.ToList();
+    }
+
+    // A pending PNG can outlive an incomplete size field. The persistence service still
+    // decodes and checks the complete original before it commits any recovered pixels.
+    private static bool TryRecoverDimensions(string directory, CaptureRecord record)
+    {
+        if (record.Width is >= 1 and <= 65_535 && record.Height is >= 1 and <= 65_535) return false;
+        using var stream = File.OpenRead(Path.Combine(directory, CaptureFileNames.Original));
+        Span<byte> header = stackalloc byte[24];
+        stream.ReadExactly(header);
+        ReadOnlySpan<byte> prefix = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82];
+        if (!header.StartsWith(prefix)) return false;
+        record.Width = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[16..]);
+        record.Height = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[20..]);
+        return true;
     }
 }

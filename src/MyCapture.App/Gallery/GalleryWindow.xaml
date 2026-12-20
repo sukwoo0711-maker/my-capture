@@ -1384,7 +1384,7 @@
                     <RowDefinition Height="2*" />
                 </Grid.RowDefinitions>
                 <Border Background="{DynamicResource Surface.Sunken}" CornerRadius="{StaticResource Radius.Md}">
-                    <Image x:Name="SelectedDetailThumbnail" Source="{Binding Thumbnail}" Stretch="Uniform"
+                    <gallery:GalleryThumbnailImage x:Name="SelectedDetailThumbnail" Source="{Binding Thumbnail}" Stretch="Uniform"
                            AutomationProperties.Name="{Binding AccessibleName}" />
                 </Border>
                 <TextBlock Grid.Row="1" AutomationProperties.AutomationId="LibraryDetailsTitle" Margin="0,12,0,0"

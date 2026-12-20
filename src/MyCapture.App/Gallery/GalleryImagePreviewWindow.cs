@@ -14,7 +14,7 @@ internal sealed class GalleryImagePreviewWindow : Window
 {
     private readonly Canvas _viewport;
     private readonly Image _image;
-    private readonly string _caption;
+    private string _caption;
     private Point? _panPoint;
 
     internal GalleryImagePreviewWindow(BitmapSource bitmap, string caption, string accessibleName)
@@ -66,13 +66,33 @@ internal sealed class GalleryImagePreviewWindow : Window
         _viewport.LostMouseCapture += (_, _) => EndPan();
         PreviewKeyDown += (_, e) =>
         {
-            if (HandleZoomKey(e.Key, Keyboard.Modifiers)) e.Handled = true;
+            if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Left or Key.Right or Key.E or Key.F3
+                && PreviewCommand is { } command)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat || e.Key is Key.Left or Key.Right) command(e.Key);
+            }
+            else if (HandleZoomKey(e.Key, Keyboard.Modifiers)) e.Handled = true;
             else if (e.Key is Key.Escape or Key.Space) { e.Handled = true; Close(); }
         };
         RefreshPresentation();
     }
 
-    internal GalleryImagePreviewViewport ViewportModel { get; }
+    internal Action<Key>? PreviewCommand { get; set; }
+    internal GalleryImagePreviewViewport ViewportModel { get; private set; }
+
+    internal void ShowImage(BitmapSource bitmap, string caption, string accessibleName)
+    {
+        if (_viewport.IsMouseCaptured) _viewport.ReleaseMouseCapture();
+        _panPoint = null;
+        _caption = caption;
+        ViewportModel = new(bitmap.PixelWidth, bitmap.PixelHeight);
+        _image.Source = bitmap;
+        _image.Width = bitmap.PixelWidth;
+        _image.Height = bitmap.PixelHeight;
+        AutomationProperties.SetName(_image, accessibleName);
+        UpdateViewport(new Size(_viewport.ActualWidth, _viewport.ActualHeight), VisualTreeHelper.GetDpi(this).PixelsPerDip);
+    }
 
     internal void UpdateViewport(Size viewport, double pixelsPerDip)
     {

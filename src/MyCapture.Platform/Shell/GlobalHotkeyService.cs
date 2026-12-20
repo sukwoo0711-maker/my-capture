@@ -102,6 +102,11 @@ public sealed class GlobalHotkeyService : IDisposable
     private readonly HashSet<GlobalHotkeyCommand> _overriddenCommands = [];
     private readonly List<HotkeyRegistrationFailure> _failures = [];
     private bool _forceCoreShortcuts;
+    private string[] _excludedPrograms = [];
+    private IDisposable? _foreground;
+    private Dictionary<GlobalHotkeyCommand, Hotkey>? _suspended;
+    internal Func<string?> ReadForegroundProgram { get; init; } = ForegroundProgramMonitor.ReadProgram;
+    internal Func<Action, IDisposable> ObserveForeground { get; init; } = changed => new ForegroundProgramMonitor(changed);
     private bool _initialized;
     private bool _disposed;
 
@@ -144,7 +149,7 @@ public sealed class GlobalHotkeyService : IDisposable
     /// <summary>Commands claimed ahead of another program's registered shortcut.</summary>
     public IReadOnlyCollection<GlobalHotkeyCommand> OverriddenCommands => _overriddenCommands;
 
-    public Hotkey? GetAssigned(GlobalHotkeyCommand command) => _assignedByCommand.GetValueOrDefault(command);
+    public Hotkey? GetAssigned(GlobalHotkeyCommand command) => (_suspended ?? _assignedByCommand).GetValueOrDefault(command);
 
     public bool CanRegister(Hotkey hotkey)
     {
@@ -174,6 +179,43 @@ public sealed class GlobalHotkeyService : IDisposable
         {
             Register(command, hotkey);
         }
+        UpdateExclusions(settings);
+    }
+
+    private void UpdateExclusions(HotkeySettings settings)
+    {
+        if (!HotkeySettings.TryParseExcludedPrograms(settings.ExcludedPrograms, out _excludedPrograms))
+            _excludedPrograms = [];
+        if (_excludedPrograms.Length == 0)
+        {
+            _foreground?.Dispose();
+            _foreground = null;
+            return;
+        }
+        _foreground ??= ObserveForeground(RefreshForeground);
+        RefreshForeground();
+    }
+
+    private void RefreshForeground()
+    {
+        if (_disposed || _excludedPrograms.Length == 0) return;
+        bool excluded = ReadForegroundProgram() is { } name && _excludedPrograms.Contains(name, StringComparer.OrdinalIgnoreCase);
+        if (excluded == (_suspended is not null)) return;
+        // Ignoring WM_HOTKEY would still eat the key. Release both the OS
+        // registrations and any priority claims for the duration of the exception.
+        if (excluded)
+        {
+            _suspended = new(_assignedByCommand);
+            ReleaseRegistrations();
+            return;
+        }
+        var previous = _suspended!;
+        _suspended = null;
+        // Another program can claim a chord during the pause. Retry a prior
+        // conflict on each return without duplicating its failure report.
+        foreach (var failure in _failures) previous.TryAdd(failure.Command, failure.Hotkey);
+        _failures.Clear();
+        foreach (var (command, hotkey) in previous) Register(command, hotkey);
     }
 
     /// <summary>
@@ -208,7 +250,8 @@ public sealed class GlobalHotkeyService : IDisposable
         }
 
         // Snapshot the current assignments so we can restore them on collision.
-        var previous = new Dictionary<GlobalHotkeyCommand, Hotkey>(_assignedByCommand);
+        var previous = new Dictionary<GlobalHotkeyCommand, Hotkey>(_suspended ?? _assignedByCommand);
+        _suspended = null;
         foreach (HotkeyRegistrationFailure failure in _failures)
         {
             previous.TryAdd(failure.Command, failure.Hotkey);
@@ -240,6 +283,7 @@ public sealed class GlobalHotkeyService : IDisposable
             {
                 RecordFailure(failure);
             }
+            UpdateExclusions(settings);
 
             _log.LogInformation(
                 "Hotkeys reconfigured: {Commands}",
@@ -263,6 +307,7 @@ public sealed class GlobalHotkeyService : IDisposable
             }
         }
 
+        RefreshForeground();
         _log.LogWarning(
             "Hotkey reconfigure rolled back: {Count} collision(s); previous set restored",
             failures.Count);
@@ -381,6 +426,7 @@ public sealed class GlobalHotkeyService : IDisposable
         }
 
         int id = unchecked((int)e.WParam.ToInt64());
+        if (_foreground is not null && _commandsById.ContainsKey(id)) RefreshForeground();
         if (!_commandsById.TryGetValue(id, out GlobalHotkeyCommand command))
         {
             return;
@@ -398,6 +444,8 @@ public sealed class GlobalHotkeyService : IDisposable
         }
 
         _disposed = true;
+        _foreground?.Dispose();
+        _suspended = null;
         _window.MessageReceived -= OnMessageReceived;
 
         ReleaseRegistrations();
