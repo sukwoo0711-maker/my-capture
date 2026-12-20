@@ -68,7 +68,7 @@ public sealed partial class SettingsThemePreviewTests
                 vm.Select(image.Id);
                 SettleGalleryLayout(window);
                 var content = Assert.IsType<Grid>(window.FindName("GalleryDetailsContent"));
-                var picture = Assert.IsType<Image>(window.FindName("SelectedDetailThumbnail"));
+                var picture = Assert.IsType<GalleryThumbnailImage>(window.FindName("SelectedDetailThumbnail"));
                 var edit = Assert.IsType<Button>(window.FindName("DetailsEditButton"));
                 var pin = Assert.IsType<Button>(window.FindName("DetailsFloatButton"));
                 var copy = Assert.IsType<Button>(window.FindName("DetailsCopyButton"));

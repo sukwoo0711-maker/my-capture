@@ -80,7 +80,7 @@ public sealed partial class SettingsThemePreviewTests
                 AssertStable("cleared");
                 Assert.Equal(UiText.Get("Workspace.NoSelection"), MyCapture.App.Themes.KoreanWordWrap.Strip(title.Text));
                 // Releasing the selection lets go of the preview image the pane showed.
-                Assert.Null(Assert.IsType<Image>(window.FindName("SelectedDetailThumbnail")).Source);
+                Assert.Null(Assert.IsType<GalleryThumbnailImage>(window.FindName("SelectedDetailThumbnail")).Source);
 
                 // Searching, filing and leaving the folder never move the pane.
                 vm.SearchQuery = "no such capture anywhere";

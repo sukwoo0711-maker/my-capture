@@ -57,8 +57,12 @@ public sealed class LibraryUndoAndRetentionNoticeTests
         Assert.Equal(retention, restored.RetentionStartedAt);
         var reloaded = new CaptureQueue(fixture.Paths, new QueueSettings(), NullLogger<CaptureQueue>.Instance);
         reloaded.Load();
-        Assert.Equal(source?.Id, reloaded.Find(record.Id)!.FolderId);
-        Assert.Equal(retention, reloaded.Find(record.Id)!.RetentionStartedAt);
+        var persisted = Assert.IsType<CaptureRecord>(reloaded.Find(record.Id));
+        Assert.Equal(source?.Id, persisted.FolderId);
+        Assert.Equal(sequence, persisted.FolderSequence);
+        Assert.Equal(pinned, persisted.IsManuallyPinned);
+        Assert.Equal(sourceFolder || pinned, persisted.IsPinned);
+        Assert.Equal(retention, persisted.RetentionStartedAt);
     }
 
     [Fact]
@@ -274,7 +278,11 @@ public sealed class LibraryUndoAndRetentionNoticeTests
 
         public CaptureRecord Add(DateTimeOffset created)
         {
-            var record = new CaptureRecord { Id = Guid.NewGuid(), TotalBytes = 25, CreatedAt = created, UpdatedAt = created };
+            var record = new CaptureRecord
+            {
+                Id = Guid.NewGuid(), Width = 1, Height = 1, TotalBytes = 25,
+                CreatedAt = created, UpdatedAt = created,
+            };
             Queue.Add(record);
             string path = Queue.GetDirectory(record);
             Directory.CreateDirectory(path);

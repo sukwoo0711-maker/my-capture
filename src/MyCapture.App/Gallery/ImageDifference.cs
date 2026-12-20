@@ -82,6 +82,6 @@ internal sealed record ImageDifference(BitmapSource Mask, long Count, Int32Rect 
             Bounds.Width * scale, Bounds.Height * scale);
         outline.Inflate(2, 2);
         dc.DrawRectangle(null, new Pen(Brushes.White, 3), outline);
-        dc.DrawRectangle(null, new Pen(Brushes.Crimson, 1) { DashStyle = DashStyles.Dash }, outline);
+        dc.DrawRectangle(null, new Pen(Brushes.Black, 1) { DashStyle = DashStyles.Dash }, outline);
     }
 }
