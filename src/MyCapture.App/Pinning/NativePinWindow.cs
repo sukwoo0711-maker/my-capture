@@ -73,6 +73,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         _contentScale = 1;
     private Point _gesturePointer, _lastGesturePointer, _gestureAnchorDip;
     private PinDragPacer? _dragPacer;
+    private RectD? _dragDesktop;
     private RectD _gestureBounds;
     private PinDragOrigin _dragOrigin;
     private bool _draggedInGroup;
@@ -562,7 +563,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     // As PinWindow.ApplyPositionKeepingGrabbable: some of the pin stays on the desktop to grab.
     private (double Left, double Top) KeepGrabbable(double left, double top, double width, double height)
     {
-        RectD desktop = LiveClipForTest ?? VirtualScreen();
+        RectD desktop = LiveClipForTest ?? (_dragging ? (_dragDesktop ??= VirtualScreen()) : VirtualScreen());
         return PinGeometry.KeepGrabbable(left, top, width, height,
             desktop.Left, desktop.Top, desktop.Width, desktop.Height, PinWindow.GrabMarginDip * DpiScale);
     }
@@ -664,8 +665,9 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         // screens around it could show. Either way, what it holds may not cover the part visible at the
         // new place, and that part is drawn before the window moves there.
         NativePinRaster.View held = default;
-        bool draw = IsLiveZooming ? IsDisplayClipped
-            : !_view.Contains(held = RestView(left, top, PixelWidth, PixelHeight));
+        // A full DIB already contains every possible view on any monitor.
+        bool draw = IsDisplayClipped && (IsLiveZooming ||
+            !_view.Contains(held = RestView(left, top, PixelWidth, PixelHeight)));
         LastMoveFreshPixels = draw && !IsLiveZooming ? held.Pixels - (_view.Intersect(held)?.Pixels ?? 0) : 0;
         if (draw)
         {
@@ -908,6 +910,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     // WM_DISPLAYCHANGE: a monitor came, went or changed size, so what the screens can show changed too.
     private void OnDisplayChanged()
     {
+        _dragDesktop = null;
         _screens = ReadScreens();
         if (_dib is null || IsClosed || IsExiting) return;
         NativePinRaster.View next = IsLiveZooming ? LiveView(PixelWidth, PixelHeight) : RestView(_left, _top, PixelWidth, PixelHeight);
@@ -1534,7 +1537,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     {
         if (!_snapping) return (left, top);
         RectD snapped = _snap.Move(new RectD(left, top, PixelWidth, PixelHeight), _snapDisplays, _snapTargets,
-            SnapBypass?.Invoke() == true, MotionNow);
+            _dragPacer?.BypassSnap == true, MotionNow);
         return (snapped.Left, snapped.Top);
     }
 
@@ -1553,7 +1556,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     {
         if (!_dragging) return;
         if (_resizeEdge == PinResizeEdge.None)
-            (_dragPacer ??= new PinDragPacer(PlaceDrag)).Move(pointer, _snapping && SnapBypass?.Invoke() == true);
+            (_dragPacer ??= new PinDragPacer(PlaceDrag)).Move(pointer, _snapping && SnapBypass?.Invoke() == true, _snapping);
         else ApplyGesture(pointer);
     }
 
@@ -1577,7 +1580,8 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
             if (_product) (left, top) = KeepGrabbable(left, top, PixelWidth, PixelHeight);
             (left, top) = Snap(left, top);
             _draggedInGroup = TryMoveGroup?.Invoke(left, top) == true;
-            if (!_draggedInGroup) MovePhysical(left, top);
+            if (!_draggedInGroup && (IsZoomMoving || Coordinate(left) != _left || Coordinate(top) != _top))
+                MovePhysical(left, top);
         }
         else
         {
@@ -1636,6 +1640,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
             ApplyDpiChange(held, new Point(_left + _view.Left, _top + _view.Top));
         if (wasDragging && !wasResizing && _gestureMoved) _heldDpi = null;
         _dragging = false; _draggedInGroup = false; _resizeEdge = PinResizeEdge.None;
+        _dragDesktop = null;
         _snapping = false; _snap = default; _snapTargets = []; _snapDisplays = [];
         if (Handle != IntPtr.Zero && NativePinWindowInterop.GetCapture() == Handle) _ = NativePinWindowInterop.ReleaseCapture();
         if (cancelled && wasDragging && !IsClosed && !_closing) RestoreDragOrigin(_dragOrigin);

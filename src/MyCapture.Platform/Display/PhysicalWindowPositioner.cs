@@ -35,6 +35,16 @@ public static class PhysicalWindowPositioner
         Move(hwnd, screenBounds, Win32PhysicalWindowNativeApi.Instance);
     }
 
+    /// <summary>Reuses the drag's current origin. Still verifies placement after every native move.</summary>
+    public static void MoveFrom(IntPtr hwnd, RectD screenBounds, int currentLeft, int currentTop)
+    {
+        if (hwnd == IntPtr.Zero) throw new ArgumentException("A valid window handle is required.", nameof(hwnd));
+        PhysicalWindowBounds expected = ToExpectedBounds(screenBounds);
+        if (currentLeft == expected.Left && currentTop == expected.Top) return;
+        Place(hwnd, screenBounds, Win32PhysicalWindowNativeApi.Instance, DragMoveFlags,
+            compareSize: false, skipIfUnchanged: false);
+    }
+
     /// <summary>Updates a passive window's pixel bounds across DPI changes without showing or restacking it.</summary>
     public static void MoveAndResize(IntPtr hwnd, RectD screenBounds) =>
         MoveAndResize(hwnd, screenBounds, Win32PhysicalWindowNativeApi.Instance);

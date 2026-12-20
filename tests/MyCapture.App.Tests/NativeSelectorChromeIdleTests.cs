@@ -17,6 +17,56 @@ public sealed class NativeSelectorChromeIdleTests
 {
     private static readonly RectD Bounds = new(0, 0, 640, 360);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FreehandPreviewsPaintIntoTheDisplayOnlyAndStopOnCancellation(bool failBlend) => StaTestHost.Run(() =>
+    {
+        try
+        {
+            using var owner = Owner();
+            owner.PlaceCursor = _ => false;
+            owner.SelectMode(CaptureSelectorMode.Freeform);
+            owner.Show();
+            PumpUntil(() => owner.IsChromeReady);
+            var chrome = Assert.IsType<NativeSelectorChrome>(owner.Chrome);
+            owner.BeginSelection(new PointD(60, 80));
+            owner.MoveSelection(new PointD(360, 80));
+            owner.MoveSelection(new PointD(360, 220));
+            owner.FlushFreeformFeedback();
+            PumpUntil(() => chrome.FreeformPreviewVisible && !chrome.PreviewChipBounds.IsEmpty);
+            Assert.False(chrome.PreviewLensBounds.IsEmpty);
+            using var display = new NativeSelectorDib(owner.Frame!.Bitmap, Brushes.Transparent);
+            owner.PaintTo(display.Dc);
+            var chip = chrome.PreviewChipBounds;
+            var source = Assert.IsType<NativeSelectorDib>(owner.DisplayDib);
+            int offset = (chip.Y + chip.Height / 2) * display.Stride + (chip.X + 3) * 4;
+            int Pixel(NativeSelectorDib dib) =>
+                System.Runtime.InteropServices.Marshal.ReadInt32(dib.Bits, offset) & 0xffffff;
+            Assert.NotEqual(Pixel(source), Pixel(display));
+
+            if (failBlend)
+            {
+                chrome.PaintFreeformPreview(IntPtr.Zero, new NativeSelectorInterop.Rect(
+                    chip.X, chip.Y, chip.Width, chip.Height));
+                owner.FlushFreeformFeedback();
+                Assert.False(chrome.FreeformPreviewVisible);
+                Assert.False(owner.IsClosed);
+            }
+
+            owner.MoveSelection(new PointD(310, 160));
+            owner.FlushFreeformFeedback();
+            Assert.True(owner.DiscardFreeformStroke());
+            Assert.False(chrome.FreeformPreviewVisible);
+            Assert.True(chrome.PreviewLensBounds.IsEmpty);
+            Assert.True(chrome.PreviewChipBounds.IsEmpty);
+            owner.PaintTo(display.Dc);
+            Assert.Equal(Pixel(source), Pixel(display));
+            owner.Close();
+        }
+        finally { NativeSelectorChromeCache.Trim(); }
+    });
+
     [Fact]
     public void TrimSkipsRetainedWindowsTheApplicationAlreadyClosed() => StaTestHost.Run(() =>
     {

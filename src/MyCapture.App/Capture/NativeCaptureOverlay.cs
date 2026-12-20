@@ -855,6 +855,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         if (Mode == CaptureSelectorMode.Freeform) PaintFreeform(dc);
         else if (revealed.Width > 0 && revealed.Height > 0)
             NativeSelectorFrame.Paint(dc, revealed, _dib.Width, _dib.Height, _frameStroke, _frameKeyline);
+        if (Mode == CaptureSelectorMode.Freeform) _chrome?.PaintFreeformPreview(dc, r);
         _visualFeedback?.Paint(dc);
         if (!NativeSelectorInterop.GdiFlush()) throw new Win32Exception(Marshal.GetLastWin32Error());
     }

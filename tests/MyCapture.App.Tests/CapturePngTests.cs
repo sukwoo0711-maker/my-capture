@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -22,6 +23,93 @@ namespace MyCapture.App.Tests;
 public sealed class CapturePngTests(ITestOutputHelper output)
 {
     private const string Url = "https://example.com/one";
+
+    [Theory]
+    [InlineData(1920, 1080)]
+    [InlineData(1921, 1079)]
+    [InlineData(3840, 2160)]
+    public void OpaqueScreenPngPreservesEveryPixelAndSharesOnePublishedFile(int width, int height) => StaTestHost.Run(() =>
+    {
+        using var fixture = new Fixture();
+        var pixels = new byte[width * height * 4];
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            int i = (y * width + x) * 4;
+            pixels[i] = (byte)(x / 8 * 23 + y / 16 * 37);
+            pixels[i + 1] = (byte)(x / 17 - y);
+            pixels[i + 2] = (byte)(x ^ (y / 4));
+            pixels[i + 3] = (byte)(x * 19 + y); // ignored BGRX padding
+        }
+        BitmapSource image = BitmapSource.Create(width, height, 120, 144, PixelFormats.Bgr32, null, pixels, width * 4);
+        image.Freeze();
+        if (!Environment.Is64BitProcess && width == 3840)
+        {
+            Assert.False(ScreenPngEncoder.Supports(image));
+            return;
+        }
+        Assert.True(ScreenPngEncoder.Supports(image));
+        var record = CapturePersistenceService.CreatePendingRecord(image, 1, "", "", sourcePageUrl: Url);
+        var png = new CapturePng(image, Url);
+        Task<bool> copying = fixture.Commit.CopyCapturedRegionAsync(image, sourcePageUrl: Url, png: png);
+        Task<CaptureRecord> saving = fixture.Persistence.PersistPendingOriginalAsync(record, image, png: png);
+        Assert.True(copying.GetAwaiter().GetResult());
+        Assert.Same(record, saving.GetAwaiter().GetResult());
+        byte[] encoded = png.Encode(image, Url);
+        Assert.Same(encoded, png.Encode(image, Url));
+        Assert.True(encoded.AsSpan().SequenceEqual(fixture.Read(record, CaptureFileNames.Original)));
+        Assert.True(encoded.AsSpan().SequenceEqual(fixture.Read(record, CaptureFileNames.Rendered)));
+        Assert.True(encoded.AsSpan().SequenceEqual(Assert.IsType<byte[]>(RecordingClipboard.LastWrite!.Formats["PNG"])));
+        Assert.Equal(Url, PngSourceUrlMetadata.TryReadSourceUrl(encoded));
+        AssertPngChecksums(encoded);
+        BitmapSource decoded = Assert.IsAssignableFrom<BitmapSource>(ImageCodec.TryDecodePng(encoded));
+        Assert.Equal(width, decoded.PixelWidth);
+        Assert.Equal(height, decoded.PixelHeight);
+        Assert.InRange(Math.Abs(decoded.DpiX - image.DpiX), 0, 0.02);
+        Assert.InRange(Math.Abs(decoded.DpiY - image.DpiY), 0, 0.02);
+        for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+        Assert.True(pixels.AsSpan().SequenceEqual(Pixels(decoded)));
+        int wicSize = ImageCodec.EncodePng(image, Url).Length;
+        output.WriteLine($"{width}x{height}: screen={encoded.Length}, WIC={wicSize}");
+        Assert.True(encoded.Length <= wicSize * 2 + width * height / 80);
+    });
+
+    [Fact]
+    public void ScreenPngLeavesAlphaFramesTransformsAndMutablePixelsToWic() => StaTestHost.Run(() =>
+    {
+        BitmapSource alpha = Image(42, 1280, 900, transparent: true);
+        BitmapSource opaque = Image(42, 1280, 900, opaqueScreen: true);
+        var crop = new CroppedBitmap(opaque, new Int32Rect(0, 0, 1240, 880));
+        crop.Freeze();
+        var frame = BitmapFrame.Create(opaque);
+        frame.Freeze();
+        BitmapSource mutable = BitmapSource.Create(1280, 900, 96, 96, PixelFormats.Bgr32, null,
+            new byte[1280 * 900 * 4], 1280 * 4);
+        foreach (BitmapSource excluded in new[] { alpha, crop, frame, mutable, Image(1, opaqueScreen: true) })
+        {
+            Assert.False(ScreenPngEncoder.Supports(excluded));
+            Assert.True(ImageCodec.EncodePng(excluded, Url).AsSpan().SequenceEqual(new CapturePng(excluded, Url).Encode(excluded, Url)));
+        }
+    });
+
+    private static void AssertPngChecksums(byte[] png)
+    {
+        int offset = 8;
+        while (offset < png.Length)
+        {
+            int length = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(offset));
+            uint crc = uint.MaxValue;
+            foreach (byte b in png.AsSpan(offset + 4, length + 4))
+            {
+                crc ^= b;
+                for (int bit = 0; bit < 8; bit++)
+                    crc = (crc & 1) == 0 ? crc >> 1 : (crc >> 1) ^ 0xEDB88320u;
+            }
+            Assert.Equal(~crc, BinaryPrimitives.ReadUInt32BigEndian(png.AsSpan(offset + length + 8)));
+            offset += length + 12;
+        }
+        Assert.Equal(png.Length, offset);
+    }
 
     [Theory]
     [InlineData(nameof(EditorCommitAction.Done))]

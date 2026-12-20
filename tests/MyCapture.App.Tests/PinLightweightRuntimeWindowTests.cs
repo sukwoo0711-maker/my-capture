@@ -126,6 +126,35 @@ public sealed class PinLightweightRuntimeWindowTests
     });
 
     [Fact]
+    public void NativeSnapHoldsWithoutRepeatedBoundsNotificationsOrModifierReads() => Run(() =>
+    {
+        var manager = Manager(new PinSettings { SnapWhileDragging = true, LightweightImagePins = true });
+        try
+        {
+            var pin = manager.PinImage(Picture(120, 80));
+            var native = pin.NativeWindowForTest!;
+            native.LiveClipForTest = OffscreenArea;
+            pin.ReadSnapDisplays = static () => [new("stand-in", OffscreenArea, OffscreenArea, 1)];
+            int x = (int)OffscreenArea.Left, y = (int)OffscreenArea.Top + 300;
+            pin.MovePhysicalForTest(x + 300, y);
+            int reads = 0, placements = 0;
+            pin.NativeHostForTest!.ReadModifiers = () => { reads++; return ModifierKeys.None; };
+            native.BoundsChanged += () => placements++;
+            Press(native, x + 360, y + 40);
+            Drag(native, x + 65, y + 40);
+            Assert.Equal(x, native.Bounds.Left);
+            // A six-pixel movement reaches the snap calculation immediately
+            // but stays on the same held edge, inside the release threshold.
+            Drag(native, x + 71, y + 40);
+            Release(native);
+            Assert.Equal(x, native.Bounds.Left);
+            Assert.Equal(1, placements);
+            Assert.Equal(2, reads);
+        }
+        finally { manager.CloseAllForExit(); }
+    });
+
+    [Fact]
     public void ANativeDragSnapsToAWpfPinsEdgeAndToTheWorkAreaAndShiftBypasses() => Run(() =>
     {
         var settings = new PinSettings { SnapWhileDragging = true };

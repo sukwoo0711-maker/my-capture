@@ -72,14 +72,18 @@ internal sealed class NativePinHost : IDisposable
         window.SnapEnabled = () => _pin.SnapWhileDragging;
         window.SnapTargetReader = () => _pin.ReadSnapTargets();
         window.SnapDisplayReader = () => _pin.ReadSnapDisplays();
-        window.SnapBypass = () => ReadModifiers().HasFlag(ModifierKeys.Shift);
+        // Only Shift affects a drag. Key commands still read all three modifiers.
+        window.SnapBypass = () => _readModifiers is { } read
+            ? (read() & ModifierKeys.Shift) != 0
+            : (NativePinWindowInterop.GetKeyState(0x10) & 0x8000) != 0;
         window.TryMoveGroup = _pin.TryMoveGroup;
     }
 
     internal NativePinWindow Window { get; }
 
     /// <summary>Reads Ctrl, Shift and Alt for a key; tests substitute the state they post.</summary>
-    internal Func<ModifierKeys> ReadModifiers { get; set; } = ReadKeyboardModifiers;
+    private Func<ModifierKeys>? _readModifiers;
+    internal Func<ModifierKeys> ReadModifiers { get => _readModifiers ?? ReadKeyboardModifiers; set => _readModifiers = value; }
 
     /// <summary>
     /// Creates the native window for <paramref name="pin"/> at a physical origin. The pin's state is shared;

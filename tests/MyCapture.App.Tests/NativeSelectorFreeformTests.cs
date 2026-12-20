@@ -221,6 +221,37 @@ public sealed class NativeSelectorFreeformTests(ITestOutputHelper output)
     });
 
     [Fact]
+    public void ReturningPlainSpansMatchTheStampedPathThroughReversalsAndUndo() => StaTestHost.Run(() =>
+    {
+        BitmapSource source = Source();
+        var dimmer = new SolidColorBrush(Color.FromArgb(133, 17, 23, 43));
+        using var fast = new NativeSelectorDib(source, dimmer);
+        using var reference = new NativeSelectorDib(source, dimmer);
+        // A transparent stamp forces the original, fully composited path.
+        reference.SetStamps([new NativeSelectorStamp(new Int32Rect(0, 0, 1, 1), new byte[4])]);
+        var anchor = new NativeSelectorStamp(new Int32Rect(27, 22, 2, 2), Enumerable.Repeat((byte)255, 16).ToArray());
+        fast.SetAnchorStamp(anchor);
+        reference.SetAnchorStamp(anchor);
+        fast.BeginFreeform();
+        reference.BeginFreeform();
+        byte[] actual = new byte[fast.ByteLength], expected = new byte[actual.Length];
+        PointD[] path = [new(6, 4), new(148, 10), new(5, 110), new(130, 70),
+            new(106.25, 9.5), new(140, 113), new(9, 15), new(70, 118)];
+        void Step(int i, bool undo)
+        {
+            fast.AppendFreeformTriangle(path[0], path[i - 1], path[i], undo);
+            reference.AppendFreeformTriangle(path[0], path[i - 1], path[i], undo);
+            Marshal.Copy(fast.Bits, actual, 0, actual.Length);
+            Marshal.Copy(reference.Bits, expected, 0, expected.Length);
+            Assert.True(actual.AsSpan().SequenceEqual(expected), $"Triangle {i}, undo {undo}");
+        }
+        for (int i = 2; i < path.Length; i++) Step(i, false);
+        for (int i = path.Length - 1; i >= 2; i--) Step(i, true);
+        Assert.True(fast.PixelsDimmedInPlace > 0);
+        Assert.Equal(fast.PixelsUpdated, reference.PixelsUpdated - 1);
+    });
+
+    [Fact]
     public void PrecisionPointerStillFeedsFreeformStrokeAndClipsAtDesktopEdges() => StaTestHost.Run(() =>
     {
         using var overlay = Create();
@@ -297,6 +328,40 @@ public sealed class NativeSelectorFreeformTests(ITestOutputHelper output)
         overlay.MoveSelection(new PointD(10, 90));
         overlay.PaintTo(display.Dc);
         AssertPixel(display, 20, 50, 40, 80, 160);
+    });
+
+    [Fact]
+    public void BusyMagnifierRetriesTheLastFreeformPointerWithoutAnotherMove() => StaTestHost.Run(() =>
+    {
+        FrozenFrame frame = CaptureCueEvidenceTests.Desktop();
+        using var overlay = new NativeCaptureOverlay(frame.ScreenBounds, false, true)
+        {
+            ChromeStrategy = NativeSelectorChromeStrategy.Parallel,
+            ReadCursor = () => new PointD(50, 50),
+            PlaceCursor = _ => false,
+            ReadMonitors = () => [new("Synthetic", frame.ScreenBounds, frame.ScreenBounds, 96, true)],
+        };
+        overlay.AttachFrame(frame);
+        var chrome = Assert.IsType<NativeSelectorChrome>(overlay.Chrome);
+        overlay.SelectMode(CaptureSelectorMode.Freeform);
+        overlay.BeginSelection(new PointD(50, 50));
+        chrome.MagnifierBusyForTest = true;
+        RectD before = chrome.MagnifierImageBoundsForTest;
+        PointD[] path = [new(50, 50), new(220, 300), new(440, 140), new(710, 390)];
+        foreach (PointD point in path.Skip(1))
+        {
+            _ = SendMessage(overlay.Handle, 0x0200, new IntPtr(1), new IntPtr((int)point.X | ((int)point.Y << 16)));
+            overlay.FlushFreeformFeedback();
+            Assert.Equal(before, chrome.MagnifierImageBoundsForTest);
+        }
+        Assert.Equal(path, overlay.FreeformPoints);
+        chrome.MagnifierBusyForTest = false;
+        overlay.FlushFreeformFeedback();
+        RectD updated = chrome.MagnifierImageBoundsForTest;
+        Assert.NotEqual(before, updated);
+        Assert.True(updated.Left > path[^1].X);
+        Assert.True(updated.Top > path[^1].Y);
+        Assert.Equal(path, overlay.FreeformPoints);
     });
 
     [Fact]

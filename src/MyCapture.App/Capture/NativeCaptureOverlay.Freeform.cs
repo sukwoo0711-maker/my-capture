@@ -15,6 +15,8 @@ internal sealed partial class NativeCaptureOverlay
     private string? _freeformUnavailableReason;
     private List<PointD>? _freeformPoints;
     private readonly List<System.Drawing.Point> _freeformOutline = [];
+    private const int OutlineBatch = 32;
+    private readonly List<NativeSelectorInterop.Rect> _outlineBoxes = [];
     private IntPtr _freeformClosingPen;
     private RectD _freeformBounds;
     private DispatcherTimer? _freeformFeedbackTimer;
@@ -40,6 +42,8 @@ internal sealed partial class NativeCaptureOverlay
 
     internal bool FreeformAvailable => _freeformUnavailableReason is null && !RecordingSelection;
     internal bool FreeformStrokeActive => Mode == CaptureSelectorMode.Freeform && _freeformPoints is { Count: > 0 };
+    internal bool UseFreeformPreview => !_closed && _dragging && FreeformStrokeActive &&
+        ChromeStrategy == NativeSelectorChromeStrategy.Retained && _freeformEdit?.Polygon != true;
     internal IReadOnlyList<PointD> FreeformPoints => _freeformPoints is { } points ? points : Array.Empty<PointD>();
 
     private string? ResolvedFreeformUnavailableReason => _freeformUnavailableReason
@@ -62,6 +66,8 @@ internal sealed partial class NativeCaptureOverlay
         _lastStrokePaint = 0;
         _freeformPoints.Add(point);
         _freeformOutline.Clear();
+        _outlineBoxes.Clear();
+        _outlineBoxes.EnsureCapacity(256 / OutlineBatch);
         _freeformOutline.EnsureCapacity(256);
         _freeformOutline.Add(OutlinePoint(point));
         if (_freeformClosingPen == IntPtr.Zero)
@@ -169,14 +175,20 @@ internal sealed partial class NativeCaptureOverlay
         _ = NativeSelectorInterop.InvalidateRect(Handle, ref rectangle, false);
     }
 
-    private void OnFreeformFeedback(object? sender, EventArgs args)
+    // Keep the timer armed after a missed magnifier frame, even if the pen stops.
+    internal void RetryFreeformFeedback() => _freeformFeedbackPending = true;
+
+    private void OnFreeformFeedback(object? sender, EventArgs args) => FlushFreeformFeedback();
+
+    internal void FlushFreeformFeedback()
     {
         if (_closed || !_freeformFeedbackPending) return;
         _freeformFeedbackPending = false;
         // A pause can leave the last partial frame without another pointer message.
         PresentFreeformStroke();
-        _chrome?.Update(EffectivePointer, _selection);
-        UpdateVisualFeedback();
+        // Chrome.Update also updates the pointer sprites.
+        if (_chrome is { } chrome) chrome.Update(EffectivePointer, _selection);
+        else UpdateVisualFeedback();
     }
 
     private bool HandleFreeformEditKey(Key key, ModifierKeys modifiers)
@@ -213,6 +225,9 @@ internal sealed partial class NativeCaptureOverlay
             sweep = sweep.Include(points[i - 1]);
         }
         _freeformOutline.RemoveRange(trim.Keep, points.Count - trim.Keep);
+        int retainedBoxes = (trim.Keep - 1) / OutlineBatch;
+        if (_outlineBoxes.Count > retainedBoxes)
+            _outlineBoxes.RemoveRange(retainedBoxes, _outlineBoxes.Count - retainedBoxes);
         PointD retained = points[trim.Keep - 1];
         if (retained != trim.End)
         {
@@ -336,26 +351,34 @@ internal sealed partial class NativeCaptureOverlay
         return true;
     }
 
-    private static unsafe void PaintVisibleOutline(IntPtr dc, Span<System.Drawing.Point> points)
+    private unsafe void PaintVisibleOutline(IntPtr dc, Span<System.Drawing.Point> points)
     {
         // Stroking a wide GDI polyline expands even its clipped-out segments.
         // Retain the joins at both ends of each visible run.
-        const int batch = 32;
+        // Complete batches never move until a rewind. Only the unfinished
+        // tail needs a fresh bounding box on every paint.
         fixed (System.Drawing.Point* vertices = points)
         {
             int start = -1;
-            for (int i = 0; i < points.Length - 1; i += batch)
+            for (int i = 0; i < points.Length - 1; i += OutlineBatch)
             {
-                int end = Math.Min(i + batch, points.Length - 1);
-                int left = points[i].X, right = left, top = points[i].Y, bottom = top;
-                for (int j = i + 1; j <= end; j++)
+                int batch = i / OutlineBatch;
+                NativeSelectorInterop.Rect box;
+                if (batch < _outlineBoxes.Count) box = _outlineBoxes[batch];
+                else
                 {
-                    left = Math.Min(left, points[j].X);
-                    top = Math.Min(top, points[j].Y);
-                    right = Math.Max(right, points[j].X);
-                    bottom = Math.Max(bottom, points[j].Y);
+                    int end = Math.Min(i + OutlineBatch, points.Length - 1);
+                    int left = points[i].X, right = left, top = points[i].Y, bottom = top;
+                    for (int j = i + 1; j <= end; j++)
+                    {
+                        left = Math.Min(left, points[j].X);
+                        top = Math.Min(top, points[j].Y);
+                        right = Math.Max(right, points[j].X);
+                        bottom = Math.Max(bottom, points[j].Y);
+                    }
+                    box = new NativeSelectorInterop.Rect(left - 3, top - 3, right - left + 7, bottom - top + 7);
+                    if (end - i == OutlineBatch) _outlineBoxes.Add(box);
                 }
-                var box = new NativeSelectorInterop.Rect(left - 3, top - 3, right - left + 7, bottom - top + 7);
                 if (NativeSelectorInterop.RectVisible(dc, ref box))
                 {
                     if (start < 0) start = Math.Max(0, i - 1);

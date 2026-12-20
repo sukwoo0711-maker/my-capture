@@ -38,10 +38,7 @@ public static class PngSourceUrlMetadata
     public static byte[] WithSourceUrl(byte[] png, string? sourceUrl)
     {
         ArgumentNullException.ThrowIfNull(png);
-        if (string.IsNullOrWhiteSpace(sourceUrl) || !IsLatin1(sourceUrl))
-        {
-            return png;
-        }
+        if (string.IsNullOrWhiteSpace(sourceUrl)) return png;
 
         int insertAt = IhdrEnd(png);
         if (insertAt < 0)
@@ -49,7 +46,7 @@ public static class PngSourceUrlMetadata
             return png;
         }
 
-        byte[] chunk = BuildTextChunk(sourceUrl);
+        if (BuildTextChunk(sourceUrl) is not { } chunk) return png;
         byte[] result = new byte[png.Length + chunk.Length];
         Buffer.BlockCopy(png, 0, result, 0, insertAt);
         Buffer.BlockCopy(chunk, 0, result, insertAt, chunk.Length);
@@ -173,8 +170,9 @@ public static class PngSourceUrlMetadata
             : null;
     }
 
-    private static byte[] BuildTextChunk(string sourceUrl)
+    internal static byte[]? BuildTextChunk(string? sourceUrl)
     {
+        if (string.IsNullOrWhiteSpace(sourceUrl) || !IsLatin1(sourceUrl)) return null;
         byte[] keyword = Encoding.Latin1.GetBytes(Keyword);
         byte[] text = Encoding.Latin1.GetBytes(sourceUrl);
         int dataLength = keyword.Length + 1 + text.Length;
@@ -188,7 +186,7 @@ public static class PngSourceUrlMetadata
         keyword.CopyTo(chunk, ChunkHeaderLength);
         chunk[ChunkHeaderLength + keyword.Length] = 0;
         text.CopyTo(chunk, ChunkHeaderLength + keyword.Length + 1);
-        WriteUInt32BigEndian(chunk, chunk.Length - ChunkCrcLength, Crc32(chunk, 4, 4 + dataLength));
+        WriteUInt32BigEndian(chunk, chunk.Length - ChunkCrcLength, Crc32(chunk.AsSpan(4, 4 + dataLength)));
         return chunk;
     }
 
@@ -236,18 +234,26 @@ public static class PngSourceUrlMetadata
         buffer[offset + 3] = (byte)value;
     }
 
-    private static uint Crc32(byte[] buffer, int offset, int count)
+    private static readonly uint[] CrcTable = CreateCrcTable();
+
+    private static uint[] CreateCrcTable()
+    {
+        var table = new uint[256];
+        for (uint i = 0; i < table.Length; i++)
+        {
+            uint crc = i;
+            for (int bit = 0; bit < 8; bit++)
+                crc = (crc >> 1) ^ (0xEDB88320u & (uint)(-(int)(crc & 1)));
+            table[i] = crc;
+        }
+        return table;
+    }
+
+    internal static uint Crc32(ReadOnlySpan<byte> bytes)
     {
         uint crc = 0xFFFFFFFF;
-        for (int i = offset; i < offset + count; i++)
-        {
-            crc ^= buffer[i];
-            for (int bit = 0; bit < 8; bit++)
-            {
-                crc = (crc >> 1) ^ (0xEDB88320u & (uint)(-(int)(crc & 1)));
-            }
-        }
-
+        foreach (byte value in bytes)
+            crc = (crc >> 8) ^ CrcTable[(byte)(crc ^ value)];
         return ~crc;
     }
 }

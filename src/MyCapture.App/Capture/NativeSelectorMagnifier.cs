@@ -59,7 +59,16 @@ internal sealed class NativeSelectorMagnifier : Adorner
     private ColorFormat _format;
     private readonly bool _korean = UiText.Culture.TwoLetterISOLanguageName == "ko";
 
-    internal NativeSelectorMagnifier(Image image, IReadOnlyDictionary<string, Brush> palette) : base(image)
+    internal NativeSelectorMagnifier(Image image, IReadOnlyDictionary<string, Brush> palette)
+        : this(image, palette,
+            Application.Current?.TryFindResource("Font.Ui") as FontFamily ?? new FontFamily("Segoe UI"),
+            Application.Current?.TryFindResource("Font.Mono") as FontFamily ?? new FontFamily("Consolas"),
+            Application.Current?.TryFindResource("Accent.Default") as Brush ?? palette["CaptureGuide.MagnifierBorder"],
+            OpaquePanelBrush(palette["CaptureGuide.ChipSurface"], CaptureWindowExclusion.OpaqueBackground())) { }
+
+    // Off-screen previews supply all theme resources from the owning dispatcher.
+    internal NativeSelectorMagnifier(Image image, IReadOnlyDictionary<string, Brush> palette,
+        FontFamily ui, FontFamily family, Brush accent, Brush panel) : base(image)
     {
         _image = image;
         IsHitTestVisible = false;
@@ -68,18 +77,16 @@ internal sealed class NativeSelectorMagnifier : Adorner
         _gridBrush = palette["CaptureGuide.MagnifierGrid"];
         _hairlineBrush = palette["CaptureGuide.ChipHairline"];
         _quarterGridBrush = CaptureOverlayView.CoverageBrush(_gridBrush, 0.25f);
-        _cornerBrush = OpaquePanelBrush(palette["CaptureGuide.ChipSurface"]);
+        _cornerBrush = panel;
         _outlinePen = new Pen(palette["CaptureGuide.ChipBorder"], 1);
         _gridPen = new Pen(_gridBrush, 0.5);
         _swatchPen = new Pen(_hairlineBrush, 1);
         // The app's accent (a system colour in high contrast), outside a white ring.
-        _reticleBrush = Application.Current?.TryFindResource("Accent.Default") as Brush ?? palette["CaptureGuide.MagnifierBorder"];
+        _reticleBrush = accent;
         _reticlePen = new Pen(_reticleBrush, 1);
         _reticleInnerPen = new Pen(Brushes.White, 1);
-        FontFamily family = Application.Current?.TryFindResource("Font.Mono") as FontFamily ?? new FontFamily("Consolas");
         _typeface = new Typeface(family, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
         _coordinateTypeface = new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-        FontFamily ui = Application.Current?.TryFindResource("Font.Ui") as FontFamily ?? new FontFamily("Segoe UI");
         _uiTypeface = new Typeface(ui, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     }
 
@@ -248,7 +255,9 @@ internal sealed class NativeSelectorMagnifier : Adorner
 
     protected override Size MeasureOverride(Size constraint) => new(_profile.Image, _profile.Image + Footer);
 
-    protected override void OnRender(DrawingContext drawingContext)
+    protected override void OnRender(DrawingContext drawingContext) => DrawOverlay(drawingContext);
+
+    internal void DrawOverlay(DrawingContext drawingContext)
     {
         RenderPending();
         drawingContext.DrawDrawing(_drawing);
@@ -401,9 +410,9 @@ internal sealed class NativeSelectorMagnifier : Adorner
         return corners;
     }
 
-    private static Brush OpaquePanelBrush(Brush panel)
+    internal static Brush OpaquePanelBrush(Brush panel, Brush backing)
     {
-        Color floor = (CaptureWindowExclusion.OpaqueBackground() as SolidColorBrush)?.Color ?? Colors.Black;
+        Color floor = (backing as SolidColorBrush)?.Color ?? Colors.Black;
         Color foreground = (panel as SolidColorBrush)?.Color ?? floor;
         double alpha = foreground.A / 255d * panel.Opacity;
         byte Blend(byte value, byte background) => (byte)Math.Round(value * alpha + background * (1 - alpha));

@@ -6,6 +6,7 @@ using System.Windows.Media.Imaging;
 using MyCapture.App.Diagnostics;
 using MyCapture.App.Pinning;
 using MyCapture.Core.Pin;
+using MyCapture.Core.Primitives;
 using MyCapture.Core.Settings;
 using MyCapture.Platform.Display;
 using Xunit;
@@ -42,6 +43,57 @@ public sealed class PinDragLifecycleTests
         Assert.Equal(5, placed.Count);
         pacer.Move(new Point(22, 11), true);
         Assert.Equal(new Point(22, 11), placed[^1]);
+    });
+
+    [Fact]
+    public void BriefEntryIntoTheSnapZoneKeepsTheEdgeOnReversal() => StaTestHost.Run(() =>
+    {
+        long ticks = 1;
+        double ms = 0;
+        PinDisplayArea[] displays = [new("test", new RectD(0, 0, 1200, 800), new RectD(0, 0, 1200, 760), 1)];
+        var snap = new PinSnap.Drag();
+        var left = new List<double>();
+        var pacer = new PinDragPacer(p => left.Add(snap.Move(
+            new RectD(p.X, p.Y, 320, 180), displays, [], false, ms).Left), () => ticks);
+        foreach (int x in new[] { 13, 8, 12 })
+        {
+            pacer.Move(new Point(x, 100), bypass: false, snapping: true);
+            ticks += System.Diagnostics.Stopwatch.Frequency / 500;
+            ms += 2;
+        }
+        pacer.Flush();
+        Assert.Equal(new double[] { 13, 0, 0 }, left);
+        pacer.Reset();
+    });
+
+    [Fact]
+    public void FiveHundredHzMotionCombinesSubSixPixelStepsAndFlushesTheExactEndpoint() => StaTestHost.Run(() =>
+    {
+        long now = 1;
+        var placed = new List<Point>();
+        var pacer = new PinDragPacer(placed.Add, () => now);
+        var pointer = new Point(-1200, 250);
+        pacer.Move(pointer, false);
+        for (int i = 0; i < 101; i++)
+        {
+            now += System.Diagnostics.Stopwatch.Frequency / 500;
+            pointer.Offset(5, 2);
+            pacer.Move(pointer, false);
+            Assert.True((pointer - placed[^1]).LengthSquared < 36);
+        }
+        Assert.Equal(51, placed.Count);
+        pacer.Flush();
+        Assert.Equal(pointer, placed[^1]);
+        Assert.Equal(52, placed.Count);
+        pacer.Move(new Point(pointer.X + 5, pointer.Y), false);
+        pacer.Move(pointer, false);
+        pacer.Flush();
+        Assert.Equal(52, placed.Count);
+        pacer.Move(new Point(pointer.X + 5, pointer.Y), false);
+        pacer.RefreshBypass(true);
+        Assert.True(pacer.BypassSnap);
+        Assert.Equal(new Point(pointer.X + 5, pointer.Y), placed[^1]);
+        pacer.Reset();
     });
 
     [Fact]

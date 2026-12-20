@@ -113,6 +113,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     /// <summary>The desktop a drag keeps the pin grabbable inside; tests drag on an off-screen stand-in.</summary>
     internal Func<RectD>? DragDesktopForTest { get; set; }
     private IReadOnlyList<PinSnap.Target> _snapTargets = [];
+    private bool _snapping;
     private IReadOnlyList<PinDisplayArea> _snapDisplays = [];
     private PinSnap.Drag _snap;
     internal Func<IReadOnlyList<PinSnap.Target>> ReadSnapTargets { get; set; } = static () => [];
@@ -1522,7 +1523,8 @@ internal sealed partial class PinWindow : Window, IPinAnchor
                 _dragAnchor = new Point(anchor.X * dpi.DpiScaleX, anchor.Y * dpi.DpiScaleY);
                 _dragDesktop = DragDesktopForTest?.Invoke() ?? MonitorEnumerator.GetVirtualDesktopBounds();
                 _dragGrabMarginPx = GrabMarginDip * dpi.DpiScaleX;
-                if (_resizeEdge == PinResizeEdge.None && _settings().SnapWhileDragging)
+                _snapping = _resizeEdge == PinResizeEdge.None && _settings().SnapWhileDragging;
+                if (_snapping)
                 {
                     _snapTargets = ReadSnapTargets();
                     _snapDisplays = ReadSnapDisplays();
@@ -1555,21 +1557,22 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         }
 
         (int cursorX, int cursorY) = _dragInput.CursorPosition;
-        if (cursorX == _lastDragCursorX && cursorY == _lastDragCursorY && _lastDragModifiers == _dragInput.Modifiers)
+        ModifierKeys modifiers = _dragInput.Modifiers;
+        if (cursorX == _lastDragCursorX && cursorY == _lastDragCursorY && _lastDragModifiers == modifiers)
         {
             return;
         }
 
         _lastDragCursorX = cursorX;
         _lastDragCursorY = cursorY;
-        _lastDragModifiers = _dragInput.Modifiers;
+        _lastDragModifiers = modifiers;
         if (_resizeEdge != PinResizeEdge.None)
         {
             ResizeToCursor();
             return;
         }
         (_dragPacer ??= new PinDragPacer(PlaceDrag)).Move(new Point(cursorX, cursorY),
-            _lastDragModifiers.HasFlag(ModifierKeys.Shift));
+            _snapping && (modifiers & ModifierKeys.Shift) != 0, _snapping);
     }
 
     private void PlaceDrag(Point cursor)
@@ -1618,6 +1621,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         _resizeEdge = PinResizeEdge.None;
         Cursor = null;
         _dragDesktop = null;
+        _snapping = false;
         _snapTargets = [];
         _snapDisplays = [];
         _snap = default;
@@ -1721,7 +1725,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
 
     private void RefreshDragShift(Key key)
     {
-        if (!_dragging || _resizeEdge != PinResizeEdge.None || key is not (Key.LeftShift or Key.RightShift)) return;
+        if (!_snapping || key is not (Key.LeftShift or Key.RightShift)) return;
         _lastDragModifiers = _dragInput.Modifiers;
         _dragPacer?.RefreshBypass(_lastDragModifiers.HasFlag(ModifierKeys.Shift));
     }
@@ -1955,9 +1959,10 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         var target = new RectD(left, top, width, height);
         if (_dragging)
         {
-            if (allowSnap && _settings().SnapWhileDragging)
-                target = _snap.Move(target, _snapDisplays, _snapTargets, _dragInput.Modifiers.HasFlag(ModifierKeys.Shift), MotionNow);
-            if (!TryMoveGroup(target.Left, target.Top)) PhysicalWindowPositioner.Move(_handle, target);
+            if (allowSnap && _snapping)
+                target = _snap.Move(target, _snapDisplays, _snapTargets, _dragPacer?.BypassSnap == true, MotionNow);
+            if (!TryMoveGroup(target.Left, target.Top))
+                PhysicalWindowPositioner.MoveFrom(_handle, target, currentLeft, currentTop);
         }
         else
         {

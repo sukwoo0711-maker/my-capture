@@ -237,7 +237,12 @@ internal sealed class NativeSelectorDib : IDisposable
         if (erase) direction = -direction;
         int top = Math.Clamp((int)Math.Ceiling(Math.Min(first.Y, Math.Min(previous.Y, next.Y)) - 0.5), 0, Height);
         int bottom = Math.Clamp((int)Math.Ceiling(Math.Max(first.Y, Math.Max(previous.Y, next.Y)) - 0.5), 0, Height);
-        _ = NativeSelectorInterop.GdiFlush();
+        // Plain changed spans contain only source pixels or the dimmer. A
+        // seeded mask, a stamp or the anchor may have replaced those pixels.
+        bool plain = _freeformEdge == 0 && _stamps.Count == 0;
+        Int32Rect stamp = _anchorStamp?.Bounds ?? Int32Rect.Empty;
+        // PaintTo flushes the BitBlt before it returns. Between paints only the
+        // CPU writes this DIB, including the sequence of triangles on rewind.
         for (int y = top; y < bottom; y++)
         {
             double left = double.PositiveInfinity, right = double.NegativeInfinity;
@@ -247,6 +252,12 @@ internal sealed class NativeSelectorDib : IDisposable
             if (!(left < right)) continue;
             int start = Math.Clamp((int)Math.Ceiling(left - 0.5), 0, Width);
             int end = Math.Clamp((int)Math.Ceiling(right - 0.5), 0, Width);
+            if (start >= end) continue;
+            if (plain && (y < stamp.Y || y >= stamp.Y + stamp.Height || end <= stamp.X || start >= stamp.X + stamp.Width))
+            {
+                UpdatePlainFreeformSpan(start, y, end, direction);
+                continue;
+            }
             int changedStart = -1;
             for (int x = start; x < end; x++)
             {
@@ -263,6 +274,37 @@ internal sealed class NativeSelectorDib : IDisposable
                 }
             }
             if (changedStart >= 0) UpdateFreeformRun(changedStart, y, end);
+        }
+    }
+
+    private unsafe void UpdatePlainFreeformSpan(int start, int y, int end, int direction)
+    {
+        // After a winding step, only 0 -> direction and -direction -> 0
+        // change membership. Adjacent pixels can cross in opposite directions.
+        Span<int> winding = _freeformWinding!.AsSpan(y * Width + start, end - start);
+        Span<uint> row = new((byte*)Bits + y * Stride + start * 4, end - start);
+        int i = 0;
+        while (i < winding.Length)
+        {
+            int before = winding[i];
+            winding[i] += direction;
+            int first = i++;
+            if (before != 0 && before != -direction) continue;
+            while (i < winding.Length && winding[i] == before) winding[i++] += direction;
+            Span<uint> run = row[first..i];
+            if (before == 0)
+            {
+                _freeformSource!.CopyRow(start + first, y, run);
+                NativeSelectorPixels.MakeOpaque(run);
+            }
+            else
+            {
+                // The DIB still holds the undimmed source. No tile lookup or
+                // second read of the desktop is necessary on the return sweep.
+                _pixels.Dim(run);
+                PixelsDimmedInPlace += run.Length;
+            }
+            PixelsUpdated += run.Length;
         }
     }
 
