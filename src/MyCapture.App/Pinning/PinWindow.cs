@@ -1760,6 +1760,9 @@ internal sealed partial class PinWindow : Window, IPinAnchor
                 return true;
 
             case Key.Escape when _dragging:
+                // F2 recognition runs in the background while the pin can still
+                // move. A cancelled drag must not enter selection when OCR finishes.
+                if (IsRecognizingSelection) LeaveTextSelection();
                 EndDrag(cancelled: true);
                 return true;
 

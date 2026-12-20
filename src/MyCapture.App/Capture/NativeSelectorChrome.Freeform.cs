@@ -44,8 +44,8 @@ internal sealed partial class NativeSelectorChrome
     private FreeformPreviewWorker<PreviewInput, PreviewFrame> CreatePreview(NativeCaptureOverlay owner)
     {
         var palette = CaptureGuidePalette.Resolve().ToDictionary(p => p.Key, p => p.Value);
-        palette["Accent.Default"] = Application.Current?.TryFindResource("Accent.Default") as Brush
-            ?? palette["CaptureGuide.MagnifierBorder"];
+        var reticle = _magnifierAdornment?.ReticleBrush ?? palette["CaptureGuide.MagnifierBorder"];
+        if (!reticle.IsFrozen) reticle = (Brush)reticle.GetCurrentValueAsFrozen();
         palette["Surface.Floating"] = CaptureWindowExclusion.OpaqueBackground();
         foreach (string key in palette.Keys.ToArray())
             if (!palette[key].IsFrozen) palette[key] = (Brush)palette[key].GetCurrentValueAsFrozen();
@@ -59,7 +59,7 @@ internal sealed partial class NativeSelectorChrome
 
         PreviewFrame Render(PreviewInput input)
         {
-            raster ??= new FreeformPreviewRaster(palette, ui, mono, width, height, areas, scale);
+            raster ??= new FreeformPreviewRaster(palette, ui, mono, reticle, width, height, areas, scale);
             double dpi = input.Area.Scale;
             var chip = input.Width > 0 ? raster.SizeChip(input.Text, input.Width, dpi, input.Rounded) : null;
             var lens = input.Sample is { } pixels ? raster.Magnifier(dpi, input.LensRounded, input.X, input.Y,

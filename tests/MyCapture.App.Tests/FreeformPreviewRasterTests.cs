@@ -20,7 +20,6 @@ public sealed class FreeformPreviewRasterTests
     {
         var palette = new Dictionary<string, Brush>(CaptureGuidePalette.Create(AppTheme.Daylight, null, false))
         {
-            ["Accent.Default"] = Brushes.Magenta,
             ["Surface.Floating"] = Brushes.White,
         };
         var ui = new FontFamily("Segoe UI");
@@ -28,7 +27,7 @@ public sealed class FreeformPreviewRasterTests
         RectD screen = new(-1920, 0, 4208, 1440);
         var frames = StaThreadTask.RunAsync(() =>
         {
-            var raster = new FreeformPreviewRaster(palette, ui, mono, 4208, 1440,
+            var raster = new FreeformPreviewRaster(palette, ui, mono, Brushes.Magenta, 4208, 1440,
                 [new CaptureGuideArea(screen, screen, scale)], 1);
             var chip = raster.SizeChip("123 × 456", 102, scale, true);
             Assert.Same(chip, raster.SizeChip("123 × 456", 102, scale, true));

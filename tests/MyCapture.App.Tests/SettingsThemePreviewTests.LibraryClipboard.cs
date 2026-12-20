@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using MyCapture.App.Diagnostics;
 using MyCapture.App.Editing;
 using MyCapture.App.Gallery;
@@ -96,10 +97,34 @@ public sealed partial class SettingsThemePreviewTests
                     copied: ClipboardCapture.From(selected.Record).Publish).GetAwaiter().GetResult());
                 PumpLibraryUntil(window, () => vm.FindTile(selected.Id)!.IsOnClipboard, "new clipboard version");
                 ClipboardWriter.SetText("other app");
-                // Exercise the real hook with a test clipboard and our own offscreen HWND.
+                // The hook coalesces WM_CLIPBOARDUPDATE and OLE notifications at DataBind.
+                // Drain that turn before checking the badge, without forcing a view-model refresh.
                 SendClipboardUpdate(new System.Windows.Interop.WindowInteropHelper(window).Handle, 0x031D, 0, 0);
+                window.Dispatcher.Invoke(static () => { }, DispatcherPriority.DataBind);
                 Assert.False(vm.FindTile(selected.Id)!.IsOnClipboard);
                 Assert.Equal(selected.Id, vm.SingleSelectedTile!.Id);
+
+                // Copy from an unselected card while two other cards remain selected.
+                Guid other = fixture.Records[2].Id;
+                vm.Select(other, control: true);
+                SettleGalleryLayout(window);
+                Guid[] selection = vm.Selection.SelectedIds.ToArray();
+                Assert.Equal(2, selection.Length);
+                Assert.Contains(selected.Id, selection);
+                Assert.Contains(other, selection);
+                var target = Assert.IsType<GalleryItemViewModel>(vm.FindTile(copied.Id));
+                var targetCard = window.RealizedCards().Single(c => ReferenceEquals(c.DataContext, target));
+                Button copyAgain = Descendants(targetCard).OfType<Button>().Single(b => b.Name == "CopyButton");
+                writes = RecordingClipboard.WriteCount;
+                _ = window.Dispatcher.InvokeAsync(() => copyAgain.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
+                PumpLibraryUntil(window, () => RecordingClipboard.WriteCount > writes && target.IsOnClipboard,
+                    "card copy with multiple selections");
+                SettleGalleryLayout(window);
+                Assert.Equal(selection, vm.Selection.SelectedIds);
+                Assert.Equal(other, vm.Selection.Anchor);
+                Assert.True(vm.FindTile(selected.Id)!.IsSelected);
+                Assert.True(vm.FindTile(other)!.IsSelected);
+                Assert.False(target.IsSelected);
             }
             finally
             {

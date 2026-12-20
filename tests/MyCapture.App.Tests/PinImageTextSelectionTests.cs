@@ -442,7 +442,10 @@ public sealed class PinImageTextSelectionTests
             Assert.False(pin.IsTextSelectionMode);
             MouseDown(pin);
             Assert.Equal(1, input.Captures);
+            Assert.True(input.HasCapture(pin));
             Press(pin, key);
+            if (key == Key.Escape) Assert.False(input.HasCapture(pin));
+            Assert.False(pin.IsRecognizingSelection);
             await pin.SelectionWork.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.True(received.IsCancellationRequested);
             Assert.False(pin.IsClosed);

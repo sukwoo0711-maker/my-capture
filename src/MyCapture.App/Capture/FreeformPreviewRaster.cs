@@ -21,7 +21,7 @@ internal sealed class FreeformPreviewRaster
     private BitmapSource? _chipPixels;
 
     internal FreeformPreviewRaster(IReadOnlyDictionary<string, Brush> palette, FontFamily uiFont,
-        FontFamily monoFont, int desktopWidth, int desktopHeight, CaptureGuideArea[] areas, double fallbackScale)
+        FontFamily monoFont, Brush reticle, int desktopWidth, int desktopHeight, CaptureGuideArea[] areas, double fallbackScale)
     {
         Brush surface = palette["CaptureGuide.ChipSurface"];
         _panel = NativeSelectorMagnifier.OpaquePanelBrush(surface, palette.GetValueOrDefault("Surface.Floating") ?? surface);
@@ -39,7 +39,7 @@ internal sealed class FreeformPreviewRaster
         System.Windows.Documents.Typography.SetNumeralAlignment(_label, FontNumeralAlignment.Tabular);
         _chip.Visual.Children.Add(_label);
         _magnifier = new NativeSelectorMagnifier(new Image { Style = null }, palette, uiFont, monoFont,
-            palette.GetValueOrDefault("Accent.Default") ?? palette["CaptureGuide.MagnifierBorder"], _panel);
+            reticle, _panel);
         _magnifier.Bind(desktopWidth, desktopHeight, areas, fallbackScale);
         RenderOptions.SetBitmapScalingMode(_lens.Visual, BitmapScalingMode.NearestNeighbor);
     }

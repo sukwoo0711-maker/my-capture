@@ -63,12 +63,12 @@ internal sealed class NativeSelectorMagnifier : Adorner
         : this(image, palette,
             Application.Current?.TryFindResource("Font.Ui") as FontFamily ?? new FontFamily("Segoe UI"),
             Application.Current?.TryFindResource("Font.Mono") as FontFamily ?? new FontFamily("Consolas"),
-            Application.Current?.TryFindResource("Accent.Default") as Brush ?? palette["CaptureGuide.MagnifierBorder"],
+            null,
             OpaquePanelBrush(palette["CaptureGuide.ChipSurface"], CaptureWindowExclusion.OpaqueBackground())) { }
 
     // Off-screen previews supply all theme resources from the owning dispatcher.
     internal NativeSelectorMagnifier(Image image, IReadOnlyDictionary<string, Brush> palette,
-        FontFamily ui, FontFamily family, Brush accent, Brush panel) : base(image)
+        FontFamily ui, FontFamily family, Brush? reticle, Brush panel) : base(image)
     {
         _image = image;
         IsHitTestVisible = false;
@@ -82,7 +82,9 @@ internal sealed class NativeSelectorMagnifier : Adorner
         _gridPen = new Pen(_gridBrush, 0.5);
         _swatchPen = new Pen(_hairlineBrush, 1);
         // The app's accent (a system colour in high contrast), outside a white ring.
-        _reticleBrush = accent;
+        if (reticle is not null) _reticleBrush = reticle;
+        else
+            _reticleBrush = Application.Current?.TryFindResource("Accent.Default") as Brush ?? palette["CaptureGuide.MagnifierBorder"];
         _reticlePen = new Pen(_reticleBrush, 1);
         _reticleInnerPen = new Pen(Brushes.White, 1);
         _typeface = new Typeface(family, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
@@ -135,7 +137,7 @@ internal sealed class NativeSelectorMagnifier : Adorner
     internal Rect CoordinateBoundsForTest { get; private set; }
     internal Rect SwatchBoundsForTest { get; private set; }
     internal Rect DividerBoundsForTest { get; private set; }
-    internal Brush ReticleBrushForTest => _reticleBrush;
+    internal Brush ReticleBrush => _reticleBrush;
     internal Rect CellBoundsForTest => new(_cellX * (_profile.Image / _columns), _cellY * (_profile.Image / _rows),
         _profile.Image / _columns, _profile.Image / _rows);
     internal IReadOnlyList<LineGeometry> GridLinesForTest => _gridLines;
