@@ -134,12 +134,29 @@ public sealed class FeatureTutorialTests
             UniformGrid[] rows = tabs.Items.Cast<TabItem>().SelectMany(tab =>
                 ((StackPanel)((ScrollViewer)tab.Content).Content).Children.OfType<UniformGrid>()).ToArray();
             SaveHelpEvidence(help, tabs, language);
-            // The image pin editor adds one command to the previous 112 rows.
-            Assert.Equal(113, rows.Length);
+            // The existing 113 commands plus five canvas and three pin shortcuts.
+            Assert.Equal(121, rows.Length);
             var pins = tabs.Items.Cast<TabItem>().Single(tab => Equals(tab.Header, UiText.Get("Text_33EFD44366A7")));
             var pinRows = ((StackPanel)((ScrollViewer)pins.Content).Content).Children.OfType<UniformGrid>();
             var editPin = Assert.Single(pinRows, row => ShortcutHelpRowAssertions.Title(row) == UiText.Get("QuickAccess.Edit"));
             Assert.Equal("Ctrl+E", AutomationProperties.GetName(Assert.Single(editPin.Children.OfType<WrapPanel>())));
+            var editor = tabs.Items.Cast<TabItem>().Single(tab => Equals(tab.Header, UiText.Get("Help.Annotation")));
+            var canvasRows = ((StackPanel)((ScrollViewer)editor.Content).Content).Children.OfType<UniformGrid>();
+            foreach (var (section, key, hint) in new[]
+            {
+                (canvasRows, "Editor.Paste", "Ctrl+V"),
+                (canvasRows, "Text_11C2E8E755E4", "Ctrl++"),
+                (canvasRows, "Text_69D1C5307298", "Ctrl+−"),
+                (canvasRows, "Video.PreviewFit", "Ctrl+0"),
+                (canvasRows, "ExportOptions.OriginalSize", "Ctrl+1"),
+                (pinRows, "Pin_Peek", UiText.Get("Pin_PeekGesture")),
+                (pinRows, "Pin_Refresh", "F5"),
+                (pinRows, "Pin_UndoRefresh", "Ctrl+Z"),
+            })
+            {
+                var command = Assert.Single(section, row => ShortcutHelpRowAssertions.Title(row) == UiText.Get(key));
+                Assert.Equal(hint, AutomationProperties.GetName(Assert.Single(command.Children.OfType<WrapPanel>())));
+            }
             foreach (var (label, shortcut) in new[]
             {
                 ("Shortcuts.Parent", "Alt+↑"),

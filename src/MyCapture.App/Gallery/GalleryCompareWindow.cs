@@ -32,7 +32,45 @@ internal sealed class GalleryCompareWindow : Window
         mode.Items.Add(UiText.Get("Gallery.Compare.SideBySide"));
         mode.Items.Add(UiText.Get("Gallery.Compare.Overlay"));
         AutomationProperties.SetName(mode, UiText.Get("Gallery.Compare.Mode"));
-        mode.SelectionChanged += (_, _) => viewer.SetOverlay(mode.SelectedIndex == 1);
+        mode.Items.Add(UiText.Get("Gallery.Compare.Diff"));
+        var count = new TextBlock
+        {
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220,
+        };
+        AutomationProperties.SetLiveSetting(count, AutomationLiveSetting.Polite);
+        var lifetime = new CancellationTokenSource();
+        CancellationToken token = lifetime.Token;
+        Closed += (_, _) => { lifetime.Cancel(); lifetime.Dispose(); };
+        Task<ImageDifference>? calculation = null;
+        int change = 0;
+        mode.SelectionChanged += async (_, _) =>
+        {
+            int current = ++change;
+            viewer.SetOverlay(mode.SelectedIndex == 1);
+            count.Text = string.Empty;
+            if (mode.SelectedIndex != 2) return;
+            calculation ??= Task.Run(() => ImageDifference.Compare(first, second, token), token);
+            try
+            {
+                if (!calculation.IsCompleted && await Task.WhenAny(calculation, Task.Delay(140)) != calculation
+                    && change == current && !token.IsCancellationRequested)
+                    count.Text = UiText.Get("Gallery.Compare.Calculating");
+                ImageDifference difference = await calculation;
+                if (token.IsCancellationRequested || change != current) return;
+                viewer.SetDifference(difference);
+                count.Text = difference.Count == 0 ? UiText.Get("Gallery.Compare.Same")
+                    : UiText.Format("Gallery.Compare.Count", difference.Count);
+                AutomationProperties.SetName(viewer, UiText.Get("Gallery.Compare.View") + " · " + count.Text);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception error) when (error is not StackOverflowException)
+            {
+                if (current != change || token.IsCancellationRequested) return;
+                calculation = null;
+                count.Text = UiText.Get("Gallery.Compare.LoadFailed");
+            }
+        };
         var sync = new CheckBox
         {
             Content = UiText.Get("Gallery.Compare.Sync"), IsChecked = true,
@@ -49,6 +87,7 @@ internal sealed class GalleryCompareWindow : Window
         toolbar.Children.Add(close);
         toolbar.Children.Add(mode);
         toolbar.Children.Add(sync);
+        toolbar.Children.Add(count);
         var headers = new Grid { Margin = new Thickness(16, 0, 16, 12) };
         headers.ColumnDefinitions.Add(new ColumnDefinition());
         headers.ColumnDefinitions.Add(new ColumnDefinition());
@@ -99,6 +138,7 @@ internal sealed class GalleryCompareWindow : Window
         private readonly CompareViewport[] _views = new CompareViewport[2];
         private readonly double _canvasWidth;
         private readonly double _canvasHeight;
+        private ImageDifference? _difference;
         private bool _overlay;
         private bool _synchronized = true;
         private bool _initialized;
@@ -140,8 +180,17 @@ internal sealed class GalleryCompareWindow : Window
 
         internal void SetOverlay(bool overlay)
         {
+            _difference = null;
+            AutomationProperties.SetName(this, UiText.Get("Gallery.Compare.View"));
+            if (_overlay == overlay) { InvalidateVisual(); return; }
             _overlay = overlay;
             Fit();
+            InvalidateVisual();
+        }
+
+        internal void SetDifference(ImageDifference difference)
+        {
+            _difference = difference;
             InvalidateVisual();
         }
 
@@ -172,8 +221,10 @@ internal sealed class GalleryCompareWindow : Window
                     index == 0 ? split : ActualWidth - split, ActualHeight)));
                 CompareViewport view = _views[index];
                 double origin = !_overlay && index == 1 ? split : 0;
-                dc.DrawImage(_images[index], new Rect(origin + view.X, view.Y,
-                    _images[index].PixelWidth * view.Scale, _images[index].PixelHeight * view.Scale));
+                var image = new Rect(origin + view.X, view.Y,
+                    _images[index].PixelWidth * view.Scale, _images[index].PixelHeight * view.Scale);
+                dc.DrawImage(_images[index], image);
+                _difference?.Draw(dc, image, view.Scale);
                 dc.Pop();
             }
             var pen = new Pen((Brush)GetValue(DividerBrushProperty), _overlay ? 2 : 1);

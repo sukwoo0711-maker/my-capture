@@ -103,10 +103,16 @@ public sealed class PinViewState
     public double HeightDip => IsCollapsed ? ThumbnailSize.Height : Math.Max(1.0, ImageHeightDip * Zoom);
 
     /// <summary>Applies a wheel/keyboard zoom step and returns the resulting zoom.</summary>
-    public double ApplyZoomStep(int notches)
+    public double ApplyZoomStep(int notches) => ApplyZoomStep(notches, Zoom);
+
+    /// <summary>On reversal discard queued travel beyond the step the user can see.</summary>
+    public double ApplyZoomStep(int notches, double shown)
     {
-        if (IsCollapsed) return Zoom;
-        Zoom = Math.Clamp(PinGeometry.StepZoom(Zoom, notches, _zoomStep), UserMinimumZoom, PinGeometry.MaxZoom);
+        if (IsCollapsed || notches == 0) return Zoom;
+        double next = PinGeometry.StepZoom(Zoom, notches, _zoomStep);
+        if (shown != Zoom && (next - shown) * notches <= 0)
+            next = PinGeometry.StepZoom(shown, notches, _zoomStep);
+        Zoom = Math.Clamp(next, UserMinimumZoom, PinGeometry.MaxZoom);
         return Zoom;
     }
 

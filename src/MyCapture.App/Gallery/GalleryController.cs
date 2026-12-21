@@ -266,7 +266,7 @@ public sealed class GalleryController
     /// </summary>
     public IReadOnlyList<CaptureRecord> RecordsMissingOcr() =>
         _queue.Records
-            .Where(r => !r.HasCurrentOcrIndex)
+            .Where(r => !r.HasCurrentOcrIndex && _queue.IsOcrBlocked?.Invoke(r.Id) != true)
             .OrderByDescending(r => r.CreatedAt)
             .ToList();
 
@@ -288,6 +288,7 @@ public sealed class GalleryController
             return false;
         }
 
+        if (_queue.IsOcrBlocked?.Invoke(id) == true) return false;
         if (expectedContentRevision is { } expected
             && record.ContentRevision != expected)
         {
@@ -303,7 +304,6 @@ public sealed class GalleryController
         record.OcrLanguage = languageTag;
         record.OcrQuality = quality;
         record.OcrContentRevision = record.ContentRevision;
-        record.UpdatedAt = DateTimeOffset.Now;
 
         try
         {
@@ -331,7 +331,8 @@ public sealed class GalleryController
         using CaptureWriteReservation reservation = await _queue.ReservePublicationAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         CaptureRecord? record = _queue.Find(id);
-        if (record is null || (expectedContentRevision is { } expected && record.ContentRevision != expected))
+        if (record is null || _queue.IsOcrBlocked?.Invoke(id) == true
+            || (expectedContentRevision is { } expected && record.ContentRevision != expected))
             return false;
 
         using IDisposable evictionLease = _queue.AcquireEvictionLease(id);
@@ -339,7 +340,6 @@ public sealed class GalleryController
         record.OcrLanguage = languageTag;
         record.OcrQuality = quality;
         record.OcrContentRevision = record.ContentRevision;
-        record.UpdatedAt = DateTimeOffset.Now;
         try
         {
             // Serialization finishes here on the owner context; only immutable strings go to disk.

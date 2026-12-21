@@ -16,6 +16,7 @@ using MyCapture.Core.Queue;
 using MyCapture.Core.Settings;
 using MyCapture.Core.Storage;
 using MyCapture.Platform.Capture;
+using MyCapture.Platform.Display;
 using MyCapture.Platform.Imaging;
 using Xunit;
 using static MyCapture.App.Tests.EditorKeysTests;
@@ -303,6 +304,233 @@ public sealed class PinImageEditTests
     });
 
     [Fact]
+    public void RequestingABoundEditorAgainKeepsTheSelectedToolItemHistoryAndZoom() => Run(false, f =>
+    {
+        var pin = f.Pins.PinImage(f.Picture);
+        using var edit = f.Open(pin);
+        var window = f.Bind(pin, edit);
+        try
+        {
+            var controller = Controller(window.Editor);
+            controller.Tool = EditorTool.Arrow;
+            controller.PointerDown(new PointD(10, 10));
+            controller.PointerUp(new PointD(80, 50));
+            var arrow = Assert.Single(controller.Document.Items);
+            controller.SetSelected(arrow);
+            controller.DipPerPixel = 2.5;
+            int history = controller.Undo.UndoCount;
+            Assert.True(history > 0);
+            AnnotationEditorWindow? broughtForward = null;
+            f.Pins.EditRequested += requested => broughtForward = f.Pins.EditorFor(requested);
+            Assert.True(pin.HandleKey(Key.E, ModifierKeys.Control));
+            Assert.Same(window, broughtForward);
+            var current = Controller(broughtForward!.Editor);
+            Assert.Same(controller, current);
+            Assert.Equal(EditorTool.Arrow, current.Tool);
+            Assert.Same(arrow, current.Selected);
+            Assert.Equal(history, current.Undo.UndoCount);
+            Assert.Equal(2.5, current.DipPerPixel);
+        }
+        finally { window.Close(); }
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ConnectingAnAlreadyCroppedEditorUsesThePixelsAtTheTimeOfPinning(bool draft) => Run(false, f =>
+    {
+        var record = f.Persist();
+        var pin = f.Pins.PinImage(f.Picture, link: PinCaptureLink.From(record));
+        using var edit = f.Open(pin);
+        var window = edit.CreateEditor(null, () => 1);
+        window.CommitRequested = edit.CommitAsync;
+        var controller = Controller(window.Editor);
+        controller.CropDocument(new RectD(12, 8, 96, 64));
+        if (draft)
+        {
+            var link = PinCaptureLink.From(record, window.Editor);
+            Assert.NotNull(link.Draft);
+            pin = f.Pins.PinImage(Await(window.Editor.RenderCurrentImageAsync()), link: link);
+        }
+        pin.PlaceInGroup(100, 200);
+        var before = pin.GroupBounds;
+        controller.CropDocument(new RectD(8, 4, 80, 56));
+        f.Pins.BindEditor(window, pin);
+        Save(window);
+        Assert.True(window.WasCommitted);
+        Assert.Equal(80, pin.PinnedContent.PixelWidth);
+        Assert.Equal(Math.Round(100 + (draft ? 8d / 96 : 20d / 120) * before.Width), pin.Left);
+        Assert.Equal(Math.Round(200 + (draft ? 4d / 64 : 12d / 80) * before.Height), pin.Top);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TenRealSavesAtTwoHundredFiftyPercentPreserveSourcePixelsAndNeverDrift(bool native) => Run(native, f =>
+    {
+        var work = new RectD(-14000, -14000, 6000, 6000);
+        f.Pins.ReadPlacementMonitorForTest = () => new MonitorInfo("EDIT-OFFSCREEN", work, work, 96, false);
+        f.Pins.BeforeShowForTest = p =>
+        {
+            p.ShowActivated = false;
+            p.ReadWorkArea = _ => work;
+        };
+        f.Pins.ShowPinForTest = null;
+        int unapplied = 0;
+        f.Pins.SavedEditUnapplied += (_, _) => unapplied++;
+        var pin = f.Pins.PinImage(f.Picture);
+        if (pin.NativeWindowForTest is { } host)
+        {
+            host.LiveClipForTest = work;
+            host.CompleteTransitions();
+        }
+        pin.ResizeInGroup(2.5);
+        pin.PlaceInGroup(-12000, -12000);
+        var initial = pin.GroupBounds;
+        var handle = pin.Handle;
+        var last = initial;
+        for (int i = 0; i < 10; i++)
+        {
+            using var edit = f.Open(pin);
+            if (i > 0) Assert.NotNull(edit.Context);
+            var window = f.Bind(pin, edit);
+            var controller = Controller(window.Editor);
+            if (i == 0) controller.CropDocument(new RectD(12, 8, 96, 64));
+            else if (i == 1) controller.CropDocument(new RectD(8, 4, 80, 56));
+            else
+            {
+                controller.Tool = EditorTool.Arrow;
+                controller.PointerDown(new PointD(6, 6 + i));
+                controller.PointerUp(new PointD(65, 32 + i));
+            }
+            Save(window);
+            Assert.True(window.WasCommitted);
+            if (pin.NativeWindowForTest is { } light) Await(light.WaitForSettledAsync());
+            else pin.UpdateLayout();
+            Assert.Equal(handle, pin.Handle);
+            Assert.Equal(native, pin.IsNativeHosted);
+            Assert.Equal(2.5, pin.State.Zoom);
+            Assert.Equal(PinCaptureLink.From(edit.Record!), pin.PinnedContent.CaptureLink);
+            var bounds = pin.GroupBounds;
+            double cropX = i == 0 ? 12 : 20, cropY = i == 0 ? 8 : 12;
+            Assert.InRange(Math.Abs(bounds.Left - initial.Left - cropX * initial.Width / 120), 0, 1);
+            Assert.InRange(Math.Abs(bounds.Top - initial.Top - cropY * initial.Height / 80), 0, 1);
+            if (i >= 2) Assert.Equal(last, bounds);
+            last = bounds;
+        }
+        Assert.Equal(0, unapplied);
+        Assert.Single(f.Queue.Records);
+        Assert.Equal(10, f.CopyAttempts);
+    });
+
+    [Fact]
+    public void ExplicitlyResumingFromASiblingReplacesOnlyAClosedDestination() => Run(false, f =>
+    {
+        var record = f.Persist();
+        var link = PinCaptureLink.From(record);
+        var first = f.Pins.PinImage(f.Picture, link: link);
+        var sibling = f.Pins.PinImage(f.Picture, link: link);
+        using var edit = f.Open(first);
+        var window = f.Bind(first, edit);
+        Controller(window.Editor).CropDocument(new RectD(10, 5, 60, 40));
+        var expected = Await(window.Editor.RenderCurrentImageAsync());
+        int offered = 0, refreshed = 0;
+        f.Pins.SavedEditUnapplied += (_, _) => offered++;
+        sibling.ContentChanged += () => refreshed++;
+        f.Pins.EditRequested += requested => f.Pins.BindEditor(window, requested);
+        Assert.True(sibling.HandleKey(Key.E, ModifierKeys.Control));
+        Assert.Null(f.Pins.EditorFor(sibling));
+        first.Close();
+        Assert.True(sibling.HandleKey(Key.E, ModifierKeys.Control));
+        Assert.Same(window, f.Pins.EditorFor(sibling));
+        Save(window);
+        Assert.True(window.WasCommitted);
+        Assert.Null(f.Pins.EditorFor(sibling));
+        Assert.Equal(0, offered);
+        Assert.Equal(1, refreshed);
+        Assert.Same(sibling, Assert.Single(f.Pins.SnapshotOpenPinWindows()));
+        Assert.Equal(PinCaptureLink.From(record), sibling.PinnedContent.CaptureLink);
+        EqualPixels(expected, sibling.PinnedContent.Image);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FailedNativeRefreshOffersRecoveryOnlyIfTheWpfDestinationIsLost(bool closeDuringFallback) => Run(true, f =>
+    {
+        var pin = f.Pins.PinImage(f.Picture);
+        Assert.True(pin.IsNativeHosted);
+        using var edit = f.Open(pin);
+        var window = f.Bind(pin, edit);
+        Controller(window.Editor).CropDocument(new RectD(10, 5, 60, 40));
+        var expected = Await(window.Editor.RenderCurrentImageAsync());
+        var offered = new List<BitmapSource>();
+        f.Pins.SavedEditUnapplied += (image, _) => offered.Add(image);
+        pin.BeforeNativeEditRefreshForTest = () => throw new InvalidOperationException("fixture native refresh");
+        int failures = 0;
+        pin.NativeHostFailed += _ =>
+        {
+            failures++;
+            if (closeDuringFallback) pin.Close();
+        };
+        Save(window);
+        Assert.True(window.WasCommitted);
+        Assert.Equal(1, failures);
+        if (closeDuringFallback)
+        {
+            EqualPixels(expected, Assert.Single(offered));
+            Assert.Empty(f.Pins.SnapshotOpenPinWindows());
+            return;
+        }
+        Assert.Empty(offered);
+        Assert.False(pin.IsNativeHosted);
+        Assert.Same(pin, Assert.Single(f.Pins.SnapshotOpenPinWindows()));
+        EqualPixels(expected, pin.PinnedContent.Image);
+        EqualPixels(expected, Assert.IsAssignableFrom<BitmapSource>(pin.ResidentProbeImage.Source));
+    });
+
+    [Theory]
+    [InlineData("closed")]
+    [InlineData("replaced")]
+    [InlineData("refresh-error")]
+    public void ADetachedOrFailedDestinationOffersOneDurableImageAndDoesNotReopen(string scenario) => Run(false, f =>
+    {
+        var pin = f.Pins.PinImage(f.Picture);
+        using var edit = f.Open(pin);
+        var window = f.Bind(pin, edit);
+        Controller(window.Editor).CropDocument(new RectD(10, 5, 60, 40));
+        var expected = Await(window.Editor.RenderCurrentImageAsync());
+        var offered = new List<(BitmapSource Image, PinCaptureLink Link)>();
+        f.Pins.SavedEditUnapplied += (image, link) => offered.Add((image, link));
+        var other = Solid(120, 80, 0xAB);
+        if (scenario == "closed") pin.Close();
+        else if (scenario == "replaced")
+            Assert.True(f.Pins.ApplyEdit(pin, pin.PinnedContent.Picture, other, new PinCaptureLink(Guid.NewGuid(), 2)));
+        else pin.ContentChanged += () => throw new InvalidOperationException("Synthetic refresh failure");
+        Save(window);
+        Assert.True(window.WasCommitted);
+        var saved = Assert.Single(offered);
+        EqualPixels(expected, saved.Image);
+        Assert.Equal(PinCaptureLink.From(Assert.Single(f.Queue.Records)), saved.Link);
+        Assert.Null(f.Pins.EditorFor(pin));
+        if (scenario == "closed") Assert.Empty(f.Pins.SnapshotOpenPinWindows());
+        else Assert.Same(pin, Assert.Single(f.Pins.SnapshotOpenPinWindows()));
+        if (scenario == "replaced") EqualPixels(other, pin.PinnedContent.Image);
+    });
+
+    [Fact]
+    public void RotatedCropMapsTheVisibleSourceAndAResizeWithoutMetadataKeepsTheVisibleCentre()
+    {
+        var change = new PinEditTransform(new PointD(20, 10), 0, new PointD(40, 20), 1, 200, 150);
+        Assert.Equal(new PointD(75, 30), change.Map(new PointD(30, 25)));
+        var work = new RectD(-1600, 0, 1600, 900);
+        var before = new RectD(-1900, 100, 2000, 500);
+        var position = PinWindow.EditedPictureOrigin(before, new Size(800, 200), new Size(1000, 240),
+            new Size(2500, 600), work, null);
+        Assert.Equal(new PointD(-2175, 50), position);
+    }
+
+    [Fact]
     public void ResizingClampsToWorkAreaWithoutShrinkingOversizeImages()
     {
         var work = new RectD(-1600, 80, 1600, 900);
@@ -343,6 +571,7 @@ public sealed class PinImageEditTests
         internal readonly CaptureCommitService Commit;
         internal readonly PinManager Pins;
         internal bool CopySucceeds = true;
+        internal int CopyAttempts;
 
         internal Fixture(bool native)
         {
@@ -353,7 +582,11 @@ public sealed class PinImageEditTests
             Persistence = new CapturePersistenceService(Queue, Paths, () => _settings.Queue,
                 NullLogger<CapturePersistenceService>.Instance);
             Commit = new CaptureCommitService(Persistence, () => _settings, () => Paths,
-                NullLogger<CaptureCommitService>.Instance, (_, _) => Task.FromResult(CopySucceeds));
+                NullLogger<CaptureCommitService>.Instance, (_, _) =>
+                {
+                    CopyAttempts++;
+                    return Task.FromResult(CopySucceeds);
+                });
             Pins = new PinManager(() => _settings.Pin, NullLogger.Instance)
             {
                 ShowPinForTest = static (_, _) => { },

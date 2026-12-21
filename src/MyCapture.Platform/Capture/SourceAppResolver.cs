@@ -128,7 +128,7 @@ public sealed partial class SourceAppResolver
         return processIds;
     }
 
-    private static string? ReadImagePath(uint processId)
+    internal static string? ReadImagePath(uint processId)
     {
         IntPtr process = OpenProcess(ProcessQueryLimitedInformation, false, processId);
         if (process == IntPtr.Zero) return null;

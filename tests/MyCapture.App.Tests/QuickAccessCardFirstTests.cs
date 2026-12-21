@@ -625,12 +625,14 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
         using var shell = new Shell();
         using CaptureOverlayCoordinator coordinator = shell.UseCoordinator(native);
         QuickAccessWindow? atCommand = null;
-        bool refusedWithItsCard = false;
+        bool refusedWithItsCard = false, flightReleased = false;
         shell.Persistence.BeforeRecordMetadataCommit = _ =>
         {
             // Mid-save, the card already in front: the region capture command arrives.
             atCommand = shell.Card;
+            CaptureFlight? flight = shell.Flight;
             shell.RequestRegionCapture();
+            flightReleased = shell.Flight is null && (flight is null || flight.IsDone);
             shell.RequestRegionCapture();
             refusedWithItsCard = atCommand is { IsOpen: true, IsPending: true } && ReferenceEquals(shell.Card, atCommand)
                 && !coordinator.IsSelecting;
@@ -640,6 +642,7 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
         shell.Wait(handler);
 
         Assert.True(refusedWithItsCard);
+        Assert.True(flightReleased);
         Assert.NotNull(atCommand);
         shell.PumpUntil(() => coordinator.IsSelecting);
         shell.Wait(coordinator.LastPreparationForTest);

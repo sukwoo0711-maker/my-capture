@@ -85,14 +85,16 @@ internal sealed class BatchSelectionWindow : Window
         root.Children.Add(_ink);
 
         var info = new StackPanel { Orientation = Orientation.Horizontal };
+        KeyboardNavigation.SetTabNavigation(info, KeyboardNavigationMode.Cycle);
         _count.SetResourceReference(TextBlock.ForegroundProperty, "Text.Primary");
         info.Children.Add(_count);
         BatchControls.Add(info, UiText.Get("Batch.Undo"), () => { _regions.Undo(); Redraw(); });
         if (!single) _combine = BatchControls.Add(info, UiText.Get("Batch.Combine"), () => Confirm(true));
         _accept = BatchControls.Add(info, single ? UiText.Get("Batch.Start") : UiText.Get("Batch.Separate"), () => Confirm(false), true);
         BatchControls.Add(info, UiText.Get("Batch.Cancel"), Close);
-        var hint = new TextBlock { Text = UiText.Get(single ? "Batch.SingleHint" : "Batch.Hint"),
+        var hint = new TextBlock {
             Margin = new Thickness(7, 6, 5, 2), FontSize = TypeScale.Caption, TextWrapping = TextWrapping.Wrap };
+        KoreanWordWrap.Show(hint, UiText.Get(single ? "Batch.SingleHint" : "Batch.Hint"));
         hint.SetResourceReference(TextBlock.ForegroundProperty, "Text.Secondary");
         var stack = new StackPanel();
         stack.Children.Add(info);
@@ -132,8 +134,14 @@ internal sealed class BatchSelectionWindow : Window
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) Close();
-            else if (e.Key == Key.Tab) { _bottom = !_bottom; PositionBar(); }
+            else if (e.Key == Key.F6 && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                if (!e.IsRepeat) { _bottom = !_bottom; PositionBar(); }
+            }
             else if (_ink.IsMouseCaptured) return;
+            else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None &&
+                     Keyboard.FocusedElement is Button { IsEnabled: true } button)
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             else if (e.Key == Key.Enter) Confirm(!single && Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
             else if (e.Key == Key.Delete) { _regions.Delete(); Redraw(); }
             else if (e.Key == Key.Back || e.Key == Key.Z && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))

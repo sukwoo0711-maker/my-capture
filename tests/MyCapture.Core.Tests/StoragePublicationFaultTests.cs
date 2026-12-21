@@ -59,6 +59,64 @@ public sealed partial class StoragePublicationFaultTests
             boundary, error.HResult, scope = "before AtomicFile; not physical disk exhaustion or ACL denial" });
     }
 
+    [Fact]
+    public async Task TransientIndexLockReusesFlushedDataAndKeepsTheBackup()
+    {
+        Fixture fixture = await Fixture.CreateAsync("short-index-lock");
+        string path = fixture.Paths.IndexFile;
+        byte[] prior = File.ReadAllBytes(path);
+        byte[] next = [.. prior, 32];
+        using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        int retries = 0;
+        AtomicFile.WriteCaptureIndex(path, next, () =>
+        {
+            retries++;
+            held.Dispose();
+        });
+        Assert.Equal(1, retries);
+        Assert.Equal(next, File.ReadAllBytes(path));
+        Assert.Equal(prior, File.ReadAllBytes(path + AtomicFile.BackupSuffix));
+        Assert.True(AtomicFile.RetryableLibraryError(unchecked((int)0x80070497)));
+        Assert.False(AtomicFile.RetryableLibraryError(unchecked((int)0x80070498)));
+        Assert.False(AtomicFile.RetryableLibraryError(unchecked((int)0x80070499)));
+        Assert.False(AtomicFile.RetryableLibraryError(unchecked((int)0x80070070)));
+    }
+
+    [Fact]
+    public async Task PendingJournalHandlesABriefLockWithoutCreatingAnExtraRecoveryFile()
+    {
+        Fixture fixture = await Fixture.CreateAsync("short-journal-lock");
+        string journal = Path.Combine(Path.GetDirectoryName(fixture.Paths.IndexFile)!, ".original-pending.json");
+        File.WriteAllText(journal, "{}");
+        using var held = new FileStream(journal, FileMode.Open, FileAccess.Read, FileShare.Read);
+        int retries = 0;
+        byte[] replacement = "{\"state\":\"ready\"}"u8.ToArray();
+        AtomicFile.WritePendingMetadata(journal, replacement, () =>
+        {
+            retries++;
+            held.Dispose();
+        });
+        Assert.Equal(1, retries);
+        Assert.Equal(replacement, File.ReadAllBytes(journal));
+        Assert.False(File.Exists(journal + AtomicFile.BackupSuffix));
+    }
+
+    [Fact]
+    public async Task IndexChangedDuringBackoffIsLeftAlone()
+    {
+        Fixture fixture = await Fixture.CreateAsync("index-changed-during-lock");
+        string path = fixture.Paths.IndexFile;
+        byte[] prior = File.ReadAllBytes(path);
+        using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        byte[] external = [.. prior, 32, 32];
+        Assert.Throws<IOException>(() => AtomicFile.WriteCaptureIndex(path, prior, () =>
+        {
+            held.Dispose();
+            File.WriteAllBytes(path, external);
+        }));
+        Assert.Equal(external, File.ReadAllBytes(path));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

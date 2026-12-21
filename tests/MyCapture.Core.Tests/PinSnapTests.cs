@@ -10,6 +10,47 @@ public sealed class PinSnapTests
 {
     private static readonly PinDisplayArea Screen = new("main", new RectD(0, 0, 1000, 800), new RectD(0, 0, 1000, 760), 1);
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1.5)]
+    [InlineData(2)]
+    public void DragEntersAtEightDipKeepsItsEdgeUntilFourteenAndReleasesEachAxisSeparately(double scale)
+    {
+        var drag = new PinSnap.Drag();
+        PinDisplayArea[] screens = [new("scaled", Screen.Bounds, Screen.WorkArea, scale)];
+        RectD At(double x, double y) => new(x * scale, y * scale, 100, 80);
+        Assert.Equal(At(9, 9), drag.Move(At(9, 9), screens, [], false, 0));
+        Assert.Equal(At(0, 0), drag.Move(At(8, 8), screens, [], false, 10));
+        Assert.Equal(At(0, 0), drag.Move(At(14, 12), screens, [], false, 20));
+        Assert.Equal(At(15, 0), drag.Move(At(15, 14), screens, [], false, 30));
+        Assert.Equal(At(10, 15), drag.Move(At(10, 15), screens, [], false, 40));
+        Assert.Equal(At(0, 0), drag.Move(At(7, 7), screens, [], false, 50));
+        Assert.Equal(At(7, 7), drag.Move(At(7, 7), screens, [], true, 50));
+        Assert.Equal(At(10, 12), drag.Move(At(10, 12), screens, [], false, 51));
+    }
+
+    [Fact]
+    public void DragIgnoresACompetingEdgeWhileHeldAndDropsItWhenTheTargetLeavesReach()
+    {
+        PinSnap.Target[] targets = [new(new(200, 120, 100, 80)), new(new(212, 120, 100, 80))];
+        var drag = new PinSnap.Drag();
+        Assert.Equal(100, drag.Move(new(104, 100, 100, 80), [], targets, false, 0).Left);
+        Assert.Equal(100, drag.Move(new(112, 100, 100, 80), [], targets, false, 16).Left);
+        Assert.Equal(112, drag.Move(new(115, 100, 100, 80), [], targets, false, 32).Left);
+        Assert.Equal(110, drag.Move(new(110, 215, 100, 80), [], targets, false, 132).Left);
+    }
+
+    [Fact]
+    public void AHighSpeedPassDoesNotStickAndSlowingDownEnablesSnappingAgain()
+    {
+        var drag = new PinSnap.Drag();
+        _ = drag.Move(new(80, 100, 100, 80), [Screen], [], false, 100);
+        Assert.Equal(5, drag.Move(new(5, 100, 100, 80), [Screen], [], false, 110).Left);
+        Assert.Equal(0, drag.Move(new(4, 100, 100, 80), [Screen], [], false, 125).Left);
+        Assert.Equal(6, drag.Move(new(6, 155, 100, 80), [Screen], [], false, 128).Left);
+        Assert.Equal(10, drag.Move(new(10, 155, 100, 80), [Screen], [], false, 144).Left);
+    }
+
     [Fact]
     public void NoTargetsAndShiftLeaveBoundsUnchanged()
     {

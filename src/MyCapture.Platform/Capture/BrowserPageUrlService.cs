@@ -172,7 +172,7 @@ public sealed class BrowserPageUrlService
     {
         processId = 0;
         if (candidate.Handle == IntPtr.Zero || !NativeMethods.IsWindowVisible(candidate.Handle)
-            || NativeMethods.IsIconic(candidate.Handle)) return false;
+            || NativeMethods.IsIconic(candidate.Handle) || BoundedNativeProbe.IsHungAppWindow(candidate.Handle)) return false;
         _ = NativeMethods.GetWindowThreadProcessId(candidate.Handle, out processId);
         if (processId == 0 || (candidate.ProcessId != 0 && candidate.ProcessId != processId)
             || !string.Equals(new WindowTitleService().ReadTitle(candidate.Handle), candidate.Title,
@@ -285,8 +285,9 @@ public sealed class BrowserPageUrlService
         {
             try
             {
-                Type type = Type.GetTypeFromCLSID(new Guid("FF48DBA4-60EF-4201-AA87-54103EEF594E"), true)!;
+                Type type = Type.GetTypeFromCLSID(new Guid("E22AD333-B25F-460C-83D0-0581107395C9"), true)!;
                 _automation = Own((IUiAutomation)Activator.CreateInstance(type)!);
+                ElementGeometrySource.ConfigureMetadataTimeouts(_automation, (uint)DefaultBudget.TotalMilliseconds);
                 _controlWalker = Own(_automation.GetControlViewWalker());
                 _rawWalker = Own(_automation.GetRawViewWalker());
                 _controlCache = CreateCache(Own(_automation.GetControlViewCondition()));

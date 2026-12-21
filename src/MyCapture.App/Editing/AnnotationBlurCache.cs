@@ -12,7 +12,8 @@ namespace MyCapture.App.Editing;
 /// <para>
 /// Large captures use padded, grid-aligned patches so small movements need just a new clip.
 /// A patch is computed once per base bitmap and strength; until it arrives the renderer shows
-/// the nearest strength already available, or an opaque cover, never the sharp pixels.
+/// the previous strength for the same region or a same-strength overlap while moving.
+/// The renderer covers all unfinished pixels.
 /// </para>
 /// <para>
 /// Frames are kept only for strengths the latest paint used. A rotation, crop or undo that
@@ -61,6 +62,7 @@ internal sealed class AnnotationBlurCache
         }
 
         _pass++;
+        foreach (Entry entry in _entries) entry.NextPass();
         _requested.Clear();
         if (document is not null)
         {
@@ -125,12 +127,25 @@ internal sealed class AnnotationBlurCache
             _requested.Add(patch);
             _spareBytes -= bytes;
         }
-        Entry? exact = null, nearest = null;
+        Entry? exact = null, nearest = null, overlap = null;
+        double largestOverlap = 0;
         foreach (Entry candidate in _entries)
         {
-            if (candidate.Patch.Bounds != bounds || candidate.Step != _sampleStep) continue;
-            if (candidate.Patch.Radius == radius) exact = candidate;
-            else if (candidate.Frame is not null && (nearest is null ||
+            if (candidate.Step != _sampleStep) continue;
+            RectD previous = candidate.Patch.Bounds;
+            if (previous != bounds)
+            {
+                if (candidate.Patch.Radius != radius || candidate.Frame is null) continue;
+                double w = Math.Min(previous.Right, region.Right) - Math.Max(previous.Left, region.Left);
+                double h = Math.Min(previous.Bottom, region.Bottom) - Math.Max(previous.Top, region.Top);
+                if (w > 0 && h > 0 && w * h > largestOverlap)
+                {
+                    largestOverlap = w * h;
+                    overlap = candidate;
+                }
+            }
+            else if (candidate.Patch.Radius == radius) exact = candidate;
+            else if (candidate.Frame is not null && candidate.LastRegions.Contains(region) && (nearest is null ||
                 Math.Abs(candidate.Patch.Radius - radius) < Math.Abs(nearest.Patch.Radius - radius)))
                 nearest = candidate;
         }
@@ -141,24 +156,29 @@ internal sealed class AnnotationBlurCache
         }
 
         exact.UsedInPass = _pass;
+        exact.Regions.Add(region);
         if (exact.Frame is not null)
         {
             return exact.Frame;
         }
 
-        if (nearest is null)
+        Entry? fallback = overlap ?? nearest;
+        if (fallback is null)
         {
             return null;
         }
 
-        if (nearest.UsedInPass != _pass && !_requested.Contains(nearest.Patch))
+        if (fallback.UsedInPass != _pass && !_requested.Contains(fallback.Patch))
         {
-            long bytes = Bytes(bounds, _sampleStep);
+            long bytes = Bytes(fallback.Patch.Bounds, _sampleStep);
             if (bytes > _spareBytes) return null;
             _spareBytes -= bytes;
+            _requested.Add(fallback.Patch);
         }
-        nearest.UsedInPass = _pass;
-        return nearest.Frame;
+        fallback.UsedInPass = _pass;
+        if (fallback == nearest) fallback.Regions.Add(region);
+        bounds = fallback.Patch.Bounds;
+        return fallback.Frame;
     }
 
     /// <summary>Drops frames and cancels work for strengths the finished pass did not use.</summary>
@@ -248,6 +268,15 @@ internal sealed class AnnotationBlurCache
         internal BitmapSource? Frame { get; set; }
 
         internal int UsedInPass { get; set; }
+
+        internal HashSet<RectD> Regions { get; private set; } = [];
+        internal HashSet<RectD> LastRegions { get; private set; } = [];
+
+        internal void NextPass()
+        {
+            (Regions, LastRegions) = (LastRegions, Regions);
+            Regions.Clear();
+        }
 
         internal Task Work { get; set; } = Task.CompletedTask;
 

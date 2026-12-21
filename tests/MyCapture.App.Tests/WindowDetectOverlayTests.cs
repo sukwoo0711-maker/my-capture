@@ -46,6 +46,54 @@ public sealed class WindowDetectOverlayTests
         }
     });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void QueuedRectangleMovesPreviewLiveCursorButCommitButtonPixels(bool detectWindows) => StaTestHost.Run(() =>
+    {
+        var view = new CaptureOverlayView(Frame(), showMagnifier: false)
+        {
+            ReadCursor = () => new PointD(500, 300),
+            DetectWindows = detectWindows,
+            WindowCandidates = [Editor, Desktop],
+            ReadMouseMessage = timestamp => timestamp switch
+            {
+                1 => new PointD(100, 100),
+                2 => new PointD(101, 100),
+                3 => new PointD(180, 150),
+                4 => new PointD(200, 160),
+                5 => new PointD(320, 240),
+                _ => null,
+            },
+        };
+        RegionSelectionEventArgs? confirmed = null;
+        view.SelectionConfirmed += (_, result) => confirmed = result;
+        void Move(int timestamp) => Invoke(view, "OnMouseMove",
+            new MouseEventArgs(Mouse.PrimaryDevice, timestamp) { RoutedEvent = Mouse.MouseMoveEvent });
+        try
+        {
+            Render(view);
+            view.InitializePointer();
+            view.SimulatePointerDown(new MouseButtonEventArgs(Mouse.PrimaryDevice, 1, MouseButton.Left));
+            if (detectWindows)
+            {
+                Move(2);
+                Assert.Equal(Editor.ScreenBounds, view.HoverRegionForTest);
+                Assert.Null(view.Selection);
+                Move(3);
+                Assert.Null(view.HoverRegionForTest);
+            }
+            Move(4);
+            Assert.Equal(new RectD(100, 100, 400, 200), view.Selection);
+            view.SimulatePointerUp(new MouseButtonEventArgs(Mouse.PrimaryDevice, 5, MouseButton.Left));
+            PumpUntil(() => confirmed is not null);
+            Assert.NotNull(confirmed);
+            Assert.Equal(new RectD(100, 100, 220, 140), confirmed.BitmapRegion);
+            Assert.Null(confirmed.DetectedWindow);
+        }
+        finally { view.ReleaseResources(); }
+    });
+
     [Fact]
     public void HoverHighlightsTheFrontmostWindowAndClickSelectsIt() => StaTestHost.Run(() =>
     {

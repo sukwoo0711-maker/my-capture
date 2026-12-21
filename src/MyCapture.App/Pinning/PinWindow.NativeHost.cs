@@ -157,6 +157,8 @@ internal sealed partial class PinWindow
         _switchWasActive = native.IsActive || NativePinWindowInterop.GetActiveWindow() == native.Handle;
         // 1. Freeze: no gesture, no settle; every transition ends at its final value.
         native.FreezeInput();
+        // The detached host no longer delivers GestureEnded to clear these references.
+        FinishGroupDrag(cancelled: false);
         native.CompleteTransitions();
         bool hidden = _state.IsHidden || !native.IsVisible;
         // 2. The whole surface and its scale give the WPF geometry.
@@ -343,15 +345,16 @@ internal sealed partial class PinWindow
         if (active && !_isClosed) ViewStateChanged?.Invoke();
     }
 
-    internal void OnNativeGestureEnded(bool moved, bool resized)
+    internal void OnNativeGestureEnded(bool moved, bool resized, bool cancelled)
     {
         _ = moved;
+        FinishGroupDrag(cancelled);
         if (_isClosed) return;
         // As EndDrag: the session records the place, the practice records a resize.
         ViewStateChanged?.Invoke();
         if (resized) NotifyPractice(PracticeEventKind.PinResized);
         // As EndDrag: the bar comes back while the pointer is still over the pin.
-        if (_native is { Window.IsPointerOver: true }) ShowHoverBar();
+        if (_native is { Window.IsPointerOver: true }) ScheduleHoverBarShow();
         NativeInteractionEnded?.Invoke();
     }
 
@@ -410,8 +413,8 @@ internal sealed partial class PinWindow
     /// <summary>The probe's hover: what the native window does when the pointer enters it.</summary>
     internal void ResidentProbeHover()
     {
-        if (_native is not null) OnNativeHoverChanged(true);
-        else ShowHoverBar();
+        ShowHoverBar();
+        if (_native is not null) ScheduleNativeToolTip();
     }
     internal bool ResidentProbeLandingActive => _native is { } host ? host.Window.IsLanding : _landingClock is not null;
     internal bool ResidentProbeBusy => _native is { } native

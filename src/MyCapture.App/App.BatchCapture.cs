@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using MyCapture.App.Capture;
 using MyCapture.App.Editing;
 using MyCapture.App.Gallery;
+using MyCapture.App.Pinning;
 using MyCapture.App.Themes;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
@@ -79,14 +80,27 @@ public partial class App
                 leases.Add(_queue.AcquireEvictionLease(record.Id));
                 var current = ClipboardWriter.GetVersion();
                 // Accept our immediately preceding frame, never a newer copy by another app.
-                if (current == lastSeriesCopy) requestedAt = current;
+                if (lastSeriesCopy is { } own && ClipboardAvailability.SameImage(own, current)) requestedAt = current;
+                uint written = 0;
                 var copied = copy && current == requestedAt
                     ? ClipboardImageService.CopyCaptureAsync(Task.FromResult(image), record.SourcePageUrl, null, null,
-                        png, version => { lastSeriesCopy = version; ClipboardCapture.From(record).Publish(version); }, requestedAt)
+                        png, version => { written = version; ClipboardCapture.From(record).Publish(version); }, requestedAt)
                     : null;
-                await _persistence.PersistPendingOriginalAsync(record, image, png: png);
-                saved.Add(record);
-                if (copied is not null && !await copied && ClipboardWriter.GetVersion() == requestedAt) ReportBatchCopyFailure();
+                try
+                {
+                    await _persistence.PersistPendingOriginalAsync(record, image, png: png);
+                    saved.Add(record);
+                }
+                finally
+                {
+                    // Even a failed save must drain its independent write before the
+                    // next frame decides whether the clipboard still belongs to us.
+                    if (copied is not null)
+                    {
+                        if (await copied) lastSeriesCopy = written;
+                        else if (ClipboardWriter.GetVersion() == requestedAt) ReportBatchCopyFailure();
+                    }
+                }
             }
 
             if (!series)
@@ -118,7 +132,8 @@ public partial class App
 
             var first = await Task.Run(() => ScreenCaptureEngine.Crop(frame, frame.ToBitmapSpace(areas[0])));
             var strip = new ContinuousCaptureWindow(areas[0], _hotkeys?.GetAssigned(GlobalHotkeyCommand.CaptureRegion)?.ToString() ?? "", Grab,
-                Reselect, (image, version) => Save(image, true, version), ex => ReportBatchError(ex, 0));
+                Reselect, (image, version) => Save(image, true, version), ex => ReportBatchError(ex, 0))
+                { KeyboardRouter = _receiptKeyboard };
             var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             strip.Closed += (_, _) => closed.TrySetResult();
             _series = strip;

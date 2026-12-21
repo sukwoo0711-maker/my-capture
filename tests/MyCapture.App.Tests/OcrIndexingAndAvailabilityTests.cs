@@ -129,6 +129,45 @@ public sealed class OcrIndexingAndAvailabilityTests : KoreanCaptionTest
         }
     }
 
+    private sealed class FailingOcr : IOcrService
+    {
+        public int Calls { get; private set; }
+        public bool IsAvailable => true;
+        public IReadOnlyList<string> SupportedLanguages => ["en"];
+        public Task<OcrResult> RecognizeAsync(OcrRequest request, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(OcrResult.Failed("temporary"));
+        }
+    }
+
+    [Fact]
+    public async Task AutomaticIndexBacksOffUntilGenerationChangesAndManualRetryIsImmediate()
+    {
+        string root = TestRecycleBin.CreateTempSubdirectory("mc-ocr-retry-").FullName;
+        try
+        {
+            var gallery = NewGallery(out var queue, root);
+            var record = new CaptureRecord { Width = 1, Height = 1 };
+            queue.Add(record);
+            Directory.CreateDirectory(queue.GetDirectory(record));
+            File.WriteAllBytes(queue.GetFilePath(record, CaptureFileNames.Original), [1]);
+            var ocr = new FailingOcr();
+            var service = new OcrIndexingService(gallery, ocr, queue.GetDirectory,
+                () => new OcrSettings(), NullLogger<OcrIndexingService>.Instance);
+            await service.IndexMissingAsync(automatic: true);
+            await service.IndexMissingAsync(automatic: true);
+            Assert.Equal(1, ocr.Calls);
+            await service.IndexMissingAsync();
+            Assert.Equal(2, ocr.Calls);
+            record.ContentRevision++;
+            await service.IndexMissingAsync(automatic: true);
+            Assert.Equal(3, ocr.Calls);
+            Assert.False(record.HasCurrentOcrIndex);
+        }
+        finally { if (Directory.Exists(root)) TestRecycleBin.DeleteDirectory(root, true); }
+    }
+
     private sealed class DelayedOcr : IOcrService
     {
         private readonly TaskCompletionSource<OcrResult> _completion =

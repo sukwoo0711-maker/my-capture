@@ -25,6 +25,21 @@ namespace MyCapture.App.Tests;
 
 public sealed class VideoExportDialogTests
 {
+    [Fact]
+    public void CopyGifProvidesAFileDropAndRejectsMissingFiles() => StaTestHost.Run(() =>
+    {
+        string dir = TestRecycleBin.CreateTempSubdirectory("gif-copy-").FullName;
+        try
+        {
+            string path = Path.Combine(dir, "test.GIF");
+            Assert.Throws<FileNotFoundException>(() => VideoExportDialog.GifFileData(path));
+            File.WriteAllBytes(path, "GIF89a"u8.ToArray());
+            var data = VideoExportDialog.GifFileData(path);
+            Assert.Equal(path, Assert.Single(data.GetFileDropList().Cast<string>()));
+        }
+        finally { TestRecycleBin.DeleteDirectory(dir, true); }
+    });
+
     [Theory]
     [InlineData(12_345_678, "ko-KR", "12.3MB")]
     [InlineData(1_000_000, "ko-KR", "1.0MB")]

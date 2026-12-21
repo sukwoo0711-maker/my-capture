@@ -173,12 +173,18 @@ internal sealed partial class NativeSelectorChrome
                 CaptureGuideArea area = CaptureModeBarLayout.ChooseArea(Owner.ReadMonitors(), pointer, Owner.ScreenBounds);
                 Rect? highlight = (Owner.Selection ?? Owner.HoverRegion) is { } rect
                     ? CaptureModeBarLayout.ToDip(rect, 1, 1) : null;
+                // Once the moving HWNDs are parked, their previous bounds no
+                // longer describe what the user sees on the selector surface.
+                Rect? lens = chrome._parkedForStroke ? PreviewBounds(chrome.PreviewLensBounds)
+                    : chrome._magnifierWindow is { } magnifier ? chrome.LocalBounds(magnifier) : null;
+                Rect? chip = chrome._parkedForStroke ? PreviewBounds(chrome.PreviewChipBounds)
+                    : chrome._sizeWindow is { } size ? chrome.LocalBounds(size) : chrome._staticReadoutBounds;
                 return new CaptureKeyPanelPlacement(CaptureModeBarLayout.ToDip(area.WorkArea, 1, 1),
                     new Point(pointer.X - Owner.ScreenBounds.Left, pointer.Y - Owner.ScreenBounds.Top),
-                    highlight, chrome.LocalBounds(chrome._barWindow),
-                    chrome._magnifierWindow is { } magnifier ? chrome.LocalBounds(magnifier) : null,
-                    chrome._sizeWindow is { } size ? chrome.LocalBounds(size) : chrome._staticReadoutBounds,
-                    null, area.Scale > 0 ? area.Scale : 1);
+                    highlight, chrome.LocalBounds(chrome._barWindow), lens, chip, null, area.Scale > 0 ? area.Scale : 1);
+
+                static Rect? PreviewBounds(Int32Rect bounds) => bounds.IsEmpty
+                    ? null : new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
             }
         }
         public void Add(CaptureKeyPanel panel)

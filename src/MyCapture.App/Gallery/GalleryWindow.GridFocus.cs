@@ -29,6 +29,7 @@ internal sealed partial class GalleryWindow
     {
         // These publishers are this window; no external subscription retains a closed window.
         PreviewMouseDown += (_, _) => CancelGridResizeFocusRestoration();
+        PreviewMouseWheel += (_, _) => CancelGridResizeFocusRestoration();
         PreviewKeyDown += (_, _) => CancelGridResizeFocusRestoration();
         Deactivated += (_, _) => CancelGridResizeFocusRestoration();
         IsVisibleChanged += (_, _) => { if (!IsVisible) CancelGridResizeFocusRestoration(); };
@@ -42,7 +43,7 @@ internal sealed partial class GalleryWindow
         _gridResizeFocusRestore = null;
     }
 
-    private void QueueGridResizeFocusRestoration(IInputElement? focusedBeforeResize)
+    private void QueueGridResizeFocusRestoration(IInputElement? focusedBeforeResize, Guid? refreshedTile = null)
     {
         if (GridResizeFocusRestorePendingForTest) return;
         int version = _gridResizeFocusVersion;
@@ -51,12 +52,22 @@ internal sealed partial class GalleryWindow
             if (version != _gridResizeFocusVersion || !IsVisible || !IsActive) return false;
             IInputElement? focused = Keyboard.FocusedElement;
             return focused is null || ReferenceEquals(focused, focusedBeforeResize)
-                || ReferenceEquals(focused, this) || ReferenceEquals(focused, RowsList);
+                || ReferenceEquals(focused, this) || ReferenceEquals(focused, RowsList)
+                // WPF may park focus on the row's inner list while its items are recycled.
+                || (refreshedTile.HasValue && focused is ListBox && RowsList.IsKeyboardFocusWithin);
         }
         _gridResizeFocusRestore = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
             _gridResizeFocusRestore = null;
-            if (StillWanted() && !FocusGridEntry(StillWanted) && StillWanted()) _ = RowsList.Focus();
+            if (!StillWanted()) return;
+            if (refreshedTile is Guid id)
+            {
+                if (ResolveTileFromTree(Keyboard.FocusedElement)?.Id == id
+                    || !_viewModel.Selection.IsVisible(id)) return;
+                _lastActiveTile = id;
+                _lastActiveFolder = null;
+            }
+            if (!FocusGridEntry(StillWanted) && StillWanted()) _ = RowsList.Focus();
         }));
     }
 

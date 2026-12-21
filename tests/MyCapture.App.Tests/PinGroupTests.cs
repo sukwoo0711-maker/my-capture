@@ -194,6 +194,23 @@ public sealed class PinGroupTests
         }
     });
 
+    [Fact]
+    public void IdenticallySizedCandidatesUseTextOrWindowTitleWithoutLoadingImagePixels() => StaTestHost.Run(() =>
+    {
+        PinManager pins = Manager();
+        try
+        {
+            PinWindow a = Add(pins, 0, 0);
+            var picture = EditorKeysTests.Solid(240, 120, 0x70);
+            pins.PinImage(picture, MyCapture.Core.Capture.CaptureProvenance.Create(windowTitle: "Build queue"));
+            pins.PinRenderedText(picture, "Item\tCount\r\nBlue\t1", true);
+            string[] labels = Menu(a).Items.OfType<MenuItem>().Select(item => (string)item.Header).ToArray();
+            Assert.Contains(labels, label => label.Contains("Build queue", StringComparison.Ordinal));
+            Assert.Contains(labels, label => label.Contains("Item", StringComparison.Ordinal) && label.Contains("Count", StringComparison.Ordinal));
+        }
+        finally { pins.CloseAllForExit(); }
+    });
+
     private static MenuItem Menu(PinWindow pin)
     {
         ContextMenu menu = pin.ContextMenu!;

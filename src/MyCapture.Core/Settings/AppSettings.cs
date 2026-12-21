@@ -71,6 +71,18 @@ public sealed class HotkeySettings
     /// <summary>Claims assigned core chords even when another program registered them first.</summary>
     public bool ForceCoreShortcuts { get; set; }
 
+    /// <summary>Executable file names whose foreground windows retain their own shortcuts.</summary>
+    public string ExcludedPrograms { get; set => field = value ?? string.Empty; } = string.Empty;
+
+    public static bool TryParseExcludedPrograms(string text, out string[] programs)
+    {
+        programs = text.Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return programs.All(name => name.Length is > 4 and <= 255 &&
+            name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+            name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0);
+    }
+
     /// <summary>The core shortcuts were assigned for a new installation or the one-time question was answered.</summary>
     public bool CoreShortcutsAsked { get; set; }
 

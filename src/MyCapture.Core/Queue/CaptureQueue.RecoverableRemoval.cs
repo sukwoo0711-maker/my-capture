@@ -355,7 +355,7 @@ public sealed partial class CaptureQueue
             throw new IOException("The restored capture directory is unavailable.");
         using IDisposable lease = AcquireEvictionLease(record.Id);
         using IDisposable suspension = SuspendEviction();
-        if (record.FolderId is { } folder && FindFolder(folder) is null) record.FolderId = null;
+        if (record.FolderId is { } folder && FindFolder(folder) is null) ClearFolderAssignment(record);
         record.FolderDestinationResolved = true;
         record.RetentionStartedAt = DateTimeOffset.Now;
         record.UpdatedAt = DateTimeOffset.Now;

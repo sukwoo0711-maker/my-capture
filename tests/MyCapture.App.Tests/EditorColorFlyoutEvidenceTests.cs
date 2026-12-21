@@ -549,7 +549,9 @@ public sealed class EditorColorFlyoutEvidenceTests(ITestOutputHelper output)
 
     private static Border FindFlyout(TextBox input)
     {
-        var content = Assert.IsType<StackPanel>(input.Parent);
+        var entry = Assert.IsType<Grid>(input.Parent);
+        Assert.Single(entry.Children.OfType<Button>(), button => AutomationProperties.GetAutomationId(button) == "AnnotationEyedropper");
+        var content = Assert.IsType<StackPanel>(entry.Parent);
         var flyout = Assert.IsType<Border>(content.Parent);
         Assert.Same(content, flyout.Child);
         Assert.Single(content.Children.OfType<Button>(), button => AutomationProperties.GetAutomationId(button) == "AnnotationCustomColorApply");

@@ -21,6 +21,45 @@ public sealed class GalleryRowUpdateTests : IDisposable
     public void Dispose() => OwnedTestDirectory.Delete(_workspace);
 
     [Fact]
+    public void RefreshOnlyNotifiesTheChangedTileAndPreservesSourceAndSelection()
+    {
+        (CaptureQueue queue, GalleryViewModel vm) = Library(today: 10, yesterday: 9, older: 8);
+        CaptureRecord record = queue.Records[3];
+        vm.Select(record.Id);
+        GalleryItemViewModel tile = vm.FindTile(record.Id)!;
+        var source = tile.SourceProvenance;
+        var changes = new List<(Guid, string?)>();
+        var view = new List<string?>();
+        vm.PropertyChanged += (_, e) => view.Add(e.PropertyName);
+        foreach (var item in vm.Groups.SelectMany(g => g.Items))
+            item.PropertyChanged += (_, e) => changes.Add((item.Id, e.PropertyName));
+
+        vm.Refresh();
+        Assert.Empty(changes);
+        Assert.DoesNotContain(nameof(vm.SelectedTiles), view);
+        Assert.DoesNotContain(nameof(vm.VisibleCount), view);
+        Assert.DoesNotContain(nameof(vm.SummaryText), view);
+        record.Tags = "review";
+        vm.Refresh();
+        Assert.Equal([(record.Id, nameof(tile.TagsCaption)), (record.Id, nameof(tile.HasTags))], changes);
+        Assert.Same(source, tile.SourceProvenance);
+        Assert.Same(tile, vm.SingleSelectedTile);
+
+        changes.Clear();
+        record.Title = "updated";
+        record.Width++;
+        vm.Refresh();
+        Assert.Contains((record.Id, nameof(tile.Caption)), changes);
+        Assert.Contains((record.Id, nameof(tile.DetailDimensions)), changes);
+        Assert.Contains((record.Id, nameof(tile.AccessibleName)), changes);
+        Assert.All(changes, change => Assert.Equal(record.Id, change.Item1));
+        Assert.DoesNotContain((record.Id, nameof(tile.SourceProvenance)), changes);
+        queue.Add(Record(Now, "new"));
+        vm.Refresh();
+        Assert.Contains(nameof(vm.VisibleCount), view);
+    }
+
+    [Fact]
     public void NewCaptureReplacesOnlyItsOwnDaysRows()
     {
         (CaptureQueue queue, GalleryViewModel vm) = Library(today: 10, yesterday: 9, older: 8);

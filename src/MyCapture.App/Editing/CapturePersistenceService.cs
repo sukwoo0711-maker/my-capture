@@ -7,6 +7,7 @@ using MyCapture.Core.Diagnostics;
 using MyCapture.App.Threading;
 using MyCapture.Core.Annotations;
 using MyCapture.Core.Queue;
+using MyCapture.Core.Serialization;
 using MyCapture.Core.Settings;
 using MyCapture.Core.Storage;
 using MyCapture.Platform.Imaging;
@@ -31,7 +32,8 @@ namespace MyCapture.App.Editing;
 /// index and the per-capture recovery metadata as one logical, ordered step.
 /// </para>
 /// <para>
-/// Image encoding and durable file flushes run on isolated STA workers. Queue collection
+/// Durable file flushes run on isolated STA workers. An opaque screen capture can also
+/// prepare its small gallery JPEG in memory on the thread pool. Queue collection
 /// mutation returns to the caller context, keeping WPF state thread-affine while
 /// capture-to-editor transitions remain responsive. In <see cref="FinalizeAsync"/> the journal
 /// inspection, the staged-file swap, its rollback and the cleanup run on background threads as
@@ -53,6 +55,7 @@ internal sealed class CapturePersistenceService
     private readonly Dictionary<Guid, IDisposable> _blockedEvictionLeases = [];
     private readonly ConcurrentDictionary<Guid, int> _activeEditSessions = new();
     private readonly ConcurrentDictionary<Guid, Task> _sourceBackfills = new();
+    private int _preparingThumbnail;
 
     /// <summary>How long a late source waits for a write of its capture (an original, an editor save).</summary>
     internal static readonly TimeSpan SourceBackfillWriteWait = TimeSpan.FromSeconds(30);
@@ -69,6 +72,10 @@ internal sealed class CapturePersistenceService
     /// It verifies that original/finalize journals remain live when metadata cannot be written.
     /// </summary>
     internal Action<Guid>? BeforeRecordMetadataCommit { get; set; }
+    // Elapsed timestamps only. No window titles, paths, images or recognized text.
+    internal Action<Guid, string, long>? OriginalStageCompleted { get; set; }
+    private void OriginalStage(Guid id, string stage) =>
+        OriginalStageCompleted?.Invoke(id, stage, System.Diagnostics.Stopwatch.GetTimestamp());
 
     internal Func<CaptureRecord, Task>? BeforeOriginalRewriteForTest { get; set; }
 
@@ -82,6 +89,8 @@ internal sealed class CapturePersistenceService
     /// </summary>
     internal Action<string>? FileStepForTest { get; set; }
 
+    internal Action? ParallelThumbnailReadyForTest { get; set; }
+
     internal CapturePersistenceService(
         CaptureQueue queue,
         AppPaths paths,
@@ -93,6 +102,7 @@ internal sealed class CapturePersistenceService
         _queueSettings = queueSettings ?? throw new ArgumentNullException(nameof(queueSettings));
         _log = log ?? throw new ArgumentNullException(nameof(log));
 
+        _queue.IsOcrBlocked = IsWriteInProgress;
         RecoverPendingOriginals();
         RecoverInterruptedTransactions();
     }
@@ -153,16 +163,44 @@ internal sealed class CapturePersistenceService
         {
             // A pending-original retry may already have reached the live queue before a
             // metadata/index failure. Invalidate that existing original before writing again.
-            using IDisposable? originalChange = _queue.Find(record.Id) is not null
+            bool existing = _queue.Find(record.Id) is not null;
+            if (existing)
+            {
+                // BeginOriginalChangeAsync itself publishes the invalidated hash.
+                // Check ownership before even that first write on a retry.
+                string directory = _queue.GetDirectory(record);
+                Guid id = record.Id;
+                await Task.Run(() => CheckOriginalMetadata(directory, id));
+            }
+            using IDisposable? originalChange = existing
                 ? await _queue.BeginOriginalChangeAsync(record) : null;
+            OriginalStage(record.Id, "scheduled");
             long bytes = await StaThreadTask.RunAsync(
                 () => WriteOriginalFiles(record, original, initialRendered: initialRendered, png: png),
                 "MyCapture original persistence");
             using CaptureWriteReservation reservation = await _queue.ReservePublicationAsync();
+            OriginalStage(record.Id, "admitted");
             PrepareOriginalPublication(record, bytes);
             BeforeRecordMetadataCommit?.Invoke(record.Id);
-            await _queue.PublishRecordAsync(record, reservation);
-            FinishOriginalPublication(record, bytes);
+            if (existing)
+            {
+                // Retrying a failed publication may need to replace existing metadata.
+                // Retain the ordinary backup and recovery behaviour off the UI thread.
+                await _queue.PublishRecordAsync(record, reservation);
+                string pending = _queue.GetFilePath(record, CaptureFileNames.OriginalPending);
+                Guid id = record.Id;
+                await RunFileStepAsync("original-cleanup", () =>
+                {
+                    ClearOriginalMarker(pending, id);
+                    return true;
+                });
+            }
+            else
+            {
+                await _queue.PublishPendingOriginalAsync(record, reservation);
+            }
+            OriginalStage(record.Id, "published");
+            NotifyOriginalPublished(record, bytes);
             ClearBlocked(record.Id, BlockReason.PendingOriginal);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -210,14 +248,14 @@ internal sealed class CapturePersistenceService
         }
 
         if (!HasNoSource(record)) return false;
-        if (!ReferenceEquals(_queue.Find(record.Id), record))
+        if (unpublished)
         {
-            // Deleted (or replaced) meanwhile: never written back. Only a capture that never reached
-            // the library keeps the details, in memory, for its own later save.
-            if (!unpublished) return false;
+            // A failed publication can already have a queue entry. Keep late details
+            // in memory for its retry, without publishing a blocked capture.
             ApplySourceFields(record, url, details, webpageTag);
             return true;
         }
+        if (IsBlocked(record.Id) || !ReferenceEquals(_queue.Find(record.Id), record)) return false;
 
         IDisposable lease;
         try
@@ -401,6 +439,22 @@ internal sealed class CapturePersistenceService
         return record;
     }
 
+    private static void CheckOriginalMetadata(string directory, Guid id)
+    {
+        string path = Path.Combine(directory, CaptureFileNames.Meta);
+        if (!File.Exists(path)) return;
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0
+                || JsonSerializer.Deserialize<CaptureRecord>(File.ReadAllBytes(path), JsonDefaults.Readable)?.Id != id)
+                throw new IOException("Another file occupies the capture metadata path.");
+        }
+        catch (JsonException error)
+        {
+            throw new IOException("The existing capture metadata could not be verified.", error);
+        }
+    }
+
     private long WriteOriginalFiles(
         CaptureRecord record,
         BitmapSource original,
@@ -413,15 +467,91 @@ internal sealed class CapturePersistenceService
         string directory = _queue.GetDirectory(record);
         Directory.CreateDirectory(directory);
 
-        if (createPendingJournal)
+        OriginalStage(record.Id, "directory");
+        Task<byte[]>? thumbnail = png is not null && initialRendered is null
+            && record.InitialRenderShowsSourceWindowTitle == false
+            ? StartOriginalThumbnail(original) : null;
+        long bytes, layerBytes = 0;
+        Task<long>? layers = null;
+        byte[]? jpeg = null;
+        try
         {
-            // Written before the first pixel. Queue.Load always merges this sidecar with a valid
-            // existing index, and startup repairs derived files before capacity eviction resumes.
-            AtomicFile.WriteAllText(
-                Path.Combine(directory, CaptureFileNames.OriginalPending),
-                JsonSerializer.Serialize(record));
-        }
+            try
+            {
+                if (createPendingJournal)
+                {
+                    // Only the in-memory thumbnail can overlap this write. Persist the
+                    // recovery record before the first pixel reaches the file system.
+                    AtomicFile.WriteAllText(
+                        Path.Combine(directory, CaptureFileNames.OriginalPending),
+                        JsonSerializer.Serialize(record));
+                }
 
+                OriginalStage(record.Id, "journal");
+                (bytes, initialRendered) = WriteOriginalAndLayers(record, original, directory, rewriteOriginal,
+                    initialRendered, preserveRendered, png, thumbnail is not null, out layers);
+            }
+            finally
+            {
+                // Join on the persistence STA even when a PNG or layers write fails. The
+                // thumbnail is speculative, so a failure here leaves the serial path intact.
+                if (thumbnail is not null)
+                {
+                    try { jpeg = thumbnail.GetAwaiter().GetResult(); }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    {
+                        _log.LogDebug(error, "Could not prepare the original thumbnail in parallel");
+                    }
+                    finally { Volatile.Write(ref _preparingThumbnail, 0); }
+                }
+            }
+
+            if (jpeg is null || !ReferenceEquals(initialRendered, original))
+                bytes += WriteThumbnail(initialRendered, directory);
+            else
+            {
+                AtomicFile.WriteAllBytes(Path.Combine(directory, CaptureFileNames.Thumbnail), jpeg);
+                bytes += jpeg.Length;
+            }
+            OriginalStage(record.Id, "thumbnail");
+        }
+        finally
+        {
+            if (layers is not null) layerBytes = layers.GetAwaiter().GetResult();
+            OriginalStage(record.Id, "layers");
+        }
+        return bytes + layerBytes;
+    }
+
+    private Task<byte[]>? StartOriginalThumbnail(BitmapSource original)
+    {
+        // Only detached, opaque screen pixels. Alpha compositing needs the STA, and
+        // small captures do not justify scheduling another operation.
+        const int minPixels = 512 * 512, maxPixels = 4096 * 2160;
+        if (!original.IsFrozen || original.Format != System.Windows.Media.PixelFormats.Bgr32
+            || original is BitmapFrame or TransformedBitmap or FormatConvertedBitmap or CroppedBitmap
+            || (long)original.PixelWidth * original.PixelHeight is < minPixels or > maxPixels)
+            return null;
+
+        int edge = Math.Max(16, _queueSettings().ThumbnailLongEdge);
+        if (edge > 512 || Math.Max(original.PixelWidth, original.PixelHeight) <= edge
+            || Interlocked.CompareExchange(ref _preparingThumbnail, 1, 0) != 0)
+            return null;
+
+        return Task.Run(() =>
+        {
+            BitmapSource tile = ImageCodec.CreateThumbnail(original, edge);
+            byte[] jpeg = ImageCodec.EncodeJpeg(tile, ImageCodec.ThumbnailJpegQuality);
+            ParallelThumbnailReadyForTest?.Invoke();
+            return jpeg;
+        });
+    }
+
+    private (long Bytes, BitmapSource Rendered) WriteOriginalAndLayers(CaptureRecord record,
+        BitmapSource original, string directory, bool rewriteOriginal, BitmapSource? initialRendered,
+        bool preserveRendered, CapturePng? png, bool overlapLayers, out Task<long>? layers)
+    {
+        layers = null;
         long bytes = 0;
 
         // original.png — the unmodified capture.
@@ -431,6 +561,14 @@ internal sealed class CapturePersistenceService
                 ?? ImageCodec.SavePng(original, originalPath, record.SourcePageUrl)
             : SafeFileLength(originalPath);
 
+        OriginalStage(record.Id, "original");
+        // Only the bounded large-image path overlaps derived writes. No worker can
+        // start before the journal and original are durable, or outlive the save.
+        if (overlapLayers)
+        {
+            int width = record.Width, height = record.Height;
+            layers = Task.Run(() => WriteEmptyLayers(directory, width, height));
+        }
         // rendered.png may include the optional title; original.png remains untouched.
         initialRendered ??= RenderInitialImage(record, original, png);
         string renderedPath = Path.Combine(directory, CaptureFileNames.Rendered);
@@ -445,25 +583,31 @@ internal sealed class CapturePersistenceService
         }
         else if (rewriteOriginal)
         {
-            // The copy inherits the tEXt source URL already embedded in original.png.
-            File.Copy(originalPath, renderedPath, overwrite: true);
-            bytes += SafeFileLength(renderedPath);
+            // For a fresh capture the encoder already holds the exact PNG, including
+            // its URL. Don't reopen and copy the original through the file system.
+            if (png is not null && original.IsFrozen && !File.Exists(renderedPath))
+                bytes += png.Save(original, renderedPath, record.SourcePageUrl);
+            else
+            {
+                File.Copy(originalPath, renderedPath, overwrite: true);
+                bytes += SafeFileLength(renderedPath);
+            }
         }
         else
         {
             bytes += ImageCodec.SavePng(original, renderedPath, record.SourcePageUrl);
         }
 
-        // layers.json — an empty document so the capture is immediately re-editable.
-        AnnotationDocument emptyDocument = AnnotationDocument.CreateFor(record.Width, record.Height);
-        string layersJson = emptyDocument.ToJson();
+        OriginalStage(record.Id, "rendered");
+        if (layers is null) bytes += WriteEmptyLayers(directory, record.Width, record.Height);
+        return (bytes, initialRendered ?? original);
+    }
+
+    private static long WriteEmptyLayers(string directory, int width, int height)
+    {
+        string layersJson = AnnotationDocument.CreateFor(width, height).ToJson();
         AtomicFile.WriteAllText(Path.Combine(directory, CaptureFileNames.Layers), layersJson);
-        bytes += ByteLength(layersJson);
-
-        // thumb.jpg — gallery tile.
-        bytes += WriteThumbnail(initialRendered ?? original, directory);
-
-        return bytes;
+        return ByteLength(layersJson);
     }
 
     private static BitmapSource RenderInitialImage(CaptureRecord record, BitmapSource original, CapturePng? png)
@@ -481,13 +625,14 @@ internal sealed class CapturePersistenceService
         {
             SaveRecordMetaOrThrow(record);
             _queue.Save();
+            ClearOriginalMarker(_queue.GetFilePath(record, CaptureFileNames.OriginalPending), record.Id);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             MarkBlocked(record.Id, BlockReason.PendingOriginal);
             throw;
         }
-        FinishOriginalPublication(record, bytes);
+        NotifyOriginalPublished(record, bytes);
     }
 
     private void PrepareOriginalPublication(CaptureRecord record, long bytes)
@@ -506,17 +651,18 @@ internal sealed class CapturePersistenceService
         _queue.Add(record);
     }
 
-    private void FinishOriginalPublication(CaptureRecord record, long bytes)
+    private static void ClearOriginalMarker(string pendingPath, Guid id)
     {
-        string pendingPath = Path.Combine(_queue.GetDirectory(record), CaptureFileNames.OriginalPending);
         TryDeleteFile(pendingPath);
         if (File.Exists(pendingPath))
         {
-            MarkBlocked(record.Id, BlockReason.PendingOriginal);
             throw new IOException(
-                $"Capture {record.Id} was saved, but its pending-original marker could not be cleared.");
+                $"Capture {id} was saved, but its pending-original marker could not be cleared.");
         }
+    }
 
+    private void NotifyOriginalPublished(CaptureRecord record, long bytes)
+    {
         _log.LogInformation(
             "Persisted original {Id} ({Width}x{Height}, {Bytes} bytes)",
             record.Id, record.Width, record.Height, bytes);
@@ -1237,6 +1383,7 @@ internal sealed class CapturePersistenceService
         using IDisposable evictionLease = _queue.AcquireEvictionLease(record.Id);
         try
         {
+            CheckOriginalMetadata(directory, record.Id);
             string originalPath = Path.Combine(directory, CaptureFileNames.Original);
             BitmapSource? original = ImageCodec.TryLoad(originalPath);
             if (original is null)
@@ -2020,8 +2167,7 @@ internal sealed class CapturePersistenceService
     {
         try
         {
-            // App-owned markers and backups (.original-pending.json, *.bak) hold window
-            // titles and URLs; they are deleted, not kept recoverable in the Recycle Bin.
+            // Preserve recoverability for markers and backups, including failed saves.
             if (File.Exists(path))
             {
                 global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);

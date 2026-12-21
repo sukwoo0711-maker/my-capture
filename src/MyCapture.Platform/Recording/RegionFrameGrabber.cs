@@ -50,6 +50,7 @@ public sealed class RegionFrameGrabber : IDisposable
     private bool _syntheticDisposed;
     private RectD _region;
     private byte[] _buffer = [];
+    private CursorHighlightPatch? _cursorPatch;
     private ScreenCaptureEngine.CaptureSession? _session;
     private WgcRegionCaptureSession? _wgc;
     private Task<WgcRegionCaptureSession>? _wgcOpening;
@@ -194,6 +195,9 @@ public sealed class RegionFrameGrabber : IDisposable
         {
             try
             {
+                // A quiet WGC session can reuse the destination as-is. Restore
+                // the unmarked pixels before either a reuse or a fresh copy.
+                _cursorPatch?.Restore(_buffer, Stride);
                 _wgc.CaptureInto(_buffer, Stride);
                 if (_includeCursor && _cursorHighlight)
                 {
@@ -321,7 +325,7 @@ public sealed class RegionFrameGrabber : IDisposable
     /// WGC composites the pointer itself, so only the emphasis ring is drawn here, with the
     /// same radius, width and colours as the GDI path's <c>Ellipse</c>.
     /// </summary>
-    private static void PaintCursorHighlight(byte[] pixels, int stride, int width, int height, int originX, int originY)
+    private void PaintCursorHighlight(byte[] pixels, int stride, int width, int height, int originX, int originY)
     {
         var info = new NativeMethods.CURSORINFO { cbSize = Marshal.SizeOf<NativeMethods.CURSORINFO>() };
         if (!NativeMethods.GetCursorInfo(ref info) || (info.flags & NativeMethods.CURSOR_SHOWING) == 0)
@@ -330,14 +334,44 @@ public sealed class RegionFrameGrabber : IDisposable
         }
 
         bool pressed = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0;
-        PaintRing(pixels, stride, width, height, info.ptScreenPos.X - originX, info.ptScreenPos.Y - originY, pressed);
+        (_cursorPatch ??= new()).Paint(pixels, stride, width, height,
+            info.ptScreenPos.X - originX, info.ptScreenPos.Y - originY, pressed);
+    }
+
+    private const int PressedRadius = 18, PressedPen = 5;
+
+    internal sealed class CursorHighlightPatch
+    {
+        private const int Reach = PressedRadius + (PressedPen + 1) / 2;
+        private const int Side = 2 * Reach + 1;
+        private readonly byte[] _original = new byte[Side * Side * 4];
+        private int _offset, _rowBytes, _rows;
+
+        internal void Restore(byte[] pixels, int stride)
+        {
+            for (int row = 0; row < _rows; row++)
+                Buffer.BlockCopy(_original, row * _rowBytes, pixels, _offset + row * stride, _rowBytes);
+            _rows = 0;
+        }
+
+        internal void Paint(byte[] pixels, int stride, int width, int height, int x, int y, bool pressed)
+        {
+            if (x < -Reach || y < -Reach || x >= width + Reach || y >= height + Reach) return;
+            int left = Math.Max(0, x - Reach), top = Math.Max(0, y - Reach);
+            _offset = top * stride + left * 4;
+            _rowBytes = (Math.Min(width, x + Reach + 1) - left) * 4;
+            _rows = Math.Min(height, y + Reach + 1) - top;
+            for (int row = 0; row < _rows; row++)
+                Buffer.BlockCopy(pixels, _offset + row * stride, _original, row * _rowBytes, _rowBytes);
+            PaintRing(pixels, stride, width, height, x, y, pressed);
+        }
     }
 
     /// <summary>Draws the highlight ring centred on (<paramref name="centerX"/>, <paramref name="centerY"/>) into BGRA pixels.</summary>
     internal static void PaintRing(byte[] pixels, int stride, int width, int height, int centerX, int centerY, bool pressed)
     {
-        int radius = pressed ? 18 : 13;
-        double halfPen = (pressed ? 5 : 3) / 2.0;
+        int radius = pressed ? PressedRadius : 13;
+        double halfPen = (pressed ? PressedPen : 3) / 2.0;
         // Amber (255,199,0) idle, coral red (255,64,64) while the button is down.
         byte red = 255, green = pressed ? (byte)64 : (byte)199, blue = pressed ? (byte)64 : (byte)0;
         int reach = radius + (int)Math.Ceiling(halfPen);
@@ -363,6 +397,7 @@ public sealed class RegionFrameGrabber : IDisposable
     /// <summary>Releases native resources on the recording thread that captured frames.</summary>
     public void Dispose()
     {
+        _cursorPatch = null;
         if (_syntheticFrame is not null)
         {
             _syntheticDisposed = true;

@@ -17,22 +17,27 @@ internal static class NativeSelectorDirtyRegions
     /// Fills <paramref name="result"/> (cleared first) with the clipped, distinct damage. Called for every
     /// pointer sample of a drag, so it reuses the caller's list and allocates nothing.
     /// </summary>
-    internal static void Changed(Int32Rect previous, Int32Rect current, int width, int height, List<Int32Rect> result)
+    /// <returns>The number of leading, disjoint rectangles whose underlying pixels changed.
+    /// The remaining rectangles invalidate the frame painted on the window DC.</returns>
+    internal static int Changed(Int32Rect previous, Int32Rect current, int width, int height, List<Int32Rect> result)
     {
         result.Clear();
-        if (previous == current) return;
+        if (previous == current) return 0;
         Difference(previous, current, result);
         Difference(current, previous, result);
+        int firstBorder = result.Count;
         Border(previous, width, height, result);
         Border(current, width, height, result);
-        int kept = 0;
+        int kept = 0, pixelRegions = 0;
         for (int index = 0; index < result.Count; index++)
         {
             Int32Rect clipped = Clip(result[index], width, height);
             if (clipped.Width == 0 || clipped.Height == 0 || Contains(result, kept, clipped)) continue;
             result[kept++] = clipped;
+            if (index < firstBorder) pixelRegions++;
         }
         result.RemoveRange(kept, result.Count - kept);
+        return pixelRegions;
     }
 
     private static bool Contains(List<Int32Rect> list, int count, Int32Rect rectangle)

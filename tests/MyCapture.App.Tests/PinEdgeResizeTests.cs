@@ -77,6 +77,49 @@ public sealed class PinEdgeResizeTests
     });
 
     [Fact]
+    public void EscapeRestoresThePressRectangleAndZoomWithoutCompletingTheResize() => StaTestHost.Run(() =>
+    {
+        var input = new ResizeInput();
+        var pin = NewPin(input);
+        int completed = 0;
+        void OnPractice(PracticeEvent signal)
+        {
+            if (signal.Kind == PracticeEventKind.PinResized && signal.WindowPinId == pin.PracticeId) completed++;
+        }
+        PracticeSignals.Result += OnPractice;
+        try
+        {
+            pin.Show();
+            var before = (pin.PhysicalBounds, pin.Width, pin.Height, pin.State.Zoom);
+            input.Start(pin, -1, -1);
+            input.Delta(pin, -80, -50);
+            Assert.True(pin.State.Zoom > before.Zoom);
+            var escape = Key(pin, System.Windows.Input.Key.Escape);
+            pin.HandleKeyDown(escape, ModifierKeys.None);
+            Assert.True(escape.Handled);
+            Assert.False(pin.IsClosed);
+            Assert.False(input.Captured);
+            Assert.Null(pin.Cursor);
+            input.Delta(pin, -160, -100);
+            input.Up(pin);
+            pin.ForceZoomSettleForTest();
+            pin.UpdateLayout();
+            Assert.Equal(before, (pin.PhysicalBounds, pin.Width, pin.Height, pin.State.Zoom));
+            Assert.Equal(0, completed);
+            input.Start(pin, 1, 1);
+            input.Delta(pin, 40, 25);
+            input.Up(pin);
+            Assert.True(pin.State.Zoom > before.Zoom);
+            Assert.Equal(1, completed);
+        }
+        finally
+        {
+            PracticeSignals.Result -= OnPractice;
+            pin.Close();
+        }
+    });
+
+    [Fact]
     public void InteriorDragMovesWithoutChangingZoom() => StaTestHost.Run(() =>
     {
         var input = new ResizeInput();

@@ -54,6 +54,7 @@ public sealed class PrivacyDetector : IPrivacyDetector
             {
                 var joined = new StringBuilder();
                 RectD bounds = RectD.Empty;
+                bool splitAfterBirthDate = false;
                 int previousIndex = words[start].TokenIndex - 1;
 
                 for (int end = start; end < words.Count && end < start + MaximumSpanTokens; end++)
@@ -65,18 +66,33 @@ public sealed class PrivacyDetector : IPrivacyDetector
                     }
 
                     previousIndex = word.TokenIndex;
+                    if (joined.Length == 6) splitAfterBirthDate = true;
                     joined.Append(word.Text.Trim());
                     bounds = Union(bounds, word.Bounds.Normalized());
 
                     string value = TrimWrappingPunctuation(joined.ToString());
-                    if (TryClassify(value, end - start + 1, out PrivacyMatchKind kind))
+                    if (TryClassify(value, splitAfterBirthDate, out PrivacyMatchKind kind))
                     {
+                        // An OCR boundary after punctuation can bisect the local part of
+                        // an email. Do not drop the prefix just because the suffix also parses.
+                        if (kind == PrivacyMatchKind.EmailAddress && start > 0
+                            && words[start - 1].TokenIndex + 1 == words[start].TokenIndex
+                            && IsAddressJoin(words[start - 1], words[start])) continue;
                         candidates.Add(new PrivacyMatch(
                             kind,
                             line.Key,
                             words[start].TokenIndex,
                             word.TokenIndex,
                             bounds));
+                        // Keep a split domain suffix, but don't absorb the following prose.
+                        if (end + 1 < words.Count)
+                        {
+                            var next = words[end + 1];
+                            if (kind == PrivacyMatchKind.EmailAddress && !next.Text.TrimStart().StartsWith('.')
+                                && !word.Text.TrimEnd().EndsWith('.')) break;
+                            if (kind == PrivacyMatchKind.SecretToken && !Touching(word, next)
+                                && !char.IsAsciiDigit(next.Text.TrimStart()[0])) break;
+                        }
                     }
                 }
             }
@@ -85,7 +101,17 @@ public sealed class PrivacyDetector : IPrivacyDetector
         return ResolveOverlaps(candidates);
     }
 
-    private static bool TryClassify(string value, int spanTokenCount, out PrivacyMatchKind kind)
+    private static bool Touching(PrivacyToken left, PrivacyToken right)
+    {
+        RectD a = left.Bounds.Normalized(), b = right.Bounds.Normalized();
+        return b.Left >= a.Left && b.Left - a.Right <= Math.Min(a.Height, b.Height) * 0.15;
+    }
+
+    private static bool IsAddressJoin(PrivacyToken left, PrivacyToken right) =>
+        Touching(left, right) && (left.Text.TrimEnd()[^1] is '.' or '-' or '_' or '+'
+            || right.Text.TrimStart()[0] is '.' or '-' or '_' or '+');
+
+    private static bool TryClassify(string value, bool splitAfterBirthDate, out PrivacyMatchKind kind)
     {
         kind = default;
         if (value.Length is < 4 or > 512)
@@ -93,7 +119,11 @@ public sealed class PrivacyDetector : IPrivacyDetector
             return false;
         }
 
-        if (Secret.IsMatch(value))
+        int assignment = value.IndexOf('=');
+        if (Secret.IsMatch(value)
+            || (assignment > 0 && value.AsSpan(0, assignment).IndexOfAnyExcept(
+                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-".AsSpan()) < 0
+                && Secret.IsMatch(TrimWrappingPunctuation(value[(assignment + 1)..]))))
         {
             kind = PrivacyMatchKind.SecretToken;
             return true;
@@ -112,7 +142,7 @@ public sealed class PrivacyDetector : IPrivacyDetector
         }
 
         string digits = DigitsOnly(value);
-        if (IsKoreanResidentNumber(value, digits, spanTokenCount))
+        if (IsKoreanResidentNumber(value, digits, splitAfterBirthDate))
         {
             kind = PrivacyMatchKind.KoreanResidentNumber;
             return true;
@@ -133,9 +163,11 @@ public sealed class PrivacyDetector : IPrivacyDetector
         return false;
     }
 
-    private static bool IsKoreanResidentNumber(string value, string digits, int spanTokenCount)
+    private static bool IsKoreanResidentNumber(string value, string digits, bool splitAfterBirthDate)
     {
-        if (digits.Length != 13 || (spanTokenCount == 1 && !value.Contains('-', StringComparison.Ordinal)))
+        if (digits.Length != 13
+            || !(value.Length == 14 && value[6] is '-' or ' '
+                 || splitAfterBirthDate && value.Length == 13))
         {
             return false;
         }
@@ -233,6 +265,13 @@ public sealed class PrivacyDetector : IPrivacyDetector
 
     private static bool IsIpv4(string value)
     {
+        int suffix = value.IndexOfAny([':', '/']);
+        if (suffix >= 0)
+        {
+            if (!ushort.TryParse(value.AsSpan(suffix + 1), NumberStyles.None, CultureInfo.InvariantCulture, out ushort n)
+                || (value[suffix] == '/' && n > 32)) return false;
+            value = value[..suffix];
+        }
         string[] octets = value.Split('.');
         if (octets.Length != 4)
         {
@@ -271,11 +310,17 @@ public sealed class PrivacyDetector : IPrivacyDetector
                                       || character is '-' or ' ' or '.' or '(' or ')' or '+');
 
     private static string TrimWrappingPunctuation(string value) =>
-        value.Trim(' ', '\t', '\r', '\n', ',', ';', ':', '"', '\'', '[', ']', '{', '}');
+        value.Trim(' ', '\t', '\r', '\n', ',', ';', ':', '"', '\'', '[', ']', '{', '}', '<', '>', '(', ')').TrimEnd('.');
 
     private static IReadOnlyList<PrivacyMatch> ResolveOverlaps(List<PrivacyMatch> candidates)
     {
+        // For a complete address/key choose the shortest valid start for the same end.
+        // Phone and payment numbers can have valid shorter suffixes, so keep their full span.
+        var ends = new HashSet<(int Line, int End, PrivacyMatchKind Kind)>();
         List<PrivacyMatch> ordered = candidates
+            .OrderByDescending(static match => match.FirstTokenIndex)
+            .Where(match => match.Kind is not (PrivacyMatchKind.EmailAddress or PrivacyMatchKind.SecretToken)
+                || ends.Add((match.LineIndex, match.LastTokenIndex, match.Kind)))
             .Distinct()
             .OrderBy(static match => match.LineIndex)
             .ThenBy(static match => match.FirstTokenIndex)

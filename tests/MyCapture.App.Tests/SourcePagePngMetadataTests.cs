@@ -27,6 +27,38 @@ public sealed class SourcePagePngMetadataTests
     private const string Page = "https://example.com/docs/page";
 
     [Fact]
+    public void FileScanSkipsPixelDataAndUnrelatedTextAndReadsALateUrl()
+    {
+        byte[] idat = new byte[1024 * 1024 + 12];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(idat, idat.Length - 12);
+        "IDAT"u8.CopyTo(idat.AsSpan(4));
+        byte[] text = [.. idat];
+        "tEXt"u8.CopyTo(text.AsSpan(4));
+        byte[] iend = [0, 0, 0, 0, .. "IEND"u8, 0, 0, 0, 0];
+        byte[] url = PngSourceUrlMetadata.BuildTextChunk(Page)!;
+        byte[] png = [.. MinimalPng(), .. text, .. idat, .. url, .. iend];
+        using var stream = new CountingStream(png);
+        Assert.Equal(Page, PngSourceUrlMetadata.ReadSourceUrl(stream));
+        Assert.InRange(stream.ReadBytes, 1, 128);
+        Assert.Equal(string.Empty, PngSourceUrlMetadata.TryReadSourceUrl(png[..^(iend.Length + 1)]));
+        byte[] stripped = PngSourceUrlMetadata.StripSourceUrl(PngSourceUrlMetadata.WithSourceUrl(png, Page));
+        Assert.Equal<byte>([.. MinimalPng(), .. text, .. idat, .. iend], stripped);
+        Assert.Same(stripped, PngSourceUrlMetadata.StripSourceUrl(stripped));
+        Assert.Throws<InvalidDataException>(() => PngSourceUrlMetadata.StripSourceUrl(png[..^1]));
+    }
+
+    private sealed class CountingStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        internal int ReadBytes { get; private set; }
+        public override int Read(Span<byte> buffer)
+        {
+            int read = base.Read(buffer);
+            ReadBytes += read;
+            return read;
+        }
+    }
+
+    [Fact]
     public void RoundTrip_KeepsALatin1UrlAndLeavesThePngDecodable() => RunSta(() =>
     {
         byte[] png = ImageCodec.EncodePng(Solid(4, 3), Page);

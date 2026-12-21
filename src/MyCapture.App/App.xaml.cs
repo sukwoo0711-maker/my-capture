@@ -308,6 +308,8 @@ public partial class App : Application
         {
             // A spreadsheet picture opens as large as its cells looked in the sheet window.
             BeginSpreadsheetViewRead = PinManager.ReadSpreadsheetView,
+            GuardRecaptureAsync = () => GuardStillCaptureAsync(GlobalHotkeyCommand.CaptureRegion),
+            CaptureOriginalArea = area => _services.GetRequiredService<ScreenCaptureEngine>().CaptureRegion(area, includeCursor: false),
         };
         // The message window is the hotkey service's own; the reader state only listens to it.
         _screenReader = new MyCapture.App.Accessibility.ScreenReaderState(_services.GetRequiredService<NativeMessageWindow>());
@@ -315,6 +317,7 @@ public partial class App : Application
         _pins.PinCreated += ShowFirstPinTip;
         _pins.PinCreated += OnPinCreatedForStoreRating;
         _pins.EditRequested += EditPin;
+        _pins.SavedEditUnapplied += OfferSavedPin;
         // No Markdown warm-up at startup: it kept the document text stack and its fonts resident
         // (+20 MB idle, +80 MB after a capture in the 4.11.0 gate) for users who never pin Markdown.
         // The first Markdown pin pays its layout cost instead.
@@ -654,6 +657,10 @@ public partial class App : Application
                 else HandleCaptureRequested();
                 break;
             case GlobalHotkeyCommand.OpenLibrary:
+                // RegisterHotKey can consume Ctrl+Shift+Z before WPF sees PreviewKeyDown.
+                if (EditorHotkey.TryRedo(_hotkeys?.GetAssigned(e.Command),
+                    Windows.OfType<Window>().FirstOrDefault(window => window.IsActive),
+                    System.Windows.Input.Keyboard.FocusedElement)) break;
                 _log?.LogInformation("Library hotkey requested");
                 HandleGalleryRequested();
                 break;
@@ -774,55 +781,14 @@ public partial class App : Application
         _gitHubUploadInFlight = true;
         try
         {
-            // Token mode: upload through the REST API. No browser, no focus change, no
-            // clipboard dance — the URL lands straight on the clipboard.
-            if (!string.IsNullOrWhiteSpace(_settings!.GitHub.Token))
-            {
-                MyCapture.App.Pinning.ClipboardImageReader.PinReadAttempt attempt =
-                    await MyCapture.App.Pinning.ClipboardImageReader.ReadPinAsync();
-                System.Windows.Media.Imaging.BitmapSource? image = attempt.Content?.Image;
-                if (attempt.Outcome.Status != MyCapture.Core.Pin.ClipboardImageStatus.Success || image is null)
-                {
-                    _tray?.ShowBalloon("MyCapture", UiText.Get("GitHub.NeedImage"), TrayBalloonKind.Warning, playSound: false);
-                    return;
-                }
-
-                var uploader = new GitHubTokenUploadService(
-                    () => _settings,
-                    _log ?? (Microsoft.Extensions.Logging.ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
-                string? sourcePageUrl = attempt.Content?.SourcePageUrl;
-                GitHubTokenUploadResult tokenResult = await uploader.UploadAsync(image, sourcePageUrl);
-                if (tokenResult.Success && tokenResult.Url is not null)
-                {
-                    bool copied = await GitHubClipboardCommit.CopyUrlAsync(
-                        GitHubUploadText.Compose(tokenResult.Url, sourcePageUrl),
-                        GitHubClipboardCommit.GetVersion());
-                    _tray?.ShowBalloon(
-                        "MyCapture",
-                        copied ? UiText.Get("GitHub.Done") : tokenResult.Url,
-                        copied ? TrayBalloonKind.Information : TrayBalloonKind.Warning,
-                        playSound: false);
-                    return;
-                }
-
-                // A token failure falls through to the browser flow so the user is not
-                // stranded by an expired token or a transient API outage.
-                _tray?.ShowBalloon(
-                    "MyCapture",
-                    UiText.Get("GitHub.TokenFailed") + " " + (tokenResult.Error ?? string.Empty),
-                    TrayBalloonKind.Warning,
-                    playSound: false);
-            }
-
-            _tray?.ShowBalloon(
-                "MyCapture",
-                UiText.Get("GitHub.Opening"),
-                TrayBalloonKind.Information,
-                playSound: false);
-            GitHubIssueImageUploadResult result = await _gitHubUpload.UploadClipboardImageAsync();
+            GitHubIssueImageUploadResult result = await _gitHubUpload.UploadClipboardImageAsync(
+                openingBrowser: fallback => _tray?.ShowBalloon("MyCapture",
+                    UiText.Get(fallback ? "GitHub.TokenFailed" : "GitHub.Opening"),
+                    fallback ? TrayBalloonKind.Warning : TrayBalloonKind.Information, playSound: false));
             string message = result.Status switch
             {
                 GitHubIssueImageUploadStatus.CopiedUrl => UiText.Get("GitHub.Done"),
+                GitHubIssueImageUploadStatus.Failed when result.Url is { } link => link,
                 GitHubIssueImageUploadStatus.NeedImage => UiText.Get("GitHub.NeedImage"),
                 GitHubIssueImageUploadStatus.InvalidUrl => UiText.Get("GitHub.InvalidUrl"),
                 GitHubIssueImageUploadStatus.Busy => UiText.Get("GitHub.Busy"),
@@ -983,6 +949,7 @@ public partial class App : Application
                 && _overlay.IsPersistingSelection && !_preparingExit && !_storeInstallationPending)
             {
                 if (_overlay.QueueAfterPersistence() is not { } next) return;
+                DismissPendingReceiptForQueuedRegion();
                 // The same temporary Esc claim used for scrolling. It cancels only the
                 // waiting command. The confirmed original continues to disk.
                 using var escape = ScrollCaptureEscape.TryClaim(_services?.GetService<NativeMessageWindow>(), _overlay.CancelQueuedRegion);
@@ -1169,12 +1136,14 @@ public partial class App : Application
         CaptureOutcome outcome;
         try
         {
-            // The scrolled window keeps the foreground: Esc is claimed for this loop only and released
-            // in the finally below. When another program owns Esc, the notice names only the tray.
-            escape = ScrollCaptureEscape.TryClaim(_services?.GetService<NativeMessageWindow>(), CancelScrollingCapture);
+            var messages = _services?.GetService<NativeMessageWindow>();
+            escape = ScrollCaptureEscape.TryClaim(messages, CancelScrollingCapture);
+            using var finish = new CancellationTokenSource();
+            using var enter = ScrollCaptureEscape.TryClaimFinish(messages, finish.Cancel);
+            string hint = UiText.Get(escape is null ? "Text_82B423E5AFB8" : "ScrollCapture_CancelHintEsc");
             _tray?.ShowBalloon(
                 UiText.Get("Text_6182AA2DFF8D"),
-                UiText.Get(escape is null ? "Text_82B423E5AFB8" : "ScrollCapture_CancelHintEsc"),
+                enter is null ? hint : UiText.Get("ScrollCapture_FinishHint") + " " + hint,
                 TrayBalloonKind.Information,
                 playSound: false);
             outcome = await _advancedCapture.CaptureScrollingAsync(
@@ -1183,7 +1152,7 @@ public partial class App : Application
                 Core.Capture.ScrollStitchOptions.Default,
                 maxFrames: 40,
                 cancellation: cancellation.Token,
-                target: target);
+                target: target, finish: finish.Token);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -1355,6 +1324,13 @@ public partial class App : Application
         // an otherwise successfully captured image from the library.
         // Page and application details still being read never hold back the save: they are added
         // to this same capture once read (BackfillSourceAsync).
+        // Save display identity before persistence and clipboard work can outlive the original layout.
+        Core.Capture.RegionHistoryEntry? pinSource = null;
+        try { pinSource = PinRefreshTarget.Remember(e); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            _log?.LogWarning(error, "Could not identify the screen of the pinned area");
+        }
         CaptureDelivery delivery = BeginCaptureDelivery(e);
         var write = new CaptureWrite(delivery.Pending);
         EditorWrite = write;
@@ -1413,7 +1389,7 @@ public partial class App : Application
                 var region = new Core.Primitives.RectD(e.Frame.ScreenBounds.Left + e.BitmapRegion.Left,
                     e.Frame.ScreenBounds.Top + e.BitmapRegion.Top, e.BitmapRegion.Width, e.BitmapRegion.Height);
                 (_pins ?? throw new InvalidOperationException("Pinning is unavailable.")).PinImageAtRegion(
-                    image, Core.Capture.CaptureProvenance.FromRecord(pinRecord), region, PinCaptureLink.From(pinRecord));
+                    image, Core.Capture.CaptureProvenance.FromRecord(pinRecord), region, PinCaptureLink.From(pinRecord), pinSource);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -1992,7 +1968,7 @@ public partial class App : Application
                 _indexingRequested = false;
                 using var passCancellation = CancellationTokenSource.CreateLinkedTokenSource(_indexingCancellation.Token);
                 _automaticIndexingPassCancellation = passCancellation;
-                try { await _automaticIndexer.IndexMissingAsync(cancellationToken: passCancellation.Token); }
+                try { await _automaticIndexer.IndexMissingAsync(cancellationToken: passCancellation.Token, automatic: true); }
                 finally { _automaticIndexingPassCancellation = null; }
                 _galleryWindow?.RefreshFromQueue();
             }
@@ -2028,35 +2004,39 @@ public partial class App : Application
     /// <summary>Copies pin text directly without opening the OCR result window.</summary>
     private async void OnPinOcrRequested(object? sender, System.Windows.Media.Imaging.BitmapSource image)
     {
+        if (sender is not PinWindow pin) return;
+        bool? outcome = await CopyPinTextAsync(pin, image, _ocrService, _settings?.Ocr ?? new OcrSettings(), _log);
+        // No text and superseded requests do not count as a user-visible copy attempt.
+        if (outcome.HasValue) _storeRating?.RecordCapture(succeeded: outcome.Value);
+    }
+
+    internal static async Task<bool?> CopyPinTextAsync(PinWindow pin, System.Windows.Media.Imaging.BitmapSource image,
+        IOcrService? ocr, OcrSettings settings, ILogger? log)
+    {
+        if (pin.IsClosed || !ReferenceEquals(pin.PinnedContent.Image, image)) return null;
+        var request = new PinWindow.DelayedTextCopy(pin);
         bool copied = false;
         bool refused = false;
         try
         {
-            if (_ocrService is not null)
+            if (ocr is not null)
             {
-                copied = await PinTextCopyService.CopyAsync(
-                    image,
-                    _ocrService,
-                    async text =>
-                    {
-                        bool done = await ClipboardImageService.CopyTextAsync(text);
-                        refused = !done;
-                        return done;
-                    },
-                    _settings?.Ocr ?? new MyCapture.Core.Settings.OcrSettings());
+                copied = await PinTextCopyService.CopyAsync(image, ocr, async text =>
+                {
+                    bool done = await request.CommitAsync(text);
+                    refused = !done;
+                    return done;
+                }, settings);
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            _log?.LogWarning(ex, "Could not copy text from pinned image");
+            log?.LogWarning(ex, "Could not copy text from pinned image");
             refused = true;
         }
-        finally
-        {
-            if (sender is PinWindow pin) pin.ReportOriginalTextCopyResult(copied);
-        }
-        // Copied text counts toward the Store rating invitation and an error blocks it; a pin without text records nothing.
-        if (copied || refused) _storeRating?.RecordCapture(succeeded: copied);
+        if (!request.Current) return null;
+        pin.ReportOriginalTextCopyResult(copied);
+        return copied || refused ? copied : null;
     }
 
     /// <summary>Flips the tray to Busy during recognition and restores the prior state after.</summary>

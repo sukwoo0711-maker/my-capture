@@ -639,7 +639,7 @@ internal static class ClipboardImageReader
         return bytes is null ? null : TryDecodePngBytes(bytes);
     }
 
-    private static byte[]? TryMaterializePngPayload(object? payload)
+    internal static byte[]? TryMaterializePngPayload(object? payload)
     {
         try
         {
@@ -670,7 +670,7 @@ internal static class ClipboardImageReader
         }
     }
 
-    private static BitmapSource? TryDecodePngBytes(byte[] bytes)
+    internal static BitmapSource? TryDecodePngBytes(byte[] bytes)
     {
         try
         {

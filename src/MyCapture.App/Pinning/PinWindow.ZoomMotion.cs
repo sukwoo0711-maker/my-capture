@@ -52,7 +52,8 @@ internal sealed partial class PinWindow : INativeMotionTarget
     /// </summary>
     private void ZoomToState(double oldZoom, double anchorX, double anchorY)
     {
-        double shown = _zoomMotion is { IsActive: true } ? _shownZoom : oldZoom;
+        bool moving = _zoomMotion is { IsActive: true };
+        double shown = moving ? _shownZoom : oldZoom;
         if (!CanMoveZoom)
         {
             StopZoomMotion();
@@ -71,9 +72,15 @@ internal sealed partial class PinWindow : INativeMotionTarget
         }
         CaptureZoomBase(shown, anchorX, anchorY);
         _zoomMotion ??= PinZoomMotionTiming.Create();
-        _shownZoom = _zoomMotion.Retarget(shown, _state.Zoom, MotionNow);
-        BeginLiveZoom(settle: false);
-        ShowZoomStep();
+        double first = _zoomMotion.Retarget(shown, _state.Zoom, MotionNow);
+        // A reversal must turn on this input. Same-direction bursts can still share the next frame.
+        bool reversed = (oldZoom - shown) * (_state.Zoom - shown) < 0;
+        if (!moving || reversed || !_zoomMotion.IsActive)
+        {
+            _shownZoom = first;
+            BeginLiveZoom(settle: false);
+            ShowZoomStep();
+        }
         if (_zoomMotion.IsActive) StartZoomClock();
         else EndZoomMotion();
         ShowZoomReadout(_state.Zoom);
@@ -180,6 +187,7 @@ internal sealed partial class PinWindow : INativeMotionTarget
         StopZoomClock();
         _zoomSettleTimer.Stop();
         _zoomSettleTimer.Start();
+        ResumeHoverAfterZoom();
     }
 
     /// <summary>Ends a running zoom motion at the state's zoom now (another gesture or change replaces it).</summary>

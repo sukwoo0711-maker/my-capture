@@ -16,6 +16,8 @@ internal sealed partial class GalleryWindow
 {
     private bool _keepingSelection;
     private Window? _imagePreview;
+    private GalleryItemViewModel? _displayedPreview;
+    private Guid? _navigationTarget;
 
     // A large PNG decoded on the UI thread held the library for up to ~120 ms, so previews decode on the pool:
     // one at a time, and a newer request replaces the waiting one. An image opens only while its request is the
@@ -135,17 +137,29 @@ internal sealed partial class GalleryWindow
                     BitmapSource? bitmap = await Task.Run(() => decode(request.RenderedPath, request.OriginalPath));
                     // A dropped image is no longer referenced here; the GC frees it with its pixels.
                     if (!IsCurrentPreview(request)) continue;
-                    if (bitmap is null) ShowStatus(UiText.Get("Gallery.FloatFailed"));
+                    if (bitmap is null) PreviewLoadFailed(request.Tile);
                     else OpenPreview(request.Tile, bitmap);
                 }
                 catch (Exception ex)
                 {
                     _log.LogWarning(ex, "Could not show the preview of capture {Id}", request.Tile.Id);
-                    if (IsCurrentPreview(request)) ShowStatus(UiText.Get("Gallery.FloatFailed"));
+                    if (IsCurrentPreview(request)) PreviewLoadFailed(request.Tile);
                 }
             }
         }
         finally { _decodingPreview = false; }
+    }
+
+    private void PreviewLoadFailed(GalleryItemViewModel tile)
+    {
+        string message = UiText.Get("Gallery.FloatFailed");
+        if (_imagePreview is { IsVisible: true } window)
+        {
+            // Keep the last good pixels and let the next arrow step past an unreadable file.
+            _navigationTarget = tile.Id;
+            window.Title = message + " · " + tile.Caption;
+        }
+        ShowStatus(message);
     }
 
     private bool IsCurrentPreview(PreviewRequest request) =>
@@ -156,6 +170,7 @@ internal sealed partial class GalleryWindow
 
     private void CancelPendingPreview()
     {
+        _navigationTarget = null;
         _previewRequests++;
         _waitingPreview = null;
     }
@@ -184,18 +199,63 @@ internal sealed partial class GalleryWindow
 
     private void OpenPreview(GalleryItemViewModel tile, BitmapSource bitmap)
     {
-        _imagePreview?.Close();
-        Window preview = CreateImagePreviewWindow(bitmap, tile.Caption, tile.AccessibleName);
+        bool navigated = _navigationTarget == tile.Id;
+        _navigationTarget = null;
+        if (navigated) _viewModel.Select(tile.Id, false, false);
+        _displayedPreview = tile;
+        string caption = tile.Caption + "   ·   " + UiText.Get("Gallery.Preview.Hint");
+        if (_imagePreview is GalleryImagePreviewWindow { IsVisible: true } current)
+        {
+            current.ShowImage(bitmap, caption, tile.AccessibleName);
+            PracticeSignals.PreviewOpened(tile.Id);
+            return;
+        }
+
+        var preview = (GalleryImagePreviewWindow)CreateImagePreviewWindow(bitmap, caption, tile.AccessibleName);
         preview.Owner = this;
+        preview.PreviewCommand = OnImagePreviewCommand;
         preview.Closed += (_, _) =>
         {
-            if (ReferenceEquals(_imagePreview, preview)) _imagePreview = null;
-            if (IsVisible) { Activate(); FocusTile(RowsList, tile); }
+            if (!ReferenceEquals(_imagePreview, preview)) return;
+            CancelPendingPreview();
+            GalleryItemViewModel? last = _displayedPreview;
+            _displayedPreview = null;
+            _imagePreview = null;
+            if (IsVisible && last is not null) { Activate(); FocusTile(RowsList, last); }
         };
         _imagePreview = preview;
         preview.ContentRendered += (_, _) => PracticeSignals.PreviewOpened(tile.Id);
         preview.Show();
         preview.Activate();
+    }
+
+    private void OnImagePreviewCommand(Key key)
+    {
+        if (_displayedPreview is not { } displayed || !IsVisible) return;
+        if (key is Key.F3 or Key.E)
+        {
+            // Act on the pixels in view, even if another decode is still pending.
+            CancelPendingPreview();
+            if (_controller.Find(displayed.Id) is not { IsImage: true }) return;
+            _viewModel.Select(displayed.Id, false, false);
+            if (key == Key.F3) FloatTile(displayed);
+            else { _imagePreview?.Close(); OpenReedit(displayed); }
+            return;
+        }
+        var images = _viewModel.Rows.OfType<GalleryTileRow>()
+            .SelectMany(row => row.Tiles).Where(tile => tile.IsImage).ToList();
+        int from = images.FindIndex(image => image.Id == (_navigationTarget ?? displayed.Id));
+        int next = from + (key == Key.Left ? -1 : 1);
+        if (from < 0 || next < 0 || next >= images.Count) return;
+        var tile = images[next];
+        if (tile.Id == displayed.Id)
+        {
+            CancelPendingPreview();
+            if (_imagePreview is GalleryImagePreviewWindow current) current.EndPan();
+            return;
+        }
+        ShowPreview(tile);
+        if (_decodingPreview) _navigationTarget = tile.Id;
     }
 
     internal static Window CreateImagePreviewWindow(BitmapSource bitmap, string caption, string accessibleName)

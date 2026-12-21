@@ -10,7 +10,7 @@ internal sealed class CapturePng(BitmapSource original, string? sourceUrl, strin
     Func<BitmapSource, string?, byte[]>? encoder = null)
 {
     private readonly object _gate = new();
-    private readonly Func<BitmapSource, string?, byte[]> _encode = encoder ?? ImageCodec.EncodePng;
+    private readonly Func<BitmapSource, string?, byte[]> _encode = encoder ?? ImageCodec.EncodeCapturePng;
     private readonly BitmapSource _original = original;
     private readonly string? _title = renderedTitle;
     private BitmapSource? _delivered = string.IsNullOrWhiteSpace(renderedTitle) ? original : null;

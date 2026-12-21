@@ -159,6 +159,43 @@ public sealed class NativeSelectorInputTests
         Assert.Equal(0, overlay.LiveOwnedNativeHandles);
     });
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void QueuedRectangleUsesLiveCursorAfterDragButCommitsExactRelease(bool detect, bool ready) => StaTestHost.Run(() =>
+    {
+        using var overlay = Create();
+        if (ready) overlay.PreparePointerFeedback();
+        overlay.SourceWindows = [new WindowCandidate(new IntPtr(11), Bounds, "Window")];
+        overlay.DetectWindows = detect;
+        PointD cursor = new(-400, -100);
+        overlay.ReadCursor = () => cursor;
+        CaptureSelectionCompletedEventArgs? completed = null;
+        overlay.SelectionCompleted += (_, result) => completed = result;
+        overlay.BeginSelection(overlay.ButtonPoint(new IntPtr((100 << 16) | 100)));
+        // The first queued move crosses the click threshold. The pointer can
+        // already be at rest with no second message to correct a stale corner.
+        cursor = new(-100, 50);
+        _ = SendMessage(overlay.Handle, 0x0200, new IntPtr(1), new IntPtr((120 << 16) | 120));
+        Assert.Equal(new Int32Rect(100, 100, 300, 150), overlay.DisplayedRegionForTest);
+
+        // A burst of old messages must not walk the rectangle through every stale pixel.
+        for (int x = 121; x < 185; x++)
+        {
+            _ = SendMessage(overlay.Handle, 0x0200, new IntPtr(1), new IntPtr((125 << 16) | x));
+            Assert.Equal(new Int32Rect(100, 100, 300, 150), overlay.DisplayedRegionForTest);
+        }
+        cursor = new(-490, -190);
+        _ = SendMessage(overlay.Handle, 0x0200, new IntPtr(1), new IntPtr((190 << 16) | 360));
+        Assert.Equal(new Int32Rect(10, 10, 90, 90), overlay.DisplayedRegionForTest);
+
+        overlay.EndSelection(overlay.ButtonPoint(new IntPtr((170 << 16) | 180)));
+        Assert.NotNull(completed);
+        Assert.Equal(new RectD(100, 100, 80, 70), completed.BitmapRegion);
+    });
+
     [Fact]
     public void QueuedClickChoosesTheWindowAtButtonDownEvenIfLiveCursorHasMoved() => StaTestHost.Run(() =>
     {

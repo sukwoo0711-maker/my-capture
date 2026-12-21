@@ -94,6 +94,8 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     private readonly Typeface _monoTypeface;
 
     private RectD? _selection;
+    private CaptureSelectionDrafts _drafts;
+    private DispatcherOperation? _pendingConfirmation;
     private PointD _cursorPixel;
     private PointD _dragAnchor;
     private InteractionMode _interaction;
@@ -497,7 +499,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         {
             if (_recordingSelection == value) return;
             _recordingSelection = value;
-            if (value && _freeformMode) LeaveFreeform();
+            if (value && _freeformMode) SelectMode(CaptureSelectorMode.Capture);
             ConfigureGuides();
             _staticDirty = true;
             QueueFeedback();
@@ -537,12 +539,8 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         get => _textCaptureMode;
         set
         {
-            if (_textCaptureMode == value) return;
-            if (value && _freeformMode) LeaveFreeform();
-            if (value && _scrollMode) EndScrollGesture();
-            _textCaptureMode = value;
-            if (value) _colorPickMode = _scrollMode = false;
-            OnModeChanged();
+            if (!_ended && _textCaptureMode != value)
+                ChangeMode(value ? CaptureSelectorMode.Text : CaptureSelectorMode.Capture);
         }
     }
 
@@ -552,51 +550,35 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     /// </summary>
     internal void SelectMode(CaptureSelectorMode mode)
     {
-        if (_ended) return;
-        if (mode == CaptureSelectorMode.Freeform)
-        {
-            if (!FreeformAvailable) return;
-            _scrollMode = false;
-            EndScrollGesture();
-            EnterFreeform();
-            return;
-        }
-        if (_freeformMode) LeaveFreeform();
-        bool leftScroll = _scrollMode && mode != CaptureSelectorMode.Scroll
-            && (mode != CaptureSelectorMode.Text || TextCaptureAvailable) && (mode != CaptureSelectorMode.Color || CopyColorText is not null);
-        if (leftScroll)
-        {
-            _scrollMode = false;
-            EndScrollGesture();
-        }
-        switch (mode)
-        {
-            case CaptureSelectorMode.Scroll when ScrollAvailable:
-                if (_scrollMode) break;
-                _scrollMode = true;
-                _colorPickMode = _textCaptureMode = false;
-                _selection = null;
-                _selectedWindow = null;
-                OnModeChanged();
-                break;
-            case CaptureSelectorMode.Text when TextCaptureAvailable:
-                TextCaptureMode = true;
-                break;
-            case CaptureSelectorMode.Color when CopyColorText is not null:
-                if (_colorPickMode) { if (leftScroll) OnModeChanged(); break; }
-                _colorPickMode = true;
-                _textCaptureMode = false;
-                OnModeChanged();
-                break;
-            case CaptureSelectorMode.Capture:
-                bool changed = _colorPickMode || _textCaptureMode || leftScroll;
-                _colorPickMode = false;
-                _textCaptureMode = false;
-                if (changed) OnModeChanged();
-                break;
-        }
+        if (_ended || (mode == CaptureSelectorMode.Text && !TextCaptureAvailable)
+            || (mode == CaptureSelectorMode.Color && CopyColorText is null)
+            || (mode == CaptureSelectorMode.Scroll && !ScrollAvailable)
+            || (mode == CaptureSelectorMode.Freeform && !FreeformAvailable)) return;
+        if (mode != Mode || mode == CaptureSelectorMode.Capture) ChangeMode(mode);
+    }
 
-        _modeBar?.ShowMode(Mode, _windowSelected);
+    private void ChangeMode(CaptureSelectorMode mode, bool window = false)
+    {
+        RectD? rectangle = _drafts.SwitchRectangle(Mode, mode, _selection, window);
+        // A queued rectangle release must never confirm the restored tool's selection.
+        _pendingConfirmation?.Abort();
+        _pendingConfirmation = null;
+        _scrollPress = null;
+        _interaction = InteractionMode.None;
+        EndPointerInteraction();
+        if (_freeformMode)
+        {
+            _drafts.PauseFreeform(ref _freeformEdit, ref _freeformPoints);
+            DiscardFreeform();
+        }
+        _freeformMode = mode == CaptureSelectorMode.Freeform;
+        _scrollMode = mode == CaptureSelectorMode.Scroll;
+        _colorPickMode = mode == CaptureSelectorMode.Color;
+        _textCaptureMode = mode == CaptureSelectorMode.Text;
+        _selection = rectangle;
+        _selectedWindow = null;
+        if (_freeformMode) EnterFreeform();
+        OnModeChanged();
     }
 
     private void OnModeChanged()
@@ -715,7 +697,11 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
 
     private PointD? MouseSample(MouseEventArgs? input, bool precision)
     {
-        if (input is null || (input is not MouseButtonEventArgs && _interaction != InteractionMode.Create)
+        // Once a rectangle drag is established, preview the live cursor instead of replaying
+        // queued moves. Buttons, click detection and path-sensitive gestures need event pixels.
+        bool preserveMove = _interaction == InteractionMode.Create
+            && (_freeformMode || _scrollMode || (_hoverRegion.HasValue && !_dragBeyondClick));
+        if (input is null || (input is not MouseButtonEventArgs && !preserveMove)
             || input.StylusDevice is not null || precision || _precisionPointer.IsPrecision
             || _screenBounds.Left < short.MinValue || _screenBounds.Top < short.MinValue
             || _screenBounds.Right > short.MaxValue || _screenBounds.Bottom > short.MaxValue) return null;
@@ -1103,11 +1089,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         DismissStartGuide();
         _regionOnlySelected = false;
         _windowSelected = true;
-        ResetRefitCycle();
-        _selection = null;
-        _selectedWindow = null;
-        SelectMode(CaptureSelectorMode.Capture);
-        OnModeChanged();
+        ChangeMode(CaptureSelectorMode.Capture, window: true);
         ReturnFocusAfterPointer();
     }
 
@@ -1138,15 +1120,6 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         if (_ended || !OffersOtherActions || RecordingSelection) return;
         ArmedDelaySeconds = seconds;
         QueueFeedback();
-    }
-
-    private void EndScrollGesture()
-    {
-        if (_scrollPress is null) return;
-        _scrollPress = null;
-        _interaction = InteractionMode.None;
-        _selection = null;
-        if (IsMouseCaptured) Mouse.Capture(null);
     }
 
     /// <summary>Scrolls the window under <paramref name="bitmapPoint"/>: the selector ends and the owner runs it.</summary>
@@ -1382,6 +1355,8 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             using (DrawingContext dc = _revealVisual.RenderOpen())
                 if (_frame?.Bitmap is { } revealBitmap) dc.DrawImage(revealBitmap, new Rect(RenderSize));
         }
+        // Freeform tiles change even when the selection visual and its bounds stay unchanged.
+        if (_freeformMode) FlushFreeformPreview();
         // Instructions first: the detected-target tab is placed clear of the chips they occupy.
         CaptureCueState cue = CueState;
         CaptureSelectorMode mode = Mode;
@@ -1549,7 +1524,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             }
             Cross(_pointerOuterPen);
             Cross(anchor ? _anchorPen : _pointerInnerPen);
-            if (anchor)
+            if (anchor && !_rewindPointer.HasValue)
             {
                 FormattedText text = _anchorText ??= CreateText(UiText.Get("CaptureSelectionStart"), _uiTypeface, TypeScale.Caption, _primaryTextBrush);
                 Rect chip = AnchorChipBounds(p, new Size(text.Width, text.Height), new Size(ActualWidth, ActualHeight));
@@ -1558,7 +1533,8 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
                 dc.DrawText(text, new Point(chip.X + ReadoutPaddingX, chip.Y + ReadoutPaddingY));
             }
         }
-        Target(anchor ? _dragAnchor : _cursorPixel);
+        Target(!anchor ? _cursorPixel :
+            _rewindPointer.HasValue && _freeformPoints is { Count: > 0 } points ? points[^1] : _dragAnchor);
 
         // A stroke centred on a device-pixel edge and an odd number of pixels wide covers whole
         // pixels in its middle and exactly half of the one pixel row or column on each side of
@@ -2446,7 +2422,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
 
         if (_selection.HasValue && !_copyingColor)
         {
-            _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ConfirmSelection));
+            _pendingConfirmation = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ConfirmSelection));
         }
 
         return true;

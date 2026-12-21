@@ -100,6 +100,51 @@ public sealed class ClipboardImageServiceTests
         Assert.All(opaque, channel => Assert.Equal((byte)255, channel));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CaptureQueuedBehindASlowPinCopyWinsUnlessAnExternalCopyFollows(bool externalCopy)
+    {
+        Assert.True(ClipboardWriter.IsTestOverrideInstalled);
+        var timeout = TimeSpan.FromSeconds(10);
+        using var release = new ManualResetEventSlim();
+        var encoding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var render = new TaskCompletionSource<BitmapSource>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var image = Image();
+        const string url = "https://example.com/new-capture";
+        Task<bool> pin = ClipboardImageService.CopyImageWithTextAsync(Image(), null, "older pin", null,
+            encodePng: (bitmap, source) =>
+            {
+                encoding.SetResult();
+                if (!release.Wait(timeout)) throw new TimeoutException();
+                return ImageCodec.EncodePng(bitmap, source);
+            });
+        Task<bool> capture;
+        try
+        {
+            await encoding.Task.WaitAsync(timeout);
+            capture = ClipboardImageService.CopyCaptureAsync(render.Task, url, null, null, null);
+        }
+        finally { release.Set(); }
+
+        RecordingClipboard.ClipboardWrite? external = null;
+        try
+        {
+            Assert.True(await pin.WaitAsync(timeout));
+            Assert.Equal("older pin", RecordingClipboard.LastWrite!.Formats[DataFormats.UnicodeText]);
+            if (externalCopy)
+            {
+                ClipboardWriter.SetText("external clipboard update");
+                external = RecordingClipboard.LastWrite;
+            }
+        }
+        finally { render.SetResult(image); }
+
+        Assert.Equal(!externalCopy, await capture.WaitAsync(timeout));
+        if (externalCopy) Assert.Same(external, RecordingClipboard.LastWrite);
+        else Assert.Equal(ImageCodec.EncodePng(image, url), Assert.IsType<byte[]>(RecordingClipboard.LastWrite!.Formats["PNG"]));
+    }
+
     [Fact]
     public async Task CacheReusesOnlyImageAndUrlWhileEveryWriteGetsCurrentTextAndSourceToken()
     {

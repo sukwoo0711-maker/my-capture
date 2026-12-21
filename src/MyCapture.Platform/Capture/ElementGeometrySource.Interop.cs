@@ -4,6 +4,14 @@ namespace MyCapture.Platform.Capture;
 
 public sealed partial class ElementGeometrySource
 {
+    internal static void ConfigureMetadataTimeouts(object client, uint budget)
+    {
+        if (client is not IUiAutomation2 automation) return;
+        automation.SetAutoSetFocus(false);
+        automation.SetConnectionTimeout(budget);
+        automation.SetTransactionTimeout(budget);
+    }
+
     // IUIAutomation2 extends all 55 IUIAutomation slots. Verified against the installed
     // UIAutomationCore type library (IUnknown slots 0..2, timeout setters 61/63).
     // Unused prefix slots must remain present and are never called.

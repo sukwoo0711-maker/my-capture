@@ -295,6 +295,16 @@ public partial class App
         _quickAccessFirst = null;
     }
 
+    // A queued region can acquire its desktop while the previous save drains. Stop
+    // the decorative window immediately; the pending card still reports that save
+    // (including a failure) until the queued selector actually owns the screen.
+    private void DismissPendingReceiptForQueuedRegion()
+    {
+        _pendingLift = null;
+        _captureFlight?.Finish();
+        _captureFlight = null;
+    }
+
     /// <summary>
     /// A capture command arriving while this capture is still being saved and copied is refused
     /// (<see cref="CaptureBlock.EditorOpening"/>: the earlier capture is about to appear in front). Its card,

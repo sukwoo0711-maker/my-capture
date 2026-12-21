@@ -481,6 +481,11 @@ public sealed class SettingsStore
         // Sanitize before OS registration, and persist once on load so an unsafe
         // 4.0.0 binding cannot return after restart. Missing properties retain defaults;
         // explicit unassigned optional commands remain unassigned.
+        if (!HotkeySettings.TryParseExcludedPrograms(s.Hotkeys.ExcludedPrograms, out _))
+        {
+            s.Hotkeys.ExcludedPrograms = string.Empty;
+            warnings.Add(UiText.Get("Hotkey.ExclusionsInvalid"));
+        }
         bool migratedUnsafeHotkeys = false;
         Hotkey Safe(Hotkey value)
         {

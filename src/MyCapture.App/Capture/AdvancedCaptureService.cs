@@ -254,13 +254,14 @@ internal sealed class AdvancedCaptureService
         ScrollStitchOptions options,
         int maxFrames = 40,
         CancellationToken cancellation = default,
-        ScrollCaptureTarget? target = null)
+        ScrollCaptureTarget? target = null,
+        CancellationToken finish = default)
     {
         // A native callback can arrive on the STA without a synchronization context. Enter
         // the live dispatcher's context before awaiting any frame work. Scripted captures
         // (including the synchronous startup self-test) do not require a dispatcher pump.
         Task<CaptureOutcome> Run() =>
-            CaptureScrollingCoreAsync(targetWindow, screenRegion, options, maxFrames, cancellation, target);
+            CaptureScrollingCoreAsync(targetWindow, screenRegion, options, maxFrames, cancellation, target, finish);
         if (_environment is ILiveScrollSurface live &&
             (!live.ScrollDispatcher.CheckAccess() || SynchronizationContext.Current is not DispatcherSynchronizationContext))
         {
@@ -272,7 +273,7 @@ internal sealed class AdvancedCaptureService
 
     private async Task<CaptureOutcome> CaptureScrollingCoreAsync(
         IntPtr targetWindow, RectD screenRegion, ScrollStitchOptions options, int maxFrames, CancellationToken cancellation,
-        ScrollCaptureTarget? target)
+        ScrollCaptureTarget? target, CancellationToken finish)
     {
         RectD region = screenRegion.Normalized().ToPixelBounds();
         if (region.IsEmpty)
@@ -323,6 +324,10 @@ internal sealed class AdvancedCaptureService
             int verifiedTransitions = 0;
             string completionMessage = string.Empty;
             bool ended = false;
+            // Enter may interrupt a repaint wait or overlap search. It must not
+            // cancel final stitching or publish a viewport without verified overlap.
+            using var acquisition = finish.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(cancellation, finish) : null;
 
             for (int transition = 1; transition < maxFrames; transition++)
             {
@@ -330,6 +335,7 @@ internal sealed class AdvancedCaptureService
                 // even if work on a small frame completed before the await could yield.
                 if (live is not null) await Dispatcher.Yield(DispatcherPriority.Background);
                 cancellation.ThrowIfCancellationRequested();
+                if (finish.IsCancellationRequested) { ended = true; break; }
 
                 if (!source.TargetMatches() || !sink.ScrollDown(targetWindow, input, notches: 3))
                 {
@@ -343,7 +349,12 @@ internal sealed class AdvancedCaptureService
                 }
 
                 ScrollAppendResult appended;
-                try { appended = await AppendAfterScrollAsync(frames, probe, region, source, cancellation); }
+                try { appended = await AppendAfterScrollAsync(frames, probe, region, source, acquisition?.Token ?? cancellation); }
+                catch (OperationCanceledException) when (finish.IsCancellationRequested && !cancellation.IsCancellationRequested)
+                {
+                    ended = true;
+                    break;
+                }
                 catch (ScrollTargetLostException)
                 {
                     return verifiedTransitions == 0
@@ -393,8 +404,9 @@ internal sealed class AdvancedCaptureService
                         throw new InvalidOperationException("A seeded stitcher cannot be seeded twice.");
                 }
 
-                if (ended)
+                if (ended || finish.IsCancellationRequested)
                 {
+                    ended = true;
                     break;
                 }
             }

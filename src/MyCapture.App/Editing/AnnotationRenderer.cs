@@ -675,6 +675,10 @@ internal sealed class AnnotationRenderer
             return;
         }
 
+        // A moving blur can reuse a clipped patch, but the newly exposed strip must
+        // stay opaque even when the original image or the blurred pixels have alpha.
+        if (!bounds.Contains(region.TopLeft) || !bounds.Contains(region.BottomRight))
+            dc.DrawRectangle(BlurCover, null, pixels);
         dc.PushClip(CacheFor<BlurCache>(blur).Clip(pixels));
         dc.DrawImage(frame, ToRect(bounds));
         dc.Pop();

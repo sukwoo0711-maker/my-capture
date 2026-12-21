@@ -24,6 +24,16 @@ Windows 10 버전 22H2의 32비트(x86) 호환판은 Windows 기본 OCR을 사�
 
 **공유 전 주석과 개인정보 가리기.** 이슈에 붙일 화면에는 편집기에서 화살표·텍스트·단계 번호를 넣고 블러나 모자이크로 일부를 가립니다. `Ctrl+Shift+R`을 누르면 화면 속 이메일 주소, 카드번호, IP 주소, 한국 전화번호와 주민등록번호 형태의 숫자, GitHub 토큰·AWS 액세스 키·`sk-`로 시작하는 API 키를 찾아 가림막을 씌웁니다. 가림막은 저장하기 전에 옮기거나 지울 수 있습니다.
 
+**자유형과 편집기 조작**
+
+`F`로 자유형과 사각형을 전환해도 같은 캡처 화면에서는 그리던 영역이 유지됩니다. 마우스를 누른 채 `Backspace`로 윤곽을 조금씩 되감고 남은 끝점부터 이어 그립니다. `G`로 떨림 보정을 켭니다. 편집기에서는 겹친 도형을 같은 자리에서 반복 클릭해 선택합니다. 사각형과 타원 크기를 조절하면서 `Shift`로 비율을, `Alt`로 중심을 고정합니다. 두 키를 함께 사용할 수 있습니다. 핀이나 도형을 옮기거나 크기를 바꾸다가 `Esc`를 누르면 원래 위치와 크기로 돌아갑니다.
+
+**도구를 잠시 사용하기**
+
+편집기에서 `Space`를 누른 채 드래그하면 이미지를 옮겨 볼 수 있습니다. 기본 키인 `V`는 선택, `Shift+E`는 지우개입니다. 짧게 누르면 도구를 바꿉니다. 누른 채 작업하거나 0.3초 이상 누르면 키를 놓은 뒤 이전 도구로 복귀합니다. 드래그 중이면 마우스를 놓을 때 복귀합니다.
+
+핀에서 편집을 다시 요청하면 작업 중인 편집기가 열립니다. 이미지를 잘라 저장하면 같은 핀에서 보던 부분을 가능한 한 같은 자리에 유지합니다. 원래 핀이 닫혔거나 바뀐 경우 라이브러리에 저장된 편집본을 **새 핀으로 열기**로 불러올 수 있습니다.
+
 **여러 장을 한 번에 캡처하기.** `Ctrl+Shift+C`를 누르고 **더보기**에서 **다중 영역 캡처**나 **연속 캡처**를 선택합니다. 라이브러리에서 여러 이미지를 골라 가로·세로·격자로 합칠 수 있습니다.
 
 ## 핀 조작
@@ -52,7 +62,7 @@ Windows 10 버전 22H2의 32비트(x86) 호환판은 Windows 기본 OCR을 사�
 | 핀 모두 숨기기/보이기 | `Shift+F3` | 4.5.0부터 새 설치 기본값. 트레이 메뉴의 '핀 모두 숨기기'로도 실행 |
 | 닫은 핀 다시 열기 | `Ctrl+Shift+F3` | 최근에 닫은 핀부터 다시 열기. 기존 설정의 지정 키는 유지 |
 | 영역 녹화 시작/중지 | `Ctrl+Shift+X` | 같은 키로 녹화 종료 |
-| 라이브러리 열기 | `Ctrl+Shift+Z` | 이미지와 동영상을 함께 조회하고 동영상을 창 안에서 재생 |
+| 라이브러리 열기 | `Ctrl+Shift+Z` | 이미지·동영상 조회 및 재생. MyCapture 편집기에서는 다시 실행 |
 | 클립보드 이미지를 GitHub 첨부 URL로 | 설정에서 지정(예: `F9`) | 설정한 이슈 Write 칸에 붙여 넣고 user-attachments URL을 복사 |
 | 편집기 개인정보 가리기 | `Ctrl+Shift+R` | 편집기 안에서. 이 PC에서 인식한 개인정보 후보를 편집 가능한 가림막으로 추가 |
 | 편집기 도장 찍기 | `S` | 편집기 안에서. 한 번 등록한 로고나 블로그 이름을 등록한 위치에 일반 이미지로 추가. 처음에는 이미지 파일을 고르고, 오른쪽 클릭 메뉴에서 이미지 변경, 불투명도, 지우기 |
@@ -71,7 +81,7 @@ Windows 10 버전 22H2의 32비트(x86) 호환판은 Windows 기본 OCR을 사�
 - [기능과 화면](docs/features.md): 전체 기능 목록과 화면
 - [설치와 배포](docs/install.md): Store 설치본과 GitHub 릴리스의 설치 파일·포터블 ZIP, `SHA256SUMS.txt` 확인, 설치 로그와 종료 코드, 사용자 데이터 위치, 개인정보와 네트워크
 - [소스에서 빌드](docs/build.md): .NET 10 SDK 준비, 빌드와 테스트, 자체 진단(self-test)
-- [6.2.0 릴리스 노트](docs/releases/6.2.0-release-notes.md)와 [이전 릴리스 노트](docs/releases/)
+- [6.6.0 릴리스 노트](docs/releases/6.6.0-release-notes.md)와 [이전 릴리스 노트](docs/releases/)
 - [지원](https://github.com/sukwoo0711-maker/mycapture-support)과 [개인정보처리방침](https://mimiloaf.com/mycapture/privacy/)
 - [소개 페이지](https://mimiloaf.com/mycapture/)와 게시자 [Mimiloaf](https://mimiloaf.com/). 메일 문의는 [support@mimiloaf.com](mailto:support@mimiloaf.com)으로 보내 주십시오.
 
@@ -107,6 +117,16 @@ The 32-bit (x86) compatibility edition for Windows 10 version 22H2 uses Windows 
 
 **A library you search by window title and text.** Each capture keeps the title of the window it came from, and the text in the image is recognized on this PC. Find a capture by a file name or a phrase from an error message; screen recordings play in the same library.
 
+**Freeform and editing controls**
+
+Use `F` to switch between a freeform outline and a rectangle without losing either in the current capture. Hold the mouse button and press `Backspace` to rewind a stroke, then continue from its new endpoint. Press `G` for smoothing. In the editor, click repeatedly in place to cycle through overlapping shapes. Hold `Shift` to keep the proportions of a rectangle or ellipse and `Alt` to resize from its center. Both keys work together. Press `Esc` during a move or resize to restore the pin or shape.
+
+**Temporary tools**
+
+Hold `Space` and drag to pan the image. The default shortcuts are `V` for selection and `Shift+E` for the eraser. Tap to switch tools. Use the tool while holding its key, or hold for at least 300 ms, to return to the previous tool on release. A drag in progress finishes first.
+
+Editing a pin again returns to the open editor. Saving a crop keeps the visible image area in place where possible. If the original pin closed or changed, choose **Open as new pin** to bring the saved edit back from the library.
+
 **Markup and redaction before you share.** Add arrows, text and step numbers in the editor, and blur or mosaic parts of the image. Press `Ctrl+Shift+R` and Auto-redact covers email addresses, card numbers, IP addresses, Korean phone and resident registration numbers, and secrets such as GitHub tokens, AWS access keys and API keys that start with `sk-`. You can move or delete each cover before you save.
 
 ### Pin controls
@@ -134,7 +154,7 @@ A click-through pin does not take clicks, so press `Shift+F3` twice or choose Tu
 | Hide or show all pins | `Shift+F3` (new installs from 4.5.0); also in the tray menu |
 | Reopen closed pin | `Ctrl+Shift+F3`; existing settings keep their assigned key |
 | Start or stop region recording | `Ctrl+Shift+X` |
-| Open the library | `Ctrl+Shift+Z` |
+| Open the library (redo inside MyCapture editors) | `Ctrl+Shift+Z` |
 | Turn the clipboard image into a GitHub attachment URL | Assign in Settings (for example `F9`) |
 | Redact personal data (in the editor) | `Ctrl+Shift+R` |
 | Place your logo stamp (in the editor) | `S` (the first time you choose the picture; right-click the button for change, opacity and remove) |

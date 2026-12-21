@@ -3,25 +3,27 @@ using MyCapture.Platform.Shell;
 namespace MyCapture.App.Capture;
 
 /// <summary>
-/// Esc cancels a running scroll capture. The scrolled application keeps the foreground, so only Esc is
-/// registered, as a hotkey on the resident message window and only while the loop runs: no hook sees the
-/// user's other keys. The first press releases it, and so does the end of the capture.
+/// Esc cancels a running capture. The scroll loop can independently claim Enter to keep verified rows.
+/// A one-shot registration keeps the original window in the foreground without a keyboard hook.
 /// </summary>
 internal sealed class ScrollCaptureEscape : IDisposable
 {
     internal const int HotkeyId = 0x5A11;
+    internal const int FinishId = 0x5A12;
+    private readonly int _id;
     private const int HotkeyMessage = 0x0312;
     private readonly NativeMessageWindow _window;
     private readonly IntPtr _handle;
-    private readonly Action _cancel;
+    private readonly Action _pressed;
     private readonly Action<IntPtr> _unregister;
     private bool _claimed = true;
 
-    private ScrollCaptureEscape(NativeMessageWindow window, Action cancel, Action<IntPtr> unregister)
+    private ScrollCaptureEscape(NativeMessageWindow window, int id, Action pressed, Action<IntPtr> unregister)
     {
         _window = window;
         _handle = window.Handle;
-        _cancel = cancel;
+        _id = id;
+        _pressed = pressed;
         _unregister = unregister;
         window.MessageReceived += OnMessage;
     }
@@ -34,24 +36,32 @@ internal sealed class ScrollCaptureEscape : IDisposable
     /// selector's own Esc claim; the test assembly never lets the default claim the user's key.
     /// </summary>
     internal static ScrollCaptureEscape? TryClaim(NativeMessageWindow? window, Action cancel,
-        Func<IntPtr, bool>? register = null, Action<IntPtr>? unregister = null)
+        Func<IntPtr, bool>? register = null, Action<IntPtr>? unregister = null) =>
+        Claim(window, HotkeyId, 0x1B, cancel, register, unregister);
+
+    internal static ScrollCaptureEscape? TryClaimFinish(NativeMessageWindow? window, Action finish,
+        Func<IntPtr, bool>? register = null, Action<IntPtr>? unregister = null) =>
+        Claim(window, FinishId, 0x0D, finish, register, unregister);
+
+    private static ScrollCaptureEscape? Claim(NativeMessageWindow? window, int id, uint key, Action pressed,
+        Func<IntPtr, bool>? register, Action<IntPtr>? unregister)
     {
-        ArgumentNullException.ThrowIfNull(cancel);
+        ArgumentNullException.ThrowIfNull(pressed);
         if (window is null) return null;
-        register ??= static handle => !NativeCaptureOverlay.SuppressSystemEscapeHotkey
-            && NativeSelectorInterop.RegisterHotKey(handle, HotkeyId, 0x4000, 0x1B);
+        register ??= handle => !NativeCaptureOverlay.SuppressSystemEscapeHotkey
+            && NativeSelectorInterop.RegisterHotKey(handle, id, 0x4000, key);
         if (!register(window.Handle)) return null;
-        return new ScrollCaptureEscape(window, cancel,
-            unregister ?? (static handle => _ = NativeSelectorInterop.UnregisterHotKey(handle, HotkeyId)));
+        return new ScrollCaptureEscape(window, id, pressed,
+            unregister ?? (handle => _ = NativeSelectorInterop.UnregisterHotKey(handle, id)));
     }
 
     private void OnMessage(object? sender, NativeWindowMessageEventArgs e)
     {
-        if (!_claimed || e.Message != HotkeyMessage || e.WParam.ToInt64() != HotkeyId) return;
+        if (!_claimed || e.Message != HotkeyMessage || e.WParam.ToInt64() != _id) return;
         e.Handled = true;
-        // One press cancels; later presses belong to the application again.
+        // Release before callbacks can open a new window or pump another message.
         Dispose();
-        _cancel();
+        _pressed();
     }
 
     public void Dispose()

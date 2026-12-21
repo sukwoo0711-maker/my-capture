@@ -17,6 +17,8 @@ internal sealed partial class NativeCaptureOverlay
     {
         if (_closed || Frame is null || _visualFeedback is not null) return;
         _visualFeedback = new NativePointerFeedback(this, _palette, ReadMonitors());
+        // C can arrive on the first input turn, before the profiles exist.
+        if (Mode == CaptureSelectorMode.Color) RefreshSystemCursor();
         UpdateVisualFeedback();
     }
 
@@ -33,11 +35,14 @@ internal sealed partial class NativeCaptureOverlay
         bool overBar = _pointerInitialized && _feedbackModeBarBounds?.Contains(_effectivePointer) == true;
         NativePointerStyle style = Mode switch
         {
+            CaptureSelectorMode.Color when IsVisible && _visualFeedback.ColorCursor(EffectivePointer) != IntPtr.Zero
+                => NativePointerStyle.None,
             CaptureSelectorMode.Color => NativePointerStyle.Eyedropper,
             CaptureSelectorMode.Scroll => NativePointerStyle.None,
             _ => NativePointerStyle.Crosshair,
         };
-        _visualFeedback.Update(pointer, SelectionAnchor,
+        var marker = _rewindPointer.HasValue && _freeformPoints is { Count: > 0 } points ? points[^1] : SelectionAnchor;
+        _visualFeedback.Update(pointer, marker,
             style == NativePointerStyle.Crosshair && ShowSelectionGrid && !_dragging && Selection is null, overBar, style);
     }
 }

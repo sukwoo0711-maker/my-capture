@@ -109,7 +109,21 @@ public sealed class CaptureRecord
     /// <summary>
     /// Cached OCR result, populated on first request.
     /// </summary>
-    public string? OcrText { get; set; }
+    public string? OcrText
+    {
+        get;
+        set
+        {
+            // Loading a record with no text is not an OCR write. An actual
+            // no-text recognition publishes an empty string, not null.
+            if (field is null && value is null) return;
+            field = value;
+            unchecked { OcrWriteStamp++; }
+        }
+    }
+
+    // In-memory only. A later manual write of identical text must survive a failed batch.
+    internal long OcrWriteStamp { get; private set; }
 
     /// <summary>
     /// Language actually used to produce <see cref="OcrText"/>.
@@ -332,6 +346,7 @@ public sealed class CaptureRecord
         && IsPinned == copy.IsPinned
         && TotalBytes == copy.TotalBytes
         && HasAnnotations == copy.HasAnnotations
+        && OcrWriteStamp == copy.OcrWriteStamp
         && OcrText == copy.OcrText
         && OcrLanguage == copy.OcrLanguage
         && OcrQuality == copy.OcrQuality

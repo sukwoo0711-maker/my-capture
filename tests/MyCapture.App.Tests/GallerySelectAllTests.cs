@@ -176,13 +176,6 @@ public sealed class GallerySelectAllTests(ITestOutputHelper output)
         }
     }
 
-    /// <summary>
-    /// Tile properties the legacy select-all refresh raises once per tile: the baseline the
-    /// current path (which raises none) is compared against. 33 includes the previous 26,
-    /// the five source-badge properties, SourcePageDisplayText, and IsSourceAppOnly.
-    /// </summary>
-    private const long LegacyMetadataPerTile = 33;
-
     [Fact]
     public void SelectAllCostOnProductionFixtures()
     {
@@ -200,7 +193,9 @@ public sealed class GallerySelectAllTests(ITestOutputHelper output)
             AssertEquivalent(original, current, fixture);
             Assert.Equal(count, firstOriginal.SelectionNotifications);
             Assert.Equal(count, firstCurrent.SelectionNotifications);
-            Assert.Equal(LegacyMetadataPerTile * count, firstOriginal.MetadataNotifications);
+            // The refresh path also diffs its metadata now. With a fixed clock and
+            // unchanged records neither path can invalidate a single tile binding.
+            Assert.Equal(0, firstOriginal.MetadataNotifications);
             Assert.Equal(0, firstCurrent.MetadataNotifications);
             Assert.Equal(0, firstCurrent.GroupChanges);
             var firstSelection = new { BeforeMetadata = firstOriginal.MetadataNotifications,
@@ -214,7 +209,7 @@ public sealed class GallerySelectAllTests(ITestOutputHelper output)
             Measurement after = Measure(current.SelectAllVisible, fixture, currentObserver, iterations);
             AssertEquivalent(original, current, fixture);
             Assert.Equal(iterations, before.ClockCalls);
-            Assert.Equal(LegacyMetadataPerTile * count * iterations, before.MetadataNotifications);
+            Assert.Equal(0, before.MetadataNotifications);
             Assert.True(before.GroupChanges > 0);
             Assert.Equal(0, after.ClockCalls);
             Assert.Equal(0, after.MetadataNotifications);

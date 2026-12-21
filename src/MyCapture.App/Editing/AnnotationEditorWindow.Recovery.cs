@@ -55,7 +55,7 @@ internal partial class AnnotationEditorWindow
         _editor.DraftChanged -= OnDraftChanged;
         _editor.DraftChanged += OnDraftChanged;
     }
-    internal Task FlushDraftAsync() => _draftSession?.FlushAsync() ?? Task.CompletedTask;
+    internal Task FlushDraftAsync() => _draftSession?.FlushAsync(NeedsUnsavedProtection) ?? Task.CompletedTask;
     private bool _retiringDraft;
     private Task<bool>? _discardCloseTask;
     internal bool IsCloseInProgress => _retiringDraft || _discardCloseTask is { IsCompleted: false };

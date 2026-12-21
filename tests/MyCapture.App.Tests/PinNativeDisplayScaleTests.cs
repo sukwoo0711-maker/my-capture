@@ -259,6 +259,7 @@ public sealed class PinNativeDisplayScaleTests
         try
         {
             NativePinWindow native = pin.NativeWindowForTest!;
+            native.ManualMouseLeaveForTest = true;
             Assert.True(PostMessageW(native.Handle, 0x0200, IntPtr.Zero, new IntPtr(PointParam(10, 10))));
             PinNativeSpeedTestWait.Until(() => pin.IsHoverBarShown);
             PinHoverBar bar = pin.HoverBarForTest!;
@@ -272,6 +273,9 @@ public sealed class PinNativeDisplayScaleTests
             SendDpiChanged(handle, 144, away);
             PinNativeSpeedTestWait.Until(() => VisualTreeHelper.GetDpi(bar).DpiScaleX == 1.5);
             PinNativeSpeedTestWait.Until(() => BarPlaced(bar, native));
+            Assert.True(PostMessageW(native.Handle, 0x02A3, IntPtr.Zero, IntPtr.Zero));
+            PinNativeSpeedTestWait.Until(() => !pin.IsHoverBarShown);
+            Assert.False(native.IsPointerOver);
         }
         finally
         {

@@ -70,9 +70,12 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     private int _left, _top, _wheelRemainder;
     private long _landingStarted, _revealStarted, _exitStarted, _colorStarted, _hideStarted, _findStarted, _opacityStarted, _holdStarted;
     private double _motionOpacity = 1, _exitStartOpacity = 1, _hideStartOpacity = 1, _opacityFrom = 1,
-        _contentScale = 1, _gestureDpi, _gestureZoom;
+        _contentScale = 1;
     private Point _gesturePointer, _lastGesturePointer, _gestureAnchorDip;
+    private PinDragPacer? _dragPacer;
+    private RectD? _dragDesktop;
     private RectD _gestureBounds;
+    private PinDragOrigin _dragOrigin;
     private bool _draggedInGroup;
     private (int Left, int Top)? _groupDestination;
     private bool _gestureMoved;
@@ -87,6 +90,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     private IReadOnlyList<PinSnap.Target> _snapTargets = [];
     private IReadOnlyList<PinDisplayArea> _snapDisplays = [];
     private bool _snapping;
+    private PinSnap.Drag _snap;
     // The screens' physical rectangles that bound what the pin holds; read again on WM_DISPLAYCHANGE.
     private RectD[]? _screens;
     // The edge-flicker guard (WM_DPICHANGED): the scale the last change left, when it happened, whether
@@ -188,8 +192,8 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     /// <summary>WM_CLOSE (Alt+F4). Without a handler the window closes itself.</summary>
     internal Action? CloseRequested { get; set; }
     internal Action<bool>? ActiveChanged { get; set; }
-    /// <summary>A press ended: whether a gesture held the pointer, and whether a resize changed the zoom.</summary>
-    internal Action<bool, bool>? GestureEnded { get; set; }
+    /// <summary>A press ended: pointer moved, resize committed, gesture cancelled.</summary>
+    internal Action<bool, bool, bool>? GestureEnded { get; set; }
     /// <summary>The user changed the zoom (wheel, keys, edge resize).</summary>
     internal Action? UserZoomChanged { get; set; }
     /// <summary>A live zoom has settled into its full-quality picture.</summary>
@@ -241,6 +245,9 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     internal bool IsClosed { get; private set; }
     internal bool IsLanding => _landingStarted != 0;
     internal bool IsPointerOver => _hover;
+    // Off-screen HWND tests supply WM_MOUSELEAVE themselves. Tracking the real
+    // pointer outside their stand-in monitor would post an immediate leave.
+    internal bool ManualMouseLeaveForTest { get; set; }
     internal bool IsLiveZooming { get; private set; }
     internal bool IsExiting => _exitStarted != 0;
     internal bool IsCaptureExcluded { get; private set; }
@@ -453,7 +460,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         VerifyOpen();
         if (State.IsClickThrough || IsExiting || notches == 0) return;
         double old = Zoom;
-        State.ApplyZoomStep(notches);
+        State.ApplyZoomStep(notches, ShownZoom);
         ApplyZoomChange(old, anchorPhysical ?? Center, live: true, user: true);
         ZoomShown?.Invoke(Zoom);
     }
@@ -481,9 +488,9 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         Point anchor = anchorPhysical ?? new Point(_left, _top);
         if (user && live && _product && IsVisible && FluidMotion.AnimationsEnabled)
         {
-            StartZoomMotion(IsZoomMoving ? _shownZoom : old, anchor);
+            bool placed = StartZoomMotion(old, anchor);
             LastLiveSubmitMilliseconds = LastLiveUiMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            BoundsChanged?.Invoke();
+            if (placed) BoundsChanged?.Invoke();
             UserZoomChanged?.Invoke();
             return;
         }
@@ -500,18 +507,24 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         if (user) UserZoomChanged?.Invoke();
     }
 
-    // The motion starts (or turns) from the zoom shown now, around the anchor, and draws its first step now.
-    private void StartZoomMotion(double shown, Point anchor)
+    // Draw an immediate frame for a first notch or reversal. Other notches share the clock's next frame.
+    private bool StartZoomMotion(double old, Point anchor)
     {
         _zoomMotion ??= PinZoomMotionTiming.Create();
+        bool moving = IsZoomMoving;
+        double shown = moving ? _shownZoom : old;
+        bool reversed = (old - shown) * (Zoom - shown) < 0;
         // A notch during the motion starts from the step's exact place, not its rounded pixels, so quick
         // notches do not walk the anchor by a rounding each.
-        (_motionLeft, _motionTop) = IsZoomMoving ? (_stepLeft, _stepTop) : (_left, _top);
+        (_motionLeft, _motionTop) = moving ? (_stepLeft, _stepTop) : (_left, _top);
         _motionZoom = shown; _motionAnchor = anchor;
-        _shownZoom = _zoomMotion.Retarget(shown, Zoom, MotionNow);
+        double first = _zoomMotion.Retarget(shown, Zoom, MotionNow);
+        if (moving && !reversed && IsZoomMoving) return false;
+        _shownZoom = first;
         ShowZoomStep();
         if (IsZoomMoving) StartMotion();
         else BeginLiveZoom();
+        return true;
     }
 
     // The surface at the shown zoom with the anchor where it was when the motion started, drawn as a live frame.
@@ -550,7 +563,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     // As PinWindow.ApplyPositionKeepingGrabbable: some of the pin stays on the desktop to grab.
     private (double Left, double Top) KeepGrabbable(double left, double top, double width, double height)
     {
-        RectD desktop = LiveClipForTest ?? VirtualScreen();
+        RectD desktop = LiveClipForTest ?? (_dragging ? (_dragDesktop ??= VirtualScreen()) : VirtualScreen());
         return PinGeometry.KeepGrabbable(left, top, width, height,
             desktop.Left, desktop.Top, desktop.Width, desktop.Height, PinWindow.GrabMarginDip * DpiScale);
     }
@@ -576,7 +589,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         else
         {
             double old = Zoom;
-            State.ApplyZoomStep(notches);
+            State.ApplyZoomStep(notches, ShownZoom);
             ApplyZoomChange(old, anchorPhysical, live: true, user: true);
             ZoomShown?.Invoke(Zoom);
         }
@@ -652,8 +665,9 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         // screens around it could show. Either way, what it holds may not cover the part visible at the
         // new place, and that part is drawn before the window moves there.
         NativePinRaster.View held = default;
-        bool draw = IsLiveZooming ? IsDisplayClipped
-            : !_view.Contains(held = RestView(left, top, PixelWidth, PixelHeight));
+        // A full DIB already contains every possible view on any monitor.
+        bool draw = IsDisplayClipped && (IsLiveZooming ||
+            !_view.Contains(held = RestView(left, top, PixelWidth, PixelHeight)));
         LastMoveFreshPixels = draw && !IsLiveZooming ? held.Pixels - (_view.Intersect(held)?.Pixels ?? 0) : 0;
         if (draw)
         {
@@ -802,7 +816,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     }
 
     /// <summary>Replace the immutable pixel source without replacing the HWND or its presentation state.</summary>
-    internal void ReplacePicture(BitmapSource image, RectD? workArea)
+    internal void ReplacePicture(BitmapSource image, PointD? origin)
     {
         VerifyOpen();
         EndGesture();
@@ -812,11 +826,10 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         InvalidateSettle();
         Source?.Dispose();
         Source = replacement;
-        if (workArea is { } work)
+        if (origin is { } position)
         {
-            var (left, top) = PinWindow.FitEditedPicture(_left, _top, DesiredWidth, DesiredHeight, work);
-            _left = Coordinate(left);
-            _top = Coordinate(top);
+            _left = Coordinate(position.X);
+            _top = Coordinate(position.Y);
         }
         Render(highQuality: false);
         if (IsVisible) Present();
@@ -897,6 +910,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     // WM_DISPLAYCHANGE: a monitor came, went or changed size, so what the screens can show changed too.
     private void OnDisplayChanged()
     {
+        _dragDesktop = null;
         _screens = ReadScreens();
         if (_dib is null || IsClosed || IsExiting) return;
         NativePinRaster.View next = IsLiveZooming ? LiveView(PixelWidth, PixelHeight) : RestView(_left, _top, PixelWidth, PixelHeight);
@@ -1371,8 +1385,13 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         if (IsZoomMoving)
         {
             _shownZoom = _zoomMotion!.Sample(MotionNow);
+            int previousLeft = _left, previousTop = _top;
             PlaceZoomStep();
-            zoomStep = raster = present = true;
+            zoomStep = true;
+            // Ease-out can produce several identical pixel rectangles. The
+            // final settle still runs even if it needs no new live picture.
+            if (_left != previousLeft || _top != previousTop || PixelWidth != DesiredWidth || PixelHeight != DesiredHeight)
+                raster = present = true;
         }
         if (IsExiting)
         {
@@ -1474,12 +1493,17 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     {
         if (State.IsClickThrough || IsExiting || IsHiding) return;
         EndGesture();
-        // The edge is the one the user saw under the pointer: a running zoom motion shows a step short of (or
-        // past) the state's size, so it is judged before the press ends the motion. The gesture then starts
-        // from the state's geometry, and a resize follows the pointer's travel from the press.
+        // The point under the press replaces the wheel's old anchor for the remaining zoom.
         PinResizeEdge edge = control ? PinResizeEdge.None : EdgeAt(local);
+        if (IsZoomMoving)
+        {
+            (_motionLeft, _motionTop, _motionZoom) = (_left, _top, _shownZoom);
+            _motionAnchor = pointer;
+        }
         FinishZoomMotion();
-        _gesturePointer = _lastGesturePointer = pointer; _gestureBounds = Bounds; _gestureZoom = Zoom; _gestureDpi = DpiScale;
+        _gesturePointer = _lastGesturePointer = pointer;
+        _gestureBounds = Bounds;
+        _dragOrigin = new PinDragOrigin(_gestureBounds, Zoom, DpiScale);
         _gestureAnchorDip = new Point((pointer.X - _left) / DpiScale, (pointer.Y - _top) / DpiScale);
         _gestureMoved = false;
         _resizeEdge = edge;
@@ -1512,8 +1536,8 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     private (double Left, double Top) Snap(double left, double top)
     {
         if (!_snapping) return (left, top);
-        RectD snapped = PinSnap.Calculate(new RectD(left, top, PixelWidth, PixelHeight), _snapDisplays, _snapTargets,
-            SnapBypass?.Invoke() == true);
+        RectD snapped = _snap.Move(new RectD(left, top, PixelWidth, PixelHeight), _snapDisplays, _snapTargets,
+            _dragPacer?.BypassSnap == true, MotionNow);
         return (snapped.Left, snapped.Top);
     }
 
@@ -1531,6 +1555,20 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     private void ContinueGesture(Point pointer)
     {
         if (!_dragging) return;
+        if (_resizeEdge == PinResizeEdge.None)
+            (_dragPacer ??= new PinDragPacer(PlaceDrag)).Move(pointer, _snapping && SnapBypass?.Invoke() == true, _snapping);
+        else ApplyGesture(pointer);
+    }
+
+    private void PlaceDrag(Point pointer)
+    {
+        if (!_dragging || IsClosed || _closing) return;
+        try { ApplyGesture(pointer); }
+        catch (Exception error) { RecordCallbackFailure(error); }
+    }
+
+    private void ApplyGesture(Point pointer)
+    {
         double dx = pointer.X - _gesturePointer.X, dy = pointer.Y - _gesturePointer.Y;
         if (dx == 0 && dy == 0 && !_gestureMoved) return;
         _gestureMoved = true;
@@ -1542,14 +1580,15 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
             if (_product) (left, top) = KeepGrabbable(left, top, PixelWidth, PixelHeight);
             (left, top) = Snap(left, top);
             _draggedInGroup = TryMoveGroup?.Invoke(left, top) == true;
-            if (!_draggedInGroup) MovePhysical(left, top);
+            if (!_draggedInGroup && (IsZoomMoving || Coordinate(left) != _left || Coordinate(top) != _top))
+                MovePhysical(left, top);
         }
         else
         {
             double old = Zoom;
             InvalidateSettle();
-            var placement = PinResize.Calculate(_gestureBounds, _gestureZoom, _resizeEdge, dx, dy,
-                DpiScale / _gestureDpi, DpiScale / _gestureDpi,
+            var placement = PinResize.Calculate(_gestureBounds, _dragOrigin.Zoom, _resizeEdge, dx, dy,
+                DpiScale / _dragOrigin.Dpi, DpiScale / _dragOrigin.Dpi,
                 State.ImageWidthDip * DpiScale, State.ImageHeightDip * DpiScale, DpiScale, DpiScale, State.UserMinimumZoom);
             State.SetZoom(placement.Zoom);
             _left = Coordinate(placement.Left); _top = Coordinate(placement.Top);
@@ -1559,21 +1598,54 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         }
     }
 
-    private void EndGesture(bool notify = true)
+    internal void CancelGesture()
     {
+        if (_dragging) EndGesture(cancelled: true);
+    }
+
+    internal void RestoreDragOrigin(PinDragOrigin origin)
+    {
+        _heldDpi = null;
+        _movedSinceDpiChange = true;
+        if (Zoom == origin.Zoom && DpiScale == origin.Dpi && !IsZoomMoving)
+        {
+            MoveInGroup(origin.Bounds.Left, origin.Bounds.Top);
+            return;
+        }
+
+        bool zoomChanged = Zoom != origin.Zoom || IsZoomMoving;
+        FinishZoomMotion(present: false);
+        InvalidateSettle();
+        State.SetZoom(origin.Zoom);
+        DpiScale = origin.Dpi;
+        _left = Coordinate(origin.Bounds.Left);
+        _top = Coordinate(origin.Bounds.Top);
+        Render(highQuality: false);
+        if (IsVisible) Present();
+        else PlaceHidden("SetWindowPos(cancel)");
+        ForceSettle();
+        BoundsChanged?.Invoke();
+        if (zoomChanged) ZoomShown?.Invoke(Zoom);
+    }
+
+    private void EndGesture(bool notify = true, bool cancelled = false)
+    {
+        _dragPacer?.Reset();
         bool wasDragging = _dragging;
         bool wasResizing = _dragging && _resizeEdge != PinResizeEdge.None;
-        bool resized = wasResizing && Math.Abs(Zoom - _gestureZoom) >= 1e-9;
+        bool resized = !cancelled && wasResizing && Math.Abs(Zoom - _dragOrigin.Zoom) >= 1e-9;
         // A scale Windows gave during the move and the flicker guard held back applies where the move ends.
-        if (wasDragging && !wasResizing && _gestureMoved && !IsClosed && !_closing && !IsExiting && _dib is not null
+        if (!cancelled && wasDragging && !wasResizing && _gestureMoved && !IsClosed && !_closing && !IsExiting && _dib is not null
             && _heldDpi is { } held && Math.Abs(held - DpiScale) > 1e-9)
             ApplyDpiChange(held, new Point(_left + _view.Left, _top + _view.Top));
         if (wasDragging && !wasResizing && _gestureMoved) _heldDpi = null;
         _dragging = false; _draggedInGroup = false; _resizeEdge = PinResizeEdge.None;
-        _snapping = false; _snapTargets = []; _snapDisplays = [];
+        _dragDesktop = null;
+        _snapping = false; _snap = default; _snapTargets = []; _snapDisplays = [];
         if (Handle != IntPtr.Zero && NativePinWindowInterop.GetCapture() == Handle) _ = NativePinWindowInterop.ReleaseCapture();
-        if (wasResizing && !IsClosed && !_closing) ForceSettle();
-        if (notify && wasDragging && !IsClosed && !_closing) GestureEnded?.Invoke(_gestureMoved, resized);
+        if (cancelled && wasDragging && !IsClosed && !_closing) RestoreDragOrigin(_dragOrigin);
+        else if (wasResizing && !IsClosed && !_closing) ForceSettle();
+        if (notify && wasDragging && !IsClosed && !_closing) GestureEnded?.Invoke(_gestureMoved, resized, cancelled);
     }
 
     private IntPtr OnMessage(uint message, IntPtr wparam, IntPtr lparam)
@@ -1603,14 +1675,20 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
             case 0x0020 when (lparam.ToInt64() & 0xFFFF) == 1: // WM_SETCURSOR over the client area.
                 _ = NativePinWindowInterop.SetCursor(NativePinWindowInterop.LoadCursorW(IntPtr.Zero, CursorFor(CursorEdge())));
                 return new IntPtr(1);
+            case 0x0100 or 0x0101 when _snapping && wparam.ToInt64() == 0x10: // VK_SHIFT down or up.
+                _dragPacer?.RefreshBypass(SnapBypass?.Invoke() == true);
+                break;
             case 0x0100: // WM_KEYDOWN, scoped to this HWND; no global hook or keyboard injection.
             {
                 int key = unchecked((int)wparam.ToInt64());
+                // Escape and F5 are one-shot commands. Bit 30 marks an auto-repeat.
+                if (key is 0x1B or 0x74 && (lparam.ToInt64() & (1L << 30)) != 0) return IntPtr.Zero;
                 if (KeyHandler is { } handler)
                 {
                     if (handler(key)) return IntPtr.Zero;
                     break;
                 }
+                if (key == 0x1B && _dragging) { CancelGesture(); return IntPtr.Zero; }
                 int steps = key is 0x6B or 0xBB ? 1 : key is 0x6D or 0xBD ? -1 : 0;
                 if (steps == 0 || State.IsClickThrough || IsExiting) break;
                 SetZoom(PinGeometry.StepZoom(Zoom, steps, .1),
@@ -1631,7 +1709,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
                 BeginGesture(screen, new Point(local.X + _view.Left, local.Y + _view.Top), control);
                 return IntPtr.Zero;
             }
-            case 0x0202: EndGesture(); return IntPtr.Zero;
+            case 0x0202: _dragPacer?.Flush(); EndGesture(); return IntPtr.Zero;
             case 0x0215: EndGesture(); return IntPtr.Zero; // WM_CAPTURECHANGED.
             case 0x0200:
             {
@@ -1639,7 +1717,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
                 {
                     SetVisualState(true, _active);
                     var tracking = new NativePinWindowInterop.MouseTracking { Size = (uint)Marshal.SizeOf<NativePinWindowInterop.MouseTracking>(), Flags = 2, Window = Handle };
-                    _ = NativePinWindowInterop.TrackMouseEvent(ref tracking);
+                    if (!ManualMouseLeaveForTest) _ = NativePinWindowInterop.TrackMouseEvent(ref tracking);
                     HoverChanged?.Invoke(true);
                 }
                 ContinueGesture(ToScreen(MessagePoint(lparam))); return IntPtr.Zero;
@@ -1726,7 +1804,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         }
     }
 
-    private void StopTimers() { StopMotion(); _settleTimer.Stop(); _settlePollTimer.Stop(); }
+    private void StopTimers() { _dragPacer?.Reset(); StopMotion(); _settleTimer.Stop(); _settlePollTimer.Stop(); }
     private void RecordCallbackFailure(Exception error)
     {
         LastPresentError ??= error.GetType().Name + ": " + error.Message;

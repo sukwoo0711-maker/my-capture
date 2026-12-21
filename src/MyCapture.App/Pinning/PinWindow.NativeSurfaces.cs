@@ -150,6 +150,7 @@ internal sealed partial class PinWindow
     // The shared bar stays for the next native pin; it only stops following this one.
     private void ReleaseNativeHoverBar(bool leaving)
     {
+        CancelHoverBarShow();
         _hoverHideTimer.Stop();
         if (!ReferenceEquals(t_nativeBarPin, this) || t_nativeBar is not { } bar)
         {
@@ -188,6 +189,18 @@ internal sealed partial class PinWindow
 
     // ----- The bottom message -----
 
+    [ThreadStatic] private static bool t_nativeFeedbackOpened;
+    private bool _pendingZoomReadout;
+
+    private void ShowPendingZoomReadout()
+    {
+        if (!_pendingZoomReadout || IsZoomMoving) return;
+        _pendingZoomReadout = false;
+        if (!_isClosed && !_state.IsHidden && _native is { Window: { IsVisible: true, IsClosed: false,
+                IsHiding: false, IsExiting: false, IsDragging: false } })
+            ShowZoomReadout(_state.Zoom);
+    }
+
     private void SyncFeedbackSurface()
     {
         if (_native is not { } host) return;
@@ -204,6 +217,7 @@ internal sealed partial class PinWindow
         surface.MaxWidth = Math.Max(1, _state.WidthDip);
         surface.MaxHeight = Math.Max(1, _state.HeightDip);
         if (!surface.IsVisible) surface.Show();
+        t_nativeFeedbackOpened = true;
         PlaceFeedbackSurface();
     }
 
@@ -212,11 +226,15 @@ internal sealed partial class PinWindow
         if (_feedback.Parent is Panel panel) panel.Children.Remove(_feedback);
         var surface = new PinFeedbackSurface(_feedback)
         {
-            MoveRequested = point => _native?.Window.BeginMoveAtScreen(point),
+            MoveRequested = point =>
+            {
+                OnNativeGestureStarting();
+                _native?.Window.BeginMoveAtScreen(point);
+            },
             WheelRequested = (delta, point, control) => _native?.Window.Wheel(delta, point, control),
         };
         new WindowInteropHelper(surface).Owner = host.Window.Handle;
-        surface.MouseEnter += (_, _) => _hoverHideTimer.Stop();
+        surface.MouseEnter += (_, _) => ScheduleHoverBarShow();
         surface.MouseLeave += (_, _) => ScheduleHoverBarHide();
         surface.SizeChanged += (_, _) => PlaceFeedbackSurface();
         // It lays itself out at its own monitor's scale; crossing to another one changes its pixel size.
@@ -364,6 +382,7 @@ internal sealed partial class PinWindow
 
     internal void OnNativeGestureStarting()
     {
+        _pendingZoomReadout = false;
         HideNativeToolTip();
         HideHoverBar();
     }
@@ -371,6 +390,7 @@ internal sealed partial class PinWindow
     internal void OnNativeBoundsChanged()
     {
         if (_isClosed) return;
+        ResumeHoverAfterZoom();
         PlaceHoverBar();
         _clickThroughHandle?.Place();
         if (_feedbackSurface is not null)
@@ -380,12 +400,14 @@ internal sealed partial class PinWindow
             PlaceFeedbackSurface();
         }
         AnchorBoundsChanged?.Invoke();
+        if (_pendingZoomReadout && !IsZoomMoving)
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, ShowPendingZoomReadout);
     }
 
     internal void OnNativeShownChanged(bool shown)
     {
         if (_isClosed) return;
-        if (!shown) { HideHoverBar(); HideNativeToolTip(); CancelPendingProgress(); }
+        if (!shown) { _pendingZoomReadout = false; HideHoverBar(); HideNativeToolTip(); CancelPendingProgress(); }
         UpdateClickThroughHandle();
         SyncFeedbackSurface();
         AnchorShownChanged?.Invoke(shown);
@@ -396,7 +418,7 @@ internal sealed partial class PinWindow
         if (_isClosed) return;
         if (over)
         {
-            ShowHoverBar();
+            ScheduleHoverBarShow();
             ScheduleNativeToolTip();
         }
         else
@@ -409,6 +431,13 @@ internal sealed partial class PinWindow
     internal void OnNativeZoomShown(double zoom)
     {
         HideNativeToolTip();
+        // A native pin may be the first window to open WPF text on this
+        // dispatcher. Keep that one-time cost out of the zoom frames.
+        if (!t_nativeFeedbackOpened && !IsHoverBarShown && IsZoomMoving)
+        {
+            _pendingZoomReadout = true;
+            return;
+        }
         ShowZoomReadout(zoom);
     }
 
@@ -460,6 +489,7 @@ internal sealed partial class PinWindow
     /// <summary>A native pin closes or leaves: its bar, message and tooltip go with it.</summary>
     private void ReleaseNativeSurfaces(bool leaving)
     {
+        _pendingZoomReadout = false;
         ReleaseNativeHoverBar(leaving);
         HideNativeToolTip();
         CloseFeedbackSurface();
@@ -469,6 +499,7 @@ internal sealed partial class PinWindow
     /// <summary>The pin moves to its WPF window: the anchored windows follow it before the native window goes.</summary>
     private void HandOverNativeSurfaces()
     {
+        _pendingZoomReadout = false;
         ReleaseNativeHoverBar(leaving: false);
         HideNativeToolTip();
         ReturnFeedbackToChrome();

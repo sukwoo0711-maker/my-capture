@@ -25,6 +25,11 @@ internal static class RangeAwareVideoFrameDecoder
         CancellationToken cancellationToken = default)
     {
         DecodedVideoFrame frame = reader.ReadFrameAt(sourceTimeMs, cancellationToken);
+        return ToBgr32(frame, reader.YuvEncoding);
+    }
+
+    internal static DecodedVideoFrame ToBgr32(DecodedVideoFrame frame, VideoYuvEncoding encoding)
+    {
         if (frame.Format != DecodedVideoPixelFormat.Nv12)
         {
             return frame;
@@ -33,7 +38,7 @@ internal static class RangeAwareVideoFrameDecoder
         return frame with
         {
             Pixels = Nv12FrameConverter.ToBgra(
-                frame.Pixels, frame.Width, frame.Height, reader.YuvEncoding, frame.Width, frame.Height),
+                frame.Pixels, frame.Width, frame.Height, encoding, frame.Width, frame.Height),
             Stride = checked(frame.Width * 4),
             Format = DecodedVideoPixelFormat.Bgr32,
         };

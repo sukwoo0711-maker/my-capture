@@ -1434,6 +1434,10 @@
                             <settings:HotkeyRecorder HorizontalAlignment="Left" AutomationProperties.Name="{loc:Text Text_6FF5C7B32202}" DefaultText="Ctrl+Shift+X" Text="{Binding RecordRegionHotkey, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
                         </settings:SettingsField>
 
+                        <settings:SettingsField Header="{loc:Text Text_66BA5DCDA810}">
+                            <settings:HotkeyRecorder HorizontalAlignment="Left" AutomationProperties.Name="{loc:Text Text_6F1D1FE90E37}" DefaultText="Ctrl+Shift+Z" Text="{Binding OpenLibraryHotkey, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
+                        </settings:SettingsField>
+
                         <settings:SettingsField Header="{loc:Text TextCapture_Title}" Note="{loc:Text TextCapture_HotkeyHint}">
                             <settings:HotkeyRecorder x:Name="CaptureTextHotkeyRecorder" HorizontalAlignment="Left" AutomationProperties.Name="{loc:Text TextCapture_Title}" DefaultText="" Text="{Binding CaptureTextHotkey, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
                         </settings:SettingsField>
@@ -1445,6 +1449,32 @@
                         <settings:SettingsField Header="{loc:Text Text_4FED89116C1F}">
                             <settings:HotkeyRecorder HorizontalAlignment="Left" AutomationProperties.Name="{loc:Text Text_D6E142D9293C}" DefaultText="Shift+F3" Text="{Binding HideAllPinsHotkey, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
                         </settings:SettingsField>
+
+                        <CheckBox x:Name="ForceCoreShortcutsCheck" Style="{StaticResource Settings.CheckBox}"
+                        Content="{loc:Text CoreShortcuts.Force}"
+                        AutomationProperties.Name="{loc:Text CoreShortcuts.Force}"
+                        AutomationProperties.HelpText="{loc:Text CoreShortcuts.ForceDescription}"
+                        IsChecked="{Binding ForceCoreShortcuts}" />
+
+                        <TextBlock Style="{StaticResource Settings.Description}"
+                        Text="{loc:Text CoreShortcuts.ForceDescription}" />
+
+                        <Border x:Name="PrtScGuidePanel" Visibility="Collapsed" Margin="0,4,0,14" Padding="12,10"
+                                CornerRadius="6" BorderThickness="1"
+                                Background="{DynamicResource Surface.Sunken}" BorderBrush="{DynamicResource State.Warning}"
+                                AutomationProperties.Name="{loc:Text PrtScGuide_Heading}"
+                                AutomationProperties.LiveSetting="Polite">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Settings.Label}" Text="{loc:Text PrtScGuide_Heading}" />
+                                <TextBlock x:Name="PrtScGuideMessage" TextWrapping="Wrap" Margin="0,2,0,8"
+                                           Foreground="{DynamicResource Text.Primary}" FontSize="{StaticResource FontSize.Caption}" />
+                                <Button x:Name="PrtScGuideOpenSettings" Style="{StaticResource Button.Secondary}"
+                                        HorizontalAlignment="Left" MinWidth="140"
+                                        Content="{loc:Text PrtScGuide_OpenSettings}"
+                                        AutomationProperties.Name="{loc:Text PrtScGuide_OpenSettings}"
+                                        Click="OnPrtScGuideOpenSettings" />
+                            </StackPanel>
+                        </Border>
 
                         <Expander x:Name="AdditionalShortcutsExpander" Style="{StaticResource Settings.Expander}" Margin="0,12,0,0"
                                   Header="{loc:Text SettingsStructure_AdditionalShortcuts}" AutomationProperties.Name="{loc:Text SettingsStructure_AdditionalShortcuts}">
@@ -1476,10 +1506,6 @@
                             <settings:HotkeyRecorder HorizontalAlignment="Left" AutomationProperties.Name="{loc:Text RecordingPauseHotkey_HotkeyName}" AutomationProperties.HelpText="{loc:Text RecordingPauseHotkey_Description}" DefaultText="" Text="{Binding PauseRecordingHotkey, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
                         </settings:SettingsField>
 
-                                <settings:SettingsField Header="{loc:Text Text_66BA5DCDA810}">
-                            <settings:HotkeyRecorder HorizontalAlignment="Left" AutomationProperties.Name="{loc:Text Text_6F1D1FE90E37}" DefaultText="Ctrl+Shift+Z" Text="{Binding OpenLibraryHotkey, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
-                        </settings:SettingsField>
-
                                 <settings:SettingsField Header="{loc:Text Text_67FE4AF7D334}">
                             <settings:HotkeyRecorder HorizontalAlignment="Left" AutomationProperties.Name="{loc:Text Text_7116B7156511}" DefaultText="" Text="{Binding ToggleClickThroughHotkey, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
                         </settings:SettingsField>
@@ -1497,31 +1523,12 @@
                         <Expander x:Name="ShortcutConflictsExpander" Style="{StaticResource Settings.Expander}" Margin="0,12,0,0"
                                   Header="{loc:Text SettingsStructure_ShortcutConflicts}" AutomationProperties.Name="{loc:Text SettingsStructure_ShortcutConflicts}">
                             <StackPanel>
-                                <CheckBox x:Name="ForceCoreShortcutsCheck" Style="{StaticResource Settings.CheckBox}"
-                                Content="{loc:Text CoreShortcuts.Force}"
-                                AutomationProperties.Name="{loc:Text CoreShortcuts.Force}"
-                                AutomationProperties.HelpText="{loc:Text CoreShortcuts.ForceDescription}"
-                                IsChecked="{Binding ForceCoreShortcuts}" />
-
-                                <TextBlock Style="{StaticResource Settings.Description}"
-                                Text="{loc:Text CoreShortcuts.ForceDescription}" />
-
-                                <Border x:Name="PrtScGuidePanel" Visibility="Collapsed" Margin="0,4,0,14" Padding="12,10"
-                                        CornerRadius="6" BorderThickness="1"
-                                        Background="{DynamicResource Surface.Sunken}" BorderBrush="{DynamicResource State.Warning}"
-                                        AutomationProperties.Name="{loc:Text PrtScGuide_Heading}"
-                                        AutomationProperties.LiveSetting="Polite">
-                                    <StackPanel>
-                                        <TextBlock Style="{StaticResource Settings.Label}" Text="{loc:Text PrtScGuide_Heading}" />
-                                        <TextBlock x:Name="PrtScGuideMessage" TextWrapping="Wrap" Margin="0,2,0,8"
-                                                   Foreground="{DynamicResource Text.Primary}" FontSize="{StaticResource FontSize.Caption}" />
-                                        <Button x:Name="PrtScGuideOpenSettings" Style="{StaticResource Button.Secondary}"
-                                                HorizontalAlignment="Left" MinWidth="140"
-                                                Content="{loc:Text PrtScGuide_OpenSettings}"
-                                                AutomationProperties.Name="{loc:Text PrtScGuide_OpenSettings}"
-                                                Click="OnPrtScGuideOpenSettings" />
-                                    </StackPanel>
-                                </Border>
+                                <settings:SettingsField Header="{loc:Text Hotkey.Exclusions}" Note="{loc:Text Hotkey.ExclusionsHint}">
+                                    <TextBox Style="{StaticResource Settings.TextBox}" MinWidth="220"
+                                             AutomationProperties.Name="{loc:Text Hotkey.Exclusions}"
+                                             AutomationProperties.HelpText="{loc:Text Hotkey.ExclusionsHint}"
+                                             Text="{Binding ExcludedHotkeyPrograms, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
+                                </settings:SettingsField>
                             </StackPanel>
                         </Expander>
                     </StackPanel>

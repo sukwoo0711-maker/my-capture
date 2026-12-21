@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -18,6 +19,8 @@ namespace MyCapture.App.Editing;
 /// </remarks>
 internal static class AnnotationBlurPixels
 {
+    private static readonly ArrayPool<byte> Windows = ArrayPool<byte>.Create(8 * 1024 * 1024, 1);
+
     /// <summary>Blurs the whole of <paramref name="source"/>. Safe to call off the UI thread for a frozen source.</summary>
     internal static BitmapSource BlurWhole(BitmapSource source, int radius, CancellationToken cancellationToken = default)
     {
@@ -46,9 +49,9 @@ internal static class AnnotationBlurPixels
         int width = (int)Math.Ceiling(pixelRegion.Width / sampleStep);
         int height = (int)Math.Ceiling(pixelRegion.Height / sampleStep);
         cancellationToken.ThrowIfCancellationRequested();
-        var patch = new byte[checked(width * height * 4)];
-        // A tile owns its entire kernel margin. This is the same integer blur as
-        // the export, with bounded scratch even when the selection spans a long scroll.
+        // Write completed tiles straight to the final WPF surface. No second, full-sized
+        // managed copy of the patch survives while BitmapSource allocates native pixels.
+        var patch = new WriteableBitmap(width, height, 96, 96, PixelFormats.Pbgra32, null);
         int tile = Math.Max(1, 1024 / sampleStep);
         int Column(int x) => (int)pixelRegion.X + (int)((x + 0.5) * pixelRegion.Width / width);
         int Row(int y) => (int)pixelRegion.Y + (int)((y + 0.5) * pixelRegion.Height / height);
@@ -62,25 +65,36 @@ internal static class AnnotationBlurPixels
                 pixels.PixelWidth, pixels.PixelHeight, leftPixel, topPixel,
                 Column(right - 1) - leftPixel + 1, Row(bottom - 1) - topPixel + 1, radius);
             int windowStride = checked(ww * 4);
-            byte[] window = new byte[checked(windowStride * wh)];
-            pixels.CopyPixels(new Int32Rect(wx, wy, ww, wh), window, windowStride, 0);
-            GaussianBlurKernel.BlurInPlace(window, ww, wh, radius, cancellationToken);
-            for (int row = y; row < bottom; row++)
+            int size = checked(windowStride * wh);
+            byte[] window = Windows.Rent(size);
+            try
             {
-                int start = (Row(row) - wy) * windowStride;
-                if (sampleStep == 1)
+                pixels.CopyPixels(new Int32Rect(wx, wy, ww, wh), window, windowStride, 0);
+                GaussianBlurKernel.BlurInPlace(window, ww, wh, radius, cancellationToken);
+                int sx = leftPixel - wx, sy = topPixel - wy;
+                if (sampleStep > 1)
                 {
-                    window.AsSpan(start + (leftPixel - wx) * 4, (right - x) * 4)
-                        .CopyTo(patch.AsSpan((row * width + x) * 4));
-                    continue;
+                    // Compact the fully blurred samples towards the top left, in place.
+                    // Successive source coordinates are at least one pixel apart.
+                    for (int row = y; row < bottom; row++)
+                    {
+                        int start = (Row(row) - wy) * windowStride;
+                        for (int column = x; column < right; column++)
+                            window.AsSpan(start + (Column(column) - wx) * 4, 4)
+                                .CopyTo(window.AsSpan((row - y) * windowStride + (column - x) * 4, 4));
+                    }
+                    sx = sy = 0;
                 }
-                for (int column = x; column < right; column++)
-                    window.AsSpan(start + (Column(column) - wx) * 4, 4)
-                        .CopyTo(patch.AsSpan((row * width + column) * 4));
+                patch.WritePixels(new Int32Rect(sx, sy, right - x, bottom - y), window, windowStride, x, y);
+            }
+            finally
+            {
+                window.AsSpan(0, size).Clear();
+                Windows.Return(window);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
-        return Freeze(BitmapSource.Create(width, height, 96, 96, PixelFormats.Pbgra32, null, patch, width * 4));
+        return Freeze(patch);
     }
 
     private static BitmapSource AsPremultiplied(BitmapSource source) =>

@@ -15,7 +15,7 @@ namespace MyCapture.App.Recording;
 /// <remarks>
 /// <para>
 /// One Media Foundation reader is opened and walked forward once: the layout's sample times are
-/// non-decreasing, so no tile ever seeks backwards. Each decoded BGR32 frame is scaled down to
+/// non-decreasing, so no tile ever seeks backwards. Each decoded frame is scaled down to
 /// the tile's device-pixel size and kept only as that small frozen <see cref="BitmapSource"/>,
 /// which the timeline draws from any thread. Memory is bounded by the tile size and
 /// <see cref="FilmstripLayout.MaxTileCount"/>.
@@ -61,10 +61,11 @@ internal sealed class TimelineFilmstrip : IDisposable
         _tiles = new BitmapSource?[layout.TileCount];
         // The tiles are WPF bitmaps, which give the decoding thread a Dispatcher. A thread-pool
         // thread would keep it until the pool retires the thread; the STA worker shuts it down.
+        CancellationToken token = _cancellation.Token;
         _decode = StaThreadTask.RunAsync(
             () =>
             {
-                Decode();
+                Decode(token);
                 return true;
             },
             "MyCapture filmstrip decoder");
@@ -116,25 +117,21 @@ internal sealed class TimelineFilmstrip : IDisposable
     internal BitmapSource? Tile(int index) =>
         index >= 0 && index < PublishedCount ? _tiles[index] : null;
 
-    private void Decode()
+    private void Decode(CancellationToken token)
     {
-        CancellationToken token = _cancellation.Token;
         MediaFoundationVideoFrameReader? reader = null;
         int decoded = 0;
         try
         {
+            token.ThrowIfCancellationRequested();
             reader = RangeAwareVideoFrameDecoder.Open(_sourcePath);
             for (int index = 0; index < Layout.TileCount; index++)
             {
                 token.ThrowIfCancellationRequested();
-                DecodedVideoFrame frame = RangeAwareVideoFrameDecoder.ReadBgr32(reader, Layout.SampleTimeMs(index), token);
-                if (frame.Format != DecodedVideoPixelFormat.Bgr32)
-                {
-                    throw new InvalidOperationException(
-                        $"The filmstrip decoder returned {frame.Format} frames; BGR32 was expected.");
-                }
-
-                _tiles[index] = ToTile(frame);
+                DecodedVideoFrame frame = reader.ReadFrameAt(Layout.SampleTimeMs(index), token);
+                token.ThrowIfCancellationRequested();
+                _tiles[index] = ToTile(frame, reader.YuvEncoding, PixelWidth, PixelHeight);
+                token.ThrowIfCancellationRequested();
                 decoded = index + 1;
                 if (decoded - PublishedCount >= PublishBatchSize && decoded < Layout.TileCount)
                 {
@@ -183,11 +180,27 @@ internal sealed class TimelineFilmstrip : IDisposable
     }
 
     /// <summary>
-    /// Downscales one decoded frame to the tile size: the full frame becomes a BitmapSource,
-    /// WIC scales it, and only the small copy is kept and frozen for cross-thread drawing.
+    /// NV12 conversion can fold a 2x reduction into colour conversion before area averaging.
+    /// Only the final tile needs a WPF bitmap in this case.
     /// </summary>
-    private BitmapSource ToTile(DecodedVideoFrame frame)
+    internal static BitmapSource ToTile(
+        DecodedVideoFrame frame, VideoYuvEncoding encoding, int pixelWidth, int pixelHeight)
     {
+        if (frame.Format == DecodedVideoPixelFormat.Nv12
+            && CanHalve(frame.Width, pixelWidth) && CanHalve(frame.Height, pixelHeight))
+        {
+            byte[] reduced = Nv12FrameConverter.ToBgra(
+                frame.Pixels, frame.Width, frame.Height, encoding, pixelWidth, pixelHeight);
+            return FreezeTile(pixelWidth, pixelHeight, reduced, checked(pixelWidth * 4));
+        }
+
+        frame = RangeAwareVideoFrameDecoder.ToBgr32(frame, encoding);
+        if (frame.Format != DecodedVideoPixelFormat.Bgr32)
+        {
+            throw new InvalidOperationException(
+                $"The filmstrip decoder returned {frame.Format} frames; BGR32 was expected.");
+        }
+
         BitmapSource full = BitmapSource.Create(
             frame.Width,
             frame.Height,
@@ -199,12 +212,24 @@ internal sealed class TimelineFilmstrip : IDisposable
             frame.Stride);
         var scaled = new TransformedBitmap(
             full,
-            new ScaleTransform((double)PixelWidth / frame.Width, (double)PixelHeight / frame.Height));
-        int width = Math.Max(1, Math.Min(PixelWidth, scaled.PixelWidth));
-        int height = Math.Max(1, Math.Min(PixelHeight, scaled.PixelHeight));
+            new ScaleTransform((double)pixelWidth / frame.Width, (double)pixelHeight / frame.Height));
+        int width = Math.Max(1, Math.Min(pixelWidth, scaled.PixelWidth));
+        int height = Math.Max(1, Math.Min(pixelHeight, scaled.PixelHeight));
         int stride = width * 4;
         byte[] pixels = new byte[stride * height];
         scaled.CopyPixels(new Int32Rect(0, 0, width, height), pixels, stride, 0);
+        return FreezeTile(width, height, pixels, stride);
+    }
+
+    // On small reductions, keep WIC unless every 2-pixel pair falls inside one target pixel.
+    // At 16x or more the pair averaging shifts each boundary by at most 1/32 of a target pixel.
+    // Limit the subsequent area filter to a 64x ratio for its 12-bit fixed-point weights.
+    private static bool CanHalve(int source, int target) =>
+        source % 2 == 0 && target > 0 && target <= source / 2 && source <= 128L * target
+        && (source / 2 % target == 0 || source >= 16L * target);
+
+    private static BitmapSource FreezeTile(int width, int height, byte[] pixels, int stride)
+    {
         BitmapSource tile = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, pixels, stride);
         tile.Freeze();
         return tile;

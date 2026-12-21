@@ -252,7 +252,13 @@ internal sealed partial class GalleryWindow : Window
             return;
         }
 
+        // Inserting a new capture can recycle every card of the current day.
+        // Keep the keyboard target independent from both selection and copy status.
+        var focused = RowsList.IsKeyboardFocusWithin ? Keyboard.FocusedElement : null;
+        var card = ResolveTileFromTree(focused);
         _viewModel.Refresh();
+        if (card is not null && _viewModel.Selection.IsVisible(card.Id))
+            QueueGridResizeFocusRestoration(focused, card.Id);
         RefreshOcrCoverageBanner();
         ShowPendingRetentionNotice();
     }

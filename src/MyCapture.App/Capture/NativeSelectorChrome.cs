@@ -55,6 +55,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
     private const int MaxChipDeferrals = 8;
     private bool _hoverTabPending, _readoutChipPending;
     private int _chipDeferrals;
+    private TimeSpan _chipRequestedAt;
     private PointD _chipPointer;
     private Int32Rect _chipSelection;
     private RectD? _tabRequestedTarget, _tabRequestedShown;
@@ -180,6 +181,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
     internal Size LogicalSizeForTest(Window window) => _geometry[window].Size;
     internal bool ContainsModeBar(PointD pointer) => _geometry[_barWindow].Bounds.Contains(pointer);
     internal NativeSelectorMagnifier? MagnifierForTest => _magnifierAdornment;
+    internal bool MagnifierBusyForTest { get; set; }
     internal NativeSelectorHint HintForTest => _hint;
     internal NativeSelectorReadoutBorder ReadoutPanelForTest => _sizePanel;
     /// <summary>The stamped read-out's bounds in the selector's own pixels (bitmap-only strategy).</summary>
@@ -586,13 +588,8 @@ internal sealed partial class NativeSelectorChrome : IDisposable
         if (_closed || _owner is not { } owner) return;
         owner.UpdateGuidePointer();
         bool hover = _static is null && owner.Selection is null && owner.HoverRegion.HasValue;
-        if (!hover && (_readoutWidth != selection.Width || _readoutHeight != selection.Height || _readoutRatio != owner.ActiveRatio))
-        {
-            _readoutWidth = selection.Width; _readoutHeight = selection.Height; _readoutRatio = owner.ActiveRatio;
-            // Thin spaces around the sign, as the hover tab draws its size; the shared format keeps plain ones.
-            _size.Text = CaptureOverlayView.FormatReadout(selection.Width, selection.Height, owner.ActiveRatio)
-                .Replace(" × ", " × ", StringComparison.Ordinal);
-        }
+        PreviewKind preview = RequestedPreview(owner);
+        if (preview != _previewKind) StopDragPreview();
         bool precision = owner.PrecisionActive && owner.ToastMessage is null;
         string guideText = owner.ToastMessage ?? (precision ? _precisionGuide : owner.Mode switch
         {
@@ -620,6 +617,19 @@ internal sealed partial class NativeSelectorChrome : IDisposable
         bool roundedChips = _sizeWindow is { } readoutWindow && _geometry[readoutWindow].Rounded;
         if (_anchorChip.Update(anchor, owner.ScreenBounds, anchorScale, anchorPointer, roundedChips))
             owner.SetAnchorChromeStamp(_anchorChip.Stamp);
+        if (preview != PreviewKind.None && SubmitDragPreview(preview, owner, pointer, selection, area, roundedChips))
+        {
+            owner.UpdateVisualFeedback();
+            owner.UpdateDeferredGuides();
+            return;
+        }
+        if (!hover && (_readoutWidth != selection.Width || _readoutHeight != selection.Height || _readoutRatio != owner.ActiveRatio))
+        {
+            _readoutWidth = selection.Width; _readoutHeight = selection.Height; _readoutRatio = owner.ActiveRatio;
+            // Thin spaces around the sign, as the hover tab draws its size; the shared format keeps plain ones.
+            _size.Text = CaptureOverlayView.FormatReadout(selection.Width, selection.Height, owner.ActiveRatio)
+                .Replace(" × ", " × ", StringComparison.Ordinal);
+        }
         if (_sizeWindow is { } size)
         {
             _readoutVisible = hover || (selection.Width > 0 && selection.Height > 0);
@@ -636,7 +646,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
             // WM_TIMER yields to input, so a few samples may pass before the frame runs; after that the
             // chip would be visibly stale and this sample does the work itself.
             else if (!_sizePanel.ShowsHoverTab || anchor is null
-                || _chipDeferrals >= MaxChipDeferrals || !RequestReadoutChip(size))
+                || _chipDeferrals >= MaxChipDeferrals || !RequestReadoutChip(owner, size))
                 ApplyReadoutChip(owner, size, selection, area);
             else _chipDeferrals++;
         }
@@ -662,7 +672,6 @@ internal sealed partial class NativeSelectorChrome : IDisposable
         }
         else if (_magnifier is not null && _magnifierWindow is not null && _magnifierSource is { } source && owner.Frame is { } frame)
         {
-            _magnifierParked = false;
             bool colorMode = owner.Mode == CaptureSelectorMode.Color;
             if (_magnifierAdornment!.ColorMode != colorMode)
             {
@@ -672,8 +681,24 @@ internal sealed partial class NativeSelectorChrome : IDisposable
             int width = Math.Min(15, source.PixelWidth), height = Math.Min(15, source.PixelHeight);
             int x = Math.Clamp((int)(pointer.X - frame.ScreenBounds.Left) - width / 2, 0, source.PixelWidth - width);
             int y = Math.Clamp((int)(pointer.Y - frame.ScreenBounds.Top) - height / 2, 0, source.PixelHeight - height);
-            source.CopyPixels(new Int32Rect(x, y, width, height), _sample, 15 * 4, 0);
-            _magnifier.WritePixels(new Int32Rect(0, 0, width, height), _sample, 15 * 4, 0);
+            // WritePixels otherwise waits for WPF's previous composition. During
+            // a stroke, keep consuming every event and retry only this preview.
+            bool stroke = owner.FreeformStrokeActive;
+            if (stroke && (MagnifierBusyForTest || !_magnifier.TryLock(new Duration(TimeSpan.Zero))))
+            {
+                owner.RetryFreeformFeedback();
+                owner.UpdateVisualFeedback();
+                owner.UpdateDeferredGuides();
+                return;
+            }
+            try
+            {
+                source.CopyPixels(new Int32Rect(x, y, width, height), _sample, 15 * 4, 0);
+                // WritePixels nests its lock while the non-blocking lock is held.
+                _magnifier.WritePixels(new Int32Rect(0, 0, width, height), _sample, 15 * 4, 0);
+            }
+            finally { if (stroke) _magnifier.Unlock(); }
+            _magnifierParked = false;
             int pointerX = Math.Clamp((int)(pointer.X - frame.ScreenBounds.Left), 0, source.PixelWidth - 1);
             int pointerY = Math.Clamp((int)(pointer.Y - frame.ScreenBounds.Top), 0, source.PixelHeight - 1);
             if (_magnifierAdornment!.Update(area.Scale, pointerX, pointerY, x, y, width, height, _sample))
@@ -688,17 +713,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
             Size imageSize = _magnifierAdornment.ImageSizeForTest;
             double imageWidth = imageSize.Width * area.Scale;
             double imageHeight = (imageSize.Height + _magnifierAdornment.FooterHeightForTest) * area.Scale;
-            double imageX = pointer.X + 20, imageY = pointer.Y + 22, margin = 8 * area.Scale;
-            double left = owner.ScreenBounds.Left + selection.X, top = owner.ScreenBounds.Top + selection.Y;
-            bool outline = owner.Mode == CaptureSelectorMode.Freeform && selection.Width > 0 && selection.Height > 0;
-            if (imageX + imageWidth > area.WorkArea.Right - margin || (outline &&
-                CaptureOverlayView.KeepMagnifierBeforeStroke(pointer.X, 20, imageWidth, area.WorkArea.Left + margin,
-                    left, left + selection.Width))) imageX = pointer.X - 20 - imageWidth;
-            if (imageY + imageHeight > area.WorkArea.Bottom - margin || (outline &&
-                CaptureOverlayView.KeepMagnifierBeforeStroke(pointer.Y, 22, imageHeight, area.WorkArea.Top + margin,
-                    top, top + selection.Height))) imageY = pointer.Y - 22 - imageHeight;
-            imageX = Math.Clamp(imageX, area.WorkArea.Left + margin, Math.Max(area.WorkArea.Left + margin, area.WorkArea.Right - imageWidth - margin));
-            imageY = Math.Clamp(imageY, area.WorkArea.Top + margin, Math.Max(area.WorkArea.Top + margin, area.WorkArea.Bottom - imageHeight - margin));
+            (double imageX, double imageY) = MagnifierOrigin(owner, pointer, selection, area, imageWidth, imageHeight);
             double imageInset = _magnifierAdornment.ImageOffsetForTest.X * area.Scale;
             Place(_magnifierWindow, Math.Round(imageX) - imageInset, Math.Round(imageY) - imageInset, Follow(_magnifierWindow), area);
         }
@@ -823,9 +838,13 @@ internal sealed partial class NativeSelectorChrome : IDisposable
     /// same one-shot frame timer the hover tab uses, leaving the sample itself to move the selection.
     /// Returns false when the timer cannot be set, so the caller keeps the direct path.
     /// </summary>
-    private bool RequestReadoutChip(Window size)
+    private bool RequestReadoutChip(NativeCaptureOverlay owner, Window size)
     {
-        if (_readoutChipPending) return true;
+        // With coalesced drag updates eight samples may span many frames.
+        // If WM_TIMER is starved, switch from the hover tab on the next frame.
+        TimeSpan now = owner.ReadClock();
+        if (_readoutChipPending) return now - _chipRequestedAt < TimeSpan.FromMilliseconds(8);
+        _chipRequestedAt = now;
         IntPtr handle = _geometry[size].Handle;
         if (handle == IntPtr.Zero) return false;
         _readoutChipPending = NativeSelectorInterop.SetTimer(handle, ReadoutChipTimerId, 1, IntPtr.Zero) != 0;
@@ -843,7 +862,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
     private void RenderReadoutChip()
     {
         StopReadoutChipFrame();
-        if (_closed || _owner is not { } owner || _sizeWindow is not { } size) return;
+        if (_closed || _preview is not null || _owner is not { } owner || _sizeWindow is not { } size) return;
         // Hover came back before the frame ran, so the tab is right where it should be: its own
         // callback owns the chip again.
         if (_static is null && owner.Selection is null && owner.HoverRegion.HasValue) return;
@@ -1032,6 +1051,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
 
     internal void Hide()
     {
+        StopDragPreview();
         _showingWindows = false;
         _bar?.DismissMenus();
         foreach (Window window in _windows.ToArray()) window.Hide();
@@ -1039,6 +1059,9 @@ internal sealed partial class NativeSelectorChrome : IDisposable
 
     internal void Detach()
     {
+        StopDragPreview();
+        BeforePreviewRenderForTest = null;
+        _previewUnavailable = false;
         StopHoverTabFrame();
         StopReadoutChipFrame();
         _chipDeferrals = 0;

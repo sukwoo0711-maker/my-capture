@@ -151,6 +151,73 @@ public sealed class GlobalHotkeyReconfigureTests
     }
 
     [Fact]
+    public void ForegroundExceptionsReleaseBothRegistrationsAndClaimsAndRespectRollback() => RunSta(() =>
+    {
+        using var window = new NativeMessageWindow();
+        var registrar = new FakeRegistrar([CoreShortcuts.Capture]);
+        var priority = new FakeOverride();
+        string program = "other.exe";
+        Action? changed = null;
+        using var service = new GlobalHotkeyService(window, registrar, NullLogger<GlobalHotkeyService>.Instance, priority)
+        {
+            ReadForegroundProgram = () => program,
+            ObserveForeground = action => { changed = action; return new CancellationTokenSource(); },
+        };
+        var settings = OnlyCapture(CoreShortcuts.Capture, true);
+        settings.OpenLibrary = CoreShortcuts.OpenLibrary;
+        service.Initialize(settings);
+        Assert.Null(changed);
+        settings.ExcludedPrograms = "Code.exe,My App.exe";
+        Assert.True(service.Reconfigure(settings).Applied);
+        Assert.Single(registrar.Held);
+        Assert.Single(priority.Held);
+        program = "code.EXE";
+        changed!();
+        Assert.Empty(registrar.Held);
+        Assert.Empty(priority.Held);
+        Assert.Equal(CoreShortcuts.Capture, service.GetAssigned(GlobalHotkeyCommand.CaptureRegion));
+        Assert.False(service.PostDiagnosticCommand(GlobalHotkeyCommand.OpenLibrary));
+        var failed = OnlyCapture(new Hotkey(HotkeyModifiers.Control, 0x31));
+        registrar.Block(failed.Capture);
+        Assert.False(service.Reconfigure(failed).Applied);
+        Assert.Empty(registrar.Held);
+        Assert.Empty(priority.Held);
+        program = "OtherCode.exe";
+        changed();
+        Assert.Single(registrar.Held);
+        Assert.Single(priority.Held);
+        int calls = registrar.RegisterCallCount;
+        changed();
+        Assert.Equal(calls, registrar.RegisterCallCount);
+        program = "My App.exe";
+        changed();
+        Assert.Empty(registrar.Held);
+        Assert.Empty(priority.Held);
+        var alternate = new Hotkey(HotkeyModifiers.Control, Hotkey.VkF9);
+        settings.OpenLibrary = alternate;
+        Assert.True(service.Reconfigure(settings).Applied);
+        registrar.Block(alternate);
+        program = "Other.exe";
+        changed();
+        Assert.Equal(GlobalHotkeyCommand.OpenLibrary, Assert.Single(service.Failures).Command);
+        Assert.Single(priority.Held);
+        registrar.Unblock(alternate);
+        program = "My App.exe";
+        changed();
+        program = "Other.exe";
+        changed();
+        Assert.Empty(service.Failures);
+        Assert.Single(registrar.Held);
+        program = "My App.exe";
+        changed();
+        settings.ExcludedPrograms = "";
+        Assert.True(service.Reconfigure(settings).Applied);
+        changed();
+        Assert.Single(registrar.Held);
+        Assert.Single(priority.Held);
+    });
+
+    [Fact]
     public void NewInstall_F3AlreadyTaken_IsClaimedBeforeTheOtherProgram()
     {
         RunSta(() =>

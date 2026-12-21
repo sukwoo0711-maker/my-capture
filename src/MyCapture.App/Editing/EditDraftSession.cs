@@ -32,6 +32,8 @@ internal sealed class EditDraftSession
     private long _revision;
     private volatile bool _retired;
     private bool _retiredDurably;
+    // Guarded by _writer. An interrupted write can leave a directory even if publication failed.
+    private bool _mayHaveDraft;
     internal Guid Id { get; }
     internal Task LastWrite { get; private set; } = Task.CompletedTask;
     internal EditDraftSession(EditDraftStore store, Dispatcher dispatcher, Func<Task<DraftSnapshot?>> snapshot,
@@ -40,6 +42,7 @@ internal sealed class EditDraftSession
         _store = store; _snapshot = snapshot; _failed = failed; Id = id ?? Guid.NewGuid();
         _dispatcher = dispatcher;
         _revision = initialRevision;
+        _mayHaveDraft = id.HasValue;
         _timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromMilliseconds(750) };
         _timer.Tick += (_, _) => { _timer.Stop(); LastWrite = WriteAsync(); };
     }
@@ -49,22 +52,26 @@ internal sealed class EditDraftSession
         Interlocked.Increment(ref _revision);
         _timer.Stop(); _timer.Start();
     }
-    internal async Task FlushAsync()
+    internal async Task FlushAsync(bool protectCurrentState = true)
     {
         _timer.Stop();
         await LastWrite;
-        LastWrite = WriteAsync();
+        LastWrite = WriteAsync(protectCurrentState);
         await LastWrite;
     }
-    private async Task WriteAsync()
+    private async Task WriteAsync(bool protectCurrentState = true)
     {
         await _writer.WaitAsync();
         try
         {
             if (_retired) return;
             long revision = Interlocked.Read(ref _revision);
+            // Exit also flushes untouched editors. Protect recovered and previously
+            // written drafts, and captures not yet in the library, even at revision zero.
+            if (!protectCurrentState && revision == 0 && !_mayHaveDraft) return;
             DraftSnapshot? snapshot = await _dispatcher.InvokeAsync(_snapshot).Task.Unwrap();
             if (snapshot is null || _retired || revision != Interlocked.Read(ref _revision)) return;
+            _mayHaveDraft = true;
             await Task.Run(() => _store.WriteAsync(Id, revision, snapshot.Kind, snapshot.Document,
                 snapshot.Metadata, snapshot.Files, () => !_retired && revision == Interlocked.Read(ref _revision)));
         }
@@ -76,10 +83,14 @@ internal sealed class EditDraftSession
         _retired = true;
         _timer.Stop();
         await _writer.WaitAsync();
-        // A save retires before closing and the close retires again; the second call must not
-        // recreate and delete the session directory a second time.
-        if (_retiredDurably) { _writer.Release(); return true; }
-        try { await Task.Run(() => _store.RetireAsync(Id)); _retiredDurably = true; return true; }
+        // Only after the writer exits can we know whether there is a session to retire.
+        // Saving and then closing must not create a second, empty tombstone directory.
+        try
+        {
+            if (!_retiredDurably && _mayHaveDraft) await Task.Run(() => _store.RetireAsync(Id));
+            _retiredDurably = true;
+            return true;
+        }
         catch (Exception error)
         {
             await _dispatcher.InvokeAsync(() => _failed(error));

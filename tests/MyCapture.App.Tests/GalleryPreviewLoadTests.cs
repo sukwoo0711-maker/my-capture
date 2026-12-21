@@ -33,6 +33,54 @@ namespace MyCapture.App.Tests;
 public sealed class GalleryPreviewLoadTests
 {
     [Fact]
+    public Task ArrowAndEscapeNavigateOnePreviewAndDoNotReopenAfterClosing() =>
+        SettingsThemePreviewTests.RunIsolated(nameof(ArrowAndEscapeNavigateOnePreviewAndDoNotReopenAfterClosing), () =>
+        {
+            using var language = UiText.UseLanguage("ko-KR");
+            var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            foreach (string name in new[] { "Tokens", "Symbols", "Controls" })
+                application.Resources.MergedDictionaries.Add(new ResourceDictionary
+                    { Source = new Uri($"pack://application:,,,/MyCapture;component/Themes/{name}.xaml") });
+            application.Resources["BoolToVisibility"] = new BoolToVisibilityConverter();
+            application.Resources["PinLabel"] = new PinLabelConverter();
+            application.Resources["IsHeaderRow"] = new IsHeaderRowConverter();
+            try
+            {
+                using var fixture = new Fixture();
+                GalleryWindow window = fixture.Window;
+                window.Show();
+                window.UpdateLayout();
+                var previewButton = (MenuItem)window.FindName("PreviewSelectedButton");
+                var tiles = fixture.Model.Rows.OfType<GalleryTileRow>().SelectMany(row => row.Tiles)
+                    .Where(tile => tile.IsImage && tile.Id != fixture.Missing.Id).Take(3).ToList();
+                CaptureRecord[] records = [fixture.Wide, fixture.Tall, fixture.Small];
+                CaptureRecord RecordAt(int i) => records.Single(r => r.Id == tiles[i].Id);
+                Request(window, fixture.Model, previewButton, RecordAt(0));
+                PumpUntil(window, () => !window.IsLoadingPreviewForTest, "open");
+                var preview = Assert.IsType<GalleryImagePreviewWindow>(Assert.Single(window.OwnedWindows.Cast<Window>()));
+                void Send(System.Windows.Input.Key key)
+                {
+                    var args = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                        PresentationSource.FromVisual(preview)!, Environment.TickCount, key)
+                        { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+                    preview.RaiseEvent(args);
+                    Assert.True(args.Handled);
+                }
+                Send(System.Windows.Input.Key.Right);
+                Send(System.Windows.Input.Key.Right);
+                PumpUntil(window, () => !window.IsLoadingPreviewForTest, "next twice");
+                Assert.Same(preview, Assert.Single(window.OwnedWindows.Cast<Window>()));
+                AssertShowsFile(window, fixture, RecordAt(2));
+                Send(System.Windows.Input.Key.Left);
+                Send(System.Windows.Input.Key.Escape);
+                PumpUntil(window, () => !window.IsLoadingPreviewForTest, "escape");
+                Assert.Equal(RecordAt(2).Id, fixture.Model.SingleSelectedTile!.Id);
+                Assert.Empty(window.OwnedWindows);
+            }
+            finally { application.Shutdown(); }
+        }, typeof(GalleryPreviewLoadTests));
+
+    [Fact]
     public Task PreviewDecodesOffTheUiThread_AndOpensOnlyTheLatestCurrentImage() =>
         SettingsThemePreviewTests.RunIsolated(nameof(PreviewDecodesOffTheUiThread_AndOpensOnlyTheLatestCurrentImage), () =>
         {

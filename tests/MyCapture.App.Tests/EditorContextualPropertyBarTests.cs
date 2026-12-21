@@ -58,7 +58,8 @@ public sealed class EditorContextualPropertyBarTests : KoreanCaptionTest
         controller.SetSelected(shape);
         TextBox input = ColorInput(host.Editor);
         FrameworkElement flyout = host.Editor.CustomColorFlyoutContentForTest;
-        Button apply = Descendants(flyout).OfType<Button>().Single();
+        Button apply = Descendants(flyout).OfType<Button>()
+            .Single(button => AutomationProperties.GetAutomationId(button) == "AnnotationCustomColorApply");
         Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(apply)));
         input.Text = "#12";
         apply.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
@@ -90,7 +91,8 @@ public sealed class EditorContextualPropertyBarTests : KoreanCaptionTest
         ColorRgba before = controller.StrokeColor;
         TextBox input = ColorInput(host.Editor);
         UIElement target = fromApplyButton
-            ? Descendants(host.Editor.CustomColorFlyoutContentForTest).OfType<Button>().Single()
+            ? Descendants(host.Editor.CustomColorFlyoutContentForTest).OfType<Button>()
+                .Single(button => AutomationProperties.GetAutomationId(button) == "AnnotationCustomColorApply")
             : input;
         Assert.True(target.Focus());
         input.Text = "#778899";
@@ -329,9 +331,10 @@ public sealed class EditorContextualPropertyBarTests : KoreanCaptionTest
         // Flyout content is outside the property bar; inspect its actual content separately.
         Assert.DoesNotContain(input, InteractiveControls(PropertyBar(host.Editor)));
         Control[] controls = InteractiveControls(flyout).Where(control => control.IsVisible).ToArray();
-        Assert.Equal(2, controls.Length);
+        Assert.Equal(3, controls.Length);
         Assert.Contains(input, controls);
-        Assert.Single(controls.OfType<Button>());
+        Assert.Single(controls.OfType<Button>(), button => AutomationProperties.GetAutomationId(button) == "AnnotationCustomColorApply");
+        Assert.Single(controls.OfType<Button>(), button => AutomationProperties.GetAutomationId(button) == "AnnotationEyedropper");
         foreach (Control control in controls)
         {
             AssertAccessibleControl(control, $"HEX flyout at scale {scale}");
@@ -351,19 +354,22 @@ public sealed class EditorContextualPropertyBarTests : KoreanCaptionTest
     [InlineData("mosaicSlider")]
     [InlineData("hexInput")]
     [InlineData("hexApply")]
+    [InlineData("eyedropper")]
     public void AccessibilityAuditIncludesAndRejectsControlsWithMissingNames(string targetName) => StaTestHost.Run(() =>
     {
         using EditorWindowHost host = EditorWindowHost.Create();
         SelectTool(host.Editor, targetName == "mosaicSlider" ? "Mosaic" : "Rectangle");
         DependencyObject root = PropertyBar(host.Editor);
         Control target;
-        if (targetName is "hexInput" or "hexApply")
+        if (targetName is "hexInput" or "hexApply" or "eyedropper")
         {
             TextBox input = ColorInput(host.Editor);
             var flyout = Assert.IsAssignableFrom<FrameworkElement>(host.Editor.CustomColorFlyoutContentForTest);
             flyout.UpdateLayout();
             root = flyout;
-            target = targetName == "hexInput" ? input : InteractiveControls(flyout).OfType<Button>().Single();
+            string id = targetName == "eyedropper" ? "AnnotationEyedropper" : "AnnotationCustomColorApply";
+            target = targetName == "hexInput" ? input : InteractiveControls(flyout).OfType<Button>()
+                .Single(button => AutomationProperties.GetAutomationId(button) == id);
         }
         else
         {

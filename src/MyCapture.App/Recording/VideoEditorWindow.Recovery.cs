@@ -45,7 +45,7 @@ internal sealed partial class VideoEditorWindow
         _recoveredDraft = true;
         _draftSession = MakeDraftSession(store, id, revision);
     }
-    internal Task FlushDraftAsync() => _draftSession?.FlushAsync() ?? Task.CompletedTask;
+    internal Task FlushDraftAsync() => _draftSession?.FlushAsync(HasUnsavedEdits()) ?? Task.CompletedTask;
     private async Task<bool> DiscardAndCloseAsync()
     {
         bool enabled = IsEnabled;

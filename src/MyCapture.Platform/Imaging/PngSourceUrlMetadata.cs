@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO;
 using System.Text;
 
@@ -38,10 +39,7 @@ public static class PngSourceUrlMetadata
     public static byte[] WithSourceUrl(byte[] png, string? sourceUrl)
     {
         ArgumentNullException.ThrowIfNull(png);
-        if (string.IsNullOrWhiteSpace(sourceUrl) || !IsLatin1(sourceUrl))
-        {
-            return png;
-        }
+        if (string.IsNullOrWhiteSpace(sourceUrl)) return png;
 
         int insertAt = IhdrEnd(png);
         if (insertAt < 0)
@@ -49,7 +47,7 @@ public static class PngSourceUrlMetadata
             return png;
         }
 
-        byte[] chunk = BuildTextChunk(sourceUrl);
+        if (BuildTextChunk(sourceUrl) is not { } chunk) return png;
         byte[] result = new byte[png.Length + chunk.Length];
         Buffer.BlockCopy(png, 0, result, 0, insertAt);
         Buffer.BlockCopy(chunk, 0, result, insertAt, chunk.Length);
@@ -63,10 +61,9 @@ public static class PngSourceUrlMetadata
     {
         ArgumentNullException.ThrowIfNull(png);
         if (IhdrEnd(png) < 0) throw new InvalidDataException("Invalid PNG header.");
-        using var output = new MemoryStream(png.Length);
-        output.Write(PngSignature);
+        List<(int Start, int End)>? removed = null;
+        int outputLength = png.Length;
         int offset = PngSignature.Length;
-        bool removed = false;
         while ((long)offset + 12 <= png.Length)
         {
             long length = ReadUInt32BigEndian(png, offset);
@@ -74,14 +71,27 @@ public static class PngSourceUrlMetadata
             if (end > png.Length) throw new InvalidDataException("Truncated PNG chunk.");
             bool source = png.AsSpan(offset + 4, 4).SequenceEqual("tEXt"u8)
                 && length >= 10 && png.AsSpan(offset + 8, 10).SequenceEqual("SourceURL\0"u8);
-            if (source) removed = true;
-            else output.Write(png, offset, (int)end - offset);
+            if (source)
+            {
+                (removed ??= []).Add((offset, (int)end));
+                outputLength -= (int)end - offset;
+            }
             bool last = png.AsSpan(offset + 4, 4).SequenceEqual("IEND"u8);
             offset = (int)end;
             if (last)
             {
                 if (length != 0 || offset != png.Length) throw new InvalidDataException("Invalid PNG ending.");
-                return removed ? output.ToArray() : png;
+                if (removed is null) return png;
+                var output = new byte[outputLength];
+                int from = 0, to = 0;
+                foreach ((int start, int next) in removed)
+                {
+                    png.AsSpan(from, start - from).CopyTo(output.AsSpan(to));
+                    to += start - from;
+                    from = next;
+                }
+                png.AsSpan(from).CopyTo(output.AsSpan(to));
+                return output;
             }
         }
         throw new InvalidDataException("Missing PNG ending.");
@@ -91,41 +101,41 @@ public static class PngSourceUrlMetadata
     public static string TryReadSourceUrl(byte[] png)
     {
         ArgumentNullException.ThrowIfNull(png);
-        if (png.Length < PngSignature.Length || !png.AsSpan(0, PngSignature.Length).SequenceEqual(PngSignature))
+        using var stream = new MemoryStream(png, writable: false);
+        return ReadSourceUrl(stream);
+    }
+
+    // Seek past compressed pixels and unrelated metadata, including large text chunks.
+    // A normalized URL is bounded by System.Uri even after percent escaping.
+    internal static string ReadSourceUrl(Stream stream)
+    {
+        const int maxUrlBytes = 128 * 1024;
+        Span<byte> header = stackalloc byte[ChunkHeaderLength];
+        ReadOnlySpan<byte> prefix = "SourceURL\0"u8;
+        Span<byte> keyword = stackalloc byte[prefix.Length];
+        long remaining = stream.Length - stream.Position;
+        if (remaining < header.Length) return string.Empty;
+        stream.ReadExactly(header);
+        if (!header.SequenceEqual(PngSignature)) return string.Empty;
+        remaining -= header.Length;
+        while (remaining >= ChunkHeaderLength + ChunkCrcLength)
         {
-            return string.Empty;
-        }
-
-        int offset = PngSignature.Length;
-        while ((long)offset + ChunkHeaderLength + ChunkCrcLength <= png.Length)
-        {
-            // Length is a uint. Add it in 64 bits: a corrupt chunk must not wrap the
-            // bounds check and walk off the buffer, or spin, on a clipboard PNG.
-            long length = ReadUInt32BigEndian(png, offset);
-            long chunkEnd = (long)offset + ChunkHeaderLength + length + ChunkCrcLength;
-            if (length < 0 || chunkEnd < offset || chunkEnd > png.Length)
+            stream.ReadExactly(header);
+            long length = BinaryPrimitives.ReadUInt32BigEndian(header);
+            remaining -= ChunkHeaderLength + length + ChunkCrcLength;
+            if (remaining < 0 || header[4..].SequenceEqual("IEND"u8)) return string.Empty;
+            if (header[4..].SequenceEqual("tEXt"u8) && length > prefix.Length && length <= maxUrlBytes + prefix.Length)
             {
-                return string.Empty;
-            }
-
-            int dataLength = (int)length;
-            int dataOffset = offset + ChunkHeaderLength;
-
-            string type = Encoding.ASCII.GetString(png, offset + 4, 4);
-            if (string.Equals(type, "tEXt", StringComparison.Ordinal))
-            {
-                string? value = ReadTextChunk(png, dataOffset, dataLength);
-                if (value is not null)
+                stream.ReadExactly(keyword);
+                length -= prefix.Length;
+                if (keyword.SequenceEqual(prefix))
                 {
-                    return value;
+                    var text = new byte[(int)length];
+                    stream.ReadExactly(text);
+                    return Encoding.Latin1.GetString(text);
                 }
             }
-            else if (string.Equals(type, "IEND", StringComparison.Ordinal))
-            {
-                return string.Empty;
-            }
-
-            offset = (int)chunkEnd;
+            stream.Seek(length + ChunkCrcLength, SeekOrigin.Current);
         }
 
         return string.Empty;
@@ -141,7 +151,8 @@ public static class PngSourceUrlMetadata
 
         try
         {
-            return TryReadSourceUrl(File.ReadAllBytes(path));
+            using var stream = File.OpenRead(path);
+            return ReadSourceUrl(stream);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
                                       or NotSupportedException)
@@ -150,31 +161,9 @@ public static class PngSourceUrlMetadata
         }
     }
 
-    private static string? ReadTextChunk(byte[] png, int dataOffset, int dataLength)
+    internal static byte[]? BuildTextChunk(string? sourceUrl)
     {
-        int separator = -1;
-        for (int i = 0; i < dataLength; i++)
-        {
-            if (png[dataOffset + i] == 0)
-            {
-                separator = i;
-                break;
-            }
-        }
-
-        if (separator <= 0 || separator >= dataLength - 1)
-        {
-            return null;
-        }
-
-        string keyword = Encoding.Latin1.GetString(png, dataOffset, separator);
-        return string.Equals(keyword, Keyword, StringComparison.Ordinal)
-            ? Encoding.Latin1.GetString(png, dataOffset + separator + 1, dataLength - separator - 1)
-            : null;
-    }
-
-    private static byte[] BuildTextChunk(string sourceUrl)
-    {
+        if (string.IsNullOrWhiteSpace(sourceUrl) || !IsLatin1(sourceUrl)) return null;
         byte[] keyword = Encoding.Latin1.GetBytes(Keyword);
         byte[] text = Encoding.Latin1.GetBytes(sourceUrl);
         int dataLength = keyword.Length + 1 + text.Length;
@@ -188,7 +177,7 @@ public static class PngSourceUrlMetadata
         keyword.CopyTo(chunk, ChunkHeaderLength);
         chunk[ChunkHeaderLength + keyword.Length] = 0;
         text.CopyTo(chunk, ChunkHeaderLength + keyword.Length + 1);
-        WriteUInt32BigEndian(chunk, chunk.Length - ChunkCrcLength, Crc32(chunk, 4, 4 + dataLength));
+        WriteUInt32BigEndian(chunk, chunk.Length - ChunkCrcLength, Crc32(chunk.AsSpan(4, 4 + dataLength)));
         return chunk;
     }
 
@@ -236,18 +225,26 @@ public static class PngSourceUrlMetadata
         buffer[offset + 3] = (byte)value;
     }
 
-    private static uint Crc32(byte[] buffer, int offset, int count)
+    private static readonly uint[] CrcTable = CreateCrcTable();
+
+    private static uint[] CreateCrcTable()
+    {
+        var table = new uint[256];
+        for (uint i = 0; i < table.Length; i++)
+        {
+            uint crc = i;
+            for (int bit = 0; bit < 8; bit++)
+                crc = (crc >> 1) ^ (0xEDB88320u & (uint)(-(int)(crc & 1)));
+            table[i] = crc;
+        }
+        return table;
+    }
+
+    internal static uint Crc32(ReadOnlySpan<byte> bytes)
     {
         uint crc = 0xFFFFFFFF;
-        for (int i = offset; i < offset + count; i++)
-        {
-            crc ^= buffer[i];
-            for (int bit = 0; bit < 8; bit++)
-            {
-                crc = (crc >> 1) ^ (0xEDB88320u & (uint)(-(int)(crc & 1)));
-            }
-        }
-
+        foreach (byte value in bytes)
+            crc = (crc >> 8) ^ CrcTable[(byte)(crc ^ value)];
         return ~crc;
     }
 }

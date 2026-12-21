@@ -381,6 +381,7 @@ internal static class HotkeyCloneExtensions
         CaptureText = s.CaptureText,
         PauseRecording = s.PauseRecording,
         ForceCoreShortcuts = s.ForceCoreShortcuts,
+        ExcludedPrograms = s.ExcludedPrograms,
         CoreShortcutsAsked = s.CoreShortcutsAsked,
     };
 }

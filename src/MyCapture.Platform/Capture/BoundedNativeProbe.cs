@@ -8,6 +8,10 @@ namespace MyCapture.Platform.Capture;
 /// </summary>
 internal sealed class BoundedNativeProbe
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    internal static extern bool IsHungAppWindow(IntPtr hwnd);
+
     private readonly SemaphoreSlim _gate;
     private readonly TimeSpan _budget;
     private readonly ApartmentState _apartment;

@@ -79,7 +79,7 @@ public sealed class CoreShortcutSettingsApplyTests
     [Fact]
     public void HotkeyClone_CopiesBothCoreShortcutFlags()
     {
-        var source = new HotkeySettings { ForceCoreShortcuts = true, CoreShortcutsAsked = true };
+        var source = new HotkeySettings { ForceCoreShortcuts = true, CoreShortcutsAsked = true, ExcludedPrograms = "Code.exe" };
 
         HotkeySettings clone = source.DeepCloneHotkeys();
         source.ForceCoreShortcuts = false;
@@ -87,6 +87,7 @@ public sealed class CoreShortcutSettingsApplyTests
 
         Assert.True(clone.ForceCoreShortcuts);
         Assert.True(clone.CoreShortcutsAsked);
+        Assert.Equal("Code.exe", clone.ExcludedPrograms);
     }
 
     [Theory]

@@ -125,6 +125,37 @@ public sealed class AdvancedCaptureScrollRepaintTests
         });
 
     [Fact]
+    public void EnterKeepsOnlyVerifiedRowsAndEscapeStillDiscards() => StaTestHost.Run(() =>
+    {
+        foreach (var mode in new[] { "before", "keep", "cancel" })
+        {
+            using var finish = new CancellationTokenSource();
+            using var cancel = new CancellationTokenSource();
+            var surface = new Surface();
+            surface.OnSample = () =>
+            {
+                if (surface.Scrolls != (mode == "before" ? 1 : 2)) return;
+                finish.Cancel();
+                if (mode == "cancel") cancel.Cancel();
+            };
+            CaptureOutcome result = surface.Run(cancellation: cancel.Token, finish: finish.Token);
+            Assert.Equal(mode == "before" ? 1 : 2, surface.Scrolls);
+            Assert.Equal(surface.Scrolls, surface.Grabs.Count);
+            if (mode == "keep")
+            {
+                Assert.True(result.IsCompleted);
+                Assert.Empty(result.Message);
+                surface.AssertImage(295);
+            }
+            else
+            {
+                Assert.Equal(mode == "before" ? CaptureOutcomeKind.NothingToCapture : CaptureOutcomeKind.Cancelled, result.Kind);
+                Assert.Null(surface.Opened);
+            }
+        }
+    });
+
+    [Fact]
     public void ViewportBufferIsReusedAndFrozenResultOwnsItsPixels() => StaTestHost.Run(() =>
     {
         var surface = new Surface();
@@ -165,12 +196,12 @@ public sealed class AdvancedCaptureScrollRepaintTests
         internal AdvancedSelection? Opened { get; private set; }
 
         internal CaptureOutcome Run(int maxFrames = 8, ScrollStitchOptions? options = null,
-            CancellationToken cancellation = default)
+            CancellationToken cancellation = default, CancellationToken finish = default)
         {
             var service = new AdvancedCaptureService(this, new LastRegionStore(() => 10), this,
                 NullLogger.Instance, Delay);
             Task<CaptureOutcome> capture = service.CaptureScrollingAsync(new IntPtr(1), Region,
-                options ?? ScrollStitchOptions.Default, maxFrames, cancellation);
+                options ?? ScrollStitchOptions.Default, maxFrames, cancellation, finish: finish);
             var pump = new DispatcherFrame();
             var timeout = new DispatcherTimer(TimeSpan.FromSeconds(15), DispatcherPriority.Send,
                 (_, _) => pump.Continue = false, ScrollDispatcher);

@@ -497,6 +497,12 @@ public sealed partial class SettingsThemePreviewTests
                     Assert.True(window.NavigateToSetting(nameof(SettingsDraft.OpenLibraryHotkey)));
                     Assert.True(window.NavigateToSetting(nameof(SettingsDraft.ForceCoreShortcuts)));
                     Drain(window);
+                    Assert.False(Assert.IsType<Expander>(window.FindName("AdditionalShortcutsExpander")).IsExpanded);
+                    Assert.False(Assert.IsType<Expander>(window.FindName("ShortcutConflictsExpander")).IsExpanded);
+                    Assert.True(window.FindSettingControl(nameof(SettingsDraft.OpenLibraryHotkey))!.IsVisible);
+                    Assert.True(window.FindSettingControl(nameof(SettingsDraft.ForceCoreShortcuts))!.IsVisible);
+                    Assert.True(window.NavigateToSetting(nameof(SettingsDraft.CaptureWindowHotkey)));
+                    Drain(window);
                     HotkeyRecorder[] recorders = Descendants(window).OfType<HotkeyRecorder>().ToArray();
                     Assert.Equal(15, recorders.Length);
                     HotkeyRecorder Recorder(string property) => recorders.Single(recorder =>

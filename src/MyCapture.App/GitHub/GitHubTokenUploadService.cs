@@ -28,18 +28,40 @@ internal sealed class GitHubTokenUploadService
 {
     private readonly Func<AppSettings> _settings;
     private readonly ILogger _log;
-    private readonly Func<HttpClient> _clientFactory;
-
-    internal GitHubTokenUploadService(Func<AppSettings> settings, ILogger log)
-        : this(settings, log, static () => new HttpClient())
+    private readonly HttpClient _client;
+    private static readonly HttpClient SharedClient = new(new SocketsHttpHandler
     {
-    }
+        // Never forward a bearer credential or replay a signed PNG POST on redirect.
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    });
 
-    internal GitHubTokenUploadService(Func<AppSettings> settings, ILogger log, Func<HttpClient> clientFactory)
+    internal GitHubTokenUploadService(Func<AppSettings> settings, ILogger log, HttpClient? client = null)
     {
         _settings = settings;
         _log = log;
-        _clientFactory = clientFactory;
+        _client = client ?? SharedClient;
+    }
+
+    internal static bool AcceptsUploadTarget(GitHubIssueTarget target, Uri uri)
+    {
+        if (!uri.IsAbsoluteUri || uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort ||
+            uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 || uri.OriginalString.Contains('\\')) return false;
+        if (string.Equals(uri.IdnHost, new Uri(target.AssetUrlBase).IdnHost, StringComparison.OrdinalIgnoreCase)) return true;
+        // Private deployments use their configured server. Never trust a generic S3 bucket,
+        // arbitrary sibling domains, or a suffix match on a shared hosting domain.
+        return target.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
+            && uri.IdnHost is "uploads.github.com" or "github-cloud.s3.amazonaws.com"
+                or "github-production-user-asset-6210df.s3.amazonaws.com"
+                or "github-production-user-asset-6210df.s3.us-east-1.amazonaws.com";
+    }
+
+    private Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.UserAgent.ParseAdd("MyCapture");
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        return _client.SendAsync(request, cancellationToken);
     }
 
     internal async Task<GitHubTokenUploadResult> UploadAsync(
@@ -60,7 +82,10 @@ internal sealed class GitHubTokenUploadService
             return new GitHubTokenUploadResult(false, Error: "invalid-url");
         }
 
-        byte[] png = ImageCodec.EncodePng(image, sourcePageUrl);
+        string token = settings.GitHub.Token.Trim();
+        byte[] png = image.IsFrozen
+            ? await Task.Run(() => ImageCodec.EncodePng(image, sourcePageUrl), cancellationToken)
+            : ImageCodec.EncodePng(image, sourcePageUrl);
         if (png.Length == 0)
         {
             return new GitHubTokenUploadResult(false, Error: "encode-failed");
@@ -68,9 +93,6 @@ internal sealed class GitHubTokenUploadService
 
         try
         {
-            using var client = _clientFactory();
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("MyCapture");
-            client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
             // 1) Request a user-attachments upload policy (GitHub Images API). The token is
             //    set per request: the signed upload URL in step 2 lives on a different host
@@ -86,12 +108,13 @@ internal sealed class GitHubTokenUploadService
                 }),
             };
             policyRequest.Headers.Authorization = new AuthenticationHeaderValue(
-                "Bearer", settings.GitHub.Token.Trim());
-            using HttpResponseMessage policyResponse = await client.SendAsync(policyRequest, cancellationToken);
+                "Bearer", token);
+            using HttpResponseMessage policyResponse = await SendAsync(policyRequest, cancellationToken);
             if (!policyResponse.IsSuccessStatusCode)
             {
-                string body = await policyResponse.Content.ReadAsStringAsync(cancellationToken);
-                _log.LogWarning("GitHub upload policy failed {Status}: {Body}", policyResponse.StatusCode, body);
+                _log.LogWarning("GitHub upload policy failed {Status}", policyResponse.StatusCode);
+                if ((int)policyResponse.StatusCode is >= 300 and < 400)
+                    return new(false, Error: "unsafe-destination");
                 return new GitHubTokenUploadResult(false, Error: $"policy-{(int)policyResponse.StatusCode}");
             }
 
@@ -99,7 +122,9 @@ internal sealed class GitHubTokenUploadService
                 await policyResponse.Content.ReadAsStringAsync(cancellationToken));
             string uploadUrl = policy.RootElement.GetProperty("upload_url").GetString() ?? string.Empty;
             string assetId = policy.RootElement.GetProperty("asset_id").GetString() ?? string.Empty;
-            if (string.IsNullOrEmpty(uploadUrl) || string.IsNullOrEmpty(assetId))
+            if (!Uri.TryCreate(uploadUrl, UriKind.Absolute, out var destination) || !AcceptsUploadTarget(target, destination))
+                return new(false, Error: "unsafe-destination");
+            if (!Guid.TryParseExact(assetId, "D", out var asset))
             {
                 return new GitHubTokenUploadResult(false, Error: "policy-missing-fields");
             }
@@ -107,27 +132,30 @@ internal sealed class GitHubTokenUploadService
             // 2) Upload the bytes to the signed URL. No Authorization header here: the
             //    URL is pre-signed, and client default headers are not merged (the token
             //    was set on the policy request only).
-            using var uploadRequest = new HttpRequestMessage(HttpMethod.Post, uploadUrl)
+            using var uploadRequest = new HttpRequestMessage(HttpMethod.Post, destination)
             {
                 Content = new ByteArrayContent(png),
             };
             uploadRequest.Content.Headers.Add("Content-Type", "image/png");
-            using HttpResponseMessage uploadResponse = await client.SendAsync(uploadRequest, cancellationToken);
+            using HttpResponseMessage uploadResponse = await SendAsync(uploadRequest, cancellationToken);
             if (!uploadResponse.IsSuccessStatusCode)
             {
-                string body = await uploadResponse.Content.ReadAsStringAsync(cancellationToken);
-                _log.LogWarning("GitHub upload failed {Status}: {Body}", uploadResponse.StatusCode, body);
+                _log.LogWarning("GitHub upload failed {Status}", uploadResponse.StatusCode);
+                if ((int)uploadResponse.StatusCode is >= 300 and < 400)
+                    return new(false, Error: "unsafe-destination");
                 return new GitHubTokenUploadResult(false, Error: $"upload-{(int)uploadResponse.StatusCode}");
             }
 
-            string url = $"{target.AssetUrlBase}{assetId}";
-            _log.LogInformation("Uploaded image via token: {Url}", url);
+            string url = $"{target.AssetUrlBase}{asset:D}";
+            _log.LogInformation("Uploaded GitHub attachment");
             return new GitHubTokenUploadResult(true, Url: url);
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            _log.LogWarning(ex, "Token-based GitHub upload failed");
-            return new GitHubTokenUploadResult(false, Error: ex.Message);
+            // Signed URLs and response bodies can contain credentials.
+            _log.LogWarning("Token upload failed ({Type})", ex.GetType().Name);
+            return new GitHubTokenUploadResult(false, Error: "upload-failed");
         }
     }
 }

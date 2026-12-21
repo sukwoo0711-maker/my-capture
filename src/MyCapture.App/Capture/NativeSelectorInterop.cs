@@ -78,6 +78,17 @@ internal static class NativeSelectorInterop
     [DllImport("user32.dll")] internal static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] internal static extern IntPtr LoadCursor(IntPtr instance, IntPtr name);
     [DllImport("user32.dll")] internal static extern IntPtr SetCursor(IntPtr cursor);
+    [DllImport("user32.dll")] internal static extern IntPtr GetCursor();
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct IconInfo
+    {
+        internal int IsIcon;
+        internal uint HotspotX, HotspotY;
+        internal IntPtr Mask, Color;
+    }
+    [DllImport("user32.dll")] internal static extern IntPtr CreateIconIndirect(ref IconInfo info);
+    [DllImport("user32.dll")] internal static extern bool DestroyCursor(IntPtr cursor);
+    [DllImport("gdi32.dll")] internal static extern IntPtr CreateBitmap(int width, int height, uint planes, uint bitCount, IntPtr bits);
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(CursorPoint point);
     internal static IntPtr WindowFromPoint(MyCapture.Core.Primitives.PointD point) =>
         WindowFromPoint(new CursorPoint((int)Math.Round(point.X), (int)Math.Round(point.Y)));
@@ -96,6 +107,7 @@ internal static class NativeSelectorInterop
     [DllImport("gdi32.dll")] internal static extern IntPtr GetStockObject(int item);
     [DllImport("gdi32.dll")] internal static extern bool MoveToEx(IntPtr dc, int x, int y, IntPtr previous);
     [DllImport("gdi32.dll")] internal static extern bool LineTo(IntPtr dc, int x, int y);
+    [DllImport("gdi32.dll")] internal static extern bool RectVisible(IntPtr dc, ref Rect rectangle);
     [DllImport("gdi32.dll")] internal static extern unsafe bool Polyline(IntPtr dc, System.Drawing.Point* points, int count);
     [DllImport("gdi32.dll")] internal static extern int SetBkMode(IntPtr dc, int mode);
     [DllImport("gdi32.dll")] internal static extern uint SetBkColor(IntPtr dc, uint color);

@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Editing;
+using MyCapture.App.Ocr;
 using MyCapture.App.Recording;
 using MyCapture.Core.Annotations;
 using MyCapture.Core.Localization;
@@ -311,11 +312,12 @@ public sealed class EditorKeysTests
         public AnnotationEditorControl Editor => Window.Editor;
 
         public static EditorWindowHost Create(BitmapSource? bitmap = null, AnnotationDocument? document = null,
-            Action<AnnotationEditorWindow>? beforeShow = null)
+            Action<AnnotationEditorWindow>? beforeShow = null, IPrivacyRedactionService? privacy = null)
         {
             bitmap ??= Solid(640, 360, 0x30);
             var region = new RectD(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
             var window = new AnnotationEditorWindow(new FrozenFrame(bitmap, region, null, 0), region, bitmap, initialDocument: document,
+                privacyRedactionService: privacy,
                 pointerMonitor: MyCapture.Platform.Display.MonitorEnumerator.GetAll().First(monitor => monitor.IsPrimary))
             {
                 WindowStartupLocation = WindowStartupLocation.Manual,

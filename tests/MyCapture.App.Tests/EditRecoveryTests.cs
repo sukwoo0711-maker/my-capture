@@ -310,6 +310,9 @@ public sealed class EditRecoveryTests
         string root = TestRecycleBin.CreateTempSubdirectory("MyCapture-retire-once-").FullName;
         int deletes = 0; var store = new EditDraftStore(root, _ => deletes++);
         var session = new EditDraftSession(store, window.Dispatcher, window.Editor.CaptureDraftAsync, _ => { });
+        session.Changed();
+        Await(session.FlushAsync().ContinueWith(write => { write.GetAwaiter().GetResult(); return true; }));
+        Assert.Equal(session.Id, Assert.Single(store.ReadAvailable()).Draft.SessionId);
         Assert.True(Await(session.RetireAsync())); // the save
         Assert.True(Await(session.RetireAsync())); // the close that follows it
         Assert.Equal(1, deletes);

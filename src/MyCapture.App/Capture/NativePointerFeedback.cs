@@ -33,7 +33,8 @@ internal sealed class NativePointerFeedback : IDisposable
     internal Int32Rect? Horizontal { get; private set; }
     internal Int32Rect? Vertical { get; private set; }
     internal IReadOnlyList<IntPtr> Handles => _handles;
-    internal int LiveHandles => _sprites.Count * 2;
+    internal int LiveHandles => _sprites.Count * 2 + _cursorCount;
+    private int _cursorCount;
 
     internal NativePointerFeedback(NativeCaptureOverlay owner, IReadOnlyDictionary<string, Brush> palette, IReadOnlyList<MonitorInfo> monitors)
     {
@@ -44,8 +45,12 @@ internal sealed class NativePointerFeedback : IDisposable
             _horizontal = Add(CaptureGuideStrip.Get(palette["CaptureGuide.LineShadow"], palette["CaptureGuide.Line"], (int)owner.ScreenBounds.Width, true));
             _vertical = Add(CaptureGuideStrip.Get(palette["CaptureGuide.LineShadow"], palette["CaptureGuide.Line"], (int)owner.ScreenBounds.Height, false));
             double[] scales = _monitors.Select(monitor => monitor.ScaleFactor > 0 ? monitor.ScaleFactor : 1).Append(1).Distinct().ToArray();
-            _profiles = scales.Select(scale => new Profile(scale, Add(Crosshair(palette, scale, false)), Add(Crosshair(palette, scale, true)),
-                Add(Eyedropper(palette, scale, out Int32Rect tip)), tip)).ToArray();
+            _profiles = scales.Select(scale =>
+            {
+                var dropper = Eyedropper(palette, scale, out Int32Rect tip);
+                return new Profile(scale, Add(Crosshair(palette, scale, false)), Add(Crosshair(palette, scale, true)),
+                    Add(dropper), tip, dropper);
+            }).ToArray();
             _handles = _sprites.SelectMany(sprite => new[] { sprite.Dc, sprite.Bitmap }).ToArray();
         }
         catch { Dispose(); throw; }
@@ -182,12 +187,60 @@ internal sealed class NativePointerFeedback : IDisposable
         return bitmap;
     }
 
+    // Lazily create one cursor per DPI. A null handle retains the painted sprite,
+    // including on systems that cannot create an alpha cursor.
+    internal IntPtr ColorCursor(PointD screen)
+    {
+        var profile = At(screen.Offset(-_owner.ScreenBounds.Left, -_owner.ScreenBounds.Top));
+        if (profile.Cursor is { } existing) return existing;
+        IntPtr cursor = CreateEyedropperCursor(profile.Image, profile.Tip);
+        profile.Cursor = cursor;
+        if (cursor != IntPtr.Zero) _cursorCount++;
+        return cursor;
+    }
+
+    private static IntPtr CreateEyedropperCursor(BitmapSource image, Int32Rect tip)
+    {
+        int w = image.PixelWidth, h = image.PixelHeight;
+        // CreateIconIndirect requires unselected bitmaps. Leave the fallback sprite in its DC.
+        var header = new NativeSelectorInterop.BitmapInfo { Size = 40, Width = w, Height = -h, Planes = 1, BitCount = 32 };
+        var icon = new NativeSelectorInterop.IconInfo { HotspotX = (uint)tip.X, HotspotY = (uint)tip.Y };
+        try
+        {
+            icon.Color = NativeSelectorInterop.CreateDIBSection(IntPtr.Zero, ref header, 0, out var bits, IntPtr.Zero, 0);
+            if (icon.Color == IntPtr.Zero || bits == IntPtr.Zero) return IntPtr.Zero;
+            image.CopyPixels(Int32Rect.Empty, bits, checked(w * h * 4), w * 4);
+            icon.Mask = NativeSelectorInterop.CreateBitmap(w, h, 1, 1, IntPtr.Zero);
+            return icon.Mask == IntPtr.Zero ? IntPtr.Zero : NativeSelectorInterop.CreateIconIndirect(ref icon);
+        }
+        finally
+        {
+            if (icon.Mask != IntPtr.Zero) _ = NativeSelectorInterop.DeleteObject(icon.Mask);
+            if (icon.Color != IntPtr.Zero) _ = NativeSelectorInterop.DeleteObject(icon.Color);
+        }
+    }
+
     public void Dispose()
     {
+        if (_cursorCount != 0)
+        {
+            foreach (var profile in _profiles)
+            {
+                if (profile.Cursor is not { } cursor || cursor == IntPtr.Zero) continue;
+                if (NativeSelectorInterop.GetCursor() == cursor)
+                    _ = NativeSelectorInterop.SetCursor(NativeSelectorInterop.LoadCursor(IntPtr.Zero, new IntPtr(32512)));
+                _ = NativeSelectorInterop.DestroyCursor(cursor);
+                profile.Cursor = IntPtr.Zero;
+            }
+            _cursorCount = 0;
+        }
         foreach (NativeSelectorSprite sprite in _sprites) sprite.Dispose();
         _sprites.Clear();
     }
 
     private sealed record Profile(double Scale, NativeSelectorSprite Pointer, NativeSelectorSprite Anchor,
-        NativeSelectorSprite Eyedropper, Int32Rect Tip);
+        NativeSelectorSprite Eyedropper, Int32Rect Tip, BitmapSource Image)
+    {
+        internal IntPtr? Cursor { get; set; }
+    }
 }

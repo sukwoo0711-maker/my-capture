@@ -21,7 +21,7 @@ public sealed class GitHubIssueImageUploadServiceTests
 
         var service = new GitHubIssueImageUploadService(
             () => settings,
-            (_, _) => Task.FromResult(true),
+            (_, _, version) => Task.FromResult(version),
             (text, _) =>
             {
                 copiedText = text;
@@ -55,7 +55,7 @@ public sealed class GitHubIssueImageUploadServiceTests
     {
         var service = new GitHubIssueImageUploadService(
             () => new AppSettings(),
-            (_, _) => Task.FromResult(true),
+            (_, _, version) => Task.FromResult(version),
             (_, _) => Task.FromResult(true),
             _ => true,
             (_, _, _, _) => Task.FromResult<string?>("https://github.com/user-attachments/assets/36e444a2-e629-4e04-b737-ea44dd5c0bd9"),
@@ -73,7 +73,7 @@ public sealed class GitHubIssueImageUploadServiceTests
         settings.GitHub.IssueUrl = "http://github.com/a/b/issues/1"; // HTTP is rejected.
         var service = new GitHubIssueImageUploadService(
             () => settings,
-            (_, _) => Task.FromResult(true),
+            (_, _, version) => Task.FromResult(version),
             (_, _) => Task.FromResult(true),
             _ => true,
             (_, _, _, _) => Task.FromResult<string?>(null),
@@ -91,7 +91,7 @@ public sealed class GitHubIssueImageUploadServiceTests
         settings.GitHub.IssueUrl = "https://ghe.example.corp/internal/app/issues/42";
         var service = new GitHubIssueImageUploadService(
             () => settings,
-            (_, _) => Task.FromResult(true),
+            (_, _, version) => Task.FromResult(version),
             (_, _) => Task.FromResult(true),
             _ => true,
             (_, _, _, _) => Task.FromResult<string?>("https://ghe.example.corp/user-attachments/assets/36e444a2-e629-4e04-b737-ea44dd5c0bd9"),
@@ -112,10 +112,10 @@ public sealed class GitHubIssueImageUploadServiceTests
         string? recopiedOrigin = null;
         var service = new GitHubIssueImageUploadService(
             () => new AppSettings(),
-            (_, sourceUrl) =>
+            (_, sourceUrl, version) =>
             {
                 recopiedOrigin = sourceUrl;
-                return Task.FromResult(true);
+                return Task.FromResult(version);
             },
             (text, _) =>
             {
@@ -162,7 +162,7 @@ public sealed class GitHubIssueImageUploadServiceTests
         uint? committedVersion = null;
         const string url = "https://github.com/user-attachments/assets/36e444a2-e629-4e04-b737-ea44dd5c0bd9";
         var service = new GitHubIssueImageUploadService(
-            () => new AppSettings(), (_, _) => Task.FromResult(true),
+            () => new AppSettings(), (_, _, version) => Task.FromResult(version),
             (_, version) => { committedVersion = version; return Task.FromResult(version == currentVersion); },
             _ => { if (changeWhileOpening) currentVersion++; return true; },
             (_, version, _, _) =>

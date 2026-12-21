@@ -170,6 +170,8 @@ internal sealed partial class AnnotationEditorControl : Grid
     private bool _commitInProgress;
     private bool _redactionInProgress;
     private CancellationTokenSource? _redactionCts;
+    // Reserve the command during a pending insert as well as the actual search.
+    private bool RedactionBusy => _redactionInProgress || _redactionCts is not null;
 
     internal AnnotationEditorControl(FrozenFrame frame, RectD bitmapRegion, BitmapSource selectedBitmap)
         : this(
@@ -315,12 +317,17 @@ internal sealed partial class AnnotationEditorControl : Grid
         _controller.Undo.Changed += (_, _) => OnHistoryChanged();
 
         _viewport.MouseLeftButtonDown += OnSurfaceMouseDown;
+        _viewport.PreviewMouseWheel += OnCanvasMouseWheel;
+        AutomationProperties.SetHelpText(_viewport, UiText.Get("Editor.ZoomHint"));
         _viewport.MouseMove += OnSurfaceMouseMove;
         _viewport.MouseLeftButtonUp += OnSurfaceMouseUp;
         _viewport.MouseRightButtonDown += OnSurfaceRightDown;
         _viewport.MouseLeave += (_, _) => HidePointerPreview();
         _controller.VisualInvalidated += (_, _) =>
         {
+            // SurfacePointerMove updates the active cursor and footprint once,
+            // using the current image point without another hit test.
+            if (_advancingStrokeOrResize) return;
             SyncLiveTextInk();
             RefreshPointerFeedback();
         };
@@ -329,17 +336,27 @@ internal sealed partial class AnnotationEditorControl : Grid
             CompleteWorkspaceEntrance();
             RefreshPointerModifiers();
         };
-        PreviewKeyUp += (_, _) => RefreshPointerModifiers();
+        PreviewKeyUp += (_, e) =>
+        {
+            if (HandleToolKeyUp(e)) e.Handled = true;
+            RefreshPointerModifiers();
+        };
+        IsKeyboardFocusWithinChanged += (_, e) =>
+        {
+            if (e.NewValue is false) CancelTemporaryInput();
+        };
         PreviewMouseDown += (_, _) => CompleteWorkspaceEntrance();
         _viewport.LostMouseCapture += (_, e) =>
         {
             if (!ReferenceEquals(e.OriginalSource, _viewport) || _viewport.IsMouseCaptured) return;
+            bool interrupted = PointerBusy;
             _edgeCropStart = null;
             _mosaicDragging = false;
             UpdateMosaicGesture(default);
             _controller.CancelGesture();
             RestoreInspectorHeightAfterGesture();
             if (_crop is { IsDragging: true }) { _crop.End(); RefreshCrop(); }
+            if (interrupted) CancelTemporaryInput();
             RefreshPointerFeedback();
         };
 
@@ -356,6 +373,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         Unloaded += (_, _) =>
         {
             CompleteWorkspaceEntrance();
+            CancelTemporaryInput();
             DetachPointerWindow();
             HidePointerPreview();
             UnloadSourceFileSize();
@@ -411,7 +429,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             {
                 if (!string.Equals(box.Text, text.Text, StringComparison.Ordinal)) return true;
             }
-            return HasMosaicWork || _controller.Undo.HasUnsavedChanges || _crop is { } crop && crop.Region != crop.Bounds;
+            return HasMosaicWork || _controller.Undo.HasUnsavedChanges || DraftCrop is { } crop && crop.Region != crop.Bounds;
         }
     }
 
@@ -472,10 +490,13 @@ internal sealed partial class AnnotationEditorControl : Grid
     {
         Dispatcher.VerifyAccess();
         if (HasUnsettledMosaicWork) return RenderCurrentImageAfterMosaicsAsync();
-        AnnotationDocument snapshot = CreateCurrentImageSnapshot();
+        return RenderSnapshotAsync(CreateCurrentImageSnapshot(), _showSourceWindowTitle ? _sourceWindowTitle : null);
+    }
+
+    private Task<BitmapSource> RenderSnapshotAsync(AnnotationDocument snapshot, string? title)
+    {
         var assets = _imageStore.DecodedFor(snapshot.Items.OfType<ImageAnnotation>().Select(item => item.AssetFileName));
         BitmapSource bitmap = _surface.Frame.Bitmap;
-        string? title = _showSourceWindowTitle ? _sourceWindowTitle : null;
         return Threading.StaThreadTask.RunAsync(() => CaptureCommitService.Flatten(bitmap, snapshot, assets, title),
             "MyCapture Quick Access renderer");
     }
@@ -498,10 +519,10 @@ internal sealed partial class AnnotationEditorControl : Grid
     /// because the synchronous insert it replaced had always finished before the window could
     /// close or the app could flush its drafts.
     /// </summary>
-    internal bool IsEditingOperationInProgress => IsCommitInProgress || _redactionInProgress || _pendingImageInserts > 0;
+    internal bool IsEditingOperationInProgress => IsCommitInProgress || RedactionBusy || _pendingImageInserts > 0;
 
     /// <summary>Reading picked pictures is the only operation in progress, so a close can wait for it.</summary>
-    internal bool IsOnlyReadingPictures => _pendingImageInserts > 0 && !IsCommitInProgress && !_redactionInProgress;
+    internal bool IsOnlyReadingPictures => _pendingImageInserts > 0 && !IsCommitInProgress && !RedactionBusy;
 
     internal bool CapturePointer()
     {
@@ -564,9 +585,14 @@ internal sealed partial class AnnotationEditorControl : Grid
         // unhandled ImeProcessed key to the text services and then never raises KeyDown.
         bool textInput = IsTextInputFocused();
         Key key = ShortcutInput.Resolve(e.Key, e.ImeProcessedKey, textInput);
+        if (key == Key.System && e.SystemKey == Key.Escape && _controller.ActivePointerIntent is not null)
+            key = Key.Escape;
         // A held Escape may cancel an inner layer, but cannot step through to closing.
         if (key == Key.Escape && e.IsRepeat) return true;
-        bool handled = HandleShortcut(key, Keyboard.Modifiers);
+        ModifierKeys modifiers = Keyboard.Modifiers;
+        if (e.IsRepeat && !textInput && ShortcutCatalog.Match(ShortcutScope.Annotation, key, modifiers) == "Paste")
+            return true;
+        bool handled = HandleToolKeyDown(e, key, modifiers, textInput) || HandleShortcut(key, modifiers);
         _hangulRelay.NoteKeyDown(e.Key, key, handled);
         if (!handled && ShortcutInput.IsUnidentifiedImeKey(e.Key, e.ImeProcessedKey, textInput))
         {
@@ -628,6 +654,13 @@ internal sealed partial class AnnotationEditorControl : Grid
     internal bool HandleShortcut(Key key, ModifierKeys modifiers)
     {
         if (_commitInProgress) return true;
+        if (key == Key.Escape && CancelTemporaryInput()) return true;
+        if (key == Key.Escape && _controller.ActivePointerIntent is not null
+            && (modifiers & ~(ModifierKeys.Shift | ModifierKeys.Alt)) == 0)
+        {
+            StepBack();
+            return true;
+        }
         if (IsCustomColorFlyoutOpen && key == Key.Escape && modifiers == ModifierKeys.None)
         {
             _customColorInput.Text = ColorCode(CurrentPropertyColor());
@@ -707,6 +740,11 @@ internal sealed partial class AnnotationEditorControl : Grid
         // it): copying is how people finish an edit, so Copy and Ctrl+C save, copy and close
         // like Done. Do not turn this into a copy-only command without asking the owner.
         _shortcutActions["Copy"] = () => Commit(EditorCommitAction.Done);
+        _shortcutActions["Paste"] = () => _ = PasteCanvasAsync();
+        _shortcutActions["ZoomIn"] = () => ZoomCanvas(CanvasCentre, 1);
+        _shortcutActions["ZoomOut"] = () => ZoomCanvas(CanvasCentre, -1);
+        _shortcutActions["ZoomFit"] = () => SetCanvasZoom(CanvasCentre, null);
+        _shortcutActions["ZoomActual"] = () => SetCanvasZoom(CanvasCentre, 1);
         _shortcutActions["Save"] = () => Commit(EditorCommitAction.QuickSave);
         _shortcutActions["SaveAs"] = () => Commit(EditorCommitAction.SaveAs);
         _shortcutActions["Privacy"] = () => _ = ApplyPrivacyRedactionsAsync();
@@ -763,7 +801,7 @@ internal sealed partial class AnnotationEditorControl : Grid
     }
     private void RefreshCrop(bool notifyDraft = true)
     {
-        RectD? region = _crop?.Region;
+        RectD? region = DraftCrop?.Region;
         if (_lastNotifiedCropRegion != region)
         {
             _lastNotifiedCropRegion = region;
@@ -853,12 +891,12 @@ internal sealed partial class AnnotationEditorControl : Grid
         Simulate(() => SurfacePointerDown(_viewport.TranslatePoint(viewportPoint, _surface), clickCount, shift, control));
 
     /// <inheritdoc cref="SimulatePointerDown"/>
-    internal void SimulatePointerMove(Point viewportPoint, bool leftPressed, bool shift = false, bool control = false) =>
-        Simulate(() => { SurfacePointerMove(_viewport.TranslatePoint(viewportPoint, _surface), leftPressed, shift, control); return true; });
+    internal void SimulatePointerMove(Point viewportPoint, bool leftPressed, bool shift = false, bool control = false, bool alt = false) =>
+        Simulate(() => { SurfacePointerMove(_viewport.TranslatePoint(viewportPoint, _surface), leftPressed, shift, control, alt); return true; });
 
     /// <inheritdoc cref="SimulatePointerDown"/>
-    internal void SimulatePointerUp(Point viewportPoint, bool shift = false) =>
-        Simulate(() => SurfacePointerUp(_viewport.TranslatePoint(viewportPoint, _surface), shift));
+    internal void SimulatePointerUp(Point viewportPoint, bool shift = false, bool alt = false) =>
+        Simulate(() => SurfacePointerUp(_viewport.TranslatePoint(viewportPoint, _surface), shift, alt));
 
     /// <summary>Where image pixel <paramref name="image"/> shows, in <see cref="PointerInputElement"/> coordinates.</summary>
     internal Point ViewportPointOf(PointD image) => _surface.TranslatePoint(_surface.ToSurfacePoint(image), _viewport);
@@ -874,6 +912,7 @@ internal sealed partial class AnnotationEditorControl : Grid
     }
 
     private bool _simulatingPointer;
+    private bool _advancingStrokeOrResize;
     private Point? _lastPointerDip;
     private bool _lastPointerShift;
     private bool _lastPointerControl;
@@ -897,10 +936,22 @@ internal sealed partial class AnnotationEditorControl : Grid
         PointD image = _surface.ToImagePoint(dip);
         RememberPointer(dip, shift, control);
         ConfigurePointerScale();
+        if (_pickingColor)
+        {
+            PickCanvasColor(image);
+            return true;
+        }
+        if (_spaceHeld)
+        {
+            BeginPan(dip);
+            return true;
+        }
+        if (_heldTool is { } held) held.Used = true;
 
         if (!control && !(_controller.Tool == EditorTool.Select && shift)
             && _controller.BeginTextAtPointer(image, clickCount, shift) is { } text)
         {
+            _heldTool = null;
             OpenTextBox(text);
             return true;
         }
@@ -991,7 +1042,7 @@ internal sealed partial class AnnotationEditorControl : Grid
 
     internal CropGrip? EdgeCropGripAt(PointD image)
     {
-        if (_crop is not null || _controller.Tool is not (EditorTool.Select or EditorTool.Crop)) return null;
+        if (_crop is not null || _heldTool is not null || _controller.Tool is not (EditorTool.Select or EditorTool.Crop)) return null;
         double scale = ConfigurePointerScale();
         if (_controller.Tool == EditorTool.Select && _controller.ResolvePointerIntent(image, _lastPointerShift, _lastPointerControl).Target is not null) return null;
         return CropSelection.HitTestEdge(new RectD(0, 0, _canvasWidth, _canvasHeight), image, 7 / scale);
@@ -1087,13 +1138,23 @@ internal sealed partial class AnnotationEditorControl : Grid
         }
     }
 
-    private void OnSurfaceMouseMove(object sender, MouseEventArgs e) =>
+    private void OnSurfaceMouseMove(object sender, MouseEventArgs e)
+    {
+        ModifierKeys modifiers = Keyboard.Modifiers;
         SurfacePointerMove(e.GetPosition(_surface), e.LeftButton == MouseButtonState.Pressed,
-            Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
+            modifiers.HasFlag(ModifierKeys.Shift), modifiers.HasFlag(ModifierKeys.Control), modifiers.HasFlag(ModifierKeys.Alt));
+    }
 
-    private void SurfacePointerMove(Point dip, bool leftPressed, bool shift, bool control = false)
+    private void SurfacePointerMove(Point dip, bool leftPressed, bool shift, bool control, bool alt)
     {
         RememberPointer(dip, shift, control);
+        if (_panStart is Point start)
+        {
+            if (leftPressed) _surface.PanTo(_panBefore + (dip - start));
+            else EndPan(cancel: true);
+            return;
+        }
+        if (_spaceHeld || _pickingColor) return;
         ConfigurePointerScale();
         if (_activeTextBox is not null)
         {
@@ -1129,9 +1190,21 @@ internal sealed partial class AnnotationEditorControl : Grid
                 : _crop.HitTest(image, 7 / Math.Max(double.Epsilon, _surface.DipPerPixel))));
             return;
         }
-        if (leftPressed)
+        if (leftPressed && (_controller.IsDrawingStroke || _controller.IsResizingShape))
         {
-            _controller.PointerMove(image, shift);
+            _advancingStrokeOrResize = true;
+            try { _controller.PointerMove(image, shift, alt); }
+            finally { _advancingStrokeOrResize = false; }
+            if (_controller.ActivePointerIntent is { Action: PointerAction.Resize } resize)
+            {
+                _pointerTarget = new EditorPointerTarget(resize.Handle);
+                if (_canvasCursorKind != resize.Cursor) ApplyCursorKind(resize.Cursor);
+            }
+            UpdatePointerPreview(image);
+        }
+        else if (leftPressed)
+        {
+            _controller.PointerMove(image, shift, alt);
             UpdateCursor(image);
         }
         else if (!shift && !control && EdgeCropGripAt(image) is CropGrip edge)
@@ -1146,14 +1219,22 @@ internal sealed partial class AnnotationEditorControl : Grid
 
     private void OnSurfaceMouseUp(object sender, MouseButtonEventArgs e)
     {
-        if (SurfacePointerUp(e.GetPosition(_surface), Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))) e.Handled = true;
+        ModifierKeys modifiers = Keyboard.Modifiers;
+        if (SurfacePointerUp(e.GetPosition(_surface), modifiers.HasFlag(ModifierKeys.Shift), modifiers.HasFlag(ModifierKeys.Alt)))
+            e.Handled = true;
     }
 
     /// <summary>A left release on the canvas at <paramref name="dip"/> (surface coordinates); true when handled.</summary>
-    private bool SurfacePointerUp(Point dip, bool shift)
+    private bool SurfacePointerUp(Point dip, bool shift, bool alt)
     {
         using var update = BatchInspectorUpdate();
         RememberPointer(dip, shift, _lastPointerControl);
+        if (_panStart is Point start)
+        {
+            _surface.PanTo(_panBefore + (dip - start));
+            EndPan(cancel: false);
+            return true;
+        }
         if (_activeTextBox is not null)
         {
             return false;
@@ -1188,8 +1269,9 @@ internal sealed partial class AnnotationEditorControl : Grid
         bool erasing = _controller.IsErasing;
 
         PointD image = _surface.ToImagePoint(dip);
-        _controller.PointerUp(image, shift);
+        _controller.PointerUp(image, shift, alt);
         ReleasePointer();
+        if (_heldTool?.Released == true) RestoreHeldTool();
         SyncToolButtons();
         RefreshPointerFeedback();
 
@@ -1216,6 +1298,11 @@ internal sealed partial class AnnotationEditorControl : Grid
 
     private void OnSurfaceRightDown(object sender, MouseButtonEventArgs e)
     {
+        if (CancelTemporaryInput())
+        {
+            e.Handled = true;
+            return;
+        }
         if (_activeTextBox is not null)
         {
             CommitActiveText();
@@ -1314,7 +1401,6 @@ internal sealed partial class AnnotationEditorControl : Grid
     {
         double scale = Math.Max(double.Epsilon, _surface.DipPerPixel);
         _controller.DipPerPixel = scale;
-        _controller.HitTolerance = 6 / scale;
         return scale;
     }
 
@@ -1328,14 +1414,28 @@ internal sealed partial class AnnotationEditorControl : Grid
 
     private void RefreshPointerModifiers()
     {
-        _lastPointerShift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
-        _lastPointerControl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+        ModifierKeys modifiers = Keyboard.Modifiers;
+        _lastPointerShift = modifiers.HasFlag(ModifierKeys.Shift);
+        _lastPointerControl = modifiers.HasFlag(ModifierKeys.Control);
+        _controller.UpdateGestureModifiers(_lastPointerShift, modifiers.HasFlag(ModifierKeys.Alt));
         RefreshPointerFeedback();
     }
 
     private void RefreshPointerFeedback()
     {
         if (_viewport is null || _surface is null) return;
+        if (_pickingColor)
+        {
+            _viewport.Cursor = Cursors.Cross;
+            _surface.UpdatePointerPreview(null);
+            return;
+        }
+        if (_spaceHeld || _panStart.HasValue)
+        {
+            _viewport.Cursor = Cursors.Hand;
+            _surface.UpdatePointerPreview(null);
+            return;
+        }
         ConfigurePointerScale();
         if (_lastPointerDip is not Point dip)
         {
@@ -1378,7 +1478,11 @@ internal sealed partial class AnnotationEditorControl : Grid
         _pointerWindow = null;
     }
 
-    private void PointerWindowDeactivated(object? sender, EventArgs e) => HidePointerPreview();
+    private void PointerWindowDeactivated(object? sender, EventArgs e)
+    {
+        CancelTemporaryInput();
+        HidePointerPreview();
+    }
 
     // ---- Text entry ----------------------------------------------------------------
 
@@ -1765,7 +1869,7 @@ internal sealed partial class AnnotationEditorControl : Grid
     {
         Dispatcher.VerifyAccess();
         EnsureMosaicsReadyForSnapshot();
-        if (_redactionInProgress)
+        if (RedactionBusy)
             throw UserFacingError.Mark(new InvalidOperationException(UiText.Get("Text_D0FD12A01E4A")));
         AnnotationDocument snapshot = CaptureCommitService.CreatePersistenceSnapshot(_controller.Document);
         if (_activeTextBox is { } box && _editingText is { } editing
@@ -2043,6 +2147,12 @@ internal sealed partial class AnnotationEditorControl : Grid
         }
 
         (BitmapSource Bitmap, string AssetFileName) loaded = _imageStore.Register(decoded);
+        AddRegisteredImage(loaded, image, asStamp);
+    }
+
+    private void AddRegisteredImage((BitmapSource Bitmap, string AssetFileName) loaded, PointD image, bool asStamp,
+        bool keepInside = false)
+    {
         BitmapSource bitmap = loaded.Bitmap;
         int sourceWidth = bitmap.PixelWidth;
         int sourceHeight = bitmap.PixelHeight;
@@ -2068,6 +2178,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         }
 
         var rect = new RectD(image.X - (width / 2), image.Y - (height / 2), width, height);
+        if (keepInside) rect = rect.ClampTo(new RectD(0, 0, _canvasWidth, _canvasHeight));
         _controller.AddImageAnnotation(loaded.AssetFileName, sourceWidth, sourceHeight, rect);
         _insertedPng.Schedule(loaded.AssetFileName, bitmap, Dispatcher);
         SyncToolButtons();
@@ -2103,7 +2214,8 @@ internal sealed partial class AnnotationEditorControl : Grid
     /// picture has already finished the caption, gesture and crop, so the picture goes in.
     /// </summary>
     private bool ImageInsertMustWait => !_commitAwaitingImages && (_commitInProgress || _activeTextBox is not null
-        || _crop is not null || _mosaicDragging || _edgeCropStart is not null || _viewport.IsMouseCaptured);
+        || (_crop is not null && _redactionCts is not { IsCancellationRequested: false })
+        || _mosaicDragging || _edgeCropStart is not null || _viewport.IsMouseCaptured);
 
     /// <summary>
     /// Decodes a picked file off the UI thread. Tests substitute it to decide when decoding
@@ -3475,7 +3587,11 @@ internal sealed partial class AnnotationEditorControl : Grid
 
     private void SelectTool(EditorTool tool)
     {
+        CancelColorPicking();
         using var update = BatchInspectorUpdate();
+        _heldTool = _startingHeldTool;
+        _spaceHeld = false;
+        EndPan(cancel: true);
         if (tool is EditorTool.Mosaic or EditorTool.Blur) _obscureStyle = tool;
         _autoTrimCts?.Cancel();
         CancelFrozenPointerGesture();
@@ -3505,7 +3621,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         UpdateInspector();
         // Switching tools is not a result to report (the rail shows the active tool); leaving
         // crop without applying it is.
-        if (cancelledCrop) SetStatus(UiText.Get("Crop.Cancelled"));
+        if (cancelledCrop && _heldTool is null) SetStatus(UiText.Get("Crop.Cancelled"));
     }
 
     private void RememberPreferences(StampSettings? stamp = null)
@@ -3582,6 +3698,8 @@ internal sealed partial class AnnotationEditorControl : Grid
         BitmapSource previousBase = _surface.Frame.Bitmap;
         SyncBaseBitmapWithDocument();
         RefreshDimensionsText();
+        if (_heldTool?.Crop is not null && !ReferenceEquals(previousBase, _surface.Frame.Bitmap))
+            RestoreHeldTool();
         if (_crop is not null && !ReferenceEquals(previousBase, _surface.Frame.Bitmap))
         {
             // Only a changed canvas invalidates the range; annotation undo/redo keeps it.
@@ -3592,7 +3710,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         RefreshHistoryButtons();
         UpdateInspector();
         RefreshPointerFeedback();
-        _lastNotifiedCropRegion = _crop?.Region;
+        _lastNotifiedCropRegion = DraftCrop?.Region;
         DraftChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -3963,7 +4081,7 @@ internal sealed partial class AnnotationEditorControl : Grid
     /// <summary>Runs local OCR and adds every high-confidence privacy cover as one undo step.</summary>
     internal async Task ApplyPrivacyRedactionsAsync()
     {
-        if (_redactionInProgress || _commitInProgress)
+        if (RedactionBusy || _commitInProgress || _completed || _mosaicClosed)
         {
             return;
         }
@@ -3975,34 +4093,53 @@ internal sealed partial class AnnotationEditorControl : Grid
         }
 
         CommitActiveText();
-        _redactionInProgress = true;
+        var operation = _redactionCts = new CancellationTokenSource();
+        CancellationToken token = operation.Token;
         RefreshRedactAvailability();
-        _redactionCts?.Dispose();
-        _redactionCts = new CancellationTokenSource();
-        CancellationTokenSource operation = _redactionCts;
-        BitmapSource source = DisplayedBitmap;
-        long revision = _documentRevision;
-        CropSelection? crop = _crop;
-        RectD? cropRegion = crop?.Region;
         SetStatus(UiText.Get("Text_3B5DD12EE3D1"));
 
         try
         {
-            // Detect on the base the user currently sees so covers land in document space
-            // even after a rotation or crop.
-            PrivacyRedactionResult result = await _privacyRedactionService.FindAsync(
-                source,
-                operation.Token);
-            if (operation.IsCancellationRequested)
+            // A paste may still be decoding when Ctrl+Shift+R follows Ctrl+V.
+            // Wait for the whole queue, including a later text paste behind the PNG.
+            while (_pendingImageInserts > 0 || HasUnsettledMosaicWork)
             {
+                await Task.WhenAll(ImageInsertsSettledAsync(), MosaicOperationsSettledAsync()).WaitAsync(token);
+                if (token.IsCancellationRequested || _completed || _mosaicClosed) return;
+            }
+            if (!MosaicsReadyForExport)
+            {
+                SetStatus(UiText.Get("Text_06F58809C083"));
                 return;
             }
-
-            // Regions belong to the exact base and coordinate system sent to OCR.
-            // Undo can restore dimensions while changing the content or its origin.
-            if (revision != _documentRevision || !ReferenceEquals(source, DisplayedBitmap)
+            _redactionInProgress = true;
+            BitmapSource source = DisplayedBitmap;
+            long revision = _documentRevision;
+            CropSelection? crop = _crop;
+            RectD? cropRegion = crop?.Region;
+            bool Changed() => revision != _documentRevision || !ReferenceEquals(source, DisplayedBitmap)
                 || !ReferenceEquals(crop, _crop) || cropRegion != _crop?.Region
-                || _activeTextBox is not null || _mosaicDragging || _viewport.IsMouseCaptured)
+                || _activeTextBox is not null || PointerBusy || _pendingImageInserts > 0 || !MosaicsReadyForExport;
+            // Composite editable layers at document resolution, without viewport zoom,
+            // handles, or the export title painted above even the redaction covers.
+            BitmapSource pixels = source;
+            if (_controller.Document.Items.Count > 0)
+            {
+                AnnotationDocument snapshot = CaptureCommitService.CreatePersistenceSnapshot(_controller.Document);
+                snapshot.NormalizeZIndices();
+                pixels = await RenderSnapshotAsync(snapshot, title: null);
+                if (token.IsCancellationRequested) return;
+            }
+            if (Changed())
+            {
+                SetStatus(UiText.Get("EditorFlow_RedactChanged"));
+                return;
+            }
+            SetStatus(UiText.Get("Text_3B5DD12EE3D1"));
+            PrivacyRedactionResult result = await _privacyRedactionService.FindAsync(pixels, token);
+            if (token.IsCancellationRequested) return;
+            // Undo can restore dimensions while changing the content or origin.
+            if (Changed())
             {
                 SetStatus(UiText.Get("EditorFlow_RedactChanged"));
                 return;
@@ -4030,6 +4167,11 @@ internal sealed partial class AnnotationEditorControl : Grid
                     break;
             }
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (!token.IsCancellationRequested) SetStatus(UiText.Get("Text_6D63E8966A24"));
+        }
         finally
         {
             if (ReferenceEquals(_redactionCts, operation))
@@ -4051,9 +4193,9 @@ internal sealed partial class AnnotationEditorControl : Grid
     private void RefreshRedactAvailability()
     {
         bool available = _privacyRedactionService?.IsAvailable == true;
-        _redactButton.IsEnabled = available && !_redactionInProgress;
+        _redactButton.IsEnabled = available && !RedactionBusy;
         _redactButton.ToolTip = UiText.Get(!available ? "Text_39E626945336"
-            : _redactionInProgress ? "EditorFlow_RedactBusy" : "Text_A31A72A338DD");
+            : RedactionBusy ? "EditorFlow_RedactBusy" : "Text_A31A72A338DD");
         // The tooltip names the key after the command; setting a new text must keep that.
         ShortcutPresentation.Describe(_redactButton, ShortcutScope.Annotation, "Privacy");
         AutomationProperties.SetHelpText(_redactButton,
@@ -4135,7 +4277,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             return;
         }
 
-        if (_redactionInProgress)
+        if (RedactionBusy)
         {
             SetStatus(UiText.Get("Text_D0FD12A01E4A"));
             return;
@@ -4147,6 +4289,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             return;
         }
 
+        CancelTemporaryInput();
         CancelFrozenPointerGesture();
         if (_activeTextBox is not null)
         {
@@ -4320,7 +4463,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         }
 
         // The running search announces "취소하려면 Esc"; honour it before any other step back.
-        if (_redactionInProgress && _redactionCts is { IsCancellationRequested: false } search)
+        if (_redactionCts is { IsCancellationRequested: false } search)
         {
             search.Cancel();
             SetStatus(UiText.Get("Text_6AE98E57E121"));

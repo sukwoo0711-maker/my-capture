@@ -94,6 +94,32 @@ public sealed class PinSnapTests
         finally { manager.CloseAllForExit(); }
     });
 
+    [Fact]
+    public void ShiftChangesAnAlreadySnappedWpfDragWithoutAPointerMessage() => StaTestHost.Run(() =>
+    {
+        var input = new SyntheticPinDragInput();
+        var pin = new PinWindow(PinContent.FromImage(PinCollapseTests.Image()), new PinViewState(320, 180, 1, 1, .1),
+            100, 100, () => new PinSettings { SnapWhileDragging = true }, input) { ShowActivated = false };
+        pin.ReadSnapDisplays = static () => [new("test", new(0, 0, 1200, 800), new(0, 0, 1200, 760), 1)];
+        try
+        {
+            pin.Show();
+            input.Down(pin);
+            MoveTo(pin, input, 7, 100);
+            Assert.Equal(0, pin.PhysicalBounds.Left);
+            input.Modifiers = ModifierKeys.Shift;
+            pin.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(pin), 0, Key.LeftShift)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            Assert.Equal(7, pin.PhysicalBounds.Left);
+            input.Modifiers = ModifierKeys.None;
+            pin.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(pin), 0, Key.LeftShift)
+                { RoutedEvent = Keyboard.PreviewKeyUpEvent });
+            Assert.Equal(0, pin.PhysicalBounds.Left);
+            input.Up(pin);
+        }
+        finally { pin.Close(); }
+    });
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

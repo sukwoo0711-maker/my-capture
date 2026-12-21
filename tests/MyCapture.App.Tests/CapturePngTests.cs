@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -22,6 +23,93 @@ namespace MyCapture.App.Tests;
 public sealed class CapturePngTests(ITestOutputHelper output)
 {
     private const string Url = "https://example.com/one";
+
+    [Theory]
+    [InlineData(1920, 1080)]
+    [InlineData(1921, 1079)]
+    [InlineData(3840, 2160)]
+    public void OpaqueScreenPngPreservesEveryPixelAndSharesOnePublishedFile(int width, int height) => StaTestHost.Run(() =>
+    {
+        using var fixture = new Fixture();
+        var pixels = new byte[width * height * 4];
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            int i = (y * width + x) * 4;
+            pixels[i] = (byte)(x / 8 * 23 + y / 16 * 37);
+            pixels[i + 1] = (byte)(x / 17 - y);
+            pixels[i + 2] = (byte)(x ^ (y / 4));
+            pixels[i + 3] = (byte)(x * 19 + y); // ignored BGRX padding
+        }
+        BitmapSource image = BitmapSource.Create(width, height, 120, 144, PixelFormats.Bgr32, null, pixels, width * 4);
+        image.Freeze();
+        if (!Environment.Is64BitProcess && width == 3840)
+        {
+            Assert.False(ScreenPngEncoder.Supports(image));
+            return;
+        }
+        Assert.True(ScreenPngEncoder.Supports(image));
+        var record = CapturePersistenceService.CreatePendingRecord(image, 1, "", "", sourcePageUrl: Url);
+        var png = new CapturePng(image, Url);
+        Task<bool> copying = fixture.Commit.CopyCapturedRegionAsync(image, sourcePageUrl: Url, png: png);
+        Task<CaptureRecord> saving = fixture.Persistence.PersistPendingOriginalAsync(record, image, png: png);
+        Assert.True(copying.GetAwaiter().GetResult());
+        Assert.Same(record, saving.GetAwaiter().GetResult());
+        byte[] encoded = png.Encode(image, Url);
+        Assert.Same(encoded, png.Encode(image, Url));
+        Assert.True(encoded.AsSpan().SequenceEqual(fixture.Read(record, CaptureFileNames.Original)));
+        Assert.True(encoded.AsSpan().SequenceEqual(fixture.Read(record, CaptureFileNames.Rendered)));
+        Assert.True(encoded.AsSpan().SequenceEqual(Assert.IsType<byte[]>(RecordingClipboard.LastWrite!.Formats["PNG"])));
+        Assert.Equal(Url, PngSourceUrlMetadata.TryReadSourceUrl(encoded));
+        AssertPngChecksums(encoded);
+        BitmapSource decoded = Assert.IsAssignableFrom<BitmapSource>(ImageCodec.TryDecodePng(encoded));
+        Assert.Equal(width, decoded.PixelWidth);
+        Assert.Equal(height, decoded.PixelHeight);
+        Assert.InRange(Math.Abs(decoded.DpiX - image.DpiX), 0, 0.02);
+        Assert.InRange(Math.Abs(decoded.DpiY - image.DpiY), 0, 0.02);
+        for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+        Assert.True(pixels.AsSpan().SequenceEqual(Pixels(decoded)));
+        int wicSize = ImageCodec.EncodePng(image, Url).Length;
+        output.WriteLine($"{width}x{height}: screen={encoded.Length}, WIC={wicSize}");
+        Assert.True(encoded.Length <= wicSize * 2 + width * height / 80);
+    });
+
+    [Fact]
+    public void ScreenPngLeavesAlphaFramesTransformsAndMutablePixelsToWic() => StaTestHost.Run(() =>
+    {
+        BitmapSource alpha = Image(42, 1280, 900, transparent: true);
+        BitmapSource opaque = Image(42, 1280, 900, opaqueScreen: true);
+        var crop = new CroppedBitmap(opaque, new Int32Rect(0, 0, 1240, 880));
+        crop.Freeze();
+        var frame = BitmapFrame.Create(opaque);
+        frame.Freeze();
+        BitmapSource mutable = BitmapSource.Create(1280, 900, 96, 96, PixelFormats.Bgr32, null,
+            new byte[1280 * 900 * 4], 1280 * 4);
+        foreach (BitmapSource excluded in new[] { alpha, crop, frame, mutable, Image(1, opaqueScreen: true) })
+        {
+            Assert.False(ScreenPngEncoder.Supports(excluded));
+            Assert.True(ImageCodec.EncodePng(excluded, Url).AsSpan().SequenceEqual(new CapturePng(excluded, Url).Encode(excluded, Url)));
+        }
+    });
+
+    private static void AssertPngChecksums(byte[] png)
+    {
+        int offset = 8;
+        while (offset < png.Length)
+        {
+            int length = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(offset));
+            uint crc = uint.MaxValue;
+            foreach (byte b in png.AsSpan(offset + 4, length + 4))
+            {
+                crc ^= b;
+                for (int bit = 0; bit < 8; bit++)
+                    crc = (crc & 1) == 0 ? crc >> 1 : (crc >> 1) ^ 0xEDB88320u;
+            }
+            Assert.Equal(~crc, BinaryPrimitives.ReadUInt32BigEndian(png.AsSpan(offset + length + 8)));
+            offset += length + 12;
+        }
+        Assert.Equal(png.Length, offset);
+    }
 
     [Theory]
     [InlineData(nameof(EditorCommitAction.Done))]
@@ -126,6 +214,90 @@ public sealed class CapturePngTests(ITestOutputHelper output)
         {
             Assert.Same(png.Encode(image, Url), png.Encode(image, Url));
             Assert.NotSame(png.Encode(image, Url), new CapturePng(image, Url).Encode(image, Url));
+        }
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ScreenThumbnailOverlapsPngButPublishesLastEvenAfterFallback(bool failPreparation) => StaTestHost.Run(() =>
+    {
+        using var fixture = new Fixture();
+        BitmapSource image = Image(27, 960, 540, opaqueScreen: true);
+        var record = CapturePersistenceService.CreatePendingRecord(image, 1, "", "");
+        using var prepared = new ManualResetEventSlim();
+        fixture.Persistence.ParallelThumbnailReadyForTest = () =>
+        {
+            prepared.Set();
+            if (failPreparation) throw new InvalidOperationException("fixture thumbnail");
+        };
+        bool Exists(string name) => File.Exists(fixture.Queue.GetFilePath(record, name));
+        var png = new CapturePng(image, "", encoder: (bitmap, url) =>
+        {
+            Assert.True(prepared.Wait(TimeSpan.FromSeconds(10)));
+            Assert.True(Exists(CaptureFileNames.OriginalPending));
+            Assert.False(Exists(CaptureFileNames.Original));
+            Assert.False(Exists(CaptureFileNames.Thumbnail));
+            return ImageCodec.EncodePng(bitmap, url);
+        });
+        byte[] expected = ImageCodec.EncodeJpeg(ImageCodec.CreateThumbnail(image, 320), ImageCodec.ThumbnailJpegQuality);
+        fixture.Persistence.BeforeRecordMetadataCommit = _ =>
+        {
+            Assert.Equal(expected, fixture.Read(record, CaptureFileNames.Thumbnail));
+            string[] files = [CaptureFileNames.Original, CaptureFileNames.Rendered,
+                CaptureFileNames.Layers, CaptureFileNames.Thumbnail];
+            Assert.Equal(files.Sum(name => new FileInfo(fixture.Queue.GetFilePath(record, name)).Length), record.TotalBytes);
+        };
+        fixture.Persistence.PersistPendingOriginalAsync(record, image, png: png).GetAwaiter().GetResult();
+        Assert.Same(record, Assert.Single(fixture.Queue.Records));
+    });
+
+    [Fact]
+    public void FailedOriginalObservesThumbnailFailureAndReleasesTheWorkerForRetry() => StaTestHost.Run(() =>
+    {
+        using var fixture = new Fixture();
+        BitmapSource image = Image(27, 960, 540, opaqueScreen: true);
+        var record = CapturePersistenceService.CreatePendingRecord(image, 1, "", "");
+        int preparations = 0;
+        fixture.Persistence.ParallelThumbnailReadyForTest = () =>
+        {
+            if (Interlocked.Increment(ref preparations) == 1)
+                throw new InvalidOperationException("fixture thumbnail");
+        };
+        var png = new CapturePng(image, "", encoder: (_, _) => throw new IOException("fixture original"));
+        var error = Assert.Throws<IOException>(() => fixture.Persistence
+            .PersistPendingOriginalAsync(record, image, png: png).GetAwaiter().GetResult());
+        Assert.Equal("fixture original", error.Message);
+        Assert.Equal(1, preparations);
+        Assert.False(File.Exists(fixture.Queue.GetFilePath(record, CaptureFileNames.Thumbnail)));
+        fixture.Persistence.PersistPendingOriginalAsync(record, image, png: new CapturePng(image, ""))
+            .GetAwaiter().GetResult();
+        Assert.Equal(2, preparations);
+        Assert.Same(record, Assert.Single(fixture.Queue.Records));
+    });
+
+    [Fact]
+    public void TitlesAlternateRendersAlphaAndSmallImagesKeepTheirSerialThumbnail() => StaTestHost.Run(() =>
+    {
+        using var fixture = new Fixture();
+        int preparations = 0;
+        fixture.Persistence.ParallelThumbnailReadyForTest = () => Interlocked.Increment(ref preparations);
+        BitmapSource screen = Image(31, 960, 540, opaqueScreen: true);
+        BitmapSource alpha = Image(63, 960, 540, transparent: true);
+        Save(screen, title: true);
+        Save(screen, rendered: alpha);
+        Save(alpha);
+        Save(Image(31, 160, 90, opaqueScreen: true));
+        Assert.Equal(0, preparations);
+
+        void Save(BitmapSource original, bool title = false, BitmapSource? rendered = null)
+        {
+            var record = CapturePersistenceService.CreatePendingRecord(original, 1, "Source", "", title);
+            var png = new CapturePng(original, "", title ? "Source" : null);
+            fixture.Persistence.PersistPendingOriginalAsync(record, original, rendered, png).GetAwaiter().GetResult();
+            BitmapSource source = rendered ?? (title ? CapturePng.RenderTitle(original, "Source", png) : original);
+            byte[] expected = ImageCodec.EncodeJpeg(ImageCodec.CreateThumbnail(source, 320), ImageCodec.ThumbnailJpegQuality);
+            Assert.Equal(expected, fixture.Read(record, CaptureFileNames.Thumbnail));
         }
     });
 
@@ -282,6 +454,24 @@ public sealed class CapturePngTests(ITestOutputHelper output)
     });
 
     [Fact]
+    public async Task ExternalCopyWhileTenCapturesWaitForAnOlderRenderWinsOverTheWholeBacklog()
+    {
+        Assert.True(ClipboardWriter.IsTestOverrideInstalled);
+        var delayed = new TaskCompletionSource<BitmapSource>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<bool> first = ClipboardImageService.CopyCaptureAsync(delayed.Task, null, null, null, null);
+        Task<bool>[] backlog = Enumerable.Range(1, 9).Select(index => ClipboardImageService.CopyCaptureAsync(
+            Task.FromResult(Image((byte)index)), null, null, null, null)).ToArray();
+        ClipboardWriter.SetText("external copy after the last request");
+        var external = RecordingClipboard.LastWrite;
+        delayed.SetResult(Image(0));
+        Assert.False(await first);
+        foreach (var copy in backlog) Assert.False(await copy);
+        Assert.Same(external, RecordingClipboard.LastWrite);
+        Assert.True(await ClipboardImageService.CopyCaptureAsync(Task.FromResult(Image(10)), null, null, null, null));
+        Assert.NotSame(external, RecordingClipboard.LastWrite);
+    }
+
+    [Fact]
     public async Task TitleRenderCannotReverseTheClipboardOrder()
     {
         Assert.True(ClipboardWriter.IsTestOverrideInstalled);
@@ -428,7 +618,8 @@ public sealed class CapturePngTests(ITestOutputHelper output)
             Pixels(ImageCodec.TryDecodePng(fixture.Read(published, CaptureFileNames.Original))!));
     });
 
-    private static BitmapSource Image(byte value, int width = 48, int height = 32, bool transparent = false)
+    private static BitmapSource Image(byte value, int width = 48, int height = 32, bool transparent = false,
+        bool opaqueScreen = false)
     {
         byte[] pixels = new byte[width * height * 4];
         for (int i = 0; i < pixels.Length; i += 4)
@@ -438,7 +629,8 @@ public sealed class CapturePngTests(ITestOutputHelper output)
             pixels[i + 2] = (byte)(i / 4 / width);
             pixels[i + 3] = transparent && i == 0 ? (byte)0 : (byte)255;
         }
-        BitmapSource image = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4);
+        BitmapSource image = BitmapSource.Create(width, height, 96, 96,
+            opaqueScreen ? PixelFormats.Bgr32 : PixelFormats.Bgra32, null, pixels, width * 4);
         image.Freeze();
         return image;
     }

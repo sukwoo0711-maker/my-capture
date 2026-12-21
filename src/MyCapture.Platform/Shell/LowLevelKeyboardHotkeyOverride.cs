@@ -12,6 +12,8 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
     private static readonly TimeSpan ThreadTimeout = TimeSpan.FromSeconds(2);
     private readonly object _gate = new();
     private readonly IntPtr _window;
+    private readonly NativeMessageWindow _messages;
+    private bool _observingSession;
     private LowLevelHotkeyClaim[] _claims = [];
     private HookThread? _worker;
     private bool _disposed;
@@ -21,6 +23,7 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
     {
         ArgumentNullException.ThrowIfNull(window);
         _window = window.Handle;
+        _messages = window;
     }
 
     /// <inheritdoc />
@@ -64,6 +67,11 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
             }
 
             LowLevelHotkeyClaim[] next = [.. previous.Where(claim => claim.Id != id), new(id, hotkey)];
+            if (!_observingSession && WTSRegisterSessionNotification(_window, 0))
+            {
+                _observingSession = true;
+                _messages.MessageReceived += OnSessionChange;
+            }
             Volatile.Write(ref _claims, next);
             return true;
         }
@@ -97,6 +105,12 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
 
     private void StopWorker()
     {
+        if (_observingSession)
+        {
+            _messages.MessageReceived -= OnSessionChange;
+            _ = WTSUnRegisterSessionNotification(_window);
+            _observingSession = false;
+        }
         if (_worker is null) return;
         _worker.Stop();
         if (_worker.Thread.Join(ThreadTimeout))
@@ -105,12 +119,19 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
         }
     }
 
+    private void OnSessionChange(object? sender, NativeWindowMessageEventArgs args)
+    {
+        if (args.Message == 0x02B1) Volatile.Read(ref _worker)?.Keys.ResetOnNextInput(); // WM_WTSSESSION_CHANGE
+    }
+
+    [DllImport("wtsapi32.dll")] private static extern bool WTSRegisterSessionNotification(IntPtr window, uint flags);
+    [DllImport("wtsapi32.dll")] private static extern bool WTSUnRegisterSessionNotification(IntPtr window);
+
     private sealed class HookThread
     {
         private readonly LowLevelKeyboardHotkeyOverride _owner;
         private readonly NativeMethods.LowLevelKeyboardProc _callback;
-        private readonly HashSet<uint> _heldKeys = [];
-        private readonly HashSet<uint> _swallowedKeys = [];
+        internal LowLevelHotkeyState Keys { get; } = new();
         private IntPtr _hook;
         private uint _threadId;
         private int _stopRequested;
@@ -143,6 +164,7 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
 
         private void Run()
         {
+            WindowEventSubscription? desktopHook = null;
             try
             {
                 // Establish the message queue before making its thread ID visible to Stop.
@@ -158,6 +180,9 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
                 Interlocked.Exchange(ref _hook, hook);
                 if (hook == IntPtr.Zero || IsStopping) return;
 
+                // Secure desktop transitions (including UAC) can hide key-up.
+                // Watch only EVENT_SYSTEM_DESKTOPSWITCH on our own message loop.
+                desktopHook = new WindowEventSubscription(0x0020, Keys.ResetOnNextInput);
                 Ready.TrySetResult(true);
                 while (!IsStopping && NativeMethods.GetMessage(out _, IntPtr.Zero, 0, 0) > 0)
                 {
@@ -166,6 +191,7 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
             }
             finally
             {
+                desktopHook?.Dispose();
                 Unhook();
                 Ready.TrySetResult(false);
                 GC.KeepAlive(_callback);
@@ -187,29 +213,11 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
             {
                 uint message = unchecked((uint)wParam.ToInt64());
                 uint virtualKey = unchecked((uint)Marshal.ReadInt32(lParam));
-                HotkeyModifiers modifiers = CurrentModifiers();
-                LowLevelHotkeyMatch match = LowLevelHotkeyMatcher.Match(
-                    virtualKey, message, modifiers, Volatile.Read(ref _owner._claims), _heldKeys, _swallowedKeys);
-                if (message is NativeMethods.WM_KEYDOWN or NativeMethods.WM_SYSKEYDOWN)
-                {
-                    _heldKeys.Add(virtualKey);
-                }
-                else if (message is NativeMethods.WM_KEYUP or NativeMethods.WM_SYSKEYUP)
-                {
-                    _heldKeys.Remove(virtualKey);
-                }
+                LowLevelHotkeyMatch match = Keys.Process(virtualKey, message,
+                    Volatile.Read(ref _owner._claims), CurrentModifiers, out var modifiers);
 
                 if (match.Swallow)
                 {
-                    if (match.ReleaseKey)
-                    {
-                        _swallowedKeys.Remove(virtualKey);
-                    }
-                    else
-                    {
-                        _swallowedKeys.Add(virtualKey);
-                    }
-
                     if (match.CommandId is int id)
                     {
                         _ = NativeMethods.PostMessage(
@@ -235,5 +243,6 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
         }
 
         private static bool IsDown(int key) => (NativeMethods.GetAsyncKeyState(key) & 0x8000) != 0;
+
     }
 }

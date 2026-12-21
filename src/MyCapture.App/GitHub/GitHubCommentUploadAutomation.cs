@@ -17,13 +17,12 @@ internal static class GitHubCommentUploadAutomation
             AutomationElement? editor = null;
             AutomationElement? address = null;
             nint window = 0;
-            // The window active before the flow stole focus, restored on exit so the
-            // user's typing target is not displaced for the whole 60 s window.
-            nint originalForeground = GetForegroundWindow();
             string before = string.Empty;
             bool pasted = false;
-            try
-            {
+            bool Current() => window != 0 && GetForegroundWindow() == window &&
+                clipboardVersion != 0 && GetClipboardSequenceNumber() == clipboardVersion
+                && !cancellationToken.IsCancellationRequested && elapsed.Elapsed < timeout;
+
             while (elapsed.Elapsed < timeout)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -40,76 +39,50 @@ internal static class GitHubCommentUploadAutomation
                     if (editor is not null && address is not null)
                     {
                         // A title containing "GitHub" is not proof of the destination.
-                        if (GetForegroundWindow() != window || !AddressMatches(ReadText(address), issueUrl))
+                        if (!AddressMatches(ReadText(address), issueUrl) || !Current()) return null;
+                        if (!pasted)
                         {
-                            if (pasted) return null;
-                            editor = null;
-                            address = null;
-                        }
-                        else if (!pasted)
-                        {
-                            if (GetClipboardSequenceNumber() != clipboardVersion) return null;
                             before = ReadText(editor);
-                            if (HasPendingUpload(before)) return null;
+                            if (HasPendingUpload(before) || !Current()) return null;
                             if (editor.TryGetCurrentPattern(ScrollItemPattern.Pattern, out object scroll))
+                            {
+                                if (!Current()) return null;
                                 ((ScrollItemPattern)scroll).ScrollIntoView();
+                            }
+                            if (!AddressMatches(ReadText(address), issueUrl) || !Current() || KeyHeld()) return null;
                             editor.SetFocus();
-                            if (GetForegroundWindow() != window || !SameElement(editor, AutomationElement.FocusedElement)
-                                || !AddressMatches(ReadText(address), issueUrl)
-                                || GetClipboardSequenceNumber() != clipboardVersion) return null;
-                            SendControlV();
+                            // Once an injection has been attempted, never retry it, even if
+                            // the browser recreates its editor or Windows accepts a partial batch.
+                            if (!TryPaste(Current, () => AddressMatches(ReadText(address), issueUrl),
+                                    () => SameElement(editor, AutomationElement.FocusedElement),
+                                    KeyHeld, SendControlV)) return null;
                             pasted = true;
                         }
                         else if (TryExtractNewUrl(before, ReadText(editor), out string url))
                         {
                             // Preserve a clipboard change made by the user while uploading.
-                            return GetClipboardSequenceNumber() == clipboardVersion ? url : null;
+                            return Current() ? url : null;
                         }
                     }
                 }
                 catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException)
                 {
                     // Re-rendered draft after paste: fail without duplicating the upload.
-                    if (pasted) return null;
+                    if (pasted || editor is not null) return null;
                     editor = null;
                     address = null;
                 }
                 await Task.Delay(350, cancellationToken).ConfigureAwait(false);
             }
             return null;
-            }
-            finally
-            {
-                RestoreForeground(originalForeground);
-            }
         }, cancellationToken);
     }
 
-    /// <summary>
-    /// Best-effort focus restoration. Windows restricts SetForegroundWindow for background
-    /// processes, so this attaches to the current foreground thread to inherit permission.
-    /// A failure here must never fail the upload.
-    /// </summary>
-    private static void RestoreForeground(nint target)
-    {
-        if (target == 0) return;
-        try
-        {
-            nint foreground = GetForegroundWindow();
-            uint foregroundThread = GetWindowThreadProcessId(foreground, out _);
-            uint targetThread = GetWindowThreadProcessId(target, out _);
-            uint current = GetCurrentThreadId();
-            if (foregroundThread != 0) _ = AttachThreadInput(current, foregroundThread, true);
-            if (targetThread != 0) _ = AttachThreadInput(current, targetThread, true);
-            _ = SetForegroundWindow(target);
-            if (foregroundThread != 0) _ = AttachThreadInput(current, foregroundThread, false);
-            if (targetThread != 0) _ = AttachThreadInput(current, targetThread, false);
-        }
-        catch
-        {
-            // Focus restoration is a courtesy; the upload result is unaffected.
-        }
-    }
+    // UI Automation calls can take seconds. Check the foreground HWND, timeout,
+    // cancellation and sequence again after the last cross-process query.
+    internal static bool TryPaste(Func<bool> current, Func<bool> addressMatches,
+        Func<bool> editorFocused, Func<bool> keyHeld, Func<bool> send) =>
+        current() && addressMatches() && editorFocused() && !keyHeld() && current() && send();
 
     internal static bool AddressMatches(string value, string issueUrl)
     {
@@ -208,22 +181,37 @@ internal static class GitHubCommentUploadAutomation
         return string.Empty;
     }
 
-    private static void SendControlV()
+    private static bool KeyHeld() =>
+        GetAsyncKeyState(0x10) < 0 || GetAsyncKeyState(0x11) < 0 || GetAsyncKeyState(0x12) < 0 // Shift, Ctrl, Alt
+        || GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0 || GetAsyncKeyState(0x56) < 0;
+
+    // KEYBDINPUT is 8 bytes shorter than the largest member of the INPUT union
+    // on both x86 and x64. Two uint fields keep the native alignment on x86.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KeyboardInput(ushort key, uint flags)
     {
-        keybd_event(0x11, 0, 0, UIntPtr.Zero);
-        try { keybd_event(0x56, 0, 0, UIntPtr.Zero); }
-        finally
-        {
-            keybd_event(0x56, 0, 0x0002, UIntPtr.Zero);
-            keybd_event(0x11, 0, 0x0002, UIntPtr.Zero);
-        }
+        public ushort Key = key, Scan;
+        public uint Flags = flags, Time;
+        public nuint Extra;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Input(ushort key, uint flags = 0)
+    {
+        public uint Type = 1;
+        public KeyboardInput Keyboard = new(key, flags);
+        public uint Padding1, Padding2;
+    }
+
+    private static bool SendControlV()
+    {
+        Input[] input = [new(0x11), new(0x56), new(0x56, 2), new(0x11, 2)];
+        return SendInput((uint)input.Length, input, Marshal.SizeOf<Input>()) == input.Length;
+    }
+
+    [DllImport("user32.dll")] private static extern uint SendInput(uint count, [In] Input[] input, int size);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
     [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
-    [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
-    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint hWnd);
-    [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
-    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
 }

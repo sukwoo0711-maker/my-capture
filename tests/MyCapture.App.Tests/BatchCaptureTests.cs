@@ -1,6 +1,8 @@
 using System.IO;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Capture;
@@ -12,6 +14,40 @@ namespace MyCapture.App.Tests;
 
 public sealed class BatchCaptureTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void F6MovesTheBarAndTabRemainsAvailableForFocus(bool single) => StaTestHost.Run(() =>
+    {
+        var window = new BatchSelectionWindow(WindowDetectOverlayTests.Frame(), single, false);
+        try
+        {
+            var root = Assert.IsType<Grid>(window.Content);
+            root.Measure(new Size(640, 360));
+            root.Arrange(new Rect(0, 0, 640, 360));
+            root.UpdateLayout();
+            var toolbar = Assert.Single(root.Children.OfType<Viewbox>());
+            var rows = Assert.IsType<StackPanel>(Assert.IsType<Border>(toolbar.Child).Child);
+            Assert.Equal(KeyboardNavigationMode.Cycle, KeyboardNavigation.GetTabNavigation(rows.Children[0]));
+            Assert.Contains("F6", Assert.IsType<TextBlock>(rows.Children[1]).Text);
+            double top = toolbar.Margin.Top;
+            bool Press(Key key)
+            {
+                var args = new KeyEventArgs(Keyboard.PrimaryDevice, new WindowDetectOverlayTests.TestPresentationSource(), 0, key)
+                    { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                window.RaiseEvent(args);
+                return args.Handled;
+            }
+            Assert.False(Press(Key.Tab));
+            Assert.Equal(top, toolbar.Margin.Top);
+            Assert.True(Press(Key.F6));
+            Assert.True(toolbar.Margin.Top > top);
+            Assert.True(Press(Key.F6));
+            Assert.Equal(top, toolbar.Margin.Top);
+        }
+        finally { window.Close(); }
+    });
+
     [Fact]
     public void RegionsRememberPhysicalPixelsOrderAndHistory()
     {
@@ -72,6 +108,85 @@ public sealed class BatchCaptureTests
         bar.Configure(false, false, false, otherActions: true, recording: true);
         Assert.Single(bar.CreateMoreMenu().Items);
     });
+
+    [Fact]
+    public void ContinuousWindowAcceptsTenImmediateGrabsAndDrainsThemInOrderWithoutActivating() => StaTestHost.Run(() =>
+    {
+        RectD area = new(-960, 0, 960, 540);
+        var frames = new List<BitmapSource>();
+        var writes = new List<int>();
+        var errors = new List<Exception>();
+        var allowSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var window = new ContinuousCaptureWindow(area, "Ctrl+Shift+C", region =>
+        {
+            Assert.Equal(area, region);
+            var image = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgr32, null, new byte[4], 4);
+            image.Freeze();
+            frames.Add(image);
+            return Task.FromResult(image);
+        }, () => Task.FromResult<RectD?>(area), async (image, _) =>
+        {
+            await allowSave.Task;
+            writes.Add(frames.IndexOf(image));
+        }, errors.Add);
+        bool activated = false;
+        window.Activated += (_, _) => activated = true;
+        try
+        {
+            // Exercise the real request/refresh path without displaying or reading the desktop.
+            typeof(ContinuousCaptureWindow).GetField("_excluded", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(window, true);
+            Assert.False(window.ShowActivated);
+            for (int i = 0; i < 10; i++) window.RequestCapture();
+            WindowDetectOverlayTests.PumpUntil(() => frames.Count == 10);
+            Assert.Empty(writes);
+            Assert.False(window.Drained.IsCompleted);
+        }
+        finally
+        {
+            allowSave.TrySetResult();
+            WindowDetectOverlayTests.PumpUntil(() => window.Drained.IsCompleted);
+            window.Close();
+        }
+        Assert.True(window.Drained.IsCompletedSuccessfully);
+        Assert.Empty(errors);
+        Assert.False(activated);
+        Assert.Equal(Enumerable.Range(0, 10), writes);
+    });
+
+    [Fact]
+    public async Task SeriesRecomputesTheMemoryBoundWhenTheAreaChangesAndStopsAtFifty()
+    {
+        var series = new CaptureSeries();
+        var image = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgr32, null, new byte[4], 4);
+        image.Freeze();
+        var errors = new List<Exception?>();
+        async Task Burst(int width, int height, int accepted)
+        {
+            series.SetArea(new RectD(0, 0, width, height));
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int grabs = 0;
+            bool Submit() => series.TryTake(() => { grabs++; return Task.FromResult(image); }, _ => gate.Task, errors.Add);
+            try
+            {
+                for (int i = 0; i < accepted; i++) Assert.True(Submit());
+                Assert.False(Submit());
+                Assert.Equal(accepted, grabs);
+                Assert.Throws<InvalidOperationException>(() => series.SetArea(new RectD(0, 0, 10, 10)));
+            }
+            finally { gate.TrySetResult(); }
+            await series.Drained;
+        }
+        await Burst(7680, 4320, 1);
+        await Burst(3840, 2160, 3);
+        await Burst(960, 540, 12);
+        await Burst(960, 540, 12);
+        await Burst(960, 540, 12);
+        await Burst(960, 540, 10);
+        Assert.Equal(50, series.Count);
+        Assert.False(series.CanTake);
+        Assert.All(errors, Assert.Null);
+    }
 
     [Fact]
     public async Task SeriesAcquiresBeforePriorWriteFinishesBoundsBacklogAndContinuesAfterFailure()

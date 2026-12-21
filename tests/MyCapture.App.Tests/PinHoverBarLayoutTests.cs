@@ -181,6 +181,7 @@ public sealed class PinHoverBarLayoutTests
             };
             pin.Show();
             pin.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
+            PinNativeSpeedTestWait.Until(() => pin.IsHoverBarShown);
             PinHoverBar bar = Assert.IsType<PinHoverBar>(pin.HoverBarForTest);
             Settle(pin);
             Settle(bar);

@@ -97,6 +97,15 @@ public static class ImageCodec
     public static byte[] EncodePng(BitmapSource bitmap, string? sourceUrl) =>
         PngSourceUrlMetadata.WithSourceUrl(EncodePng(bitmap), sourceUrl);
 
+    /// <summary>Fast lossless encoding for detached screen pixels during capture delivery.</summary>
+    public static byte[] EncodeCapturePng(BitmapSource bitmap, string? sourceUrl)
+    {
+        ArgumentNullException.ThrowIfNull(bitmap);
+        return ScreenPngEncoder.Supports(bitmap)
+            ? ScreenPngEncoder.Encode(bitmap, sourceUrl)
+            : EncodePng(bitmap, sourceUrl);
+    }
+
     public static byte[] EncodeJpeg(BitmapSource bitmap, int quality)
     {
         ArgumentNullException.ThrowIfNull(bitmap);

@@ -1,8 +1,10 @@
 using MyCapture.App.Themes;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using MyCapture.Core.Annotations;
 using MyCapture.Core.Primitives;
 using MyCapture.Platform.Capture;
@@ -63,8 +65,13 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     private Size _cachedRenderSize;
     private double _pixelsPerDip;
     private Point _deviceOffset;
+    private Vector _panOffset;
+    private double? _deviceZoom;
     private bool _frameLayoutValid;
     private PointD? _pointerPreviewPoint;
+    private DispatcherTimer? _gestureTimer;
+    private long _lastGesturePaint;
+    private static readonly TimeSpan GestureFrame = TimeSpan.FromMilliseconds(6);
 
     internal AnnotationEditorSurface(
         FrozenFrame frame,
@@ -98,7 +105,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         _cropEdgePen = new Pen(_selectionBrush, 2);
 
         AddVisualChild(_previewLayer);
-        _controller.VisualInvalidated += (_, _) => InvalidateVisual();
+        _controller.VisualInvalidated += (_, _) => RequestDocumentPaint();
         _controller.SelectionChanged += (_, _) => InvalidateVisual();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -141,7 +148,9 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
 
         // Hover feedback lives in its own layer above the document: a pointer move redraws only
         // that layer, never the capture, the annotations or their blur layers.
-        if (changed) RedrawPointerPreview();
+        if (changed && !(_controller.IsDrawingStroke && next.HasValue &&
+            (_gestureTimer?.IsEnabled == true || !IsArrangeValid)))
+            RedrawPointerPreview();
     }
 
     private AnnotationItem? _eraserTarget;
@@ -201,6 +210,8 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     {
         _frame = frame ?? throw new ArgumentNullException(nameof(frame));
         _cropRegion = cropRegion.Normalized();
+        _panOffset = default;
+        _deviceZoom = null;
         _frameLayoutValid = false;
         InvalidateVisual();
     }
@@ -213,6 +224,45 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     /// <summary>Top-left DIP of the fitted, letterboxed frame.</summary>
     internal Point FrameOrigin => FrameLayout.Origin;
 
+    internal Vector PanOffset => _panOffset;
+
+    // Physical screen pixels per image pixel. Null follows the fitted layout through
+    // resizes and DPI transitions. Explicit zoom keeps 100% at one device pixel.
+    internal double DeviceZoom => DipPerPixel * _pixelsPerDip;
+
+    internal void ZoomAt(Point anchor, double? zoom)
+    {
+        if (zoom is not null && (!double.IsFinite(zoom.Value) || zoom <= 0)) return;
+        (double scale, Point origin) = FrameLayout;
+        if (zoom is not null)
+        {
+            double fit = CalculateFrameLayout(RenderSize, new Size(_frame.PixelWidth, _frame.PixelHeight),
+                _pixelsPerDip, _deviceOffset).Scale * _pixelsPerDip;
+            zoom = Math.Clamp(zoom.Value, Math.Min(0.05, fit), 16);
+            if (_deviceZoom == zoom) return;
+        }
+        _deviceZoom = zoom;
+        _panOffset = default;
+        _frameLayoutValid = false;
+        if (zoom is not null && scale > 0)
+        {
+            // Preserve the source point under the cursor through the same transform
+            // used by drawing, hit tests, crop handles and live captions.
+            Point target = anchor - (anchor - origin) * (DipPerPixel / scale);
+            PanTo(target - FrameOrigin);
+        }
+        InvalidateVisual();
+        FrameLayoutChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    internal void PanTo(Vector offset)
+    {
+        if (_panOffset == offset) return;
+        _panOffset = offset;
+        _frameLayoutValid = false;
+        InvalidateVisual();
+    }
+
     private (double Scale, Point Origin) FrameLayout
     {
         get
@@ -222,13 +272,41 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
             // This cheap size check also covers that interval without consulting the tree.
             if (!_frameLayoutValid || _cachedRenderSize != renderSize)
             {
-                _cachedFrameLayout = CalculateFrameLayout(renderSize,
-                    new Size(_frame.PixelWidth, _frame.PixelHeight), _pixelsPerDip, _deviceOffset);
+                if (_deviceZoom is double zoom)
+                {
+                    double x = Math.Round((renderSize.Width * _pixelsPerDip - _frame.PixelWidth * zoom) / 2 + _deviceOffset.X);
+                    double y = Math.Round((renderSize.Height * _pixelsPerDip - _frame.PixelHeight * zoom) / 2 + _deviceOffset.Y);
+                    _cachedFrameLayout = (zoom / _pixelsPerDip,
+                        new Point((x - _deviceOffset.X) / _pixelsPerDip, (y - _deviceOffset.Y) / _pixelsPerDip));
+                }
+                else
+                {
+                    _cachedFrameLayout = CalculateFrameLayout(renderSize,
+                        new Size(_frame.PixelWidth, _frame.PixelHeight), _pixelsPerDip, _deviceOffset);
+                }
+                if (_panOffset != default)
+                {
+                    // Retain enough of the image to pick it back up. Snap the
+                    // translation to device pixels just like the fitted origin.
+                    (double scale, Point origin) = _cachedFrameLayout;
+                    _panOffset = new Vector(
+                        ClampPan(_panOffset.X, origin.X, _frame.PixelWidth * scale, renderSize.Width),
+                        ClampPan(_panOffset.Y, origin.Y, _frame.PixelHeight * scale, renderSize.Height));
+                    _cachedFrameLayout = (scale, origin + _panOffset);
+                }
                 _cachedRenderSize = renderSize;
                 _frameLayoutValid = true;
             }
             return _cachedFrameLayout;
         }
+    }
+
+    private double ClampPan(double offset, double origin, double frame, double viewport)
+    {
+        double visible = Math.Min(48, Math.Min(frame, viewport));
+        double lower = Math.Ceiling((visible - frame - origin) * _pixelsPerDip);
+        double upper = Math.Floor((viewport - visible - origin) * _pixelsPerDip);
+        return Math.Clamp(Math.Round(offset * _pixelsPerDip), Math.Min(0, lower), Math.Max(0, upper)) / _pixelsPerDip;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -237,7 +315,54 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         RefreshDeviceOffset(invalidateVisual: true);
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e) => LayoutUpdated -= OnLayoutUpdated;
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        LayoutUpdated -= OnLayoutUpdated;
+        if (_gestureTimer?.IsEnabled == true) InvalidateVisual();
+        ResetGesturePaint();
+    }
+
+    // WPF can run layout and OnRender for every raw mouse sample. Keep the first
+    // move immediate, then combine only paints, never points or resize operations.
+    // A one-shot timer paints the last point if the user pauses before releasing.
+    private void RequestDocumentPaint()
+    {
+        if (!IsVisible || !(_controller.IsDrawingStroke || _controller.IsResizingShape))
+        {
+            ResetGesturePaint();
+            InvalidateVisual();
+            return;
+        }
+
+        long now = Stopwatch.GetTimestamp();
+        TimeSpan remaining = GestureFrame - Stopwatch.GetElapsedTime(_lastGesturePaint, now);
+        if (_lastGesturePaint == 0 || remaining <= TimeSpan.Zero)
+        {
+            _gestureTimer?.Stop();
+            _lastGesturePaint = now;
+            InvalidateVisual();
+            return;
+        }
+        if (_gestureTimer is null)
+        {
+            _gestureTimer = new DispatcherTimer(DispatcherPriority.Render, Dispatcher);
+            _gestureTimer.Tick += (_, _) =>
+            {
+                _gestureTimer.Stop();
+                _lastGesturePaint = Stopwatch.GetTimestamp();
+                InvalidateVisual();
+            };
+        }
+        if (_gestureTimer.IsEnabled) return;
+        _gestureTimer.Interval = remaining;
+        _gestureTimer.Start();
+    }
+
+    private void ResetGesturePaint()
+    {
+        _gestureTimer?.Stop();
+        _lastGesturePaint = 0;
+    }
 
     private void OnLayoutUpdated(object? sender, EventArgs e) => RefreshDeviceOffset(invalidateVisual: true);
 
@@ -391,6 +516,27 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
                 _cropRegion.Width * scale,
                 _cropRegion.Height * scale);
         }
+    }
+
+    /// <summary>Sample the visible document, including privacy layers but not editor handles or pointer feedback.</summary>
+    internal ColorRgba SampleCanvasPixel(int x, int y)
+    {
+        // Render just one source pixel at its native resolution. Compositing the same
+        // layers as the live canvas also keeps a pending blur's opaque cover in place.
+        var visual = new DrawingVisual();
+        using (DrawingContext dc = visual.RenderOpen())
+        {
+            dc.PushTransform(new TranslateTransform(-x, -y));
+            dc.DrawImage(_frame.Bitmap, new Rect(0, 0, _frame.PixelWidth, _frame.PixelHeight));
+            _renderer.Render(dc, _controller.Document, _pixelsPerDip, blurSource: _frame.Bitmap);
+            SourceWindowTitleRenderer.Draw(dc, SourceWindowTitle, _cropRegion.Width, _cropRegion.Height);
+            dc.Pop();
+        }
+        var target = new RenderTargetBitmap(1, 1, 96, 96, PixelFormats.Pbgra32);
+        target.Render(visual);
+        var pixel = new byte[4];
+        new FormatConvertedBitmap(target, PixelFormats.Bgra32, null, 0).CopyPixels(pixel, 4, 0);
+        return new ColorRgba(pixel[3], pixel[2], pixel[1], pixel[0]);
     }
 
     protected override void OnRender(DrawingContext dc)

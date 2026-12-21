@@ -14,8 +14,7 @@ internal sealed record SavedCaptureImage(BitmapSource Image, Guid Id, long Revis
 /// <remarks>
 /// <para>
 /// This is the hand-off point between the in-place editor and the persistence /
-/// clipboard / export layer. The editor never writes a file, touches the clipboard,
-/// or re-captures the desktop itself: it hands over the frozen selected pixels, the
+/// clipboard / export layer. The editor hands over the frozen selected pixels, the
 /// live annotation document, the in-memory decoded bitmaps for any inserted images,
 /// the on-disk source paths of those images, and the <see cref="Action"/> the user
 /// asked for, and lets the consumer decide what to persist.

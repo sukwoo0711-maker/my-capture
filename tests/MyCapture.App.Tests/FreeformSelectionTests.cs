@@ -23,11 +23,13 @@ namespace MyCapture.App.Tests;
 public sealed class FreeformSelectionTests
 {
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public void EditKeepsSeparateStrokesMovesAndUndoesThenCutsOutAPolygon(bool native, bool pin) => StaTestHost.Run(() =>
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    public void EditKeepsSeparateStrokesMovesAndUndoesThenCutsOutAPolygon(bool native, bool pin, bool switchTools) => StaTestHost.Run(() =>
     {
         PointD cursor = new(50, 100);
         FrozenFrame frame = Overlay.Frame();
@@ -35,6 +37,7 @@ public sealed class FreeformSelectionTests
         using var owner = native ? new NativeCaptureOverlay(frame.ScreenBounds, false, false)
         {
             ReadCursor = () => cursor, PlaceCursor = _ => false, ReadMonitors = () => [monitor],
+            TextCaptureAvailable = true, OffersOtherActions = true, CopyColorText = _ => Task.FromResult(true),
         } : null;
         var view = native ? null : new CaptureOverlayView(frame, showMagnifier: false);
         BitmapSource? output = null;
@@ -76,6 +79,7 @@ public sealed class FreeformSelectionTests
             else
             {
                 Configure(view!, () => cursor);
+                view!.OffersOtherActions = true;
                 Render(view!);
                 view!.SelectionConfirmed += (_, result) =>
                 {
@@ -90,6 +94,21 @@ public sealed class FreeformSelectionTests
             Draw(new(50, 100), new(150, 100), new(150, 200), new(50, 200));
             Draw(new(200, 100), new(250, 100), new(250, 150), new(200, 150));
             Draw(new(300, 100), new(350, 100), new(300, 150));
+            if (switchTools)
+            {
+                Command(Key.F);
+                Assert.Null(owner is not null ? owner.Selection : view!.Selection);
+                Command(Key.F);
+                Assert.Equal(new RectD(50, 100, 300, 100), owner is not null ? owner.Selection : view!.Selection);
+                owner?.BeginSelection(cursor);
+                view?.SimulatePointerDown();
+                cursor = new(400, 200);
+                owner?.MoveSelection(cursor);
+                view?.SimulatePointerMove();
+                Command(Key.Back);
+                Command(Key.Escape);
+                Assert.Equal(new RectD(50, 100, 300, 100), owner is not null ? owner.Selection : view!.Selection);
+            }
             Command(Key.Z, ModifierKeys.Control);
             Command(Key.Right, ModifierKeys.Control);
             Command(Key.Down);
@@ -98,6 +117,16 @@ public sealed class FreeformSelectionTests
             Command(Key.P);
             Draw(new PointD(80, 120));
             Draw(new PointD(110, 120));
+            if (switchTools)
+            {
+                foreach (Key tool in new[] { Key.T, Key.C, Key.S })
+                {
+                    Command(tool);
+                    Assert.Null(owner is not null ? owner.Selection : view!.Selection);
+                    Command(Key.F);
+                    Assert.True(owner?.FreeformStrokeActive ?? view!.FreeformDrawing);
+                }
+            }
             Draw(new PointD(190, 160));
             Command(Key.Back);
             Draw(new PointD(110, 160));
@@ -119,6 +148,99 @@ public sealed class FreeformSelectionTests
         finally { view?.ReleaseResources(); }
     });
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SwitchingMidDragRestoresEachDraftWithoutRearmingTheOldRelease(bool native) => StaTestHost.Run(() =>
+    {
+        PointD cursor = new(50, 100);
+        FrozenFrame frame = Overlay.Frame();
+        using var owner = native ? new NativeCaptureOverlay(frame.ScreenBounds, false, false)
+        {
+            ReadCursor = () => cursor, PlaceCursor = _ => false,
+            ReadMonitors = () => [new MonitorInfo("fixture", frame.ScreenBounds, frame.ScreenBounds, 96, true)],
+        } : null;
+        CaptureOverlayView? view = native ? null : View(() => cursor);
+        int count = 0;
+        FreeformMask? result = null;
+        void Toggle()
+        {
+            if (owner is not null) owner.HandleKey(Key.F, ModifierKeys.None);
+            else Press(view!, Key.F);
+        }
+        void Down() { owner?.BeginSelection(cursor); view?.SimulatePointerDown(); }
+        void Move(int x, int y) { cursor = new(x, y); owner?.MoveSelection(cursor); view?.SimulatePointerMove(); }
+        void Up() { owner?.EndSelection(cursor); view?.SimulatePointerUp(); }
+        try
+        {
+            if (owner is not null)
+            {
+                owner.AttachFrame(frame);
+                owner.SelectionCompleted += (_, e) => { count++; result = e.Freeform; };
+            }
+            else
+            {
+                Render(view!);
+                view!.SelectionConfirmed += (_, e) => { count++; result = e.FreeformMask; };
+            }
+            Down();
+            Move(150, 200);
+            Toggle();
+            Up();
+            Assert.Null(owner is not null ? owner.Selection : view!.Selection);
+            cursor = new(200, 100);
+            Down();
+            Move(350, 100);
+            Move(350, 250);
+            Toggle();
+            Assert.Equal(new RectD(50, 100, 100, 100), owner is not null ? owner.Selection : view!.Selection);
+            Toggle();
+            Move(590, 330);
+            Up();
+            Assert.Equal(0, count);
+            Assert.True(owner?.FreeformStrokeActive ?? view!.FreeformDrawing);
+            cursor = new(200, 250);
+            Down();
+            Up();
+            Assert.Equal(1, count);
+            Assert.NotNull(result);
+            Assert.Equal(new RectD(200, 100, 150, 150), result.Bounds);
+            Assert.All(result.Coverage, alpha => Assert.Equal((byte)255, alpha));
+            Assert.False(owner?.FreeformStrokeActive ?? view!.FreeformDrawing);
+        }
+        finally { view?.ReleaseResources(); }
+    });
+
+    [Fact]
+    public void QueuedRectangleCompletionCannotConfirmARestoredMaskAndEscapeDropsIt() => StaTestHost.Run(() =>
+    {
+        PointD cursor = new(100, 100);
+        CaptureOverlayView view = View(() => cursor);
+        int confirmed = 0;
+        view.SelectionConfirmed += (_, _) => confirmed++;
+        try
+        {
+            Render(view);
+            Press(view, Key.F);
+            Press(view, Key.E);
+            Draw([new(100, 100), new(160, 100), new(160, 160)], view, point => cursor = point);
+            Press(view, Key.F);
+            Draw([new(250, 150), new(350, 250)], view, point => cursor = point);
+            Press(view, Key.F);
+            view.Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => { }));
+            Assert.Equal(0, confirmed);
+            Assert.Equal(new RectD(100, 100, 60, 60), view.Selection);
+            Press(view, Key.Escape);
+            Press(view, Key.F);
+            Assert.Equal(new RectD(250, 150, 100, 100), view.Selection);
+            Press(view, Key.F);
+            Press(view, Key.Enter);
+            Assert.Null(view.Selection);
+            Assert.Equal(0, confirmed);
+        }
+        finally { view.ReleaseResources(); }
+    });
+
     [Fact]
     public void StabilizerFiltersSmallJitterAndLeavesLongEdgesAndPolygonVerticesExact()
     {
@@ -130,6 +252,111 @@ public sealed class FreeformSelectionTests
         Assert.Equal(far, edit.Filter(start, far));
         Assert.True(FreeformEditSession.Handle(ref edit, Key.P, ModifierKeys.None, [], frame));
         Assert.Equal(near, edit!.Filter(start, near));
+    }
+
+    [Fact]
+    public void RewindingAShortTailIgnoresReleaseJitterInsideTheMarker()
+    {
+        PointD tip = new(70, 72);
+        PointD? cursor = new PointD(74, 72);
+        PointD sample = new(75, 72);
+        Assert.False(FreeformRewind.TryResume(ref cursor, tip, ref sample));
+        sample = new(74, 73);
+        Assert.False(FreeformRewind.TryResume(ref cursor, tip, ref sample));
+        sample = new(71, 84);
+        Assert.True(FreeformRewind.TryResume(ref cursor, tip, ref sample));
+        Assert.Null(cursor);
+        Assert.Equal(new PointD(71, 84), sample);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void RepeatedBackspaceTrimsDensePenWithoutBridgingUntilThePointerCrossesTheTip(bool native, bool resume)
+        => StaTestHost.Run(() =>
+    {
+        PointD cursor = new(100, 100);
+        FrozenFrame frame = Overlay.Frame();
+        using var owner = native ? new NativeCaptureOverlay(frame.ScreenBounds, false, false)
+        {
+            ReadCursor = () => cursor, PlaceCursor = _ => false,
+            ReadMonitors = () => [new MonitorInfo("fixture", frame.ScreenBounds, frame.ScreenBounds, 96, true)],
+        } : null;
+        CaptureOverlayView? view = native ? null : View(() => cursor);
+        FreeformMask? result = null;
+        void Move(int x, int y) { cursor = new(x, y); owner?.MoveSelection(cursor); view?.SimulatePointerMove(); }
+        void Back()
+        {
+            if (owner is not null) Assert.True(owner.HandleKey(Key.Back, ModifierKeys.None));
+            else
+            {
+                KeyEventArgs key = Overlay.KeyArgs(Key.Back);
+                view!.HandleKeyDown(key, ModifierKeys.None);
+                Assert.True(key.Handled);
+            }
+        }
+        try
+        {
+            if (owner is not null)
+            {
+                owner.AttachFrame(frame);
+                owner.SelectionCompleted += (_, e) => result = e.Freeform;
+                owner.SelectMode(CaptureSelectorMode.Freeform);
+                owner.BeginSelection(cursor);
+            }
+            else
+            {
+                Render(view!);
+                view!.SelectionConfirmed += (_, e) => result = e.FreeformMask;
+                Press(view, Key.F);
+                view.SimulatePointerDown();
+            }
+            Move(300, 100);
+            Move(300, 200);
+            for (int x = 299; x >= 52; x--) Move(x, 200);
+            Back();
+            Back();
+            Assert.Equal(new RectD(100, 100, 200, 100), owner is not null ? owner.Selection : view!.FreeformStrokeBounds);
+            Assert.Null(result);
+            var expected = new List<PointD> { new(100, 100), new(300, 100), new(300, 200), new(100, 200) };
+            if (resume)
+            {
+                Move(80, 220);
+                Move(120, 180); // The diagonal crosses (100, 200) between mouse messages.
+                Move(120, 120);
+                expected.Add(new(120, 180));
+                expected.Add(new(120, 120));
+            }
+            owner?.EndSelection(cursor);
+            view?.SimulatePointerUp();
+            Assert.NotNull(result);
+            FreeformMask reference = FreeformMask.Create(expected, frame.ScreenBounds)!;
+            Assert.Equal(reference.Bounds, result.Bounds);
+            Assert.Equal(reference.Coverage, result.Coverage);
+        }
+        finally { view?.ReleaseResources(); }
+    });
+
+    [Fact]
+    public void SmoothingFollowsSpeedAndKeepsTheTurnAndFinalSampleExact()
+    {
+        long second = System.Diagnostics.Stopwatch.Frequency;
+        PointD start = new(20, 20), first = new(24, 20), next = new(28, 20), turn = new(28, 24);
+        FreeformEditSession? edit = new();
+        Assert.Equal(first, edit.Filter(start, first, 0, out _));
+        FreeformEditSession.Handle(ref edit, Key.G, ModifierKeys.None, [], new RectD(0, 0, 640, 360));
+        PointD a = edit!.Filter(start, first, 0, out _);
+        PointD slow = edit.Filter(a, next, second / 5, out _);
+        Assert.InRange(slow.X, a.X, next.X - .1);
+        Assert.Equal(turn, edit.Filter(slow, turn, second / 4, out PointD corner));
+        Assert.Equal(next, corner);
+        edit.ResetFilter();
+        a = edit.Filter(start, first, 0, out _);
+        Assert.Equal(next, edit.Filter(a, next, second / 1000, out _));
+        PointD final = next.Offset(1, 0);
+        Assert.Equal(final, edit.Filter(next, final, second, out _, finish: true));
     }
 
     [Theory]

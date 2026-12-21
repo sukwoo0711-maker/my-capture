@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using MyCapture.App.Editing;
@@ -231,7 +232,8 @@ public sealed class EditorColorFlyoutApplyInputTests : KoreanCaptionTest
     });
 
     private static Button ApplyButton(AnnotationEditorControl editor) =>
-        Descendants(editor.CustomColorFlyoutContentForTest).OfType<Button>().Single();
+        Descendants(editor.CustomColorFlyoutContentForTest).OfType<Button>()
+            .Single(button => AutomationProperties.GetAutomationId(button) == "AnnotationCustomColorApply");
 
     private static void AssertApplied(EditorWindowHost host, string hex)
     {

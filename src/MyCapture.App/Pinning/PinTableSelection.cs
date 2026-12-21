@@ -2,7 +2,7 @@ using System.Text;
 
 namespace MyCapture.App.Pinning;
 
-internal sealed class PinTableSelection
+internal sealed partial class PinTableSelection
 {
     internal const int MaxRows = 200;
     internal const int MaxColumns = 32;
@@ -30,10 +30,10 @@ internal sealed class PinTableSelection
             var cellRow = new List<CellRange>();
             while (true)
             {
-                CellRange cell = ReadCellRange(ref index);
+                CellRange cell = ReadCellRange(_original, ref index);
                 if (row.Count < MaxColumns)
                 {
-                    row.Add(ReadCell(cell, MaxCellPreviewCharacters, out bool cellTruncated));
+                    row.Add(ReadCell(_original, cell, MaxCellPreviewCharacters, out bool cellTruncated));
                     cellRow.Add(cell);
                     truncated |= cellTruncated;
                 }
@@ -146,22 +146,22 @@ internal sealed class PinTableSelection
         _selection = null;
     }
 
-    private CellRange ReadCellRange(ref int index)
+    private static CellRange ReadCellRange(string source, ref int index)
     {
         int start = index;
-        bool quoted = index < _original.Length && _original[index] == '"';
+        bool quoted = index < source.Length && source[index] == '"';
         bool inQuotes = quoted;
         if (quoted)
         {
             index++;
         }
 
-        while (index < _original.Length)
+        while (index < source.Length)
         {
-            char current = _original[index];
+            char current = source[index];
             if (inQuotes && current == '"')
             {
-                if (index + 1 < _original.Length && _original[index + 1] == '"')
+                if (index + 1 < source.Length && source[index + 1] == '"')
                 {
                     index += 2;
                     continue;
@@ -180,7 +180,7 @@ internal sealed class PinTableSelection
         return new(start, index - start, quoted);
     }
 
-    private string ReadCell(CellRange cell, int maxCharacters, out bool truncated)
+    private static string ReadCell(string source, CellRange cell, int maxCharacters, out bool truncated)
     {
         int end = cell.Start + cell.Length;
         int index = cell.Start + (cell.Quoted ? 1 : 0);
@@ -190,10 +190,10 @@ internal sealed class PinTableSelection
 
         while (index < end)
         {
-            char current = _original[index++];
+            char current = source[index++];
             if (inQuotes && current == '"')
             {
-                if (index < end && _original[index] == '"')
+                if (index < end && source[index] == '"')
                 {
                     index++;
                 }
@@ -228,7 +228,7 @@ internal sealed class PinTableSelection
 
     private string GetCellValue(int row, int column) =>
         column < _cells[row].Length
-            ? ReadCell(_cells[row][column], int.MaxValue, out _)
+            ? ReadCell(_original, _cells[row][column], int.MaxValue, out _)
             : string.Empty;
 
     private static void AppendTsvCell(StringBuilder text, string value)

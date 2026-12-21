@@ -205,19 +205,50 @@ public sealed class NativeSelectorFreeformTests(ITestOutputHelper output)
         dib.BeginFreeform();
         long initial = dib.PixelsUpdated;
         PointD a = new(10, 10), b = new(60, 10), c = new(10, 60);
-        dib.AppendFreeformTriangle(a, b, c, IntPtr.Zero);
+        dib.AppendFreeformTriangle(a, b, c);
         long single = dib.PixelsUpdated;
         Assert.InRange(single - initial, 1, 50 * 50);
         AssertPixel(dib, 15, 15, 40, 80, 160);
         AssertPixel(dib, 100, 100, 20, 40, 80);
-        dib.AppendFreeformTriangle(a, b, c, IntPtr.Zero);
+        dib.AppendFreeformTriangle(a, b, c);
         Assert.Equal(single, dib.PixelsUpdated); // Winding 1 -> 2 does not change brightness.
-        dib.AppendFreeformTriangle(a, c, b, IntPtr.Zero);
+        dib.AppendFreeformTriangle(a, c, b);
         Assert.Equal(single, dib.PixelsUpdated); // Winding 2 -> 1 remains selected.
         AssertPixel(dib, 15, 15, 40, 80, 160);
-        dib.AppendFreeformTriangle(a, c, b, IntPtr.Zero);
+        dib.AppendFreeformTriangle(a, c, b);
         AssertPixel(dib, 15, 15, 20, 40, 80);
         Assert.Equal(Pixels(Source()), Pixels(source));
+    });
+
+    [Fact]
+    public void ReturningPlainSpansMatchTheStampedPathThroughReversalsAndUndo() => StaTestHost.Run(() =>
+    {
+        BitmapSource source = Source();
+        var dimmer = new SolidColorBrush(Color.FromArgb(133, 17, 23, 43));
+        using var fast = new NativeSelectorDib(source, dimmer);
+        using var reference = new NativeSelectorDib(source, dimmer);
+        // A transparent stamp forces the original, fully composited path.
+        reference.SetStamps([new NativeSelectorStamp(new Int32Rect(0, 0, 1, 1), new byte[4])]);
+        var anchor = new NativeSelectorStamp(new Int32Rect(27, 22, 2, 2), Enumerable.Repeat((byte)255, 16).ToArray());
+        fast.SetAnchorStamp(anchor);
+        reference.SetAnchorStamp(anchor);
+        fast.BeginFreeform();
+        reference.BeginFreeform();
+        byte[] actual = new byte[fast.ByteLength], expected = new byte[actual.Length];
+        PointD[] path = [new(6, 4), new(148, 10), new(5, 110), new(130, 70),
+            new(106.25, 9.5), new(140, 113), new(9, 15), new(70, 118)];
+        void Step(int i, bool undo)
+        {
+            fast.AppendFreeformTriangle(path[0], path[i - 1], path[i], undo);
+            reference.AppendFreeformTriangle(path[0], path[i - 1], path[i], undo);
+            Marshal.Copy(fast.Bits, actual, 0, actual.Length);
+            Marshal.Copy(reference.Bits, expected, 0, expected.Length);
+            Assert.True(actual.AsSpan().SequenceEqual(expected), $"Triangle {i}, undo {undo}");
+        }
+        for (int i = 2; i < path.Length; i++) Step(i, false);
+        for (int i = path.Length - 1; i >= 2; i--) Step(i, true);
+        Assert.True(fast.PixelsDimmedInPlace > 0);
+        Assert.Equal(fast.PixelsUpdated, reference.PixelsUpdated - 1);
     });
 
     [Fact]
@@ -300,6 +331,40 @@ public sealed class NativeSelectorFreeformTests(ITestOutputHelper output)
     });
 
     [Fact]
+    public void BusyMagnifierRetriesTheLastFreeformPointerWithoutAnotherMove() => StaTestHost.Run(() =>
+    {
+        FrozenFrame frame = CaptureCueEvidenceTests.Desktop();
+        using var overlay = new NativeCaptureOverlay(frame.ScreenBounds, false, true)
+        {
+            ChromeStrategy = NativeSelectorChromeStrategy.Parallel,
+            ReadCursor = () => new PointD(50, 50),
+            PlaceCursor = _ => false,
+            ReadMonitors = () => [new("Synthetic", frame.ScreenBounds, frame.ScreenBounds, 96, true)],
+        };
+        overlay.AttachFrame(frame);
+        var chrome = Assert.IsType<NativeSelectorChrome>(overlay.Chrome);
+        overlay.SelectMode(CaptureSelectorMode.Freeform);
+        overlay.BeginSelection(new PointD(50, 50));
+        chrome.MagnifierBusyForTest = true;
+        RectD before = chrome.MagnifierImageBoundsForTest;
+        PointD[] path = [new(50, 50), new(220, 300), new(440, 140), new(710, 390)];
+        foreach (PointD point in path.Skip(1))
+        {
+            _ = SendMessage(overlay.Handle, 0x0200, new IntPtr(1), new IntPtr((int)point.X | ((int)point.Y << 16)));
+            overlay.FlushFreeformFeedback();
+            Assert.Equal(before, chrome.MagnifierImageBoundsForTest);
+        }
+        Assert.Equal(path, overlay.FreeformPoints);
+        chrome.MagnifierBusyForTest = false;
+        overlay.FlushFreeformFeedback();
+        RectD updated = chrome.MagnifierImageBoundsForTest;
+        Assert.NotEqual(before, updated);
+        Assert.True(updated.Left > path[^1].X);
+        Assert.True(updated.Top > path[^1].Y);
+        Assert.Equal(path, overlay.FreeformPoints);
+    });
+
+    [Fact]
     public void MagnifierKeepsTheLeftEdgeOfTheStrokeVisibleIfItFitsOutside() => StaTestHost.Run(() =>
     {
         FrozenFrame frame = CaptureCueEvidenceTests.Desktop();
@@ -322,6 +387,61 @@ public sealed class NativeSelectorFreeformTests(ITestOutputHelper output)
         Assert.False(image.IsEmpty);
         Assert.InRange(image.Left, 0, 430 - image.Width);
     });
+
+    [Fact]
+    public void SweptUpdatesMatchAFullRepaintEvenAcrossOldSegmentsAndReversals() => StaTestHost.Run(() =>
+    {
+        using var overlay = Create();
+        overlay.SelectMode(CaptureSelectorMode.Freeform);
+        using var partial = new NativeSelectorDib(overlay.Frame!.Bitmap, new SolidColorBrush(Colors.Transparent));
+        using var complete = new NativeSelectorDib(overlay.Frame.Bitmap, new SolidColorBrush(Colors.Transparent));
+        var updated = new byte[partial.ByteLength];
+        var expected = new byte[complete.ByteLength];
+        PointD At(int i) => new(Math.Round(80 + 79 * Math.Sin(i * Math.Tau / 219)),
+            Math.Round(60 + 59 * Math.Sin(i * Math.Tau / 139)));
+        PointD origin = At(0);
+        overlay.BeginSelection(origin);
+        overlay.PaintTo(partial.Dc);
+        for (int index = 1; index <= 520; index += 13)
+        {
+            var sweep = new NativeCaptureOverlay.FreeformSweep(origin, index == 1 ? At(index) : At(index - 1));
+            for (int i = index; i < index + 13; i++)
+            {
+                PointD tip = At(i);
+                overlay.MoveSelection(tip);
+                sweep = sweep.Include(tip);
+            }
+            for (int i = 0; i < sweep.SliceCount; i++)
+            {
+                var (min, max) = sweep.Slice(i, sweep.SliceCount);
+                int saved = SaveDC(partial.Dc);
+                Assert.NotEqual(0, saved);
+                try
+                {
+                    Assert.NotEqual(0, IntersectClipRect(partial.Dc,
+                        (int)Math.Floor(min.X) - 2, (int)Math.Floor(min.Y) - 2,
+                        (int)Math.Ceiling(max.X) + 3, (int)Math.Ceiling(max.Y) + 3));
+                    overlay.PaintTo(partial.Dc);
+                }
+                finally { Assert.True(RestoreDC(partial.Dc, saved)); }
+            }
+            overlay.PaintTo(complete.Dc);
+            Marshal.Copy(partial.Bits, updated, 0, updated.Length);
+            Marshal.Copy(complete.Bits, expected, 0, expected.Length);
+            Assert.True(updated.AsSpan().SequenceEqual(expected), $"Stale pixel in batch starting at {index}");
+        }
+        var vertices = Enumerable.Range(0, 521).Select(At).ToArray();
+        // Rounding may repeat a pixel at a turn. Preserve every nonconsecutive revisit.
+        Assert.Equal(vertices.Where((point, i) => i == 0 || point != vertices[i - 1]), overlay.FreeformPoints);
+        Assert.True(overlay.DiscardFreeformStroke());
+        overlay.BeginSelection(new PointD(88, 54));
+        overlay.MoveSelection(new PointD(88, 112));
+        Assert.Equal(2, overlay.FreeformPoints.Count);
+    });
+
+    [DllImport("gdi32.dll")] private static extern int SaveDC(IntPtr dc);
+    [DllImport("gdi32.dll")] private static extern bool RestoreDC(IntPtr dc, int saved);
+    [DllImport("gdi32.dll")] private static extern int IntersectClipRect(IntPtr dc, int left, int top, int right, int bottom);
 
     [Fact]
     public void DenseDesktopStrokePreservesTheMaskAndPreview() => StaTestHost.Run(() =>

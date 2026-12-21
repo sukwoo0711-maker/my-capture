@@ -1494,6 +1494,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\App.xaml.cs</comment>
   </data>
   <data name="ScrollCapture_CancelHintEsc" xml:space="preserve"><value>To cancel, press Esc or choose Cancel scrolling capture from the tray menu.</value></data>
+  <data name="ScrollCapture_FinishHint" xml:space="preserve"><value>Press Enter to save the portion stitched so far.</value></data>
   <data name="Text_8300472A5BE3" xml:space="preserve">
     <value>Save a PNG at its original resolution in the configured quick save folder.</value>
     <comment>src\MyCapture.App\Pinning\PinWindow.cs</comment>
@@ -3368,8 +3369,8 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Pin.Group.Help" xml:space="preserve"><value>Drag a pin or use the arrow keys to move all visible pins in its group.</value></data>
   <data name="Pin.Group.Add" xml:space="preserve"><value>Add a pin to the group</value></data>
   <data name="Pin.Group.All" xml:space="preserve"><value>Add all ungrouped pins</value></data>
-  <data name="Pin.Group.Candidate" xml:space="preserve"><value>Pin {0} · {1} × {2}</value></data>
-  <data name="Pin.Group.Join" xml:space="preserve"><value>Join pin {0}’s group · {1} × {2}</value></data>
+  <data name="Pin.Group.Candidate" xml:space="preserve"><value>Pin {0} · {1}</value></data>
+  <data name="Pin.Group.Join" xml:space="preserve"><value>Join pin {0}’s group · {1}</value></data>
   <data name="Pin.Group.Row" xml:space="preserve"><value>Arrange in a row</value></data>
   <data name="Pin.Group.Column" xml:space="preserve"><value>Arrange in a column</value></data>
   <data name="Pin.Group.SpaceAcross" xml:space="preserve"><value>Distribute horizontally</value></data>
@@ -4135,6 +4136,9 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="SettingsStructure_Backup" xml:space="preserve"><value>Backup &amp; previous data</value></data>
   <data name="SettingsStructure_AdditionalShortcuts" xml:space="preserve"><value>Additional shortcuts</value></data>
   <data name="SettingsStructure_ShortcutConflicts" xml:space="preserve"><value>Key priority &amp; conflicts</value></data>
+  <data name="Hotkey.Exclusions" xml:space="preserve"><value>Programs that keep their shortcuts</value></data>
+  <data name="Hotkey.ExclusionsHint" xml:space="preserve"><value>MyCapture shortcuts are paused while these programs are active. Enter executable names separated by commas, such as Code.exe, WindowsTerminal.exe.</value></data>
+  <data name="Hotkey.ExclusionsInvalid" xml:space="preserve"><value>Enter .exe file names separated by commas, without folder paths.</value></data>
   <data name="SettingsStructure_Library" xml:space="preserve"><value>Library</value></data>
   <data name="SettingsStructure_Guide" xml:space="preserve"><value>See the difference</value></data>
   <data name="SettingsStructure_Compare" xml:space="preserve"><value>Compare results</value></data>
@@ -4311,6 +4315,21 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="Combine.Grid" xml:space="preserve"><value>Grid</value></data>
   <data name="Combine.Gap" xml:space="preserve"><value>Gap (px)</value></data>
   <data name="Combine.Columns" xml:space="preserve"><value>Columns</value></data>
+  <data name="Editor.Eyedropper" xml:space="preserve"><value>Eyedropper</value></data>
+  <data name="Editor.EyedropperHint" xml:space="preserve"><value>Pick a color from the canvas. Press Esc to cancel.</value></data>
+  <data name="Editor.ZoomHint" xml:space="preserve"><value>Zoom with Ctrl+wheel. Press Ctrl+0 to fit or Ctrl+1 for actual size.</value></data>
+  <data name="Editor.PasteUnavailable" xml:space="preserve"><value>Couldn’t paste an image or text from the clipboard.</value></data>
+  <data name="Editor.Paste" xml:space="preserve"><value>Paste image or text</value></data>
+  <data name="Combine.Height" xml:space="preserve"><value>Match height (px)</value></data>
+  <data name="Combine.InvalidHeight" xml:space="preserve"><value>Enter a whole number from 1 to {0} px for the height.</value></data>
+  <data name="Gallery.Preview.Hint" xml:space="preserve"><value>← → Browse    F3 Pin    E Edit    Esc Close</value></data>
+  <data name="GifExport.CopyFile" xml:space="preserve"><value>Copy GIF file</value></data>
+  <data name="GifExport.CopiedFile" xml:space="preserve"><value>GIF file copied.</value></data>
+  <data name="GifExport.CopyFailed" xml:space="preserve"><value>Couldn’t copy the GIF file.</value></data>
+  <data name="Gallery.Compare.Diff" xml:space="preserve"><value>Highlight changes</value></data>
+  <data name="Gallery.Compare.Count" xml:space="preserve"><value>{0:N0} different pixels</value></data>
+  <data name="Gallery.Compare.Same" xml:space="preserve"><value>Identical</value></data>
+  <data name="Gallery.Compare.Calculating" xml:space="preserve"><value>Comparing</value></data>
   <data name="Combine.Width" xml:space="preserve"><value>Match width (px)</value></data>
   <data name="Combine.Numbered" xml:space="preserve"><value>Number each image</value></data>
   <data name="Combine.Preview" xml:space="preserve"><value>Combined image preview</value></data>
@@ -5740,8 +5759,27 @@ Install the model?</value></data>
   <data name="Pin_Collapse" xml:space="preserve"><value>Collapse</value></data>
   <data name="Pin_Expand" xml:space="preserve"><value>Expand</value></data>
   <data name="Pin_CollapseGesture" xml:space="preserve"><value>Shift+double-click</value></data>
-  <data name="Pin_CollapsedTip" xml:space="preserve"><value>Double-click to expand the pin.</value></data>
+  <data name="Pin_CollapsedTip" xml:space="preserve"><value>Double-click to expand the pin. Hold Alt over the pin for a preview.</value></data>
+  <data name="Pin_Peek" xml:space="preserve"><value>Preview collapsed pin</value></data>
+  <data name="Pin_PeekGesture" xml:space="preserve"><value>Alt+hover</value></data>
+  <data name="Pin_Extract" xml:space="preserve"><value>Extract text and tables</value></data>
+  <data name="Pin_ExportTable" xml:space="preserve"><value>Copy as</value></data>
+  <data name="Pin_MarkdownTable" xml:space="preserve"><value>Markdown table</value></data>
+  <data name="Pin_CsvTable" xml:space="preserve"><value>CSV</value></data>
+  <data name="Pin_JsonTable" xml:space="preserve"><value>JSON array</value></data>
+  <data name="Pin_ExportLarge" xml:space="preserve"><value>The table is too large. Select fewer cells with F2 and try again.</value></data>
+  <data name="Pin_Refresh" xml:space="preserve"><value>Recapture original area</value></data>
+  <data name="Pin_UndoRefresh" xml:space="preserve"><value>Undo recapture</value></data>
+  <data name="Pin_RefreshUnavailable" xml:space="preserve"><value>The original display or its scale has changed. This area cannot be recaptured.</value></data>
+  <data name="Pin_RefreshFailed" xml:space="preserve"><value>The original area could not be recaptured.</value></data>
+  <data name="Pin_RefreshEdited" xml:space="preserve"><value>Close the editor and try again.</value></data>
+  <data name="Pin_Refreshed" xml:space="preserve"><value>Area recaptured · Ctrl+Z to undo</value></data>
+  <data name="Pin_Undone" xml:space="preserve"><value>Previous image restored</value></data>
   <data name="Tray_PinCollapsed" xml:space="preserve"><value>Collapsed</value></data>
+  <data name="Pin_EditSaved" xml:space="preserve"><value>Edit saved</value></data>
+  <data name="Pin_EditUnapplied" xml:space="preserve"><value>Your edit was saved to the library, but the original pin could not be updated. Open the edited image in a new pin?</value></data>
+  <data name="Pin_EditReopen" xml:space="preserve"><value>Open as new pin</value></data>
+  <data name="Pin_EditReopenFailed" xml:space="preserve"><value>Could not open a new pin. You can find the saved edit in the library.</value></data>
   <data name="Pin_SnapWhileDragging" xml:space="preserve"><value>Snap to edges and other pins while dragging</value></data>
   <data name="Pin_LightweightLabel" xml:space="preserve"><value>Show picture pins with less memory</value></data>
   <data name="Pin_LightweightDescription" xml:space="preserve"><value>Picture pins use less memory, and a pin that starts text selection or translation becomes a standard pin.</value></data>
@@ -5767,6 +5805,7 @@ Install the model?</value></data>
   <data name="CaptureScroll_Pane" xml:space="preserve"><value>Select a scrolling area</value></data>
   <data name="CaptureFreeform_EditKeys" xml:space="preserve"><value>Edit outline · Toggle polygon</value></data>
   <data name="CaptureFreeform_StrokeKeys" xml:space="preserve"><value>Toggle add/subtract · Smooth strokes</value></data>
+  <data name="CaptureFreeform_Rewind" xml:space="preserve"><value>Rewind · Resume at the circle</value></data>
   <data name="CaptureFreeform_UndoMoveKeys" xml:space="preserve"><value>Undo · Move outline</value></data>
   <data name="CaptureFreeform_Polygon" xml:space="preserve"><value>Click vertices</value></data>
   <data name="CaptureFreeform_Pen" xml:space="preserve"><value>Edit outline</value></data>
@@ -5844,8 +5883,8 @@ Keep this in view while working in another window.</value></data>
   <data name="Batch.Count" xml:space="preserve"><value>{0}  ·  {1}</value></data>
   <data name="Batch.Cancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="Batch.Undo" xml:space="preserve"><value>Undo</value></data>
-  <data name="Batch.Hint" xml:space="preserve"><value>Drag to add or move  ·  Resize at bottom right  ·  Ctrl-drag to overlap  ·  Delete to remove  ·  Tab to move toolbar</value></data>
-  <data name="Batch.SingleHint" xml:space="preserve"><value>Drag to select  ·  Resize at bottom right  ·  Tab to move toolbar</value></data>
+  <data name="Batch.Hint" xml:space="preserve"><value>Drag to add or move  ·  Resize at bottom right  ·  Ctrl-drag to overlap  ·  Delete to remove  ·  F6 to move toolbar</value></data>
+  <data name="Batch.SingleHint" xml:space="preserve"><value>Drag to select  ·  Resize at bottom right  ·  F6 to move toolbar</value></data>
   <data name="Batch.Next" xml:space="preserve"><value>Capture next</value></data>
   <data name="Batch.Reset" xml:space="preserve"><value>Change area</value></data>
   <data name="Batch.Done" xml:space="preserve"><value>Done</value></data>

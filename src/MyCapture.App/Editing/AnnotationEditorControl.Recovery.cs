@@ -20,7 +20,7 @@ internal sealed partial class AnnotationEditorControl
     // without producing a new history entry. Re-arm just that skipped snapshot.
     private void ResumeDeferredDraft()
     {
-        if (!_draftDeferred || _completed || _commitInProgress || _redactionInProgress || _mosaicClosed) return;
+        if (!_draftDeferred || _completed || _commitInProgress || RedactionBusy || _mosaicClosed) return;
         _draftDeferred = false;
         DraftChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -28,7 +28,7 @@ internal sealed partial class AnnotationEditorControl
     internal Task<DraftSnapshot?> CaptureDraftAsync()
     {
         if (_completed) return Task.FromResult<DraftSnapshot?>(null);
-        if (_commitInProgress || _redactionInProgress)
+        if (_commitInProgress || RedactionBusy)
         {
             _draftDeferred = true;
             return Task.FromResult<DraftSnapshot?>(null);
@@ -45,7 +45,7 @@ internal sealed partial class AnnotationEditorControl
         string title = _sourceWindowTitle ?? string.Empty;
         int turns = _controller.RotationTurns;
         PointD origin = _controller.CropOrigin;
-        RectD? crop = _crop?.Region;
+        RectD? crop = DraftCrop?.Region;
         // Frozen bitmaps are shared and copied once on the encoder thread (and their PNG is
         // cached). A live, mutable bitmap must be read here, so its one copy is made now and
         // that independent copy is encoded as is.

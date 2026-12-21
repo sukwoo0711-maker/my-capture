@@ -98,11 +98,26 @@ public static class AtomicFile
         }
     }
 
+    // Only the serialized library writer may wait for a short-lived
+    // Windows file lock. Never retry a user export or re-run its approval callback.
+    internal static void WriteCaptureIndex(string path, ReadOnlySpan<byte> contents, Action? onRetry = null) =>
+        WriteAllBytesCore(path, contents, keepRecoveryBackup: true, retryLibrarySwap: true, onRetry: onRetry);
+
+    // The original journal is private to this save. Its final metadata will replace
+    // it before promotion, without leaving a second journal for recovery to find.
+    internal static void WritePendingMetadata(string path, ReadOnlySpan<byte> contents, Action? onRetry = null) =>
+        WriteAllBytesCore(path, contents, keepRecoveryBackup: false, retryLibrarySwap: true, onRetry: onRetry);
+
+    internal static bool RetryableLibraryError(int hresult) => unchecked((uint)hresult) is
+        0x80070020 or 0x80070021 or 0x80070497; // sharing / lock / unable to remove replaced file
+
     private static bool WriteAllBytesCore(
         string path,
         ReadOnlySpan<byte> contents,
         bool keepRecoveryBackup,
-        Func<bool>? canCommit = null)
+        Func<bool>? canCommit = null,
+        bool retryLibrarySwap = false,
+        Action? onRetry = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
@@ -138,11 +153,32 @@ public static class AtomicFile
                 // lives on a volume that cannot carry all of the source's metadata,
                 // which happens when the user relocates the data folder to a network
                 // or removable drive.
-                File.Replace(
-                    tempPath,
-                    path,
-                    keepRecoveryBackup ? backupPath : null,
-                    ignoreMetadataErrors: true);
+                for (int attempt = 0; ; attempt++)
+                {
+                    try
+                    {
+                        File.Replace(tempPath, path, keepRecoveryBackup ? backupPath : null, ignoreMetadataErrors: true);
+                        break;
+                    }
+                    catch (IOException ex) when (retryLibrarySwap && attempt < 3 && RetryableLibraryError(ex.HResult))
+                    {
+                        // Retry only the atomic swap of the same flushed data. Errors that
+                        // may have moved the original (1176/1177) never enter this path.
+                        var before = new FileInfo(path);
+                        const FileAttributes unsafeTarget = FileAttributes.ReparsePoint | FileAttributes.ReadOnly;
+                        if (!before.Exists || (before.Attributes & unsafeTarget) != 0) throw;
+                        onRetry?.Invoke();
+                        Thread.Sleep(attempt switch { 0 => 5, 1 => 15, _ => 35 });
+                        var current = new FileInfo(path);
+                        var staged = new FileInfo(tempPath);
+                        if (!current.Exists || current.Length != before.Length
+                            || current.LastWriteTimeUtc != before.LastWriteTimeUtc
+                            || current.CreationTimeUtc != before.CreationTimeUtc
+                            || (current.Attributes & unsafeTarget) != 0 || !staged.Exists
+                            || (staged.Attributes & unsafeTarget) != 0 || staged.Length != contents.Length
+                            || !contents.SequenceEqual(File.ReadAllBytes(tempPath))) throw;
+                    }
+                }
             }
             else
             {

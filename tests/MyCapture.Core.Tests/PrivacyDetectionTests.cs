@@ -9,6 +9,10 @@ public sealed class PrivacyDetectionTests
     private readonly PrivacyDetector _detector = new();
 
     [Theory]
+    [InlineData("<person@example.com>", PrivacyMatchKind.EmailAddress)]
+    [InlineData("API_KEY=sk-abcdefghijklmnopqrst", PrivacyMatchKind.SecretToken)]
+    [InlineData("192.0.2.1:8080", PrivacyMatchKind.IpAddress)]
+    [InlineData("192.0.2.0/24", PrivacyMatchKind.IpAddress)]
     [InlineData("person@example.com", PrivacyMatchKind.EmailAddress)]
     [InlineData("010-1234-5678", PrivacyMatchKind.KoreanPhoneNumber)]
     [InlineData("900101-1234567", PrivacyMatchKind.KoreanResidentNumber)]
@@ -58,6 +62,9 @@ public sealed class PrivacyDetectionTests
     [Theory]
     [InlineData("4111-1111-1111-1112")]
     [InlineData("999.1.1.1")]
+    [InlineData("192.0.2.1:70000")]
+    [InlineData("192.0.2.0/33")]
+    [InlineData("90010-11234567")]
     [InlineData("900231-1234567")]
     [InlineData("010-12-34")]
     [InlineData("name@example")]
@@ -94,6 +101,35 @@ public sealed class PrivacyDetectionTests
         Assert.DoesNotContain("Text", propertyNames);
         Assert.DoesNotContain("Value", propertyNames);
         Assert.DoesNotContain("MatchedText", propertyNames);
+    }
+
+    [Fact]
+    public void LimitsRedactionToSensitiveWordsAndRespectsOcrSplits()
+    {
+        PrivacyToken[] Words(params string[] text) => text.Select((s, i) => Token(s, 0, i, 20 * i)).ToArray();
+        Assert.Empty(_detector.Detect(Words("24.05.12", "14:30:25", "page", "1")));
+        Assert.Empty(_detector.Detect(Words("90010", "11234567")));
+        foreach (string[] words in new[] {
+            new[] { "Contact", "user@example.com", "today" },
+            new[] { "Number", "900101-1234567", "here" },
+            new[] { "Contact", "user", "@", "example", ".", "net", "today" },
+            new[] { "Number", "900101", "1234567", "here" } })
+        {
+            PrivacyMatch hit = Assert.Single(_detector.Detect(Words(words)));
+            Assert.Equal(1, hit.FirstTokenIndex);
+            Assert.Equal(words.Length - 2, hit.LastTokenIndex);
+        }
+    }
+
+    [Theory]
+    [InlineData("ghp_12345678901234567890", "1234567890123456")]
+    [InlineData("first.", "last@example.com")]
+    public void TouchingFragmentsIncludeTheWholeValue(string left, string right)
+    {
+        PrivacyMatch match = Assert.Single(_detector.Detect([
+            Token(left, 0, 0, 0), Token(right, 0, 1, 20), Token("today", 0, 2, 50)]));
+        Assert.Equal(0, match.FirstTokenIndex);
+        Assert.Equal(1, match.LastTokenIndex);
     }
 
     private static PrivacyToken Token(string text, int line, int index, double x) =>

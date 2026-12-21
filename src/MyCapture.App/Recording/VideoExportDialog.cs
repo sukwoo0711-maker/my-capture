@@ -85,6 +85,7 @@ internal sealed class VideoExportDialog : Window
     private readonly MediaExportProgressRow _progressRow = new();
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _openFolder;
+    private readonly Button _copyGif;
     private readonly Button _export;
     private readonly Button _close;
     private readonly DispatcherTimer _sampleTimer;
@@ -250,6 +251,13 @@ internal sealed class VideoExportDialog : Window
         _openFolder.Visibility = Visibility.Collapsed;
         Grid.SetColumn(_openFolder, 1);
         statusRow.Children.Add(_openFolder);
+        statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _copyGif = MediaExportVisuals.Button(this, UiText.Get("GifExport.CopyFile"));
+        _copyGif.Visibility = Visibility.Collapsed;
+        _copyGif.Margin = new Thickness(8, 0, 0, 0);
+        _copyGif.Click += async (_, _) => await CopyGifAsync();
+        Grid.SetColumn(_copyGif, 2);
+        statusRow.Children.Add(_copyGif);
         Grid.SetRow(statusRow, 2);
         root.Children.Add(statusRow);
 
@@ -604,6 +612,7 @@ internal sealed class VideoExportDialog : Window
         if (!_working)
         {
             ShowStatus(UiText.Get("MediaExport_Hint"));
+            _copyGif.Visibility = Visibility.Collapsed;
             _openFolder.Visibility = Visibility.Collapsed;
             _savedPath = null;
         }
@@ -1268,6 +1277,7 @@ internal sealed class VideoExportDialog : Window
                         FormatSize(shareLimit ?? 0), AnimatedGifExporter.FitWithin(_recording.Width, _recording.Height, adjusted.LongEdge).Width, adjusted.FramesPerSecond)
                 : UiText.Format("MediaExport_Saved", Path.GetFileName(full)));
             _openFolder.Visibility = Visibility.Visible;
+            _copyGif.Visibility = gif ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (OperationCanceledException)
         {
@@ -1312,6 +1322,36 @@ internal sealed class VideoExportDialog : Window
 
     internal string RemainingText => _progressRow.RemainingText;
 
+    internal static DataObject GifFileData(string file)
+    {
+        string path = Path.GetFullPath(file);
+        if (!string.Equals(Path.GetExtension(path), ".gif", StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+            throw new FileNotFoundException();
+        var data = new DataObject();
+        data.SetFileDropList([path]);
+        return data;
+    }
+
+    private async Task CopyGifAsync()
+    {
+        if (_savedPath is not { } file || _working || _closed || !_copyGif.IsEnabled) return;
+        _copyGif.IsEnabled = false;
+        try
+        {
+            await StaThreadTask.RunAsync(() =>
+            {
+                ClipboardWriter.SetDataObject(GifFileData(file), true);
+                return true;
+            }, "MyCapture GIF clipboard");
+            if (!_closed && _savedPath == file) ShowStatus(UiText.Get("GifExport.CopiedFile"));
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (!_closed && _savedPath == file) ShowStatus(UiText.Get("GifExport.CopyFailed"), failed: true);
+        }
+        finally { _copyGif.IsEnabled = true; }
+    }
+
     private void OpenFolder()
     {
         if (_savedPath is null) return;
@@ -1339,6 +1379,7 @@ internal sealed class VideoExportDialog : Window
         {
             _progressRow.Start(UiText.Get("MediaExport_Exporting"));
             ShowStatus(UiText.Get("MediaExport_Exporting"));
+            _copyGif.Visibility = Visibility.Collapsed;
             _openFolder.Visibility = Visibility.Collapsed;
             _savedPath = null;
         }

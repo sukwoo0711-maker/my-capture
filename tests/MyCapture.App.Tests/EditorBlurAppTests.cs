@@ -272,6 +272,47 @@ public sealed class EditorBlurAppTests : KoreanCaptionTest
     });
 
     [Fact]
+    public void MovingAcrossPatchBoundaryReusesOnlyMatchingBlurAndCoversEveryMissingPixel() => StaTestHost.Run(() =>
+    {
+        const int width = 1600, height = 720;
+        BitmapSource source = TextLikeBitmap(width, height);
+        var cache = new AnnotationBlurCache(Dispatcher.CurrentDispatcher);
+        var live = new AnnotationRenderer(new AnnotationImageStore(), cache);
+        var document = AnnotationDocument.CreateFor(width, height);
+        var blur = new BlurAnnotation { Rect = new RectD(300, 120, 130, 50), Radius = 12 };
+        document.Add(blur);
+        _ = RenderLive(live, source, document);
+        Settle(cache);
+        // First padded patch ends at 512. Moving right leaves a newly exposed strip.
+        blur.Translate(120, 0);
+        byte[] moving = Pixels(RenderLive(live, source, document));
+        byte[] final = Pixels(AnnotationFlattener.Flatten(source, document, new AnnotationRenderer(new AnnotationImageStore())));
+        Assert.Equal(PixelAt(final, width, 470, 137), PixelAt(moving, width, 470, 137));
+        for (int x = 512; x < 550; x++)
+            Assert.Equal(new byte[] { 128, 128, 128, 255 }, moving.AsSpan((137 * width + x) * 4, 4).ToArray());
+        Assert.InRange(cache.ReservedBytes, 1, AnnotationBlurCache.MaxPreviewBytes);
+        Settle(cache);
+        Assert.Equal(final, Pixels(RenderLive(live, source, document)));
+        blur.Translate(270, 0);
+        blur.Radius = 36;
+        byte[] changed = Pixels(RenderLive(live, source, document));
+        Assert.Equal(Colors.Gray, PixelAt(changed, width, 715, 141));
+        cache.Clear();
+    });
+
+    [Fact]
+    public void RepeatedTiledBlurDoesNotAllocateAnotherFullSizeManagedImage() => StaTestHost.Run(() =>
+    {
+        const int width = 1280, height = 900;
+        BitmapSource source = TextLikeBitmap(width, height);
+        RectD bounds = new(0, 0, width, height);
+        _ = AnnotationBlurPixels.BlurRegion(source, bounds, 16);
+        const int limit = width * height;
+        long[] windows = ThreadAllocation.Measure(() => _ = AnnotationBlurPixels.BlurRegion(source, bounds, 16), limit);
+        Assert.InRange(windows.Min(), 0, limit);
+    });
+
+    [Fact]
     public void RendererWithoutABaseCoversInsteadOfRevealing() => StaTestHost.Run(() =>
     {
         AnnotationDocument document = AnnotationDocument.CreateFor(40, 30);

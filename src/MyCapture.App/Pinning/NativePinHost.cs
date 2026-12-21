@@ -72,14 +72,18 @@ internal sealed class NativePinHost : IDisposable
         window.SnapEnabled = () => _pin.SnapWhileDragging;
         window.SnapTargetReader = () => _pin.ReadSnapTargets();
         window.SnapDisplayReader = () => _pin.ReadSnapDisplays();
-        window.SnapBypass = () => ReadModifiers().HasFlag(ModifierKeys.Shift);
+        // Only Shift affects a drag. Key commands still read all three modifiers.
+        window.SnapBypass = () => _readModifiers is { } read
+            ? (read() & ModifierKeys.Shift) != 0
+            : (NativePinWindowInterop.GetKeyState(0x10) & 0x8000) != 0;
         window.TryMoveGroup = _pin.TryMoveGroup;
     }
 
     internal NativePinWindow Window { get; }
 
     /// <summary>Reads Ctrl, Shift and Alt for a key; tests substitute the state they post.</summary>
-    internal Func<ModifierKeys> ReadModifiers { get; set; } = ReadKeyboardModifiers;
+    private Func<ModifierKeys>? _readModifiers;
+    internal Func<ModifierKeys> ReadModifiers { get => _readModifiers ?? ReadKeyboardModifiers; set => _readModifiers = value; }
 
     /// <summary>
     /// Creates the native window for <paramref name="pin"/> at a physical origin. The pin's state is shared;
@@ -148,12 +152,14 @@ internal sealed class NativePinHost : IDisposable
     /// The key table. Every key a picture pin's WPF window handles runs natively through the same
     /// handler (<see cref="PinWindow.HandleKey"/>); F2 opens text selection, which only the WPF host has.
     /// </summary>
-    internal static NativePinKeyAction RouteKey(Key key, ModifierKeys modifiers)
+    internal static NativePinKeyAction RouteKey(Key key, ModifierKeys modifiers, bool canRefresh = false, bool canUndo = false)
     {
         bool ctrl = modifiers.HasFlag(ModifierKeys.Control);
         return key switch
         {
             Key.F2 => NativePinKeyAction.Switch,
+            Key.F5 when canRefresh && modifiers == ModifierKeys.None => NativePinKeyAction.Handle,
+            Key.Z when canUndo && modifiers == ModifierKeys.Control => NativePinKeyAction.Handle,
             Key.Escape or Key.Delete => NativePinKeyAction.Handle,
             Key.Add or Key.OemPlus or Key.Subtract or Key.OemMinus => NativePinKeyAction.Handle,
             Key.D0 or Key.NumPad0 => NativePinKeyAction.Handle,
@@ -181,7 +187,7 @@ internal sealed class NativePinHost : IDisposable
         if (_pin.IsClosed) return true;
         Key key = KeyInterop.KeyFromVirtualKey(virtualKey);
         ModifierKeys modifiers = ReadModifiers();
-        switch (RouteKey(key, modifiers))
+        switch (RouteKey(key, modifiers, _pin.RefreshTarget is not null, _pin.PreviousCapture is not null))
         {
             case NativePinKeyAction.Handle:
                 _pin.OnNativeInput();
