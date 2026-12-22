@@ -258,7 +258,7 @@ internal sealed class RollingFileLogProvider(RollingFileLog log, Func<DateTimeOf
         {
             if (!IsEnabled(logLevel)) return;
             log.Append(SafeLogLine.Format(clock(), logLevel, category, eventId.Id,
-                SafeLogLine.TemplateOf(state), exception));
+                SafeLogLine.TemplateOf(state), exception, SafeLogLine.NumbersOf(state)));
         }
     }
 }

@@ -207,6 +207,18 @@ public sealed class LaunchVisibilityTests(ITestOutputHelper output)
             Assert.DoesNotContain(fragment, string.Join('\n', lines), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void TimingLogTellsWhenTheShortcutsAnswered()
+    {
+        var timing = new LaunchTimingLog();
+        var lines = new List<string>();
+        timing.Attach(lines.Add);
+        timing.HotkeysReady(failed: 2);
+        string line = Assert.Single(lines);
+        Assert.True(SafeLogLine.IsWellFormed(line), line);
+        Assert.Contains(" INF launch hotkeys-failed=2 elapsed-ms=", line, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

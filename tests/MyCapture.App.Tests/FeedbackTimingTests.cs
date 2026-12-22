@@ -125,6 +125,30 @@ public sealed class FeedbackTimingTests : KoreanCaptionTest
     });
 
     [Fact]
+    public void APausedCountdownStopsItsClockAndGoesOnWithTheTimeLeft() => StaTestHost.Run(() =>
+    {
+        int expired = 0;
+        var countdown = new FeedbackCountdown(Dispatcher.CurrentDispatcher, static () => false, () => expired++);
+        countdown.Start(TimeSpan.FromMinutes(3));
+        countdown.Advance(TimeSpan.FromMinutes(2));
+        countdown.Pause();
+        Assert.False(countdown.IsRunning);
+        Assert.Equal(TimeSpan.FromMinutes(1), countdown.Remaining);
+        countdown.Resume();
+        Assert.True(countdown.IsRunning);
+        Assert.Equal(TimeSpan.FromMinutes(1), countdown.Remaining);
+        countdown.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, expired);
+
+        // Nothing is left to resume once it expired, was stopped, or never had a display time.
+        countdown.Resume();
+        Assert.False(countdown.IsRunning);
+        countdown.Start(null);
+        countdown.Resume();
+        Assert.False(countdown.IsRunning);
+    });
+
+    [Fact]
     public void PinFailureStaysUntilEscAndTheNextEscClosesThePin() => StaTestHost.Run(() =>
     {
         FluidMotion.AnimationsEnabledOverrideForTest = false;

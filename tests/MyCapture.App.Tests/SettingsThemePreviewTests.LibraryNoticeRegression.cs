@@ -34,22 +34,28 @@ public sealed partial class SettingsThemePreviewTests
                 };
                 window.ShowEngagementStatusForTest("saved", "Undo", () => Task.CompletedTask);
                 Assert.False(notice.ShowUpdateCompleted("4.9.2"));
+                Assert.False(window.IsNoticeClockRunningForTest); // Waits behind the result without a running clock.
                 window.Hide();
                 window.ExpireActionStatus();
                 window.AdvanceNoticeForTest(TimeSpan.FromMinutes(1));
                 Assert.Equal(0, consumed);
                 Assert.False(window.IsNoticeVisible);
+                Assert.False(window.IsNoticeClockRunningForTest);
                 Assert.Equal(GalleryWindow.UpdateDoneLifetime, window.NoticeRemainingForTest);
 
                 window.Show(); SettleGalleryLayout(window);
                 Assert.True(window.IsNoticeVisible);
+                Assert.True(window.IsNoticeClockRunningForTest);
                 Assert.Equal(1, consumed);
                 Assert.Equal(UiText.Format("StoreUpdate_CompletedVersion", "4.9.2"), window.NoticeTextForTest);
                 window.Hide();
                 TimeSpan? remaining = window.NoticeRemainingForTest;
                 window.AdvanceNoticeForTest(TimeSpan.FromMinutes(1));
                 Assert.Equal(remaining, window.NoticeRemainingForTest);
+                // A closed library must not wake the processor for a notice nobody can see.
+                Assert.False(window.IsNoticeClockRunningForTest);
                 window.Show(); SettleGalleryLayout(window);
+                Assert.True(window.IsNoticeClockRunningForTest);
                 Assert.Equal(1, consumed);
                 window.AdvanceNoticeForTest(GalleryWindow.UpdateDoneLifetime);
                 Assert.False(notice.IsShown);
@@ -60,10 +66,12 @@ public sealed partial class SettingsThemePreviewTests
                 Assert.False(notice.ShowUpdateCompleted("4.9.3"));
                 window.AdvanceNoticeForTest(TimeSpan.FromMinutes(1));
                 Assert.Equal(1, consumed);
+                Assert.False(window.IsNoticeClockRunningForTest);
                 bar.Visibility = Visibility.Visible;
                 SettleGalleryLayout(window);
                 Assert.Equal(2, consumed);
                 Assert.True(window.IsNoticeVisible);
+                Assert.True(window.IsNoticeClockRunningForTest);
                 window.CloseForExit();
                 Assert.Null(window.NoticeRemainingForTest);
             }
