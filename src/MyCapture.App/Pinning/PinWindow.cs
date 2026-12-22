@@ -150,11 +150,13 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         Func<PinSettings>? settings = null,
         IPinDragInput? dragInput = null,
         Func<BitmapSource, CancellationToken, Task<OcrResult>>? recognizeSelection = null,
-        PinRefreshTarget? refreshTarget = null)
+        PinRefreshTarget? refreshTarget = null,
+        double? monitorScale = null,
+        bool deferMenu = false)
     {
         ArgumentNullException.ThrowIfNull(content);
         _content = content;
-        _mermaidMonitorScale = (content.HasOverlay ? content.Image.DpiX : content.Picture.DpiX) / 96;
+        _mermaidMonitorScale = monitorScale ?? (content.HasOverlay ? content.Image.DpiX : content.Picture.DpiX) / 96;
         _contentKind = content.Kind;
         _originalText = content.OriginalText;
         RefreshTarget = refreshTarget;
@@ -296,7 +298,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
                 ? UiText.Format("Text_E22E2C953A8B", ClickThroughRecoveryHint())
                 : UiText.Get("Text_55694B0252DB"));
 
-        BuildContextMenu();
+        if (!deferMenu) BuildContextMenu();
 
         // Hides the bottom message after its kind's display time (FeedbackTiming); pointing at
         // it or focusing its close button pauses the countdown.
@@ -689,7 +691,10 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     internal PinClosedPlacement? ClosedPlacement { get; private set; }
 
     /// <summary>Reads the live placement without closing the window or recording history.</summary>
-    internal PinClosedPlacement? GetCurrentPlacement() => CaptureClosedPlacement();
+    internal PinClosedPlacement? GetCurrentPlacement() => PreferredPlacement ?? CaptureClosedPlacement();
+
+    // An automatic fallback after undocking is temporary until a deliberate move or zoom.
+    internal PinClosedPlacement? PreferredPlacement { get; set; }
 
     /// <summary>The pin's live presentation state.</summary>
     internal PinViewState State => _state;
@@ -1052,8 +1057,9 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     /// </summary>
     private void RerenderAt(double monitorScale, double rasterScale, bool notify = true)
     {
-        if (_isClosed || _state.IsCollapsed || !_content.CanRerender) return;
+        if (_isClosed) return;
         _mermaidMonitorScale = monitorScale;
+        if (_state.IsCollapsed || !_content.CanRerender) return;
         PinContent rendered = _content.RenderedAt(rasterScale);
         PinContent? renderedSource = _markdownSourceContent?.RenderedAt(rasterScale);
         if (ReferenceEquals(rendered, _content) && ReferenceEquals(renderedSource, _markdownSourceContent)) return;
@@ -1261,7 +1267,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         RefreshTarget = null;
         PreviousCapture = null;
         // Snapshot while the native window still exists and nothing has moved it.
-        ClosedPlacement = CaptureClosedPlacement();
+        ClosedPlacement = GetCurrentPlacement();
         _isClosed = true;
         // A pin that closes while it moves to its WPF window drops the native one now; it never switches back.
         if (_native is not null) ReleaseNativeSurfaces(leaving: false);
@@ -1641,6 +1647,8 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         if (wasDragging)
         {
             if (cancelled && !_isClosed) RestoreDragOrigin(_dragOrigin);
+            else if (PreferredPlacement is not null && (resized || GroupBounds != _dragOrigin.Bounds))
+                PreferredPlacement = null;
             FinishGroupDrag(cancelled);
         }
         if (wasDragging && !_isClosed && (IsMouseOver || _chromeHover)) ScheduleHoverBarShow();
@@ -1938,6 +1946,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     {
         _dragPacer?.Reset();
         FinishZoomMotion();
+        PreferredPlacement = null;
         if (GroupId is not null)
         {
             _native?.Window.FinishZoomMotion();
@@ -2018,6 +2027,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         }
 
         // The state, readout and session have the new zoom now; the window moves to it (PinWindow.ZoomMotion).
+        PreferredPlacement = null;
         ZoomToState(oldZoom, pointerXDip, pointerYDip);
         UserZoomChanged?.Invoke(PracticeId);
     }
@@ -2120,6 +2130,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         double centerY = Top + (Height / 2.0);
         double oldZoom = _state.Zoom;
         double newZoom = _state.ResetZoom();
+        if (Math.Abs(newZoom - oldZoom) >= 1e-9) PreferredPlacement = null;
 
         ZoomToState(oldZoom, centerX, centerY);
         ShowZoomReadout(newZoom);
@@ -2329,6 +2340,8 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         }
 
         InvalidateDelayedTextCopy();
+        // Start the copy on this command, without queueing it behind the first WPF frame.
+        if (_native is not null) SwitchToWpf(PinSwitchReason.Command);
         ShowFeedback(UiText.Get("Text_BDB7C68F7452"), FeedbackKind.Progress);
         OriginalTextCopyRequested?.Invoke(this, _originalText);
     }
@@ -2770,7 +2783,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     /// hover bar has a button for the same command, and it is that button's icon (copy, text copy, save,
     /// translation, close). Every other row has none, so the copy commands no longer share one icon.
     /// </remarks>
-    private void BuildContextMenu()
+    internal void BuildContextMenu()
     {
         ContextMenuBuildCountForTest++;
         var menu = new ContextMenu();

@@ -26,10 +26,18 @@ internal static partial class PinTranslationPlanner
     private static bool IsTranslatableCell(string text, PinTranslationDirection direction) =>
         !LooksLikeData(text) && IsTranslatableText(text, direction);
 
-    /// <summary>Rows of cells in source order. A row ends at a line break outside quotes.</summary>
-    private static List<List<TableCell>> ScanTable(string text)
+    // Offering translation needs only the first eligible cell, never a full plan for every row.
+    internal static bool HasTranslatableCell(string source, PinTranslationDirection direction)
     {
-        var rows = new List<List<TableCell>>();
+        foreach (List<TableCell> row in ScanTable(source))
+            foreach (TableCell cell in row)
+                if (cell.End > cell.Start && IsTranslatableCell(cell.Text, direction)) return true;
+        return false;
+    }
+
+    /// <summary>Rows of cells in source order. A row ends at a line break outside quotes.</summary>
+    private static IEnumerable<List<TableCell>> ScanTable(string text)
+    {
         int index = 0;
         while (index < text.Length)
         {
@@ -47,9 +55,8 @@ internal static partial class PinTranslationPlanner
             }
             if (index < text.Length && text[index] == '\r') index++;
             if (index < text.Length && text[index] == '\n') index++;
-            rows.Add(row);
+            yield return row;
         }
-        return rows;
     }
 
     private static TableCell ReadCell(string text, ref int index)
@@ -85,9 +92,8 @@ internal static partial class PinTranslationPlanner
     private static bool IsTabular(string source)
     {
         if (source.IndexOf('\t') < 0) return false;
-        List<List<TableCell>> rows = ScanTable(source);
         int expected = -1, filled = 0, separated = 0;
-        foreach (List<TableCell> row in rows)
+        foreach (List<TableCell> row in ScanTable(source))
         {
             if (row.Count == 1 && row[0].End <= row[0].Start && !row[0].Quoted) continue;
             filled++;

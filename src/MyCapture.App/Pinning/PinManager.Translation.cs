@@ -67,7 +67,38 @@ internal sealed partial class PinManager
             if (_recognizeText is not null || _recognizeImage is not null) pin.SetTranslationState(PinTranslationState.Available);
             return;
         }
-        PinTranslationDecision decision = PinTranslationService.Evaluate(source, korean);
+        if (source.OriginalText is { Length: > 4096 } || source.CodeDocument?.DisplayText.Length > 4096)
+        {
+            // Keep the full document (including a translatable tail) off the opening turn.
+            pin.TranslationOffer = EvaluateOfferAsync(pin, source, korean);
+            return;
+        }
+        ApplyOffer(pin, PinTranslationService.Evaluate(source, korean), korean);
+    }
+
+    private async Task EvaluateOfferAsync(PinWindow pin, PinContent source, bool korean)
+    {
+        try
+        {
+            PinTranslationDecision decision = await Task.Run(() => PinTranslationService.Evaluate(source, korean))
+                .ConfigureAwait(false);
+            await pin.Dispatcher.InvokeAsync(() =>
+            {
+                if (!pin.IsClosed && pin.TranslationState == PinTranslationState.Unavailable
+                    && pin.OriginalText == source.OriginalText && TargetIsKorean == korean)
+                    ApplyOffer(pin, decision, korean);
+            });
+        }
+        catch (OperationCanceledException) when (pin.Dispatcher.HasShutdownStarted) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            _log.LogWarning("Could not check pin translation availability ({ErrorType})", error.GetType().Name);
+        }
+    }
+
+    private void ApplyOffer(PinWindow pin, PinTranslationDecision decision, bool korean)
+    {
+        if (_translators is null) return;
         switch (decision.Availability)
         {
             case PinTranslationAvailability.Translatable:
@@ -97,7 +128,7 @@ internal sealed partial class PinManager
         PinTranslationDirection direction = DirectionFor(korean);
         bool picture = source.Kind == PinContentKind.Image;
         if (picture ? _recognizeText is null && _recognizeImage is null
-            : PinTranslationService.Evaluate(source, korean).Availability != PinTranslationAvailability.Translatable) return;
+            : pin.TranslationState is PinTranslationState.Unavailable or PinTranslationState.Disabled) return;
         ITextTranslator? translator = _translators(direction);
         if (translator is null)
         {
@@ -275,7 +306,7 @@ internal sealed partial class PinManager
                 result = recognition is not null
                     ? await Task.Run(() => service.TranslateRecognizedAsync(recognition, source, token), token)
                     : recognized is null
-                    ? await service.TranslateAsync(source, token)
+                    ? await Task.Run(() => service.TranslateAsync(source, token), token)
                     : await service.TranslateRecognizedAsync(recognized, source, token);
                 if (!Current()) return;
             }

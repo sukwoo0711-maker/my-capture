@@ -22,7 +22,6 @@ internal static class ClipboardMarkdownRenderer
     private const int PageWidthDip = 640;
     private const int PageHeightDip = 900;
     private const int MaxPreviewHeightDip = 8_192;
-    private const int MaxPreviewPixels = 16_000_000;
     private const int ContinuationHeightDip = 32;
 
     /// <summary>
@@ -261,15 +260,9 @@ internal static class ClipboardMarkdownRenderer
             continued |= naturalHeight > MaxPreviewHeightDip;
             int contentHeight = Math.Min(naturalHeight, MaxPreviewHeightDip - (continued ? ContinuationHeightDip : 0));
             int height = contentHeight + (continued ? ContinuationHeightDip : 0);
-            double rasterScale = Math.Min(scale, Math.Sqrt((double)MaxPreviewPixels / (PageWidthDip * height)));
+            double rasterScale = ClipboardTextRenderer.BoundedScale(PageWidthDip, height, scale);
             int pixelWidth = checked((int)Math.Ceiling(PageWidthDip * rasterScale));
             int pixelHeight = checked((int)Math.Ceiling(height * rasterScale));
-            while ((long)pixelWidth * pixelHeight > MaxPreviewPixels)
-            {
-                rasterScale *= 0.9999;
-                pixelWidth = checked((int)Math.Ceiling(PageWidthDip * rasterScale));
-                pixelHeight = checked((int)Math.Ceiling(height * rasterScale));
-            }
             if (pages.Count <= 1 && !continued && rasterScale == 1)
             {
                 // Keep the common short-note path free of visual-brush composition.

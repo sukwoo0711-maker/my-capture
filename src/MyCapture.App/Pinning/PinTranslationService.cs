@@ -65,14 +65,8 @@ internal sealed partial class PinTranslationService(ITextTranslator translator,
         if (content.Kind == PinContentKind.Image) return new(PinTranslationAvailability.Translatable, fallback);
         string? text = SourceText(content);
         if (string.IsNullOrWhiteSpace(text)) return new(PinTranslationAvailability.NothingToTranslate, fallback);
-        PinTranslationAvailability availability = PinTextLanguageDecision.Decide(text, targetIsKorean, out PinTranslationDirection direction);
-        if (availability == PinTranslationAvailability.Translatable)
-        {
-            // The plan has the last word: a Markdown pin whose only English sits in code fences has nothing to translate.
-            PinTextFormat format = PinTranslationPlanner.Classify(text, content.IsMarkdown, IsGrid(content));
-            if (!PinTranslationPlanner.Create(text, format, direction).HasTranslatable)
-                availability = PinTranslationAvailability.AlreadyTargetLanguage;
-        }
+        PinTranslationAvailability availability = PinTextLanguageDecision.Decide(text, targetIsKorean,
+            out PinTranslationDirection direction, content.IsMarkdown, IsGrid(content));
         return new(availability, direction);
     }
 

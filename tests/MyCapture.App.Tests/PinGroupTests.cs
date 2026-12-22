@@ -34,7 +34,11 @@ public sealed class PinGroupTests
         ReadPlacementMonitorForTest = () => Screen,
         ShowPinForTest = (_, _) => { },
         ActivatePinForTest = _ => { },
-        BeforeShowForTest = pin => pin.DragDesktopForTest = () => Desktop,
+        BeforeShowForTest = pin =>
+        {
+            pin.DragDesktopForTest = () => Desktop;
+            pin.ReadWorkArea = _ => pin.GroupDesktop;
+        },
     };
 
     private static PinWindow Add(PinManager pins, int x, int y, int w = 240, int h = 120)
@@ -246,6 +250,7 @@ public sealed class PinGroupTests
             Assert.Equal(3, pins.GroupMembers(a).Count);
             group = Menu(a);
             Assert.True(Item(group, "Pin.Group.SpaceAcross").IsEnabled);
+            Assert.True(Item(group, "Pin.Group.Grid").IsEnabled);
             Click(Item(group, "Pin.Group.Row"));
             Assert.All(pins.GroupMembers(a), p => Assert.Equal(a.Top, p.Top));
             RenderRows(menu.Items, $"group-{language}");

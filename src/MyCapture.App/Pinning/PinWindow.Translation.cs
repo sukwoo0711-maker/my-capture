@@ -27,6 +27,7 @@ internal sealed partial class PinWindow
     internal bool IsShowingTranslation => _showingTranslation;
     internal bool IsShowingTranslationDocument => _showingTranslation && _showingTranslationDocument;
     internal string? DisplayedText => _content.OriginalText;
+    internal Task TranslationOffer { get; set; } = Task.CompletedTask;
     internal Task TranslationWork { get; set; } = Task.CompletedTask;
     internal event Action<bool>? TranslationRequested;
     internal Func<long, bool>? ConfirmTranslationModelDownload { get; set; }
@@ -90,6 +91,8 @@ internal sealed partial class PinWindow
     {
         if (_isClosed) return;
         var shown = TranslationActionView;
+        bool firstOffer = TranslationState == PinTranslationState.Unavailable
+            && state is PinTranslationState.Available or PinTranslationState.Disabled;
         TranslationState = state;
         _translationDownloadBytes = downloadBytes;
         if (state is PinTranslationState.Translating or PinTranslationState.Downloading)
@@ -104,11 +107,11 @@ internal sealed partial class PinWindow
             EndTranslationProgress();
             if (state == PinTranslationState.Failed)
                 ShowFeedback(_translationFailureMessage ?? UiText.Get("Pin_TranslationFailed"), FeedbackKind.ActionRequired);
-            else if (state is PinTranslationState.Unavailable or PinTranslationState.Available or PinTranslationState.Disabled)
+            else if (!firstOffer && state is (PinTranslationState.Unavailable or PinTranslationState.Available or PinTranslationState.Disabled))
                 DismissFeedback();
         }
         // Checking and translating look the same; the button and the menu are rebuilt only when what they show changes.
-        if (TranslationActionView != shown) RefreshTranslationActions();
+        if (TranslationActionView != shown) RefreshTranslationActions(firstOffer);
         OnTranslationStateForReveal(state);
     }
 
@@ -158,10 +161,8 @@ internal sealed partial class PinWindow
         if (isDocument && !wasDocument)
             _pictureViewBeforeDocument = (_state.ImageWidthDip, _state.ImageHeightDip, _state.Zoom, Left, Top);
         _showingTranslation = translated;
-        _content = next.WithCurrentProvenance(_content.Provenance).RenderedAt(next.MermaidResults is not null
-            ? MermaidDisplayScale : VisualTreeHelper.GetDpi(this).DpiScaleX);
+        _content = next.WithCurrentProvenance(_content.Provenance);
         ClipboardCache.Clear();
-        ShowDisplayAt(_imageElement.RenderSize, VisualTreeHelper.GetDpi(this));
         // Keep position, frame, zoom and opacity stable when changing languages, except when a picture
         // becomes a text document (or back): that has its own natural size, so the frame follows it.
         if (isDocument != wasDocument)
@@ -178,6 +179,8 @@ internal sealed partial class PinWindow
             }
             else FitFrameToDisplayedContent(false);
         }
+        _content = _content.RenderedAt(ZoomRasterScale(_mermaidMonitorScale, _state.Zoom));
+        ShowDisplayAt(_imageElement.RenderSize, VisualTreeHelper.GetDpi(this));
         _chrome.Background = translated && _content.Kind != PinContentKind.Image ? Brushes.White : null;
         UpdateImageRasterLayout();
         RefreshTranslationActions();
@@ -270,7 +273,7 @@ internal sealed partial class PinWindow
         bar.SetTranslationAction(TranslationState != PinTranslationState.Unavailable,
             TranslationActionEnabled, TranslationActionLabel, TranslationButtonHelp);
 
-    private void RefreshTranslationActions()
+    private void RefreshTranslationActions(bool firstOffer = false)
     {
         // The command dims while it runs; measuring and placing the bar again took the UI thread a moment for nothing.
         if (_hoverBar is { } bar && RefreshTranslationButton(bar))
@@ -278,19 +281,30 @@ internal sealed partial class PinWindow
             _labeledHoverBarWidth = bar.MeasureLabeledWidth();
             PlaceHoverBar();
         }
-        BuildContextMenu();
+        // A deferred language check only adds the first command. Keep the rest of the menu intact.
+        if (firstOffer && ContextMenu is { } menu)
+        {
+            menu.Items.Insert(0, new Separator());
+            menu.Items.Insert(0, TranslationMenuAction());
+        }
+        else BuildContextMenu();
     }
 
     private bool TranslationCopyItemShown => _showingTranslation && _translationResult?.OriginalText is not null;
 
-    private void AddTranslationMenuItem(ContextMenu menu)
+    private MenuItem TranslationMenuAction()
     {
-        if (TranslationState == PinTranslationState.Unavailable) return;
         // The hover bar's translation button runs the same command, so the row shows its icon.
         var action = MenuItemFor(TranslationActionLabel, (_, _) => InvokeTranslationAction(), icon: PinHoverBar.TranslationGlyph);
         action.IsEnabled = TranslationActionEnabled;
         if (TranslationState == PinTranslationState.Disabled) action.ToolTip = TranslationActionHelp;
-        menu.Items.Add(action);
+        return action;
+    }
+
+    private void AddTranslationMenuItem(ContextMenu menu)
+    {
+        if (TranslationState == PinTranslationState.Unavailable) return;
+        menu.Items.Add(TranslationMenuAction());
         if (TranslationCopyItemShown)
         {
             menu.Items.Add(MenuItemFor(UiText.Get("Pin_CopyTranslation"), (_, _) => RequestTranslatedTextCopy()));
@@ -319,7 +333,7 @@ internal sealed partial class PinWindow
         {
             _markdownSourceContent ??= PinContent.FromText(
                 ClipboardTextRenderer.Render(_originalText!, false), _originalText!, false, _content.Provenance);
-            _markdownSourceContent = _markdownSourceContent.RenderedAt(VisualTreeHelper.GetDpi(this).DpiScaleX);
+            _markdownSourceContent = _markdownSourceContent.RenderedAt(ZoomRasterScale(_mermaidMonitorScale, _state.Zoom));
         }
         _showingMarkdownSource = source;
         _imageElement.Source = DisplayContent.Display;

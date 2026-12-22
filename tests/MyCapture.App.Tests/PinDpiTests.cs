@@ -291,14 +291,14 @@ public sealed class PinDpiTests : KoreanCaptionTest
             PinWindow restored = manager.RestoreSessionPin(new PinManager.ClosedPin(
                 content, saved.Width, saved.Height, 1.25, 0.7,
                 new PinClosedPlacement(new RectD(100, 100, 600, 200), "fake", Monitor(2).Bounds)));
-            Assert.Equal(192, restored.PinnedContent.Image.DpiX);
-            Assert.Equal(saved.PixelWidth * 2, restored.PinnedContent.Image.PixelWidth);
+            Assert.Equal(240, restored.PinnedContent.Image.DpiX);
+            Assert.Equal((int)Math.Ceiling(saved.PixelWidth * 2.5), restored.PinnedContent.Image.PixelWidth);
             Assert.Equal(saved.Width, restored.State.ImageWidthDip);
             Assert.Equal(saved.Height, restored.State.ImageHeightDip);
             Assert.Equal(1.25, restored.State.Zoom);
             Assert.Equal(0.7, restored.State.Opacity);
             Assert.Equal(document, restored.PinnedContent.CodeDocument);
-            Assert.Equal(Pixels(ClipboardCodeRenderer.Render(document, 2)), Pixels(restored.PinnedContent.Image));
+            Assert.Equal(Pixels(ClipboardCodeRenderer.Render(document, 2.5)), Pixels(restored.PinnedContent.Image));
         }
         finally { manager.CloseAllForExit(); }
     });

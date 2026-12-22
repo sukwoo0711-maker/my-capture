@@ -3373,6 +3373,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Pin.Group.Join" xml:space="preserve"><value>Join pin {0}’s group · {1}</value></data>
   <data name="Pin.Group.Row" xml:space="preserve"><value>Arrange in a row</value></data>
   <data name="Pin.Group.Column" xml:space="preserve"><value>Arrange in a column</value></data>
+  <data name="Pin.Group.Grid" xml:space="preserve"><value>Arrange in a grid</value></data>
   <data name="Pin.Group.SpaceAcross" xml:space="preserve"><value>Distribute horizontally</value></data>
   <data name="Pin.Group.SpaceDown" xml:space="preserve"><value>Distribute vertically</value></data>
   <data name="Pin.Group.SameWidth" xml:space="preserve"><value>Match this pin’s width</value></data>
@@ -5781,8 +5782,8 @@ Install the model?</value></data>
   <data name="Pin_EditReopen" xml:space="preserve"><value>Open as new pin</value></data>
   <data name="Pin_EditReopenFailed" xml:space="preserve"><value>Could not open a new pin. You can find the saved edit in the library.</value></data>
   <data name="Pin_SnapWhileDragging" xml:space="preserve"><value>Snap to edges and other pins while dragging</value></data>
-  <data name="Pin_LightweightLabel" xml:space="preserve"><value>Show picture pins with less memory</value></data>
-  <data name="Pin_LightweightDescription" xml:space="preserve"><value>Picture pins use less memory, and a pin that starts text selection or translation becomes a standard pin.</value></data>
+  <data name="Pin_LightweightLabel" xml:space="preserve"><value>Show pins with less memory</value></data>
+  <data name="Pin_LightweightDescription" xml:space="preserve"><value>Picture, table, text and code pins use less memory. Starting text selection or translation switches the pin to a standard window.</value></data>
   <data name="Pin_CollapseToggle" xml:space="preserve"><value>Collapse or expand pin</value></data>
   <data name="Pin_ExpandCollapsed" xml:space="preserve"><value>Expand collapsed pin</value></data>
   <data name="Pin_DoubleClickGesture" xml:space="preserve"><value>Double-click</value></data>
