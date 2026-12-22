@@ -9,7 +9,7 @@ namespace MyCapture.App.Gallery;
 
 /// <summary>
 /// The lifted copy of an order row that follows the pointer while the row is dragged. It is a row of its
-/// own, bound to the same data, so its number changes with the places it passes, and the list's
+/// own, bound to the same data, so what it shows changes with the places it passes, and the list's
 /// containers can be recycled while the list scrolls without taking the lifted row with them.
 /// </summary>
 internal sealed class GalleryContactSheetDragAdorner : Adorner
@@ -22,7 +22,7 @@ internal sealed class GalleryContactSheetDragAdorner : Adorner
     private readonly TranslateTransform _shift = new();
     private readonly Rect _bounds;
 
-    internal GalleryContactSheetDragAdorner(ListBox list, GalleryContactSheetOrderRow row, Rect bounds) : base(list)
+    internal GalleryContactSheetDragAdorner(ListBox list, object row, Rect bounds) : base(list)
     {
         _bounds = bounds;
         // Drawn as the chosen row; it is a picture for the eye, so it stays out of input and automation.

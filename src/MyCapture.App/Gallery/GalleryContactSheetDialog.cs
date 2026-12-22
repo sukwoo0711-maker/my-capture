@@ -68,6 +68,10 @@ internal sealed partial class GalleryContactSheetDialog : Window
         _activities = activities;
         _isCurrent = isCurrent;
         _order = new ContactSheetOrder(items.Count);
+        _rowDrag = new ListRowDrag(OrderList, MoveRow)
+        {
+            CanDrag = () => _exportCancellation is null, TargetChanged = RenumberDrag, PutBack = Renumber,
+        };
         bool ordering = items.Count >= 2;
         StandardWindowTheme.Apply(this);
         Title = UiText.Get("ContactSheet.Action");
@@ -145,11 +149,6 @@ internal sealed partial class GalleryContactSheetDialog : Window
         Loaded += (_, _) => { RequestPreview(); _pageSize.Focus(); };
         _save.Click += async (_, _) => await SaveAsync();
         _cancel.Click += (_, _) => _exportCancellation?.Cancel();
-        // Esc while a row is dragged puts it back; it does not reach the Cancel button.
-        PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Escape && IsDraggingRow) { EndRowDrag(commit: false); e.Handled = true; }
-        };
         Closing += (_, e) =>
         {
             if (_exportCancellation is not null) { _exportCancellation.Cancel(); e.Cancel = true; }
@@ -158,7 +157,7 @@ internal sealed partial class GalleryContactSheetDialog : Window
         {
             _closed = true; _generation++; _previewCancellation?.Cancel(); _preview.Source = null;
             _shownLayout = null;
-            DropDragState();
+            _rowDrag.Drop();
             _thumbnailCancellation.Cancel();
         };
     }
@@ -251,10 +250,6 @@ internal sealed partial class GalleryContactSheetDialog : Window
         OrderList.SelectedIndex = 0;
         OrderList.SelectionChanged += (_, _) => { UpdateMoveButtons(); FollowSelection(); };
         OrderList.PreviewKeyDown += OnOrderKeyDown;
-        OrderList.PreviewMouseLeftButtonDown += OnOrderMouseDown;
-        OrderList.PreviewMouseMove += OnOrderMouseMove;
-        OrderList.PreviewMouseLeftButtonUp += OnOrderMouseUp;
-        OrderList.LostMouseCapture += OnOrderLostCapture;
         var frame = new Border { Child = OrderList, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = new Thickness(2) };
         frame.SetResourceReference(Border.BorderBrushProperty, "Border.Subtle");
         panel.Children.Add(frame);
@@ -408,17 +403,6 @@ internal sealed partial class GalleryContactSheetDialog : Window
             if (distance < nearestDistance) { nearestDistance = distance; nearest = position; }
         }
         return nearest;
-    }
-
-    private static ScrollViewer? FindScrollViewer(DependencyObject parent)
-    {
-        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
-        {
-            DependencyObject child = VisualTreeHelper.GetChild(parent, index);
-            if (child is ScrollViewer viewer) return viewer;
-            if (FindScrollViewer(child) is { } nested) return nested;
-        }
-        return null;
     }
 
     private void ApplySort()
