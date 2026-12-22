@@ -114,7 +114,8 @@ internal sealed class VideoExportDialog : Window
     internal VideoExportDialog(RecordingResult recording, VideoEditDocument document, ILoggerFactory logs, bool gif)
     {
         _recording = recording;
-        // The owner is modal/paused; take a detached document so all worker inputs stay stable.
+        // The editor stays locked while this is open; take a detached document all the same, so
+        // that every worker's input stays stable.
         _document = document.NormalizeFor(recording.Width, recording.Height,
             document.SourceDurationMs is > 0 and < double.PositiveInfinity ? document.SourceDurationMs : recording.DurationMs);
         _logs = logs;

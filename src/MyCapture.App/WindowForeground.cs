@@ -77,6 +77,31 @@ internal static class WindowForeground
         return null;
     }
 
+    /// <summary>
+    /// Shows <paramref name="dialog"/> and keeps only its owner from taking input until it closes.
+    /// <see cref="Window.ShowDialog"/> keeps every window of the thread from it, the pins and the
+    /// library among them, which is too much for a dialog that works for minutes.
+    /// </summary>
+    internal static void ShowOverOwner(Window dialog)
+    {
+        Window owner = dialog.Owner ?? throw new InvalidOperationException("The dialog has no owner.");
+        void Unlock() => _ = EnableWindow(new WindowInteropHelper(owner).Handle, true);
+        // Before the dialog leaves the screen: Windows then hands the input to the owner, and
+        // would pass over an owner that is still disabled for a window of another app.
+        dialog.Closing += (_, e) => { if (!e.Cancel) Unlock(); };
+        dialog.Closed += (_, _) => Unlock();
+        _ = EnableWindow(new WindowInteropHelper(owner).Handle, false);
+        try
+        {
+            dialog.Show();
+        }
+        catch
+        {
+            Unlock();
+            throw;
+        }
+    }
+
     /// <summary>The newest visible dialog that keeps its owner disabled, the way a modal dialog does.</summary>
     internal static Window? ModalDialog(IEnumerable<Window> windows) =>
         windows.LastOrDefault(window => window.IsVisible && window.Owner is { } owner && IsEnabled(window) && !IsEnabled(owner));
@@ -90,6 +115,10 @@ internal static class WindowForeground
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetLastActivePopup(IntPtr window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnableWindow(IntPtr window, [MarshalAs(UnmanagedType.Bool)] bool enable);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

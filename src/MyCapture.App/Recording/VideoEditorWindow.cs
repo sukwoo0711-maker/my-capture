@@ -769,7 +769,12 @@ internal sealed partial class VideoEditorWindow : Window
         return root;
     }
 
-    internal bool IsCaptureBusy => _operationRunning || _extractingFrame || _closing || _closeRequested || !WindowForeground.IsEnabled(this);
+    /// <summary>
+    /// Saving, closing or asking something, so a capture cannot start over this editor. An open
+    /// export keeps the editor locked too, but works on its own copy and lets a capture start.
+    /// </summary>
+    internal bool IsCaptureBusy => _operationRunning || _extractingFrame || _closing || _closeRequested
+        || (_exportDialog is null && !WindowForeground.IsEnabled(this));
 
     private Grid BuildCommandBar()
     {
@@ -2850,11 +2855,13 @@ internal sealed partial class VideoEditorWindow : Window
     private void ExportGif() => OpenExport(gif: true);
 
     private VideoExportDialog? _exportDialog;
+    // Set when the editor was asked to close while its export was open: whether the user asked.
+    private bool? _closeAfterExport;
 
     /// <summary>
-    /// Shows the export dialog instead of the modal <see cref="Window.ShowDialog"/>. Null in the
-    /// product, so the dialog always opens modally; the tutorial video generator sets it to host
-    /// the dialog offscreen, without activating it, while it records frames.
+    /// Shows the export dialog instead of <see cref="WindowForeground.ShowOverOwner"/>. Null in
+    /// the product, so the dialog always locks this editor; the tutorial video generator sets it
+    /// to host the dialog offscreen, without activating it, while it records frames.
     /// </summary>
     internal Action<VideoExportDialog>? ExportDialogHostForTest { get; set; }
 
@@ -2866,17 +2873,39 @@ internal sealed partial class VideoEditorWindow : Window
         try
         {
             // Unknown stays unknown unless the editor found a sound; the export then looks for itself.
-            _exportDialog = new VideoExportDialog(_recording with { ExpectedAudio = _recording.ExpectedAudio ?? (_audio.HasAudio ? true : null) },
+            var dialog = new VideoExportDialog(_recording with { ExpectedAudio = _recording.ExpectedAudio ?? (_audio.HasAudio ? true : null) },
                 BuildCurrentDocument(), _loggerFactory, gif) { Owner = this };
-            if (ExportDialogHostForTest is { } host) host(_exportDialog);
-            else _ = _exportDialog.ShowDialog();
+            if (ExportDialogHostForTest is { } host)
+            {
+                host(dialog);
+                return;
+            }
+
+            // An export can take minutes. Only this editor waits for it: pins, the library and
+            // new captures stay usable meanwhile.
+            _exportDialog = dialog;
+            dialog.Closed += OnExportDialogClosed;
+            WindowForeground.ShowOverOwner(dialog);
         }
         catch (Exception error)
         {
+            _exportDialog = null;
             _log.LogError(error, "Could not open video export");
             _statusLabel.Text = UiText.Format("MediaExport_Error", ThemedDialog.RecoveryMessage(error));
         }
-        finally { _exportDialog = null; }
+    }
+
+    private void OnExportDialogClosed(object? sender, EventArgs e)
+    {
+        _exportDialog = null;
+        if (_closeAfterExport is not { } userClose || _closing) return;
+        _closeAfterExport = null;
+        // Queued: the dialog can close while this editor's own Closing is still being handled.
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _userRequestedClose = userClose;
+            Close();
+        }));
     }
     private void SetOperationRunning(bool running)
     {
@@ -3158,6 +3187,15 @@ internal sealed partial class VideoEditorWindow : Window
         if (_discardCloseTask is { IsCompleted: false } && !_discardedDraft)
         {
             e.Cancel = true;
+            return;
+        }
+        if (_exportDialog is { } export)
+        {
+            // The export reads this editor's recording: it stops and removes its unfinished file
+            // first, and this editor closes after it.
+            e.Cancel = true;
+            _closeAfterExport = userClose || _closeAfterExport == true;
+            export.Close();
             return;
         }
         if (userClose && !_operationRunning && HasUnsavedEdits())
