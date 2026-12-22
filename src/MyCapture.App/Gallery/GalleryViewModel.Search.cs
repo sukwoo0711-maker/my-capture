@@ -15,16 +15,28 @@ public sealed partial class GalleryViewModel
 
     public IReadOnlyList<GallerySearchCondition> SearchConditions { get; private set; } = [];
     public bool HasSearchQuery => !string.IsNullOrWhiteSpace(SearchQuery);
+
+    /// <summary>The results follow a Korean syllable that is still being composed; the finished word replaces them.</summary>
+    internal bool IsSearchComposing => _preparedQuery.IsComposing;
     public int SearchHiddenCount => Math.Max(0, _searchCandidateCount - VisibleCount);
 
     public void RemoveSearchCondition(int index) => SearchQuery = _preparedQuery.RemoveToken(index);
 
     private int _projectionVersion;
 
-    internal async Task ApplySearchAsync(string text, CancellationToken cancellation)
+    /// <param name="text">The search text.</param>
+    /// <param name="composing">Position of the syllable an input method is still composing, or -1.</param>
+    /// <param name="cancellation">Ends a search a newer one replaces.</param>
+    internal async Task ApplySearchAsync(string text, int composing, CancellationToken cancellation)
     {
-        if (SearchQuery == text) return;
-        var query = CaptureSearchQuery.Parse(text);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            // Nothing to look for shows the place again, folders included.
+            SearchQuery = text;
+            return;
+        }
+        var query = CaptureSearchQuery.Parse(text, composing);
+        if (SearchQuery == text && IsSearchComposing == query.IsComposing) return;
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();

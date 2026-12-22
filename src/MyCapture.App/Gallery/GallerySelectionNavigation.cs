@@ -3,6 +3,7 @@ namespace MyCapture.App.Gallery;
 /// <summary>Keyboard movement follows the actual tile rows, including short date-group rows.</summary>
 internal static class GallerySelectionNavigation
 {
+    /// <summary>The neighbour sideways, or <paramref name="direction"/> rows up or down in the same column.</summary>
     internal static GalleryItemViewModel? FindNeighbor(IEnumerable<GalleryRow> rows,
         GalleryItemViewModel current, bool vertical, int direction)
     {
@@ -12,7 +13,7 @@ internal static class GallerySelectionNavigation
         int column = tileRows[rowIndex].Tiles.IndexOf(current);
         if (vertical)
         {
-            GalleryTileRow next = tileRows[Math.Clamp(rowIndex + Math.Sign(direction), 0, tileRows.Length - 1)];
+            GalleryTileRow next = tileRows[Math.Clamp(rowIndex + direction, 0, tileRows.Length - 1)];
             return next.Tiles[Math.Min(column, next.Tiles.Count - 1)];
         }
         GalleryItemViewModel[] visible = tileRows.SelectMany(row => row.Tiles).ToArray();
@@ -21,9 +22,9 @@ internal static class GallerySelectionNavigation
     }
 
     /// <summary>
-    /// The folder card or tile in the next folder/tile row above or below, skipping headings and
-    /// keeping the column. <paramref name="current"/> is a tile or a folder card. Returns
-    /// <see langword="null"/> at the first or last row.
+    /// The folder card or tile <paramref name="direction"/> folder/tile rows above or below, skipping
+    /// headings, keeping the column and stopping at the last row there is. <paramref name="current"/> is
+    /// a tile or a folder card. Returns <see langword="null"/> at the first or last row.
     /// </summary>
     internal static object? FindVertical(IReadOnlyList<GalleryRow> rows, object current, int direction)
     {
@@ -36,12 +37,23 @@ internal static class GallerySelectionNavigation
             if (column >= 0) rowIndex = index;
         }
         if (rowIndex < 0) return null;
-        for (int index = rowIndex + step; index >= 0 && index < rows.Count; index += step)
+        object? found = null;
+        int left = Math.Abs(direction);
+        for (int index = rowIndex + step; left > 0 && index >= 0 && index < rows.Count; index += step)
         {
             IList<object> items = Items(rows[index]);
-            if (items.Count > 0) return items[Math.Min(column, items.Count - 1)];
+            if (items.Count == 0) continue;
+            found = items[Math.Min(column, items.Count - 1)];
+            left--;
         }
-        return null;
+        return found;
+    }
+
+    /// <summary>The first or the last folder card or tile of the list.</summary>
+    internal static object? FindEnd(IEnumerable<GalleryRow> rows, bool last)
+    {
+        IEnumerable<IList<object>> filled = rows.Select(Items).Where(items => items.Count > 0);
+        return last ? filled.LastOrDefault()?[^1] : filled.FirstOrDefault()?[0];
     }
 
     /// <summary>Left/right movement through every visible folder card, clamped at either end.</summary>

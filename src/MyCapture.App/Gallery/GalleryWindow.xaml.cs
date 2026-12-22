@@ -319,27 +319,24 @@ internal sealed partial class GalleryWindow : Window
     }
 
     private CancellationTokenSource? _searchInput;
-    private bool _searchComposition;
+    private TextComposition? _searchComposition;
     private bool _resumeSearch;
     internal Task PendingSearch { get; private set; } = Task.CompletedTask;
 
     private void InitializeSearchInput()
     {
-        // IME composition may pause for longer than the typing delay. Do not
-        // discard a selection for an intermediate Korean consonant or vowel.
-        TextCompositionManager.AddPreviewTextInputStartHandler(SearchBox, (_, _) =>
-        {
-            _searchComposition = true;
-            _searchInput?.Cancel();
-        });
+        // The last syllable of a Korean word stays in composition until a space or a click, so the word is
+        // looked for while it is still being composed (see ReadSearchInput).
+        TextCompositionManager.AddPreviewTextInputStartHandler(SearchBox, (_, e) => _searchComposition = e.TextComposition);
         TextCompositionManager.AddPreviewTextInputHandler(SearchBox, (_, _) => FinishComposition());
         SearchBox.LostKeyboardFocus += (_, _) => FinishComposition();
+        SearchBox.PreviewKeyDown += OnSearchBoxKeyDown;
         IsVisibleChanged += (_, _) =>
         {
             if (!IsVisible)
             {
-                _resumeSearch = _searchInput is not null || _searchComposition;
-                _searchComposition = false;
+                _resumeSearch = _searchInput is not null || _searchComposition is not null;
+                _searchComposition = null;
                 _searchInput?.Cancel();
             }
             else if (_resumeSearch)
@@ -351,11 +348,29 @@ internal sealed partial class GalleryWindow : Window
 
         void FinishComposition()
         {
-            if (!_searchComposition) return;
-            _searchComposition = false;
+            if (_searchComposition is null) return;
+            _searchComposition = null;
             // The final TextChanged may happen before or after PreviewTextInput.
             Dispatcher.InvokeAsync(RequestSearch, DispatcherPriority.Background);
         }
+    }
+
+    /// <summary>
+    /// What the box asks for now. A consonant or vowel on its own is not part of a word yet, so it is left out; a
+    /// composed syllable also stands for what it can become, or results would leave and return with each key. Null
+    /// while another input method is still rewriting the text: that waits for the finished text.
+    /// </summary>
+    private (string Text, int Composing)? ReadSearchInput()
+    {
+        string text = SearchBox.Text;
+        if (_searchComposition is not { } composition) return (text, -1);
+        int end = composition is System.Windows.Documents.FrameworkTextComposition { CompositionOffset: >= 0 } placed
+            ? Math.Min(placed.CompositionOffset + placed.CompositionLength, text.Length) : text.Length;
+        if (end == 0) return (text, -1);
+        char composed = text[end - 1];
+        return HangulComposition.IsJamo(composed) ? (text.Remove(end - 1, 1), -1)
+            : HangulComposition.IsSyllable(composed) ? (text, end - 1)
+            : null;
     }
 
     private void OnSearchTextChanged(object sender, TextChangedEventArgs e) => RequestSearch();
@@ -364,8 +379,11 @@ internal sealed partial class GalleryWindow : Window
     {
         _searchInput?.Cancel();
         string text = SearchBox.Text;
-        if (_searchComposition || text == _viewModel.SearchQuery) return;
-        if (_controller.Count < 150 || string.IsNullOrWhiteSpace(text) || !IsVisible)
+        if (text == _viewModel.SearchQuery && !_viewModel.IsSearchComposing) return;
+        // Typed Korean waits in a small library too: the change can arrive before its composition is known.
+        bool composing = _searchComposition is not null || (SearchBox.IsKeyboardFocused
+            && text.Any(character => HangulComposition.IsSyllable(character) || HangulComposition.IsJamo(character)));
+        if ((_controller.Count < 150 && !composing) || string.IsNullOrWhiteSpace(text) || !IsVisible)
         {
             _viewModel.SearchQuery = text;
             return;
@@ -375,12 +393,16 @@ internal sealed partial class GalleryWindow : Window
             DispatcherPriority.Background).Task.Unwrap();
     }
 
-    private async Task RunSearchAsync(string text, CancellationTokenSource input)
+    /// <param name="text">The text in the box.</param>
+    /// <param name="input">Ends this search when the text changes again.</param>
+    /// <param name="finished">The user went on to the results: look for the text as it is, without the typing delay.</param>
+    private async Task RunSearchAsync(string text, CancellationTokenSource input, bool finished = false)
     {
         try
         {
-            await Task.Delay(120, input.Token);
-            await _viewModel.ApplySearchAsync(text, input.Token);
+            if (!finished) await Task.Delay(120, input.Token);
+            if ((finished ? (text, -1) : ReadSearchInput()) is { } search)
+                await _viewModel.ApplySearchAsync(search.Text, search.Composing, input.Token);
         }
         catch (OperationCanceledException) when (input.IsCancellationRequested) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -394,6 +416,42 @@ internal sealed partial class GalleryWindow : Window
             if (ReferenceEquals(_searchInput, input)) _searchInput = null;
             input.Dispose();
         }
+    }
+
+    /// <summary>Down and Enter go on from the search box to the first result; Esc clears the search.</summary>
+    private async void OnSearchBoxKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Handled || CurrentKeyModifiers != ModifierKeys.None) return;
+        switch (e.Key)
+        {
+            // A key the input method uses for its composition arrives as ImeProcessed and stays its own.
+            case Key.Enter:
+            case Key.Down:
+                e.Handled = true;
+                await FocusFirstResultAsync();
+                break;
+            case Key.Escape when SearchBox.Text.Length > 0:
+                e.Handled = true;
+                SearchBox.Clear();
+                break;
+        }
+    }
+
+    /// <summary>With nothing found, focus stays in the box.</summary>
+    private async Task FocusFirstResultAsync()
+    {
+        string text = SearchBox.Text;
+        if (text != _viewModel.SearchQuery || _viewModel.IsSearchComposing)
+        {
+            _searchInput?.Cancel();
+            await (PendingSearch = RunSearchAsync(text, _searchInput = new CancellationTokenSource(), finished: true));
+            // The user typed on, or moved elsewhere, while a large library was searched.
+            if (SearchBox.Text != text || _viewModel.SearchQuery != text
+                || Keyboard.FocusedElement is { } focused && !ReferenceEquals(focused, SearchBox)) return;
+        }
+        if (!_viewModel.HasSearchQuery) _ = FocusGridEntry();
+        else if (_viewModel.Rows.OfType<GalleryTileRow>().FirstOrDefault(row => row.Tiles.Count > 0) is { } first)
+            FocusTileInRow(first, first.Tiles[0]);
     }
 
     private void OnRemoveSearchConditionClick(object sender, RoutedEventArgs e)

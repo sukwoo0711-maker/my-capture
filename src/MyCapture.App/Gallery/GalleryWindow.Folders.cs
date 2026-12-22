@@ -235,17 +235,17 @@ internal sealed partial class GalleryWindow
                 break;
             case Key.Up:
             case Key.Down:
+            case Key.PageUp:
+            case Key.PageDown:
+            case Key.Home:
+            case Key.End:
                 e.Handled = true;
                 if (e.Key == Key.Up && TryFocusDayHeadingAbove(card)) break;
-                object? target = GallerySelectionNavigation.FindVertical(_viewModel.Rows, card, e.Key == Key.Up ? -1 : 1);
-                if (target is GalleryFolderCardViewModel above) FocusFolderCard(above);
-                else if (target is GalleryItemViewModel tile)
-                {
-                    _viewModel.Select(tile.Id);
-                    GalleryTileRow? row = _viewModel.Rows.OfType<GalleryTileRow>().FirstOrDefault(r => r.Tiles.Contains(tile));
-                    if (row is not null) RowsList.ScrollIntoView(row);
-                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => FocusTile(RowsList, tile)));
-                }
+                object? target = FindKeyTarget(card, e.Key);
+                if (target is GalleryFolderCardViewModel folder) FocusFolderCard(folder);
+                else if (target is GalleryItemViewModel tile
+                    && _viewModel.Rows.OfType<GalleryTileRow>().FirstOrDefault(r => r.Tiles.Contains(tile)) is { } row)
+                    FocusTileInRow(row, tile);
                 break;
         }
     }
