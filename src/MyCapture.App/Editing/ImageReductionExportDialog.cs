@@ -424,7 +424,7 @@ internal sealed class ImageReductionExportDialog : Window
             if (!copied)
             {
                 if (!_closed && ReferenceEquals(_result, result) && _stage is null) _stage = stage;
-                else stage.Dispose();
+                else Discard(stage);
             }
             if (!_closed) _drag.IsEnabled = _stage is not null;
         }
@@ -449,7 +449,10 @@ internal sealed class ImageReductionExportDialog : Window
 
     private void DeleteUnconsumedStage()
     {
-        _stage?.Dispose();
+        if (_stage is { } stage) Discard(stage);
         _stage = null;
     }
+
+    /// <summary>Deletes a drag file nothing took. The slider that replaces it must not wait for the disk.</summary>
+    private static void Discard(IImageExportStage stage) => _ = Task.Run(stage.Dispose);
 }

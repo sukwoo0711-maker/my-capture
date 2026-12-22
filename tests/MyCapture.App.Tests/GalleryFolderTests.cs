@@ -251,8 +251,7 @@ public sealed class GalleryFolderTests
             Assert.Equal("myCapture01.png", Path.GetFileName(path));
             prepared.MarkPublished();
         }
-        Assert.False(File.Exists(path));
-        Assert.False(Directory.Exists(Path.GetDirectoryName(path)!));
+        Assert.True(SpinWait.SpinUntil(() => !Directory.Exists(Path.GetDirectoryName(path)!), TimeSpan.FromSeconds(10)));
         Assert.True(File.Exists(f.Queue.GetFilePath(record, CaptureFileNames.Rendered)));
     }
 
@@ -332,6 +331,7 @@ public sealed class GalleryFolderTests
         File.WriteAllText(keep, "unrelated");
         UpdatePathsTests.CreateJunction(f.Staging, outside);
         prepared.Dispose();
+        await prepared.Cleanup;
         GalleryExportFiles.CleanupFolderBatches(f.Staging, DateTimeOffset.Now.AddDays(1));
         Assert.Equal("unrelated", File.ReadAllText(keep));
         Assert.True(f.Queue.Remove(record.Id));

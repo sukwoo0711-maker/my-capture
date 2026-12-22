@@ -195,7 +195,7 @@ public sealed class ImageReductionDialogTests
             if (preview is not null) Wait(preview);
             dialog.Close();
         }
-        Assert.True(stage.Disposed);
+        PumpUntil(() => stage.Disposed);
         return true;
     });
 
@@ -238,7 +238,7 @@ public sealed class ImageReductionDialogTests
             if (oldPreview is not null) Wait(oldPreview);
             dialog.Close();
         }
-        Assert.True(newStage.Disposed);
+        PumpUntil(() => newStage.Disposed);
         return true;
     });
 

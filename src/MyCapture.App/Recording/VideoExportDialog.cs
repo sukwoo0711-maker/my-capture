@@ -312,8 +312,8 @@ internal sealed class VideoExportDialog : Window
             _sampleCancellation?.Cancel();
             _previewCancellation?.Cancel();
             _samplePanel.Stop();
-            _sample?.Dispose(); _sample = null;
-            _result?.Dispose(); _result = null;
+            Discard(_sample); _sample = null;
+            Discard(_result); _result = null;
             _gifSession.Dispose();
         };
         // GIF renders its animated sample the moment the dialog is shown; MP4 shows a frame of
@@ -618,7 +618,7 @@ internal sealed class VideoExportDialog : Window
         }
 
         // The staged whole-range GIF matches one quality/speed only.
-        _result?.Dispose(); _result = null;
+        Discard(_result); _result = null;
         UpdateSamplePositionLabel();
         DiscardSample();
         _previewCard.Visibility = gif ? Visibility.Collapsed : Visibility.Visible;
@@ -704,8 +704,14 @@ internal sealed class VideoExportDialog : Window
         _sampleTimer.Stop();
         _sampleCancellation?.Cancel();
         _samplePanel.ShowPreparing();
-        _sample?.Dispose();
+        Discard(_sample);
         _sample = null;
+    }
+
+    /// <summary>Deletes a render nobody needs any more; the dialog must not wait for its files.</summary>
+    private static void Discard(IDisposable? render)
+    {
+        if (render is not null) _ = Task.Run(render.Dispose);
     }
 
     private void RequestSample(bool immediately)
@@ -806,7 +812,7 @@ internal sealed class VideoExportDialog : Window
         }
         finally
         {
-            sample?.Dispose();
+            Discard(sample);
             if (ReferenceEquals(_sampleCancellation, cancellation)) _sampleCancellation = null;
             cancellation.Dispose();
         }
@@ -1290,7 +1296,7 @@ internal sealed class VideoExportDialog : Window
         }
         finally
         {
-            if (temporary is not null) TryDelete(temporary);
+            if (temporary is { } partial) await Task.Run(() => TryDelete(partial));
             _cancellation = null;
             SetWorking(false);
             if (_closeRequested) Close();
