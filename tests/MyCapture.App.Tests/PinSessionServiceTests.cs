@@ -44,7 +44,8 @@ public sealed class PinSessionServiceTests
                     manager.RestoreSessionPin(new PinManager.ClosedPin(
                         PinContent.FromImage(Image(), provenance: CaptureProvenance.Create(
                             documentPath: @"C:\specs\사양서.xlsx", appName: "Excel",
-                            appExecutablePath: @"C:\Office\EXCEL.EXE", windowTitle: "사양서 - Excel")), 20, 12, 2, 0.6, null));
+                            appExecutablePath: @"C:\Office\EXCEL.EXE", windowTitle: "사양서 - Excel",
+                            documentPlace: "사양!B4:H30")), 20, 12, 2, 0.6, null));
                     manager.HideOrShowAll();
                     service.SaveNow();
                 }
@@ -84,6 +85,7 @@ public sealed class PinSessionServiceTests
                     Assert.True(after[i].Content.Image.IsFrozen);
                 }
                 Assert.Equal(Encoding.UTF8.GetBytes(text), Encoding.UTF8.GetBytes(after[0].Content.OriginalText!));
+                Assert.Equal("사양!B4:H30", after[3].Content.Provenance.DocumentPlace);
             }
             finally { manager.CloseAllForExit(); }
         });

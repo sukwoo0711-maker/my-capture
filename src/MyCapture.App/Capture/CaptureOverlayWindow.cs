@@ -679,7 +679,7 @@ internal sealed class CaptureSelectionCompletedEventArgs : EventArgs
         init => _sourceDetails = value is null
             ? CaptureSourceDetails.Empty
             : CaptureSourceDetails.Create(value.AppName, value.AppPath, value.DocumentPath, value.AppUserModelId,
-                value.DocumentOrigin);
+                value.DocumentOrigin, value.DocumentPlace);
     }
 
     private readonly CaptureSourceDetails _sourceDetails = CaptureSourceDetails.Empty;

@@ -240,11 +240,15 @@ public sealed class CaptureRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SourceDocumentOrigin { get; set; }
 
+    /// <summary>Sheet and cells an Excel <see cref="SourceDocumentPath"/> showed (CaptureDocumentPlace); null when unknown.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceDocumentPlace { get; set; }
+
     /// <summary>The validated source fields; unsafe stored values read as empty.</summary>
     [JsonIgnore]
     public CaptureSourceDetails SourceDetails =>
         CaptureSourceDetails.Create(SourceAppName, SourceAppPath, SourceDocumentPath, SourceAppUserModelId,
-            SourceDocumentOrigin);
+            SourceDocumentOrigin, SourceDocumentPlace);
 
     /// <summary>Stores validated source fields, leaving absent ones null so they are not written.</summary>
     public void SetSourceDetails(CaptureSourceDetails? details)
@@ -252,12 +256,13 @@ public sealed class CaptureRecord
         CaptureSourceDetails source = details is null
             ? CaptureSourceDetails.Empty
             : CaptureSourceDetails.Create(details.AppName, details.AppPath, details.DocumentPath,
-                details.AppUserModelId, details.DocumentOrigin);
+                details.AppUserModelId, details.DocumentOrigin, details.DocumentPlace);
         SourceAppName = NullIfEmpty(source.AppName);
         SourceAppPath = NullIfEmpty(source.AppPath);
         SourceDocumentPath = NullIfEmpty(source.DocumentPath);
         SourceAppUserModelId = NullIfEmpty(source.AppUserModelId);
         SourceDocumentOrigin = NullIfEmpty(source.DocumentOrigin);
+        SourceDocumentPlace = NullIfEmpty(source.DocumentPlace);
     }
 
     private static string? NullIfEmpty(string value) => value.Length == 0 ? null : value;
@@ -373,6 +378,7 @@ public sealed class CaptureRecord
         && SourceDocumentPath == copy.SourceDocumentPath
         && SourceAppUserModelId == copy.SourceAppUserModelId
         && SourceDocumentOrigin == copy.SourceDocumentOrigin
+        && SourceDocumentPlace == copy.SourceDocumentPlace
         && InitialRenderShowsSourceWindowTitle == copy.InitialRenderShowsSourceWindowTitle
         && RelativeDirectory == copy.RelativeDirectory;
 

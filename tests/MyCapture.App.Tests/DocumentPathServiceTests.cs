@@ -35,6 +35,28 @@ public sealed class DocumentPathServiceTests
     }
 
     [Fact]
+    public async Task ThePlaceComesWithItsDocumentAndIsDroppedAloneWhenTheSheetMovedDuringTheCapture()
+    {
+        string path = Document, place = "Costs!B4:H30";
+        var documents = new DocumentPathService((_, _, _) => new(path, place), Probe());
+        var sources = new WindowSourceService(_ => Task.FromResult<IReadOnlyDictionary<IntPtr, AppObservation>>(Apps),
+            _ => throw new InvalidOperationException("Not an Explorer window"), documents);
+        WindowSourceSnapshot before = (await sources.ReadAsync([Excel]))[Excel.Handle];
+        Assert.Equal((Document, place), (before.DocumentPath, before.DocumentPlace));
+        Assert.Equal(place, WindowSourceService.StableDetails(before, before, 42).DocumentPlace);
+
+        place = "Costs!B5:H31";
+        CaptureSourceDetails scrolled = WindowSourceService.StableDetails(before, (await sources.ReadAsync([Excel]))[Excel.Handle], 42);
+        Assert.Equal((Document, string.Empty), (scrolled.DocumentPath, scrolled.DocumentPlace));
+
+        place = "Costs!the total";
+        Assert.Empty((await sources.ReadAsync([Excel]))[Excel.Handle].DocumentPlace);
+        (path, place) = ("Book1", "Costs!B4:H30"); // Never saved: nothing to go back to.
+        WindowSourceSnapshot unsaved = (await sources.ReadAsync([Excel]))[Excel.Handle];
+        Assert.Equal((string.Empty, string.Empty), (unsaved.DocumentPath, unsaved.DocumentPlace));
+    }
+
+    [Fact]
     public async Task FailuresInvalidPathsAndReusedWindowsDoNotSupplyDocuments()
     {
         var failing = new DocumentPathService((_, _, _) => throw new COMException(), Probe());

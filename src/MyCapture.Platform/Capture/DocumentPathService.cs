@@ -5,22 +5,30 @@ using MyCapture.Platform.Interop;
 
 namespace MyCapture.Platform.Capture;
 
+/// <summary>The document a window showed and, for Excel, where in it (<see cref="CaptureDocumentPlace"/>).</summary>
+internal sealed record DocumentObservation(string Path, string Place = "")
+{
+    internal static DocumentObservation None { get; } = new(string.Empty);
+
+    public static implicit operator DocumentObservation(string path) => new(path);
+}
+
 /// <summary>Optional, read-only document metadata, with one bounded provider shared by all captures.</summary>
 internal sealed class DocumentPathService
 {
     internal static readonly TimeSpan Budget = TimeSpan.FromMilliseconds(300);
     private static readonly SemaphoreSlim SharedGate = new(1, 1);
     private readonly BoundedNativeProbe _probe;
-    private readonly Func<WindowCandidate, string, CancellationToken, string> _read;
+    private readonly Func<WindowCandidate, string, CancellationToken, DocumentObservation> _read;
 
     internal DocumentPathService(bool waitForBusyProbe = false)
         : this(ReadNative, new BoundedNativeProbe(SharedGate, Budget, ApartmentState.STA,
             "MyCapture source document", waitForBusyProbe)) { }
 
-    internal DocumentPathService(Func<WindowCandidate, string, CancellationToken, string> read, BoundedNativeProbe probe)
+    internal DocumentPathService(Func<WindowCandidate, string, CancellationToken, DocumentObservation> read, BoundedNativeProbe probe)
     { _read = read; _probe = probe; }
 
-    internal Task<IReadOnlyDictionary<IntPtr, string>> ReadAsync(IReadOnlyList<WindowCandidate> candidates,
+    internal Task<IReadOnlyDictionary<IntPtr, DocumentObservation>> ReadAsync(IReadOnlyList<WindowCandidate> candidates,
         IReadOnlyDictionary<IntPtr, WindowSourceService.AppObservation> apps)
     {
         WindowCandidate[] targets = candidates.Where(candidate => candidate.Handle != IntPtr.Zero
@@ -28,32 +36,37 @@ internal sealed class DocumentPathService
             && (candidate.ProcessId == 0 || app.ProcessId == candidate.ProcessId)
             && SourceDocument.IsSupportedApp(app.App?.Path)).ToArray();
         if (targets.Length == 0)
-            return Task.FromResult<IReadOnlyDictionary<IntPtr, string>>(new Dictionary<IntPtr, string>());
+            return Task.FromResult<IReadOnlyDictionary<IntPtr, DocumentObservation>>(new Dictionary<IntPtr, DocumentObservation>());
         return _probe.RunAsync(cancellation =>
         {
-            var result = new Dictionary<IntPtr, string>();
+            var result = new Dictionary<IntPtr, DocumentObservation>();
             foreach (WindowCandidate candidate in targets)
             {
                 cancellation.ThrowIfCancellationRequested();
                 var app = apps[candidate.Handle];
                 try
                 {
-                    string path = CaptureSourceText.NormalizeLocalPath(
-                        _read(candidate with { ProcessId = app.ProcessId }, app.App!.Path, cancellation));
-                    if (path.Length > 0) result[candidate.Handle] = path;
+                    DocumentObservation document = _read(candidate with { ProcessId = app.ProcessId }, app.App!.Path, cancellation);
+                    string path = CaptureSourceText.NormalizeLocalPath(document.Path);
+                    if (path.Length > 0) result[candidate.Handle] = document with { Path = path };
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException) { }
             }
-            return (IReadOnlyDictionary<IntPtr, string>)result;
-        }, new Dictionary<IntPtr, string>());
+            return (IReadOnlyDictionary<IntPtr, DocumentObservation>)result;
+        }, new Dictionary<IntPtr, DocumentObservation>());
     }
 
-    private static string ReadNative(WindowCandidate candidate, string appPath, CancellationToken cancellation)
+    private static DocumentObservation ReadNative(WindowCandidate candidate, string appPath, CancellationToken cancellation)
     {
-        if (!StillMatches(candidate) || BoundedNativeProbe.IsHungAppWindow(candidate.Handle)) return string.Empty;
-        string path = SourceDocument.ResolvePath(appPath, candidate.Title, []);
-        if (path.Length == 0 && SourceDocument.AppId(appPath) is "excel" or "winword" or "powerpnt")
-            path = OfficeDocumentPath.Read(candidate.Handle, SourceDocument.AppId(appPath), candidate.Title, cancellation);
+        if (!StillMatches(candidate) || BoundedNativeProbe.IsHungAppWindow(candidate.Handle)) return DocumentObservation.None;
+        string path = SourceDocument.ResolvePath(appPath, candidate.Title, []), place = string.Empty;
+        string app = SourceDocument.AppId(appPath);
+        if (app == "excel" || path.Length == 0 && app is "winword" or "powerpnt")
+        {
+            DocumentObservation document = OfficeDocumentPath.Read(candidate.Handle, app, candidate.Title, cancellation);
+            if (path.Length == 0) path = document.Path;
+            place = document.Place;
+        }
         if (path.Length == 0)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -91,7 +104,7 @@ internal sealed class DocumentPathService
             }
             path = SourceDocument.ResolvePath(appPath, candidate.Title, properties);
         }
-        return StillMatches(candidate) ? path : string.Empty;
+        return StillMatches(candidate) ? new(path, place) : DocumentObservation.None;
     }
 
     private static bool StillMatches(WindowCandidate candidate)

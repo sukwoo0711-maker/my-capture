@@ -45,7 +45,7 @@ internal sealed partial class GalleryWindow
         if (ResolveTileFromCommand(sender) is not { } tile || SourcePathForAction(sender) is not { Length: > 0 } path) return;
         SetSourceActionStatus(await SourceActions.OpenAsync(
             CaptureProvenance.Create(documentPath: path, appName: tile.SourceAppName,
-                appExecutablePath: tile.SourceAppPath)));
+                appExecutablePath: tile.SourceAppPath, documentPlace: tile.SourceProvenance.DocumentPlace)));
     }
 
     private void OnCopySourcePathClick(object sender, RoutedEventArgs e)

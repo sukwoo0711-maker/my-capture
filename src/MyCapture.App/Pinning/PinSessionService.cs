@@ -192,7 +192,8 @@ internal sealed class PinSessionService : IDisposable
         return PinContent.FromSession(image, ToContentKind(pin.Kind), pin.OriginalText,
             pin.SourcePageUrl, pin.UsesDeviceIndependentPixels, pin.TextStyle,
             pin.CodeDocument, CaptureProvenance.Create(pin.SourceUrl ?? pin.SourcePageUrl,
-                pin.SourceDocumentPath, pin.SourceAppName, pin.SourceAppExecutablePath, pin.SourceWindowTitle)) with
+                pin.SourceDocumentPath, pin.SourceAppName, pin.SourceAppExecutablePath, pin.SourceWindowTitle,
+                documentPlace: pin.SourceDocumentPlace)) with
         {
             CaptureLink = pin.Kind == PinSessionContentKind.Image && pin.CaptureId is Guid id
                 && id != Guid.Empty && pin.CaptureRevision is >= 0
@@ -280,7 +281,8 @@ internal sealed class PinSessionService : IDisposable
                     pin.Content.TextStyle, pin.Content.CodeDocument, pin.Content.Provenance.Url,
                     pin.Content.Provenance.DocumentPath, pin.Content.Provenance.AppName,
                     pin.Content.Provenance.AppExecutablePath, pin.Content.Provenance.WindowTitle,
-                    pin.IsCollapsed, pin.CollapsedOpacity, pin.IsClickThrough, link?.Id, link?.Revision, pin.GroupId);
+                    pin.IsCollapsed, pin.CollapsedOpacity, pin.IsClickThrough, link?.Id, link?.Revision, pin.GroupId,
+                    pin.Content.Provenance.DocumentPlace);
                 captured.Add(new CapturedPin(record, image, pin.Content, identity));
             }
         }

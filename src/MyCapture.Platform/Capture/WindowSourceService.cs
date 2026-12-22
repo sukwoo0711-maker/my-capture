@@ -11,8 +11,9 @@ namespace MyCapture.Platform.Capture;
 /// </summary>
 /// <param name="AppUserModelId">Packaged application ID of the process; empty for a desktop application.</param>
 /// <param name="DocumentOrigin">How <paramref name="DocumentPath"/> was found (CaptureDocumentOrigin).</param>
+/// <param name="DocumentPlace">Sheet and cells an Excel window showed (CaptureDocumentPlace).</param>
 public sealed record WindowSourceSnapshot(uint ProcessId, string AppName, string AppPath, string DocumentPath,
-    string AppUserModelId = "", string DocumentOrigin = "");
+    string AppUserModelId = "", string DocumentOrigin = "", string DocumentPlace = "");
 
 /// <summary>
 /// Reads where a window's content comes from without blocking capture. The application is resolved
@@ -86,8 +87,8 @@ public sealed class WindowSourceService
             ? Task.FromResult<IReadOnlyDictionary<IntPtr, string>>(new Dictionary<IntPtr, string>())
             : SafeAsync(() => _readFolders(explorers), new Dictionary<IntPtr, string>());
         IReadOnlyDictionary<IntPtr, AppObservation> appResults = await apps.ConfigureAwait(false);
-        Task<IReadOnlyDictionary<IntPtr, string>> documents = _documents is null
-            ? Task.FromResult<IReadOnlyDictionary<IntPtr, string>>(new Dictionary<IntPtr, string>())
+        Task<IReadOnlyDictionary<IntPtr, DocumentObservation>> documents = _documents is null
+            ? Task.FromResult<IReadOnlyDictionary<IntPtr, DocumentObservation>>(new Dictionary<IntPtr, DocumentObservation>())
             : _documents.ReadAsync(targets, appResults);
         await Task.WhenAll(documents, folders).ConfigureAwait(false);
         IReadOnlyDictionary<IntPtr, string> folderPaths = await folders.ConfigureAwait(false);
@@ -96,8 +97,13 @@ public sealed class WindowSourceService
             .Where(folderPaths.ContainsKey)
             .ToDictionary(handle => handle, handle => folderPaths[handle]);
         var origins = explorerFolders.Keys.ToDictionary(handle => handle, _ => CaptureDocumentOrigin.Explorer);
-        foreach (var document in await documents.ConfigureAwait(false))
-            if (explorerFolders.TryAdd(document.Key, document.Value)) origins[document.Key] = CaptureDocumentOrigin.Window;
+        var places = new Dictionary<IntPtr, string>();
+        foreach (var (window, document) in await documents.ConfigureAwait(false))
+        {
+            if (!explorerFolders.TryAdd(window, document.Path)) continue;
+            origins[window] = CaptureDocumentOrigin.Window;
+            places[window] = document.Place;
+        }
         // Last, and only for document apps whose own window gave no path: the Recent Items shortcut.
         if (_recent is not null)
         {
@@ -106,7 +112,7 @@ public sealed class WindowSourceService
                          new Dictionary<IntPtr, string>()).ConfigureAwait(false))
                 if (explorerFolders.TryAdd(recent.Key, recent.Value)) origins[recent.Key] = CaptureDocumentOrigin.Recent;
         }
-        return Combine(targets, appResults, explorerFolders, origins);
+        return Combine(targets, appResults, explorerFolders, origins, places);
     }
 
     /// <summary>
@@ -125,7 +131,7 @@ public sealed class WindowSourceService
 
     internal static IReadOnlyDictionary<IntPtr, WindowSourceSnapshot> Combine(IReadOnlyList<WindowCandidate> candidates,
         IReadOnlyDictionary<IntPtr, AppObservation> apps, IReadOnlyDictionary<IntPtr, string> folders,
-        IReadOnlyDictionary<IntPtr, string>? origins = null)
+        IReadOnlyDictionary<IntPtr, string>? origins = null, IReadOnlyDictionary<IntPtr, string>? places = null)
     {
         var result = new Dictionary<IntPtr, WindowSourceSnapshot>();
         foreach (WindowCandidate candidate in candidates)
@@ -140,7 +146,8 @@ public sealed class WindowSourceService
                 ? CaptureDocumentOrigin.Normalize(found) : string.Empty;
             result[candidate.Handle] = new WindowSourceSnapshot(app.ProcessId,
                 CaptureSourceText.NormalizeAppName(app.App?.Name), CaptureSourceText.NormalizeLocalPath(app.App?.Path),
-                folder, CaptureSourceText.NormalizeAppUserModelId(app.App?.AppUserModelId), origin);
+                folder, CaptureSourceText.NormalizeAppUserModelId(app.App?.AppUserModelId), origin,
+                folder.Length > 0 ? CaptureDocumentPlace.Normalize(places?.GetValueOrDefault(candidate.Handle)) : string.Empty);
         }
 
         return result;
@@ -166,7 +173,9 @@ public sealed class WindowSourceService
             sameDocument ? before.DocumentPath : null,
             sameApp ? before.AppUserModelId : null,
             sameDocument && string.Equals(before.DocumentOrigin, after.DocumentOrigin, StringComparison.Ordinal)
-                ? before.DocumentOrigin : null);
+                ? before.DocumentOrigin : null,
+            sameDocument && string.Equals(before.DocumentPlace, after.DocumentPlace, StringComparison.Ordinal)
+                ? before.DocumentPlace : null);
     }
 
     private static Func<IReadOnlyList<WindowCandidate>, Task<IReadOnlyDictionary<IntPtr, AppObservation>>> CreateAppReader(

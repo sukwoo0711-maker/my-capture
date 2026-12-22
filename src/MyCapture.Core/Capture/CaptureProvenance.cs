@@ -8,10 +8,11 @@ public enum CaptureProvenanceKind { Web, Document, App, None }
 public sealed record CaptureProvenance
 {
     private CaptureProvenance(string url, string documentPath, string appName, string appExecutablePath, string windowTitle,
-        string appUserModelId = "")
+        string appUserModelId = "", string documentPlace = "")
     {
         Url = url;
         DocumentPath = documentPath;
+        DocumentPlace = documentPlace;
         AppName = appName;
         AppExecutablePath = appExecutablePath;
         WindowTitle = windowTitle;
@@ -34,10 +35,12 @@ public sealed record CaptureProvenance
                 break;
             case CaptureProvenanceKind.Document:
                 string fileName = Path.GetFileName(documentPath);
+                string place = CaptureDocumentPlace.DisplayText(documentPlace);
                 DisplayText = SourceDocument.ShortenPath(fileName.Length > 0 ? fileName : documentPath, 80);
+                if (place.Length > 0) DisplayText += " · " + place;
                 BadgeText = DisplayText;
                 SearchQuery = FieldQuery("folder", documentPath);
-                target = documentPath;
+                target = place.Length == 0 ? documentPath : documentPath + Environment.NewLine + place;
                 break;
             case CaptureProvenanceKind.App:
                 DisplayText = application;
@@ -57,6 +60,9 @@ public sealed record CaptureProvenance
     public static CaptureProvenance None { get; } = new("", "", "", "", "");
     public string Url { get; }
     public string DocumentPath { get; }
+
+    /// <summary>Sheet and cells to go back to in an Excel document; empty when unknown.</summary>
+    public string DocumentPlace { get; }
     public string AppName { get; }
     public string AppExecutablePath { get; }
     public string WindowTitle { get; }
@@ -81,20 +87,22 @@ public sealed record CaptureProvenance
 
     public static CaptureProvenance Create(string? url = null, string? documentPath = null,
         string? appName = null, string? appExecutablePath = null, string? windowTitle = null,
-        string? appUserModelId = null)
+        string? appUserModelId = null, string? documentPlace = null)
     {
         string page = SourcePageUrl.Normalize(url);
-        CaptureSourceDetails source = CaptureSourceDetails.Create(appName, appExecutablePath, documentPath, appUserModelId);
+        CaptureSourceDetails source = CaptureSourceDetails.Create(appName, appExecutablePath, documentPath, appUserModelId,
+            documentPlace: documentPlace);
         string title = windowTitle ?? string.Empty;
         if (page.Length == 0 && source.IsEmpty && title.Length == 0) return None;
-        return new(page, source.DocumentPath, source.AppName, source.AppPath, title, source.AppUserModelId);
+        return new(page, source.DocumentPath, source.AppName, source.AppPath, title, source.AppUserModelId, source.DocumentPlace);
     }
 
     public static CaptureProvenance FromRecord(CaptureRecord? record) => record is null ? None
         : FromSource(record.SourceDetails, record.SourcePageUrl, record.SourceWindowTitle);
 
     public static CaptureProvenance FromSource(CaptureSourceDetails? source, string? url = null, string? windowTitle = null) =>
-        Create(url, source?.DocumentPath, source?.AppName, source?.AppPath, windowTitle, source?.AppUserModelId);
+        Create(url, source?.DocumentPath, source?.AppName, source?.AppPath, windowTitle, source?.AppUserModelId,
+            source?.DocumentPlace);
 
     internal static string NormalizeHost(Uri uri)
     {

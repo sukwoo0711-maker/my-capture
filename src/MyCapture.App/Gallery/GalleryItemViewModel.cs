@@ -46,7 +46,7 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
     private bool _tracksViewport;
     private (bool IsFile, bool IsUnsaved, string Action) _publishedSourceLocation;
     private readonly record struct SourceFields(string? Url, string? Title, string? AppName, string? AppPath,
-        string? AppId, string? Document, string? Origin, string? Imported, CaptureMediaKind Kind);
+        string? AppId, string? Document, string? Place, string? Origin, string? Imported, CaptureMediaKind Kind);
     private readonly record struct CardFields(SourceFields Source, string Culture, string Caption, string Tags,
         bool Pinned, bool Annotated, int Width, int Height, DateTime Created, string Duration,
         bool Expiring, string Retention);
@@ -414,7 +414,7 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
             && CaptureRetention.Remaining(Record.RetentionReference, ttl, now) < TimeSpan.FromHours(24);
         return new CardFields(
             new SourceFields(Record.SourcePageUrl, Record.SourceWindowTitle, Record.SourceAppName, Record.SourceAppPath,
-                Record.SourceAppUserModelId, Record.SourceDocumentPath, Record.SourceDocumentOrigin,
+                Record.SourceAppUserModelId, Record.SourceDocumentPath, Record.SourceDocumentPlace, Record.SourceDocumentOrigin,
                 Record.ImportedFileName, Record.MediaKind),
             UiText.Culture.Name, Caption, TagsCaption, IsPinned, HasAnnotations, Record.Width, Record.Height,
             Record.CreatedAt.DateTime, DurationCaption, expiring,
