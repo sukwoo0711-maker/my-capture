@@ -19,7 +19,7 @@ namespace MyCapture.App.Diagnostics;
 
 /// <summary>
 /// Explicit desktop diagnostic, dispatched before resident ownership and profile initialization.
-/// Only its explicit microphone/tone flags may open the corresponding capture/render devices.
+/// It listens to the default playback device; only the explicit tone flag opens it for playing.
 /// </summary>
 internal static class RecordingAudioSelfTest
 {
@@ -33,7 +33,7 @@ internal static class RecordingAudioSelfTest
     internal static RecordingSettings SettingsFor(RecordingAudioSelfTestOptions options) => new()
     {
         FrameRate = RecordingFrameRate.Fps30, IncludeCursor = false, UseStartDelay = false,
-        RecordSystemAudio = options.SystemAudio, RecordMicrophone = options.Microphone,
+        RecordSystemAudio = options.SystemAudio,
     };
 
     internal static int Run(RecordingAudioSelfTestOptions options)
@@ -115,7 +115,7 @@ internal static class RecordingAudioSelfTest
             if (!pausedCountersStable) failures.Add("Encoded samples changed while the capture loop was parked.");
             if (options.PauseAtSeconds is not null && (!pauseObserved || result.PauseCount != 1))
                 failures.Add("The requested pause was not included in the recording timeline.");
-            verification = VerifyFile(clip, options.SystemAudio || options.Microphone, result, trace);
+            verification = VerifyFile(clip, options.SystemAudio, result, trace);
             if (verification.Failures.Count > 0) failures.AddRange(verification.Failures);
         }
         catch (Exception ex) { failures.Add(ex.ToString()); }
@@ -137,12 +137,12 @@ internal static class RecordingAudioSelfTest
             fixture.Close();
         }
         RecordingAudioDiagnostics audio = result?.AudioDiagnostics ?? recorder.AudioDiagnostics;
-        if (audio.SourceThreadsStillRunning != 0 || audio.System.ActiveObjects != 0 || audio.Microphone.ActiveObjects != 0)
+        if (audio.SourceThreadsStillRunning != 0 || audio.System.ActiveObjects != 0)
             failures.Add("A source worker or native source object is still active after the bounded stop wait.");
         double wallMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         process.Refresh();
         string signal = trace.AudioFrames == 0 ? "NO AUDIO TRACK"
-            : trace.AllAudioIsSilence ? "ALL SILENCE: every PCM sample submitted to the AAC writer was zero. The playback device may be muted or the sources unavailable."
+            : trace.AllAudioIsSilence ? "ALL SILENCE: every PCM sample submitted to the AAC writer was zero. The playback device may be muted or unavailable."
             : "NONZERO SIGNAL: submitted PCM contains nonzero samples.";
         var report = new
         {
@@ -151,13 +151,13 @@ internal static class RecordingAudioSelfTest
             SyntheticFixture = "Owned opaque 640x360 moving region; initial full-area screen coverage verified; cursor excluded.",
             DurationMeaning = "Seconds is active recording time; a requested pause adds wall-clock time.",
             ToneRequested = options.Tone, ToneAmplitudeDbfs = options.Tone ? (double?)RecordingAudioDiagnosticTone.AmplitudeDbfs : null,
-            MicrophoneRequested = options.Microphone, Signal = signal, FirstWrittenVideoFrameMs = firstFrameMs,
+            Signal = signal, FirstWrittenVideoFrameMs = firstFrameMs,
             StopCallWallMs = stopWallMs, Audio = audio, Recording = result, Streams = trace.Snapshot(), File = verification,
             ProcessCpuMs = (process.TotalProcessorTime - cpuStart).TotalMilliseconds, WallMs = wallMs,
             LogicalProcessors = Environment.ProcessorCount, PrivateBytes = process.PrivateMemorySize64,
             WorkingSetBytes = process.WorkingSet64, Handles = process.HandleCount,
             PausedCountersStable = pausedCountersStable,
-            MeasurementScope = "Timestamp CSV and PCM peak scan are diagnostic overhead in both paired runs. Real display/playback latency and microphone acoustic latency are not inferred from stored timestamps.",
+            MeasurementScope = "Timestamp CSV and PCM peak scan are diagnostic overhead in both paired runs. Real display and playback latency is not inferred from stored timestamps.",
             Failures = failures,
         };
         var json = new JsonSerializerOptions { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };

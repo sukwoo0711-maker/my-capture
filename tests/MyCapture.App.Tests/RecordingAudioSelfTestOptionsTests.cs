@@ -16,7 +16,6 @@ public sealed class RecordingAudioSelfTestOptionsTests
         Assert.Equal(Path.GetFullPath(output), options.OutputDirectory);
         Assert.Equal(10, options.Seconds);
         Assert.True(options.SystemAudio);
-        Assert.False(options.Microphone);
         Assert.False(options.Tone);
         Assert.Null(options.PauseAtSeconds);
         Assert.Equal(0, options.PauseSeconds);
@@ -24,13 +23,12 @@ public sealed class RecordingAudioSelfTestOptionsTests
     }
 
     [Fact]
-    public void MicrophoneAndToneRequireTheirOwnFlagsAndPauseAddsWallTime()
+    public void ToneRequiresItsOwnFlagAndPauseAddsWallTime()
     {
         string root = OwnedTestDirectory.Create("mc-audio-options-explicit-");
         RecordingAudioSelfTestOptions options = Parse(Path.Combine(root, "output"),
-            "--seconds", "1800", "--microphone", "--tone", "--pause-at", "3.5", "--pause-for", "3600");
+            "--seconds", "1800", "--tone", "--pause-at", "3.5", "--pause-for", "3600");
         Assert.True(options.SystemAudio);
-        Assert.True(options.Microphone);
         Assert.True(options.Tone);
         Assert.Equal(1800, options.Seconds);
         Assert.Equal(3.5, options.PauseAtSeconds);
@@ -38,12 +36,11 @@ public sealed class RecordingAudioSelfTestOptionsTests
     }
 
     [Fact]
-    public void NoAudioTurnsBothSourcesOffWithoutEnablingTone()
+    public void NoAudioTurnsSoundOffWithoutEnablingTone()
     {
         string root = OwnedTestDirectory.Create("mc-audio-options-silent-");
         RecordingAudioSelfTestOptions options = Parse(root, "--no-audio");
         Assert.False(options.SystemAudio);
-        Assert.False(options.Microphone);
         Assert.False(options.Tone);
     }
 
@@ -63,11 +60,11 @@ public sealed class RecordingAudioSelfTestOptionsTests
         yield return [new[] { "--seconds" }];
         foreach (string value in new[] { "0", "0.99", "86400.01", "-1", "NaN", "Infinity", "-Infinity", "1e999", "1,5", " 10", "10 " })
             yield return [new[] { "--seconds", value }];
-        foreach (string flag in new[] { "--microphone", "--tone", "--no-audio" })
+        foreach (string flag in new[] { "--tone", "--no-audio" })
             yield return [new[] { flag, flag }];
         yield return [new[] { "--seconds", "10", "--SECONDS", "20" }];
         yield return [new[] { "--tone", "true" }];
-        yield return [new[] { "--microphone", "false" }];
+        yield return [new[] { "--microphone" }];
         yield return [new[] { "--seconds=10" }];
         yield return [new[] { "--unknown" }];
         yield return [new[] { "extra-output" }];
@@ -82,8 +79,6 @@ public sealed class RecordingAudioSelfTestOptionsTests
         yield return [new[] { "--pause-at", "1", "--pause-for", "Infinity" }];
         yield return [new[] { "--no-audio", "--tone" }];
         yield return [new[] { "--tone", "--no-audio" }];
-        yield return [new[] { "--no-audio", "--microphone" }];
-        yield return [new[] { "--microphone", "--no-audio" }];
         yield return [new[] { "--selftest-resident" }];
         yield return [new[] { RecordingAudioSelfTestOptions.CommandLineSwitch }];
     }

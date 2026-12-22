@@ -61,7 +61,7 @@ public sealed class RecordingControlViewportTests
                 foreach (Button cancel in Buttons(strip).OfType<Button>().Where(button => !ReferenceEquals(button, primary)))
                     cancel.Style = (Style)window.FindResource("Button.Ghost");
                 window.UpdateLayout();
-                // Before recording: audio sources, start, the options menu and cancel.
+                // Before recording: sound, start, the options menu and cancel.
                 AssertControlsInsideWorkArea(strip, monitor.WorkArea, expectedButtons: 4);
                 SaveEvidence(window, strip, monitor, fullScreen, "ready");
 
@@ -74,8 +74,9 @@ public sealed class RecordingControlViewportTests
                 primary.Style = (Style)window.FindResource("Button.Danger");
                 window.UpdateLayout();
                 // The pause button joins the palette once recording starts and cancel leaves it:
-                // audio sources, stop, pause and the options menu.
-                AssertControlsInsideWorkArea(strip, monitor.WorkArea, expectedButtons: 4);
+                // sound, stop, pause and the options menu. A recording that started without sound
+                // cannot gain it, so that one button only tells the state.
+                AssertControlsInsideWorkArea(strip, monitor.WorkArea, expectedButtons: 4, disabled: window.AudioButtonForTest);
                 Assert.True(primary.IsEnabled);
                 SaveEvidence(window, strip, monitor, fullScreen, "recording");
 
@@ -101,7 +102,8 @@ public sealed class RecordingControlViewportTests
         }
     });
 
-    private static void AssertControlsInsideWorkArea(Border strip, RectD work, int expectedButtons, bool requireEnabled = true)
+    private static void AssertControlsInsideWorkArea(Border strip, RectD work, int expectedButtons, bool requireEnabled = true,
+        Button? disabled = null)
     {
         Assert.True(strip.IsVisible);
         // The pause button stays collapsed until recording starts; every other button is shown.
@@ -110,7 +112,7 @@ public sealed class RecordingControlViewportTests
         foreach (ButtonBase button in buttons)
         {
             Assert.True(button.IsVisible && button.IsTabStop && button.Focusable);
-            if (requireEnabled) Assert.True(button.IsEnabled);
+            if (requireEnabled) Assert.Equal(!ReferenceEquals(button, disabled), button.IsEnabled);
             RectD bounds = ScreenBounds(button);
             Assert.True(bounds.Width > 0 && bounds.Height > 0);
             Assert.True(bounds.Left >= work.Left - 1 && bounds.Top >= work.Top - 1

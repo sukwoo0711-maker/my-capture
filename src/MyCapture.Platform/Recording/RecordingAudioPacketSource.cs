@@ -2,8 +2,6 @@ using MyCapture.Core.Recording;
 
 namespace MyCapture.Platform.Recording;
 
-public enum RecordingAudioSourceKind { System, Microphone }
-
 [Flags]
 public enum RecordingAudioPacketFlags { None = 0, Silent = 1, Discontinuity = 2, TimestampError = 4 }
 
@@ -24,7 +22,7 @@ public interface IRecordingAudioPacketSource : IDisposable
         CancellationToken cancellationToken);
 }
 
-public delegate IRecordingAudioPacketSource RecordingAudioSourceFactory(RecordingAudioSourceKind kind);
+public delegate IRecordingAudioPacketSource RecordingAudioSourceFactory();
 
 public sealed record RecordingAudioSourceDiagnostics(RecordingAudioSourceStatus Status,
     long OpenedObjects, long ActiveObjects, long Packets, long SilentPackets, long RejectedPackets,
@@ -34,8 +32,7 @@ public sealed record RecordingAudioSourceDiagnostics(RecordingAudioSourceStatus 
 }
 
 public sealed record RecordingAudioDiagnostics(AudioEncoderState EncoderState,
-    RecordingAudioSourceDiagnostics System, RecordingAudioSourceDiagnostics Microphone,
-    long OutputFrames, long SilentFrames, long FirstAudioTimestamp100ns, long LastAudioEnd100ns,
+    RecordingAudioSourceDiagnostics System, long OutputFrames, long SilentFrames, long FirstAudioTimestamp100ns, long LastAudioEnd100ns,
     long FirstVideoTimestamp100ns, long LastVideoTimestamp100ns, long VideoQueueDrops,
     long PeakQueueBytes, int PeakQueueAudioFrames, long MaximumQueuedLead100ns,
     double SourceJoinWaitMs, int SourceThreadsStillRunning, double StopMs, double FinalizeMs)

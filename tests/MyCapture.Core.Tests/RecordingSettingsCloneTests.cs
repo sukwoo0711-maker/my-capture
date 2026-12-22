@@ -24,7 +24,6 @@ public sealed class RecordingSettingsCloneTests
                 IncludeCursor = false,
                 CursorHighlight = false,
                 RecordSystemAudio = true,
-                RecordMicrophone = true,
                 PlaybackMuted = true,
                 BitrateBitsPerSecond = 12_000_000,
                 CoarseStepSeconds = 2.5,

@@ -4,8 +4,8 @@ using MyCapture.Core.Recording;
 namespace MyCapture.Platform.Recording;
 
 /// <summary>
-/// Session-only capture and bounded source rings. The video/writer owner never calls a device.
-/// Commands invalidate callbacks synchronously; native cancellation and release run on each
+/// Session-only capture and one bounded source ring. The video/writer owner never calls a device.
+/// Commands invalidate callbacks synchronously; native cancellation and release run on the
 /// source's MTA. A stuck driver can outlive the bounded join and remains visible in diagnostics.
 /// </summary>
 public sealed class RecordingAudioSession : IDisposable
@@ -17,18 +17,17 @@ public sealed class RecordingAudioSession : IDisposable
     private readonly RecordingAudioTimeline _timeline;
     private readonly RecordingAudioSourceFactory _factory;
     private readonly TimeProvider _time;
-    private readonly Source _system, _microphone;
+    private readonly Source _source;
     private readonly long _epoch, _frequency;
     private bool _stopping;
     private long _stopTimestamp;
     private long _outputFrames, _silentFrames;
     private double _joinWait;
 
-    private sealed class Source(bool enabled, RecordingAudioSourceKind kind)
+    private sealed class Source(bool enabled)
     {
         public readonly RecordingAudioSourceStateMachine State = new(enabled);
         public readonly RecordingAudioPacketGate Gate = new();
-        public readonly RecordingAudioSourceKind Kind = kind;
         public readonly float[] Ring = new float[MaximumBufferedSourceFrames * 2];
         public readonly long[] Positions = Enumerable.Repeat(-1L, MaximumBufferedSourceFrames).ToArray();
         public Thread? Thread;
@@ -56,35 +55,32 @@ public sealed class RecordingAudioSession : IDisposable
         public void Dispose() => Resampler?.Dispose();
     }
 
-    public RecordingAudioSession(long epochTimestamp, long timestampFrequency, bool systemEnabled,
-        bool microphoneEnabled, RecordingAudioSourceFactory? sourceFactory = null, TimeProvider? timeProvider = null,
-        bool initiallyPaused = false)
+    public RecordingAudioSession(long epochTimestamp, long timestampFrequency,
+        RecordingAudioSourceFactory? sourceFactory = null, TimeProvider? timeProvider = null,
+        bool initiallyPaused = false, bool enabled = true)
     {
-        if (!systemEnabled && !microphoneEnabled) throw new ArgumentException("An audio session requires a selected source.");
+        _source = new(enabled);
         _timeline = new(epochTimestamp, timestampFrequency);
         _epoch = epochTimestamp; _frequency = timestampFrequency;
         _time = timeProvider ?? TimeProvider.System;
-        _factory = sourceFactory ?? (static kind => new WasapiCaptureSource(kind));
-        _system = new(systemEnabled, RecordingAudioSourceKind.System);
-        _microphone = new(microphoneEnabled, RecordingAudioSourceKind.Microphone);
+        _factory = sourceFactory ?? (static () => new WasapiCaptureSource());
         if (initiallyPaused)
         {
             _timeline.TryPause(epochTimestamp);
-            _system.State.SetPaused(true); _microphone.State.SetPaused(true);
+            _source.State.SetPaused(true);
         }
-        StartWorker(_system);
-        StartWorker(_microphone);
+        StartWorker(_source);
     }
 
     public long OutputFrames { get { lock (_gate) return _outputFrames; } }
 
-    public void SetSources(bool systemEnabled, bool microphoneEnabled)
+    public void SetEnabled(bool enabled)
     {
         lock (_gate)
         {
-            if (_stopping) return;
-            SetEnabled(_system, systemEnabled);
-            SetEnabled(_microphone, microphoneEnabled);
+            if (_stopping || !_source.State.SetEnabled(enabled)) return;
+            Invalidate(_source, RecordingAudioFormat.SampleAt100ns(_timeline.Active100ns(_time.GetTimestamp())));
+            StartWorker(_source);
             Monitor.PulseAll(_gate);
         }
     }
@@ -94,9 +90,7 @@ public sealed class RecordingAudioSession : IDisposable
         lock (_gate)
         {
             if (_stopping || !_timeline.TryPause(timestamp)) return;
-            long boundary = RecordingAudioFormat.SampleAt100ns(_timeline.Active100ns(timestamp));
-            ChangePause(_system, true, boundary);
-            ChangePause(_microphone, true, boundary);
+            ChangePause(_source, true, RecordingAudioFormat.SampleAt100ns(_timeline.Active100ns(timestamp)));
             Monitor.PulseAll(_gate);
         }
     }
@@ -106,9 +100,7 @@ public sealed class RecordingAudioSession : IDisposable
         lock (_gate)
         {
             if (_stopping || !_timeline.TryResume(timestamp)) return;
-            long boundary = RecordingAudioFormat.SampleAt100ns(_timeline.Active100ns(timestamp));
-            ChangePause(_system, false, boundary);
-            ChangePause(_microphone, false, boundary);
+            ChangePause(_source, false, RecordingAudioFormat.SampleAt100ns(_timeline.Active100ns(timestamp)));
             Monitor.PulseAll(_gate);
         }
     }
@@ -122,12 +114,8 @@ public sealed class RecordingAudioSession : IDisposable
             _stopping = true;
             _stopTimestamp = timestamp;
             _timeline.End(timestamp);
-            long boundary = RecordingAudioFormat.SampleAt100ns(_timeline.Active100ns(timestamp));
-            foreach (Source source in new[] { _system, _microphone })
-            {
-                source.State.End();
-                Invalidate(source, boundary);
-            }
+            _source.State.End();
+            Invalidate(_source, RecordingAudioFormat.SampleAt100ns(_timeline.Active100ns(timestamp)));
             Monitor.PulseAll(_gate);
         }
     }
@@ -143,11 +131,10 @@ public sealed class RecordingAudioSession : IDisposable
         lock (_gate)
         {
             int frames = checked((int)Math.Min(Math.Max(0, endSample - _outputFrames), maximumFrames));
-            float[] system = new float[frames * 2], microphone = new float[frames * 2];
-            Read(_system, _outputFrames, system);
-            Read(_microphone, _outputFrames, microphone);
+            float[] stereo = new float[frames * 2];
+            Read(_source, _outputFrames, stereo);
             short[] pcm = new short[frames * 2];
-            RecordingAudioMixer.Mix(system, microphone, pcm);
+            RecordingAudioMixer.ToPcm16(stereo, pcm);
             return new(_outputFrames, pcm);
         }
     }
@@ -160,19 +147,14 @@ public sealed class RecordingAudioSession : IDisposable
             for (int i = 0; i < block.Samples.Length; i += 2)
                 if (block.Samples.Span[i] == 0 && block.Samples.Span[i + 1] == 0) _silentFrames++;
             _outputFrames = block.EndSample;
-            _system.Gate.ConsumeThrough(_outputFrames);
-            _microphone.Gate.ConsumeThrough(_outputFrames);
+            _source.Gate.ConsumeThrough(_outputFrames);
         }
     }
 
-    public void JoinSources()
+    public void JoinSource()
     {
         long started = Stopwatch.GetTimestamp();
-        foreach (Source source in new[] { _system, _microphone })
-        {
-            int remaining = Math.Max(0, SourceJoinBudgetMilliseconds - (int)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-            source.Thread?.Join(remaining);
-        }
+        _source.Thread?.Join(SourceJoinBudgetMilliseconds);
         lock (_gate) _joinWait += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
@@ -180,10 +162,10 @@ public sealed class RecordingAudioSession : IDisposable
     {
         lock (_gate)
         {
-            return new(AudioEncoderState.Available, Snapshot(_system), Snapshot(_microphone),
+            return new(AudioEncoderState.Available, Snapshot(_source),
                 _outputFrames, _silentFrames, _outputFrames == 0 ? -1 : 0,
                 RecordingAudioFormat.SampleTime100ns(_outputFrames), -1, -1, 0, 0, 0, 0,
-                _joinWait, (_system.Thread?.IsAlive == true ? 1 : 0) + (_microphone.Thread?.IsAlive == true ? 1 : 0), 0, 0)
+                _joinWait, _source.Thread?.IsAlive == true ? 1 : 0, 0, 0)
             {
                 EpochTimestamp = _epoch, TimestampFrequency = _frequency,
                 StopElapsed100ns = _timeline.Elapsed100ns(_stopping ? _stopTimestamp : _time.GetTimestamp()),
@@ -195,26 +177,15 @@ public sealed class RecordingAudioSession : IDisposable
         }
     }
 
-    public static RecordingAudioDiagnostics InactiveSnapshot(AudioEncoderState state,
-        bool systemEnabled = false, bool microphoneEnabled = false)
-    {
-        RecordingAudioSourceDiagnostics Source(bool enabled) => new(new(enabled,
+    public static RecordingAudioDiagnostics InactiveSnapshot(AudioEncoderState state, bool enabled = false) =>
+        new(state, new(new(enabled,
             enabled && state == AudioEncoderState.Unavailable ? AudioSourceState.Unavailable : AudioSourceState.Off, 0),
-            0, 0, 0, 0, 0, 0, 0, 0, 0, null);
-        return new(state, Source(systemEnabled), Source(microphoneEnabled), 0, 0, -1, 0, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0);
-    }
+            0, 0, 0, 0, 0, 0, 0, 0, 0, null), 0, 0, -1, 0, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0);
 
     private static RecordingAudioSourceDiagnostics Snapshot(Source source) => new(source.State.Status,
         source.Opened, source.Active, source.Packets, source.Silent, source.Rejected, source.Overflow,
         source.TimestampErrors, source.Failures, source.LastDriftPpm, source.LastFailure)
     { PeakPendingCorrectedFrames = source.PeakPendingCorrectedFrames };
-
-    private void SetEnabled(Source source, bool enabled)
-    {
-        if (!source.State.SetEnabled(enabled)) return;
-        Invalidate(source, RecordingAudioFormat.SampleAt100ns(_timeline.Active100ns(_time.GetTimestamp())));
-        StartWorker(source);
-    }
 
     private void ChangePause(Source source, bool paused, long boundary)
     {
@@ -242,7 +213,7 @@ public sealed class RecordingAudioSession : IDisposable
         if (!source.State.Status.Enabled || source.Thread is not null) return;
         if (source.Gate.Generation == 0) source.Gate.BeginGeneration(source.State.Status.Generation);
         source.Thread = new Thread(() => SourceLoop(source))
-        { IsBackground = true, Name = $"MyCapture.Audio.{source.Kind}", Priority = ThreadPriority.Normal };
+        { IsBackground = true, Name = "MyCapture.Audio", Priority = ThreadPriority.Normal };
         source.Thread.SetApartmentState(ApartmentState.MTA);
         source.Thread.Start();
     }
@@ -279,7 +250,7 @@ public sealed class RecordingAudioSession : IDisposable
             try
             {
                 cancellation.Token.ThrowIfCancellationRequested();
-                capture = _factory(source.Kind);
+                capture = _factory();
                 lock (_gate) source.Active++;
                 cancellation.Token.ThrowIfCancellationRequested();
                 capture.Run(packet => Receive(source, pipeline, generation, packet), state =>
@@ -375,7 +346,7 @@ public sealed class RecordingAudioSession : IDisposable
             slices = _timeline.SplitPacket(packetStart, packet.Stereo.Length / 2, packet.SampleRate);
         }
         // Native DSP work is deliberately outside the command lock: even a stalled MF call
-        // cannot delay microphone cancellation, pause or the session's bounded stop join.
+        // cannot delay cancellation, pause or the session's bounded stop join.
         foreach (RecordingAudioSlice slice in slices)
         {
             if (slice.InputFrameCount == 0)
@@ -507,5 +478,5 @@ public sealed class RecordingAudioSession : IDisposable
         }
     }
 
-    public void Dispose() { RequestStop(_time.GetTimestamp()); JoinSources(); }
+    public void Dispose() { RequestStop(_time.GetTimestamp()); JoinSource(); }
 }

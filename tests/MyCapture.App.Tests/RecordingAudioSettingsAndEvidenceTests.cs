@@ -43,45 +43,34 @@ public sealed class RecordingAudioSettingsAndEvidenceTests
             Pump();
             var draft = Assert.IsType<SettingsDraft>(window.DataContext);
             CheckBox system = Assert.IsType<CheckBox>(window.FindSettingControl(nameof(SettingsDraft.RecordSystemAudio)));
-            CheckBox microphone = Assert.IsType<CheckBox>(window.FindSettingControl(nameof(SettingsDraft.RecordMicrophone)));
-            Assert.False(draft.RecordSystemAudio); Assert.False(draft.RecordMicrophone);
-            foreach (CheckBox checkbox in new[] { system, microphone })
-            {
-                window.FilterSettings((string)checkbox.Content);
-                Assert.Equal(Visibility.Visible, ((TabItem)window.FindName("RecordingTab")).Visibility);
-                Assert.NotNull(window.FirstSearchMatch);
-            }
+            Assert.False(draft.RecordSystemAudio);
+            window.FilterSettings((string)system.Content);
+            Assert.Equal(Visibility.Visible, ((TabItem)window.FindName("RecordingTab")).Visibility);
+            Assert.NotNull(window.FirstSearchMatch);
             window.FilterSettings(string.Empty);
             draft.RecordingStartDelaySeconds = "7";
             ClickCheckBox(system);
             Pump();
             Assert.Equal(1, saves);
             Assert.True(store.Load().Recording.RecordSystemAudio);
-            Assert.False(store.Load().Recording.RecordMicrophone);
             Assert.Equal(3, store.Load().Recording.StartDelaySeconds);
-            ClickCheckBox(microphone);
-            Pump();
-            Assert.Equal(2, saves);
-            Assert.True(store.Load().Recording.RecordMicrophone);
             saved.Recording.RecordSystemAudio = false;
-            saved.Recording.RecordMicrophone = false;
-            window.RefreshRecordingAudioPreferences();
-            Assert.False(draft.RecordSystemAudio); Assert.False(draft.RecordMicrophone);
+            window.RefreshRecordingAudio();
+            Assert.False(draft.RecordSystemAudio);
             Assert.Equal("7", draft.RecordingStartDelaySeconds);
-            Assert.Equal(2, saves);
+            Assert.Equal(1, saves);
             var accepted = (Dictionary<string, object?>)typeof(SettingsWindow)
                 .GetField("_acceptedValues", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
             Assert.Equal(false, accepted[nameof(SettingsDraft.RecordSystemAudio)]);
-            Assert.Equal(false, accepted[nameof(SettingsDraft.RecordMicrophone)]);
             Assert.True(window.FlushPendingSettings());
             Assert.Equal(7, saved.Recording.StartDelaySeconds);
-            Assert.False(saved.Recording.RecordSystemAudio); Assert.False(saved.Recording.RecordMicrophone);
+            Assert.False(saved.Recording.RecordSystemAudio);
         }
         finally { window.CloseForExit(); app.Shutdown(); FluidMotion.AnimationsEnabledOverrideForTest = null; }
     });
 
     [Fact]
-    public Task RenderControlMenusLabelsAndRecordingSettings() => Isolated(nameof(RenderControlMenusLabelsAndRecordingSettings), () =>
+    public Task RenderControlLabelsAndRecordingSettings() => Isolated(nameof(RenderControlLabelsAndRecordingSettings), () =>
     {
         string directory = OwnedTestDirectory.Create("mc-r4-audio-controls-evidence-");
         Application app = CreateApplication();
@@ -90,33 +79,29 @@ public sealed class RecordingAudioSettingsAndEvidenceTests
             foreach (string culture in new[] { "ko-KR", "en-US" })
             {
                 using var language = UiText.UseLanguage(culture);
-                foreach (int sources in Enumerable.Range(0, 4))
+                // The bar before recording, then silent, with system audio and with a device that cannot be opened.
+                foreach (int state in Enumerable.Range(-1, 4))
                 {
                     var controls = RecordingAudioControlsTests.Create();
                     try
                     {
-                        controls.PreviewAudioSessionForTest(true, RecordingAudioControlsTests.Snapshot(sources));
+                        if (state >= 0) controls.PreviewAudioSessionForTest(state > 0, RecordingAudioControlsTests.Snapshot(state));
                         Border strip = RecordingAudioEvidenceTests.Field<Border>(controls, "_controlStrip");
                         foreach (double scale in new[] { 1d, 1.5d, 2d })
                         {
                             RecordingAudioControlsTests.Layout(strip);
-                            Save(directory, $"{culture}-controls-{sources}-{scale * 100:0}.png", strip, scale);
+                            foreach (string name in new[] { "_audioStatusText", "_statusText" })
+                            {
+                                TextBlock words = RecordingAudioEvidenceTests.Field<TextBlock>(controls, name);
+                                if (words.Visibility != Visibility.Visible || words.Text.Length == 0) continue;
+                                var natural = new TextBlock { Text = words.Text, FontFamily = words.FontFamily, FontSize = words.FontSize, FontWeight = words.FontWeight };
+                                natural.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                                double slot = LayoutInformation.GetLayoutSlot(words).Width;
+                                Assert.True(slot >= natural.DesiredSize.Width - .5,
+                                    $"{culture}/{state}/{scale} {name}: '{words.Text}' needs {natural.DesiredSize.Width} and has {slot}.");
+                            }
+                            Save(directory, $"{culture}-controls-{(state < 0 ? "ready" : state)}-{scale * 100:0}.png", strip, scale);
                         }
-                    }
-                    finally { controls.Close(); }
-                }
-                foreach (bool enabled in new[] { true, false })
-                {
-                    var controls = RecordingAudioControlsTests.Create();
-                    try
-                    {
-                        controls.PreviewAudioSessionForTest(enabled, RecordingAudioControlsTests.Snapshot(enabled ? 3 : 0));
-                        ContextMenu menu = controls.CreateAudioMenu();
-                        menu.ApplyTemplate();
-                        menu.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                        menu.Arrange(new Rect(menu.DesiredSize)); menu.UpdateLayout();
-                        Assert.True(menu.ActualWidth > 0 && menu.ActualHeight > 0);
-                        SaveControlAndMenu(directory, $"{culture}-audio-menu-{(enabled ? "enabled" : "disabled")}-100.png", controls, menu);
                     }
                     finally { controls.Close(); }
                 }
@@ -136,11 +121,10 @@ public sealed class RecordingAudioSettingsAndEvidenceTests
                 }
                 finally { settings.CloseForExit(); }
             }
-            Assert.Equal(30, Directory.GetFiles(directory, "*.png").Length);
+            Assert.Equal(26, Directory.GetFiles(directory, "*.png").Length);
             TestDiagnosticArtifacts.WriteJson(directory, "rendering.json", new
             {
                 Kind = "Synthetic WPF rendering; not a desktop capture",
-                Menus = "Measured production control strip and ContextMenu rendered separately, then composed at the audio button's bottom placement with the menu's VerticalOffset.",
                 Background = "SystemColors.WindowBrush", SettingsContentWidth = 1000, SettingsContentHeight = 720,
             });
             Console.WriteLine($"R4 recording controls/settings evidence: {directory}");
@@ -174,28 +158,6 @@ public sealed class RecordingAudioSettingsAndEvidenceTests
         image.Render(backing);
         image.Render(element);
         return image;
-    }
-    private static void SaveControlAndMenu(string directory, string filename, RecordingControlWindow controls, ContextMenu menu)
-    {
-        Border strip = RecordingAudioEvidenceTests.Field<Border>(controls, "_controlStrip");
-        RecordingAudioControlsTests.Layout(strip);
-        Rect button = controls.AudioButtonForTest.TransformToAncestor(strip)
-            .TransformBounds(new Rect(controls.AudioButtonForTest.RenderSize));
-        const double padding = 20;
-        double menuLeft = padding + button.Left, menuTop = padding + button.Bottom + menu.VerticalOffset;
-        var canvas = new Canvas
-        {
-            Width = Math.Max(padding + strip.ActualWidth, menuLeft + menu.ActualWidth) + padding,
-            Height = Math.Max(padding + strip.ActualHeight, menuTop + menu.ActualHeight) + padding,
-            Background = SystemColors.WindowBrush,
-        };
-        var stripImage = new Image { Source = Render(strip), Width = strip.ActualWidth, Height = strip.ActualHeight };
-        var menuImage = new Image { Source = Render(menu), Width = menu.ActualWidth, Height = menu.ActualHeight };
-        Canvas.SetLeft(stripImage, padding); Canvas.SetTop(stripImage, padding);
-        Canvas.SetLeft(menuImage, menuLeft); Canvas.SetTop(menuImage, menuTop);
-        canvas.Children.Add(stripImage); canvas.Children.Add(menuImage);
-        RecordingAudioControlsTests.Layout(canvas);
-        Save(directory, filename, canvas);
     }
     private static void LayoutSettingsContent(SettingsWindow window)
     {

@@ -3,9 +3,14 @@ using MyCapture.Core.Recording;
 
 namespace MyCapture.Platform.Recording;
 
-/// <summary>Shared eConsole endpoint capture; no render client is ever created here.</summary>
-internal sealed class WasapiCaptureSource(RecordingAudioSourceKind kind) : IRecordingAudioPacketSource
+/// <summary>
+/// Shared loopback capture of the default playback device (eRender, eConsole). It never opens a
+/// recording device, and no render client is ever created here.
+/// </summary>
+internal sealed class WasapiCaptureSource : IRecordingAudioPacketSource
 {
+    private const int RenderFlow = 0;
+
     public void Run(Action<RecordingAudioPacket> packet, Action<RecordingAudioSourceEvent> state,
         CancellationToken cancellationToken)
     {
@@ -24,10 +29,9 @@ internal sealed class WasapiCaptureSource(RecordingAudioSourceKind kind) : IReco
             cancellationToken.ThrowIfCancellationRequested();
             enumerator = (IRecordingDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(
                 new Guid("bcde0395-e52f-467c-8e3d-c4579291692e"), true)!)!;
-            int flow = kind == RecordingAudioSourceKind.System ? 0 : 1;
-            Check(enumerator.GetDefaultAudioEndpoint(flow, 0, out device));
+            Check(enumerator.GetDefaultAudioEndpoint(RenderFlow, 0, out device));
             Check(device.GetId(out string id));
-            notification = new(flow, id, ready);
+            notification = new(id, ready);
             Check(enumerator.RegisterEndpointNotificationCallback(notification));
             registered = true;
             cancellationToken.ThrowIfCancellationRequested();
@@ -38,8 +42,8 @@ internal sealed class WasapiCaptureSource(RecordingAudioSourceKind kind) : IReco
             Check(client.GetMixFormat(out formatPointer));
             var format = RecordingNativeAudioFormat.Read(formatPointer);
             // Event capture plus a 10 ms watchdog also services silent loopback endpoints.
-            uint flags = 0x00040000u | (kind == RecordingAudioSourceKind.System ? 0x00020000u : 0u);
-            Check(client.Initialize(0, flags, 1_000_000, 0, formatPointer, IntPtr.Zero));
+            const uint loopbackWithEvents = 0x00020000u | 0x00040000u;
+            Check(client.Initialize(0, loopbackWithEvents, 1_000_000, 0, formatPointer, IntPtr.Zero));
             cancellationToken.ThrowIfCancellationRequested();
             Check(client.SetEventHandle(ready.SafeWaitHandle.DangerousGetHandle()));
             iid = new("c8adbd64-e71e-48a0-a4de-185c395cd317");
@@ -100,7 +104,7 @@ internal sealed class WasapiCaptureSource(RecordingAudioSourceKind kind) : IReco
     [DllImport("ole32.dll")] private static extern void CoUninitialize();
 
     [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
-    private sealed class EndpointNotification(int flow, string endpoint, EventWaitHandle signal) : IRecordingEndpointNotification
+    private sealed class EndpointNotification(string endpoint, EventWaitHandle signal) : IRecordingEndpointNotification
     {
         private int _changed;
         internal bool Changed => Volatile.Read(ref _changed) != 0;
@@ -108,7 +112,7 @@ internal sealed class WasapiCaptureSource(RecordingAudioSourceKind kind) : IReco
         public int OnDeviceStateChanged(string id, uint state) => id == endpoint ? Change() : 0;
         public int OnDeviceAdded(string id) => 0;
         public int OnDeviceRemoved(string id) => id == endpoint ? Change() : 0;
-        public int OnDefaultDeviceChanged(int changedFlow, int role, string? id) => changedFlow == flow && role == 0 ? Change() : 0;
+        public int OnDefaultDeviceChanged(int flow, int role, string? id) => flow == RenderFlow && role == 0 ? Change() : 0;
         public int OnPropertyValueChanged(string id, RecordingPropertyKey key) => id == endpoint ? Change() : 0;
     }
 }

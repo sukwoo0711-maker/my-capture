@@ -109,7 +109,6 @@ public static class AppSettingsClone
     {
         Watermark = (s.Watermark ?? new()) with { },
         RecordSystemAudio = s.RecordSystemAudio,
-        RecordMicrophone = s.RecordMicrophone,
         PlaybackMuted = s.PlaybackMuted,
         FrameRate = s.FrameRate,
         UseStartDelay = s.UseStartDelay,

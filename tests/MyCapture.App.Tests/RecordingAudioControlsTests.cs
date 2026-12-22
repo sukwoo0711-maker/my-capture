@@ -11,7 +11,6 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Recording;
-using MyCapture.App.Capture;
 using MyCapture.Core.Localization;
 using MyCapture.Core.Primitives;
 using MyCapture.Core.Recording;
@@ -26,25 +25,25 @@ public sealed class RecordingAudioControlsTests
     public static IEnumerable<object[]> Labels()
     {
         foreach (string culture in new[] { "ko-KR", "en-US" })
-        foreach (int sources in Enumerable.Range(0, 4))
-        foreach (double scale in new[] { 1d, 1.5d, 2d }) yield return [culture, sources, scale];
+        foreach (int state in Enumerable.Range(0, 3))
+        foreach (double scale in new[] { 1d, 1.5d, 2d }) yield return [culture, state, scale];
     }
 
     [Theory, MemberData(nameof(Labels))]
-    public void EffectiveLabelAndMenuButtonFitEveryScale(string culture, int sources, double scale) => StaTestHost.Run(() =>
+    public void StateLabelFitsEveryScale(string culture, int state, double scale) => StaTestHost.Run(() =>
     {
         using var language = UiText.UseLanguage(culture);
         var window = Create();
         try
         {
-            window.PreviewAudioSessionForTest(true, Snapshot(sources));
+            window.PreviewAudioSessionForTest(true, Snapshot(state));
             Border strip = RecordingAudioEvidenceTests.Field<Border>(window, "_controlStrip");
             TextBlock label = RecordingAudioEvidenceTests.Field<TextBlock>(window, "_audioStatusText");
-            string[] expected = culture == "ko-KR" ? ["소리 없음", "시스템 소리", "마이크", "시스템+마이크"]
-                : ["No audio", "System audio", "Microphone", "System + mic"];
+            string[] expected = culture == "ko-KR" ? ["소리 없음", "시스템 소리", "시스템 소리 · 사용 불가"]
+                : ["No audio", "System audio", "System audio · Unavailable"];
             strip.Width /= scale; strip.Height /= scale;
             Layout(strip);
-            Assert.Equal(expected[sources], label.Text);
+            Assert.Equal(expected[state], label.Text);
             var natural = new TextBlock
             {
                 Text = label.Text, FontFamily = label.FontFamily, FontSize = label.FontSize,
@@ -53,99 +52,86 @@ public sealed class RecordingAudioControlsTests
             TextOptions.SetTextFormattingMode(natural, TextOptions.GetTextFormattingMode(label));
             natural.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             Assert.True(label.ActualWidth >= natural.DesiredSize.Width,
-                $"{culture}/{sources}/{scale}: actual {label.ActualWidth}, natural {natural.DesiredSize.Width}, desired {label.DesiredSize.Width}, layout rounding {label.UseLayoutRounding}.");
+                $"{culture}/{state}/{scale}: actual {label.ActualWidth}, natural {natural.DesiredSize.Width}, desired {label.DesiredSize.Width}, layout rounding {label.UseLayoutRounding}.");
             Assert.Equal(TextTrimming.None, label.TextTrimming);
             Rect bounds = label.TransformToAncestor(strip).TransformBounds(new Rect(label.RenderSize));
             Assert.True(bounds.Left >= 0 && bounds.Right <= strip.ActualWidth);
             Assert.True(bounds.Top >= 0 && bounds.Bottom <= strip.ActualHeight);
             var peer = new ButtonAutomationPeer(window.AudioButtonForTest);
             Assert.Equal(AutomationControlType.Button, peer.GetAutomationControlType());
-            Assert.Equal(expected[sources], peer.GetName());
+            Assert.Equal(expected[state], peer.GetName());
             Assert.True(window.AudioButtonForTest.Focusable);
-            Assert.Equal(UiText.Get("RecordingAudio_ChooseSources"), AutomationProperties.GetHelpText(window.AudioButtonForTest));
+            Assert.Equal(UiText.Get(state == 0 ? "RecordingAudio_TurnOn" : "RecordingAudio_TurnOff"),
+                AutomationProperties.GetHelpText(window.AudioButtonForTest));
         }
         finally { window.Close(); }
     });
 
     [Fact]
-    public void PreparationPersistsChoicesAndSilentStartLocksOnlyCurrentSession() => StaTestHost.Run(() =>
+    public void OnePressSwitchesAndKeepsTheChoiceUntilASilentRecordingStarts() => StaTestHost.Run(() =>
     {
         var settings = new RecordingSettings();
         var window = Create(settings);
-        var saved = new List<(bool System, bool Microphone)>();
-        window.AudioPreferencesChanged += (system, microphone) => saved.Add((system, microphone));
+        var saved = new List<bool>();
+        window.SystemAudioChanged += saved.Add;
+        Button button = window.AudioButtonForTest;
         try
         {
-            ContextMenu menu = window.CreateAudioMenu();
-            Assert.Equal(2, menu.Items.Count);
-            Assert.All(menu.Items.Cast<MenuItem>(), item => { Assert.True(item.IsEnabled); Assert.False(item.IsChecked); });
-            ((MenuItem)menu.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            Assert.Equal([(true, false)], saved);
+            // Before recording, the button itself says that nothing will be heard.
+            Assert.Equal(UiText.Get("Recording_NoAudio"), AutomationProperties.GetName(button));
+            Press(button);
+            Assert.Equal([true], saved);
             Assert.True(settings.RecordSystemAudio);
-            Assert.True(((MenuItem)window.CreateAudioMenu().Items[0]).IsChecked);
-            window.RefreshAudioPreferences(false, false);
+            Assert.Equal(UiText.Get("RecordingAudio_System"), AutomationProperties.GetName(button));
+            Press(button);
+            Assert.Equal([true, false], saved);
+            Assert.False(settings.RecordSystemAudio);
+            window.RefreshSystemAudio(true);
+            Assert.Equal(UiText.Get("RecordingAudio_System"), AutomationProperties.GetName(button));
+            window.RefreshSystemAudio(false);
+            Assert.Equal(2, saved.Count);
+
             window.PreviewAudioSessionForTest(false, Snapshot(0));
-            menu = window.CreateAudioMenu();
-            Assert.Equal(3, menu.Items.Count);
-            Assert.All(menu.Items.Cast<MenuItem>(), item => Assert.False(item.IsEnabled));
-            Assert.Equal(UiText.Get("RecordingAudio_NextRecording"), ((MenuItem)menu.Items[2]).Header);
-            Assert.False(window.SetAudioSources(true, true));
-            window.RefreshAudioPreferences(true, true);
-            Assert.Equal(UiText.Get("Recording_NoAudio"), AutomationProperties.GetName(window.AudioButtonForTest));
-            Assert.Single(saved);
+            Assert.False(button.IsEnabled);
+            Assert.True(ToolTipService.GetShowOnDisabled(button));
+            Assert.Equal(UiText.Get("RecordingAudio_NextRecording"), button.ToolTip);
+            Assert.Equal(UiText.Get("RecordingAudio_NextRecording"), AutomationProperties.GetHelpText(button));
+            Assert.False(window.SetSystemAudio(true));
+            window.RefreshSystemAudio(true);
+            Assert.Equal(UiText.Get("Recording_NoAudio"), AutomationProperties.GetName(button));
+            Assert.Equal(2, saved.Count);
         }
         finally { window.Close(); }
     });
 
     [Fact]
-    public void AudioMenuUsesTheExistingOpaqueCaptureFallback() => StaTestHost.Run(() =>
-    {
-        Func<bool> original = CaptureWindowExclusion.LayeredWindowProbe;
-        RecordingControlWindow? window = null;
-        try
-        {
-            CaptureWindowExclusion.LayeredWindowProbe = static () => false;
-            window = Create();
-            Assert.False(window.AllowsTransparency);
-            ContextMenu menu = window.CreateAudioMenu();
-            Assert.IsType<OpaqueCaptureContextMenu>(menu);
-            Assert.Same(window.AudioButtonForTest, menu.PlacementTarget);
-            Assert.Equal(PlacementMode.Bottom, menu.Placement);
-            Assert.All(menu.Items.Cast<MenuItem>(), item => Assert.True(item.IsCheckable && item.Focusable));
-        }
-        finally { window?.Close(); CaptureWindowExclusion.LayeredWindowProbe = original; }
-    });
-
-    [Fact]
-    public void UnavailableEncoderShowsLatestRequestedSourcesAndOneFailureMessage() => StaTestHost.Run(() =>
+    public void UnavailableEncoderShowsOneFailureMessageAndTheRequestedState() => StaTestHost.Run(() =>
     {
         var window = Create(new RecordingSettings { RecordSystemAudio = true });
         var messages = new List<string>();
-        window.AudioFailureMessageShown += messages.Add;
-        RecordingAudioDiagnostics unavailable = RecordingAudioSession.InactiveSnapshot(AudioEncoderState.Unavailable, true, false);
+        window.AudioMessageShown += messages.Add;
+        RecordingAudioDiagnostics unavailable = RecordingAudioSession.InactiveSnapshot(AudioEncoderState.Unavailable, true);
         try
         {
             window.PreviewAudioSessionForTest(true, unavailable);
-            Assert.Single(messages);
-            Assert.True(window.SetAudioSources(false, true));
-            window.PresentAudioState(unavailable);
-            ContextMenu menu = window.CreateAudioMenu();
-            var system = (MenuItem)menu.Items[0]; var microphone = (MenuItem)menu.Items[1];
-            Assert.False(system.IsChecked);
-            Assert.Equal(UiText.Get("RecordingAudio_System"), system.Header);
-            Assert.True(microphone.IsChecked);
-            Assert.Equal(UiText.Format("RecordingAudio_Unavailable", UiText.Get("RecordingAudio_Microphone")), microphone.Header);
+            Assert.Equal([UiText.Get("RecordingAudio_Failed")], messages);
+            Assert.Equal(UiText.Format("RecordingAudio_Unavailable", UiText.Get("RecordingAudio_System")),
+                AutomationProperties.GetName(window.AudioButtonForTest));
+            Assert.True(window.SetSystemAudio(false));
+            window.PresentAudioState(RecordingAudioSession.InactiveSnapshot(AudioEncoderState.Unavailable));
             Assert.Equal(UiText.Get("Recording_NoAudio"), AutomationProperties.GetName(window.AudioButtonForTest));
+            Assert.True(window.AudioButtonForTest.IsEnabled);
+            Assert.True(window.SetSystemAudio(true));
+            window.PresentAudioState(unavailable);
+            Assert.Equal(UiText.Format("RecordingAudio_Unavailable", UiText.Get("RecordingAudio_System")),
+                AutomationProperties.GetName(window.AudioButtonForTest));
             Assert.Single(messages);
-            Assert.True(unavailable.System.Status.Enabled);
-            Assert.False(unavailable.Microphone.Status.Enabled);
-            Assert.All(menu.Items.Cast<MenuItem>(), item => Assert.True(item.IsEnabled));
         }
         finally { window.Close(); }
     });
 
     [Fact]
-    public void StartedWithAudioSwitchesBothSourcesImmediately() => StaTestHost.Run(() =>
+    public void StartedWithSoundTurnsItOffAndOnImmediately() => StaTestHost.Run(() =>
     {
         var sources = new FakeSources();
         var clock = new FakeClock();
@@ -158,31 +144,33 @@ public sealed class RecordingAudioControlsTests
         {
             window.PrimaryButtonForTest.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Wait(() => recorder.IsReady);
-            _ = sources.Get(RecordingAudioSourceKind.System);
-            Assert.True(window.SetAudioSources(false, true));
-            _ = sources.Get(RecordingAudioSourceKind.Microphone);
+            _ = sources.Get();
+            Border strip = RecordingAudioEvidenceTests.Field<Border>(window, "_controlStrip");
+            var words = (TextBlock)window.AudioButtonForTest.Content;
+            Wait(() => { Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle); return strip.Width < 560; });
+            double stripWidth = strip.Width, wordsWidth = words.DesiredSize.Width;
+            Press(window.AudioButtonForTest);
+            // The recording bar follows the words at once, not at the next layout pass.
+            Assert.NotEqual(wordsWidth, words.DesiredSize.Width);
+            Assert.InRange(strip.Width - stripWidth - (words.DesiredSize.Width - wordsWidth), -.01, .01);
             Wait(() => recorder.AudioDiagnostics.System.ActiveObjects == 0);
             window.PresentAudioState(recorder.AudioDiagnostics);
-            Assert.Equal(UiText.Get("RecordingAudio_Microphone"), AutomationProperties.GetName(window.AudioButtonForTest));
-            Assert.True(window.SetAudioSources(false, false));
-            Wait(() => recorder.AudioDiagnostics.Microphone.ActiveObjects == 0);
-            window.PresentAudioState(recorder.AudioDiagnostics);
             Assert.Equal(UiText.Get("Recording_NoAudio"), AutomationProperties.GetName(window.AudioButtonForTest));
-            Assert.All(window.CreateAudioMenu().Items.Cast<MenuItem>(), item => Assert.True(item.IsEnabled));
-            Assert.True(window.SetAudioSources(true, true));
-            _ = sources.Get(RecordingAudioSourceKind.System, 2);
-            _ = sources.Get(RecordingAudioSourceKind.Microphone, 2);
+            Assert.Equal(UiText.Get("RecordingAudio_TurnOn"), window.AudioButtonForTest.ToolTip);
+            Assert.True(window.AudioButtonForTest.IsEnabled);
+            Press(window.AudioButtonForTest);
+            _ = sources.Get(2);
+            Wait(() => recorder.AudioDiagnostics.System.Status.State == AudioSourceState.Capturing);
             window.PresentAudioState(recorder.AudioDiagnostics);
-            Assert.Equal(UiText.Get("RecordingAudio_Both"), AutomationProperties.GetName(window.AudioButtonForTest));
+            Assert.Equal(UiText.Get("RecordingAudio_System"), AutomationProperties.GetName(window.AudioButtonForTest));
         }
         finally { window.Close(); }
         Assert.Equal(0, recorder.AudioDiagnostics.SourceThreadsStillRunning);
         Assert.Equal(0, recorder.AudioDiagnostics.System.ActiveObjects);
-        Assert.Equal(0, recorder.AudioDiagnostics.Microphone.ActiveObjects);
     });
 
     [Fact]
-    public void AudioMenuHasKeyboardEntryWithoutStartingTheRecorder() => StaTestHost.Run(() =>
+    public void FocusedSoundButtonKeepsSpaceFromStartingTheRecorder() => StaTestHost.Run(() =>
     {
         var window = Create();
         try
@@ -198,90 +186,88 @@ public sealed class RecordingAudioControlsTests
                 { RoutedEvent = Keyboard.KeyDownEvent };
             window.RaiseEvent(key);
             Assert.False(key.Handled);
-            window.AudioButtonForTest.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            ContextMenu menu = Assert.IsType<ContextMenu>(window.AudioMenuForTest);
-            Assert.True(menu.IsOpen);
-            Assert.True(((MenuItem)menu.Items[0]).Focusable);
-            menu.IsOpen = false;
+            Press(window.AudioButtonForTest);
+            Assert.Equal(UiText.Get("RecordingAudio_System"), AutomationProperties.GetName(window.AudioButtonForTest));
         }
         finally { window.Close(); }
     });
 
     [Theory]
-    [InlineData("no endpoint", unchecked((int)0x80070490))]
-    [InlineData("unplug", unchecked((int)0x88890004))]
-    [InlineData("default changed", unchecked((int)0x88890010))]
-    [InlineData("exclusive use", unchecked((int)0x8889000A))]
-    [InlineData("format changed", unchecked((int)0x88890008))]
-    [InlineData("service missing", unchecked((int)0x88890010))]
-    [InlineData("access denied", unchecked((int)0x80070005))]
-    [InlineData("timestamp error", unchecked((int)0x80004005))]
-    public void FakeSourceFailureShowsOneMessageAndRecoveryIsSilent(string failure, int hresult) => StaTestHost.Run(() =>
+    [InlineData("no endpoint", unchecked((int)0x80070490), "RecordingAudio_NoDevice")]
+    [InlineData("unplug", unchecked((int)0x88890004), "RecordingAudio_Disconnected")]
+    [InlineData("exclusive use", unchecked((int)0x8889000A), "RecordingAudio_InUse")]
+    [InlineData("format changed", unchecked((int)0x88890008), "RecordingAudio_Failed")]
+    [InlineData("service missing", unchecked((int)0x88890010), "RecordingAudio_Failed")]
+    [InlineData("timestamp error", unchecked((int)0x80004005), "RecordingAudio_Failed")]
+    public void FakeSourceFailureShowsOneMessageAndRecoveryIsSilent(string failure, int hresult, string message) => StaTestHost.Run(() =>
     {
         using var language = UiText.UseLanguage("ko-KR");
         var clock = new FakeClock();
         var sources = new FakeSources();
-        using var session = new RecordingAudioSession(clock.GetTimestamp(), clock.TimestampFrequency, true, true, sources.Create, clock);
-        FakeSource microphone = sources.Get(RecordingAudioSourceKind.Microphone);
-        _ = sources.Get(RecordingAudioSourceKind.System);
-        var window = Create(new RecordingSettings { RecordSystemAudio = true, RecordMicrophone = true });
+        using var session = new RecordingAudioSession(clock.GetTimestamp(), clock.TimestampFrequency, sources.Create, clock);
+        FakeSource first = sources.Get();
+        var window = Create(new RecordingSettings { RecordSystemAudio = true });
         var messages = new List<string>();
-        window.AudioFailureMessageShown += messages.Add;
+        window.AudioMessageShown += messages.Add;
         try
         {
             window.PreviewAudioSessionForTest(true, session.Snapshot());
-            microphone.Fail(new COMException(failure, hresult));
-            Wait(() => session.Snapshot().Microphone.Status.State == AudioSourceState.Unavailable);
+            first.Fail(new COMException(failure, hresult));
+            Wait(() => session.Snapshot().System.Status.State == AudioSourceState.Unavailable);
             RecordingAudioDiagnostics failed = session.Snapshot();
             window.PresentAudioState(failed);
             window.PresentAudioState(failed);
-            Assert.Single(messages);
-            Assert.Contains("녹화는 계속합니다.", messages[0]);
-            if (failure == "access denied") Assert.Contains("Windows 설정에서 마이크 접근이 꺼져 있습니다.", messages[0]);
-            Assert.Equal("시스템 소리", AutomationProperties.GetName(window.AudioButtonForTest));
-            ContextMenu menu = window.CreateAudioMenu();
-            var mic = (MenuItem)menu.Items[1];
-            Assert.True(mic.IsChecked); Assert.True(mic.IsEnabled);
-            Assert.Equal("마이크 · 사용 불가", mic.Header);
-            Assert.Equal(AudioSourceState.Capturing, session.Snapshot().System.Status.State);
-            FakeSource recovered = sources.Get(RecordingAudioSourceKind.Microphone, 2);
+            Assert.Equal([UiText.Get(message)], messages);
+            Assert.EndsWith("녹화는 계속합니다.", messages[0]);
+            Assert.Equal("시스템 소리 · 사용 불가", AutomationProperties.GetName(window.AudioButtonForTest));
+            Assert.True(window.AudioButtonForTest.IsEnabled);
+            FakeSource recovered = sources.Get(2);
             window.PresentAudioState(session.Snapshot());
-            Assert.Equal("시스템+마이크", AutomationProperties.GetName(window.AudioButtonForTest));
-            Assert.Equal("마이크", ((MenuItem)window.CreateAudioMenu().Items[1]).Header);
+            Assert.Equal("시스템 소리", AutomationProperties.GetName(window.AudioButtonForTest));
             Assert.Single(messages);
             // The same failure after recovery is still the same failure in this recording.
             recovered.Fail(new COMException(failure, hresult));
-            Wait(() => session.Snapshot().Microphone.Status.State == AudioSourceState.Unavailable);
+            Wait(() => session.Snapshot().System.Status.State == AudioSourceState.Unavailable);
             window.PresentAudioState(session.Snapshot());
             Assert.Single(messages);
         }
         finally
         {
             window.Close();
-            session.RequestStop(clock.GetTimestamp()); session.JoinSources();
+            session.RequestStop(clock.GetTimestamp()); session.JoinSource();
         }
         Assert.Equal(0, session.Snapshot().SourceThreadsStillRunning);
         Assert.Equal(0, session.Snapshot().System.ActiveObjects);
-        Assert.Equal(0, session.Snapshot().Microphone.ActiveObjects);
     });
 
     internal static RecordingControlWindow Create(RecordingSettings? settings = null) => new(new RectD(100, 100, 640, 360),
         settings ?? new(), () => throw new InvalidOperationException("This fixture cannot open a recorder."),
         () => throw new InvalidOperationException("This fixture cannot create a recording."), NullLogger.Instance);
 
-    internal static RecordingAudioDiagnostics Snapshot(int sources)
+    /// <summary>0 is a silent recording, 1 system audio being captured, 2 a playback device that cannot be opened.</summary>
+    internal static RecordingAudioDiagnostics Snapshot(int state)
     {
-        var result = RecordingAudioSession.InactiveSnapshot(AudioEncoderState.Available, (sources & 1) != 0, (sources & 2) != 0);
-        RecordingAudioSourceDiagnostics Capturing(RecordingAudioSourceDiagnostics source) => source with
-        { Status = source.Status with { State = source.Status.Enabled ? AudioSourceState.Capturing : AudioSourceState.Off } };
-        return result with { System = Capturing(result.System), Microphone = Capturing(result.Microphone) };
+        RecordingAudioDiagnostics result = RecordingAudioSession.InactiveSnapshot(AudioEncoderState.Available, state != 0);
+        return result with
+        {
+            System = result.System with
+            {
+                Status = result.System.Status with
+                {
+                    State = state switch { 0 => AudioSourceState.Off, 1 => AudioSourceState.Capturing, _ => AudioSourceState.Unavailable },
+                },
+            },
+        };
     }
 
     internal static void Layout(FrameworkElement element)
     {
+        // As in a shown window: pending changes are measured before their parents are arranged.
+        element.UpdateLayout();
         element.Measure(new Size(element.Width, element.Height));
         element.Arrange(new Rect(0, 0, element.Width, element.Height)); element.UpdateLayout();
     }
+    private static void Press(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
     private static void Wait(Func<bool> condition) => Assert.True(SpinWait.SpinUntil(condition, TimeSpan.FromSeconds(5)));
     private sealed class FakeClock : TimeProvider
     {
@@ -290,13 +276,12 @@ public sealed class RecordingAudioControlsTests
     }
     private sealed class FakeSources
     {
-        private readonly ConcurrentDictionary<RecordingAudioSourceKind, ConcurrentQueue<FakeSource>> _sources = new();
-        internal IRecordingAudioPacketSource Create(RecordingAudioSourceKind kind)
-        { var source = new FakeSource(); _sources.GetOrAdd(kind, _ => new()).Enqueue(source); return source; }
-        internal FakeSource Get(RecordingAudioSourceKind kind, int number = 1)
+        private readonly ConcurrentQueue<FakeSource> _sources = new();
+        internal IRecordingAudioPacketSource Create() { var source = new FakeSource(); _sources.Enqueue(source); return source; }
+        internal FakeSource Get(int number = 1)
         {
-            Wait(() => _sources.TryGetValue(kind, out var values) && values.Count >= number);
-            FakeSource source = _sources[kind].ToArray()[number - 1];
+            Wait(() => _sources.Count >= number);
+            FakeSource source = _sources.ToArray()[number - 1];
             Assert.True(source.Started.Wait(TimeSpan.FromSeconds(5))); return source;
         }
     }

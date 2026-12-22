@@ -66,7 +66,7 @@ internal sealed partial class RecordingControlWindow : Window
     private double CurrentStripWidth => CompactSession
         ? (_paused || _timerText.Text.Length > 5 ? 236 : 216) + Math.Max(0, _pauseButton.Width - 36)
             + _audioButton.DesiredSize.Width
-        : Math.Max(MinStripWidth, _audioMessageWidth);
+        : Math.Max(MinStripWidth, AudioMessageStripWidth);
     private bool CompactSession => (_previewRecording || IsRecording) && _readyAnnounced
         && !_stopping && !_completionPending && !_finished && _audioMessage is null;
 
@@ -224,11 +224,6 @@ internal sealed partial class RecordingControlWindow : Window
 
     /// <summary>True while the recording is paused (the capture loop has stopped grabbing).</summary>
     internal bool IsPaused => _paused;
-
-    internal RecordingAudioDiagnostics? AudioDiagnostics => _recorder?.AudioDiagnostics;
-
-    internal bool SetAudioSources(bool systemEnabled, bool microphoneEnabled) =>
-        ApplyAudioPreferences(systemEnabled, microphoneEnabled);
 
     /// <summary>True while a pause or resume is still being applied.</summary>
     internal bool IsPauseTransitionPending => _pauseTransition;
@@ -490,7 +485,7 @@ internal sealed partial class RecordingControlWindow : Window
         bool beforeRecording = !IsRecording && !_previewRecording && !_stopping && !_completionPending && !_finished;
         _cancelButton.Visibility = beforeRecording ? Visibility.Visible : Visibility.Collapsed;
         _moreButton.IsEnabled = !_stopping && !_completionPending && !_finished;
-        _audioButton.IsEnabled = !_stopping && !_completionPending && !_finished;
+        _audioButton.IsEnabled = CanChangeAudio;
     }
 
     private bool _completionPending;
@@ -1503,8 +1498,7 @@ internal sealed partial class RecordingControlWindow : Window
     {
         if (_audioMessage is not null && !_stopping && !_completionPending && !_finished)
             _statusText.Text = _audioMessage;
-        else if (_stopping || _completionPending || _finished)
-        { _audioMessage = null; _audioMessageWidth = 0; }
+        else if (_stopping || _completionPending || _finished) _audioMessage = null;
         AutomationProperties.SetName(_statusText, _statusText.Text);
         AutomationProperties.SetHelpText(_statusText, help ?? string.Empty);
         _statusText.ToolTip = help;
@@ -1612,7 +1606,6 @@ internal sealed partial class RecordingControlWindow : Window
         _elapsedTimer?.Stop();
         _savedHold?.Stop();
         _savedHold = null;
-        if (_audioMenu is not null) _audioMenu.IsOpen = false;
         // A direct close while Saved is leaving (app exit) ends the exit; its close is then moot.
         FluidMotion.CompleteExit(this);
 

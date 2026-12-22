@@ -1,9 +1,8 @@
 namespace MyCapture.Core.Recording;
 
-/// <summary>Pure downmix and fixed-gain arithmetic; no capture, playback or clock objects.</summary>
+/// <summary>Pure downmix and PCM16 arithmetic; no capture, playback or clock objects.</summary>
 public static class RecordingAudioMixer
 {
-    public const float SourceGain = 0.5f;
     private const float SurroundGain = 0.70710678f;
 
     public static short ToPcm16(float value)
@@ -13,18 +12,12 @@ public static class RecordingAudioMixer
         return (short)Math.Clamp((int)MathF.Round(value * 32768, MidpointRounding.AwayFromZero), short.MinValue, short.MaxValue);
     }
 
-    /// <summary>Empty input means silence; the other source keeps the same fixed gain.</summary>
-    public static void Mix(ReadOnlySpan<float> systemStereo, ReadOnlySpan<float> microphoneStereo, Span<short> output)
+    /// <summary>Stores the samples at the level they were played; only full scale is clipped.</summary>
+    public static void ToPcm16(ReadOnlySpan<float> stereo, Span<short> output)
     {
-        if (output.Length % 2 != 0 || (!systemStereo.IsEmpty && systemStereo.Length != output.Length)
-            || (!microphoneStereo.IsEmpty && microphoneStereo.Length != output.Length))
-            throw new ArgumentException("Mixer buffers must contain matching stereo frames.");
-        for (int i = 0; i < output.Length; i++)
-        {
-            float system = systemStereo.IsEmpty || !float.IsFinite(systemStereo[i]) ? 0 : systemStereo[i];
-            float microphone = microphoneStereo.IsEmpty || !float.IsFinite(microphoneStereo[i]) ? 0 : microphoneStereo[i];
-            output[i] = ToPcm16((system * SourceGain) + (microphone * SourceGain));
-        }
+        if (output.Length % 2 != 0 || stereo.Length != output.Length)
+            throw new ArgumentException("PCM buffers must contain matching stereo frames.");
+        for (int i = 0; i < output.Length; i++) output[i] = ToPcm16(stereo[i]);
     }
 
     /// <summary>

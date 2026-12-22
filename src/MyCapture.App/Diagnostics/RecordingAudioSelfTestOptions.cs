@@ -8,7 +8,6 @@ internal sealed record RecordingAudioSelfTestOptions(
     string OutputDirectory,
     double Seconds,
     bool SystemAudio,
-    bool Microphone,
     double? PauseAtSeconds,
     double PauseSeconds,
     bool Tone)
@@ -27,7 +26,7 @@ internal sealed record RecordingAudioSelfTestOptions(
         string output = NormalizeRoot(args[1]);
         double seconds = 10, pauseFor = 0;
         double? pauseAt = null;
-        bool noAudio = false, microphone = false, tone = false;
+        bool noAudio = false, tone = false;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int index = 2; index < args.Length; index++)
         {
@@ -40,7 +39,6 @@ internal sealed record RecordingAudioSelfTestOptions(
                 case "--pause-at": pauseAt = ReadNumber(args, ref index); break;
                 case "--pause-for": pauseFor = ReadNumber(args, ref index); break;
                 case "--no-audio": noAudio = true; break;
-                case "--microphone": microphone = true; break;
                 case "--tone": tone = true; break;
                 default: throw new ArgumentException($"Unknown recording-audio option: {option}", nameof(args));
             }
@@ -52,10 +50,10 @@ internal sealed record RecordingAudioSelfTestOptions(
             throw new ArgumentException("--pause-at and --pause-for must be specified together.", nameof(args));
         if (pauseAt is { } at && (at <= 0 || at >= seconds || pauseFor <= 0 || pauseFor > 3_600))
             throw new ArgumentException("Pause must start within active recording time and last more than 0 and at most 3600 seconds.", nameof(args));
-        if (noAudio && (microphone || tone))
-            throw new ArgumentException("--no-audio cannot be combined with --microphone or --tone.", nameof(args));
+        if (noAudio && tone)
+            throw new ArgumentException("--no-audio cannot be combined with --tone.", nameof(args));
 
-        return new(output, seconds, !noAudio, microphone, pauseAt, pauseFor, tone);
+        return new(output, seconds, !noAudio, pauseAt, pauseFor, tone);
     }
 
     /// <summary>

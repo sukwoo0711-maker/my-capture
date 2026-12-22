@@ -67,7 +67,6 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     private bool _recordingIncludeCursor;
     private bool _recordingCursorHighlight;
     private bool _recordSystemAudio;
-    private bool _recordMicrophone;
     private bool _useRecordingFixedSize;
     private string _recordingPresetWidth = "0";
     private string _recordingPresetHeight = "0";
@@ -255,12 +254,6 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     {
         get => _recordSystemAudio;
         set => Set(ref _recordSystemAudio, value);
-    }
-
-    public bool RecordMicrophone
-    {
-        get => _recordMicrophone;
-        set => Set(ref _recordMicrophone, value);
     }
 
     /// <summary>Draws an emphasis ring around the pointer on recorded frames.</summary>
@@ -754,7 +747,6 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _recordingIncludeCursor = s.Recording.IncludeCursor;
         _recordingCursorHighlight = s.Recording.CursorHighlight;
         _recordSystemAudio = s.Recording.RecordSystemAudio;
-        _recordMicrophone = s.Recording.RecordMicrophone;
         // The recorder applies a preset only when both sides are positive; no preset, the 0 older
         // versions saved, or a single side all record the dragged size. The boxes then offer a
         // common size, ready for when the fixed size is chosen.
@@ -904,7 +896,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _preservedColorFormat.ToString(), _delaySeconds, _regionHistoryLimit,
         _recordingFrameRate, B(_useRecordingStartDelay), _recordingStartDelaySeconds, B(_recordingIncludeCursor),
         B(_recordingCursorHighlight), B(_useRecordingFixedSize), _recordingPresetWidth, _recordingPresetHeight, _recordingCaptureMode,
-        B(_recordSystemAudio), B(_recordMicrophone),
+        B(_recordSystemAudio),
         Int(_preservedRecordingBitrateBitsPerSecond), Dbl(_preservedRecordingCoarseStepSeconds),
         System.Text.Json.JsonSerializer.Serialize(_recordingWatermark),
         _captureHotkey, _openLibraryHotkey, _pasteToScreenHotkey, _hideAllPinsHotkey, _toggleClickThroughHotkey,
@@ -996,7 +988,6 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
                 IncludeCursor = _recordingIncludeCursor,
                 CursorHighlight = _recordingCursorHighlight,
                 RecordSystemAudio = _recordSystemAudio,
-                RecordMicrophone = _recordMicrophone,
                 BitrateBitsPerSecond = _preservedRecordingBitrateBitsPerSecond,
                 CoarseStepSeconds = _preservedRecordingCoarseStepSeconds,
                 PlaybackMuted = _preservedPlaybackMuted,

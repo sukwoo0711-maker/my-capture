@@ -104,7 +104,7 @@ public sealed class RegionRecorder : IDisposable
     private RecordingAudioSession? _audio;
     private RecordingEncoderQueue? _audioQueue;
     private AudioEncoderState _audioEncoderState;
-    private bool _systemAudioEnabled, _microphoneEnabled;
+    private bool _audioRequested, _systemAudioEnabled;
     private long _lastVideoTimestamp100ns = -1, _videoQueueDrops;
     private double _stopMs, _finalizeMs;
 
@@ -114,7 +114,7 @@ public sealed class RegionRecorder : IDisposable
         {
             long lastVideo = Interlocked.Read(ref _lastVideoTimestamp100ns);
             return (_audio?.Snapshot()
-                ?? RecordingAudioSession.InactiveSnapshot(_audioEncoderState, _systemAudioEnabled, _microphoneEnabled)) with
+                ?? RecordingAudioSession.InactiveSnapshot(_audioEncoderState, _systemAudioEnabled)) with
             {
                 FirstVideoTimestamp100ns = lastVideo < 0 ? -1 : 0,
                 LastVideoTimestamp100ns = lastVideo,
@@ -188,14 +188,14 @@ public sealed class RegionRecorder : IDisposable
         _audioSourceFactory = audioSourceFactory;
     }
 
-    /// <summary>Changes an already audio-enabled session; never adds a stream to a silent start.</summary>
-    public bool SetAudioSources(bool systemEnabled, bool microphoneEnabled)
+    /// <summary>Turns the sound of a recording that started with it off and on; never adds it to a silent one.</summary>
+    public bool SetSystemAudio(bool enabled)
     {
         lock (_pauseGate)
         {
-            if (_stopRequested || _audio is null) return false;
-            _systemAudioEnabled = systemEnabled; _microphoneEnabled = microphoneEnabled;
-            _audio.SetSources(systemEnabled, microphoneEnabled);
+            if (_stopRequested || !_audioRequested) return false;
+            _systemAudioEnabled = enabled;
+            _audio?.SetEnabled(enabled);
             return true;
         }
     }
@@ -295,7 +295,7 @@ public sealed class RegionRecorder : IDisposable
         _failure = null;
         _audio = null; _audioQueue = null;
         _audioEncoderState = AudioEncoderState.Disabled;
-        _systemAudioEnabled = settings.RecordSystemAudio; _microphoneEnabled = settings.RecordMicrophone;
+        _audioRequested = _systemAudioEnabled = settings.RecordSystemAudio;
         Interlocked.Exchange(ref _lastVideoTimestamp100ns, -1);
         Interlocked.Exchange(ref _videoQueueDrops, 0); _stopMs = 0; _finalizeMs = 0;
         lock (_pauseGate)
@@ -317,7 +317,7 @@ public sealed class RegionRecorder : IDisposable
             settings.TargetFps,
             bitrate)
         {
-            Audio = settings.RecordSystemAudio || settings.RecordMicrophone ? new AudioEncoderOptions() : null,
+            Audio = _audioRequested ? new AudioEncoderOptions() : null,
         };
 
         // The encoder is created INSIDE the capture thread (see CaptureLoop), not here. The
@@ -436,8 +436,8 @@ public sealed class RegionRecorder : IDisposable
                             if (_audioEncoderState == AudioEncoderState.Available)
                             {
                                 _audio = new RecordingAudioSession(epoch, _time.TimestampFrequency,
-                                    _systemAudioEnabled, _microphoneEnabled, _audioSourceFactory, _time,
-                                    initiallyPaused: _pauses.IsPaused || _stopRequested);
+                                    _audioSourceFactory, _time,
+                                    initiallyPaused: _pauses.IsPaused || _stopRequested, enabled: _systemAudioEnabled);
                                 _audioQueue = new RecordingEncoderQueue((IAudioVideoEncoder)_encoder, videoCapacity: 3);
                                 if (_stopRequested) _audio.RequestStop(epoch);
                             }
@@ -498,7 +498,7 @@ public sealed class RegionRecorder : IDisposable
 
             if (_audio is not null)
             {
-                _audio.JoinSources();
+                _audio.JoinSource();
                 // The final fixed-duration video sample owns the file's end. The capture
                 // timeline trims native PCM at Stop; any remaining video tail is silence.
                 long videoEnd = Math.Max(0, _lastVideoTimestamp100ns) + 10_000_000L / options.Fps;
@@ -552,7 +552,7 @@ public sealed class RegionRecorder : IDisposable
             if (_audio is not null)
             {
                 _audio.RequestStop(_time.GetTimestamp());
-                if (_failure is not null) _audio.JoinSources();
+                if (_failure is not null) _audio.JoinSource();
             }
             // Dispose the encoder on THIS capture thread (same apartment it was created and
             // used in). Disposing MF COM objects from another thread would repeat the

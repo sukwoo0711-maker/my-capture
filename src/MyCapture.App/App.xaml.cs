@@ -568,13 +568,12 @@ public partial class App : Application
             _services.GetRequiredService<SettingsStore>().SaveInBackground(
                 _settings.DeepClone(), "Could not persist recording watermark preferences");
         };
-        _recorder.PersistAudioPreferences = (systemAudio, microphone) =>
+        _recorder.PersistSystemAudio = enabled =>
         {
-            _settings!.Recording.RecordSystemAudio = systemAudio;
-            _settings.Recording.RecordMicrophone = microphone;
-            _settingsWindow?.RefreshRecordingAudioPreferences();
+            _settings!.Recording.RecordSystemAudio = enabled;
+            _settingsWindow?.RefreshRecordingAudio();
             _services.GetRequiredService<SettingsStore>().SaveInBackground(
-                _settings.DeepClone(), "Could not persist recording audio preferences");
+                _settings.DeepClone(), "Could not persist the recording audio preference");
         };
         _recorder.PrivacyRedactionService = _privacyRedactionService;
         _recorder.ShowSelectionGrid = () => _settings!.Capture.ShowSelectionGrid;
@@ -626,7 +625,7 @@ public partial class App : Application
                 bool previousShortcutHints = _settings.General.AlwaysShowShortcutHints;
                 _settings = updated;
                 _recorder?.RefreshWatermarkSettings(updated.Recording.Watermark);
-                _recorder?.RefreshAudioPreferences(updated.Recording.RecordSystemAudio, updated.Recording.RecordMicrophone);
+                _recorder?.RefreshSystemAudio(updated.Recording.RecordSystemAudio);
                 if (previousShortcutHints != updated.General.AlwaysShowShortcutHints) ShortcutPresentation.Refresh();
                 _pins?.TrimClosedHistory();
                 _pins?.ApplySettings();

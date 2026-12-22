@@ -4,17 +4,15 @@ namespace MyCapture.App.Settings;
 
 internal sealed partial class SettingsWindow
 {
-    /// <summary>Accept a recording-bar preference save without discarding other pending edits.</summary>
-    internal void RefreshRecordingAudioPreferences()
+    /// <summary>Accept the recording bar's choice without discarding other pending edits.</summary>
+    internal void RefreshRecordingAudio()
     {
         _draft.PropertyChanged -= OnDraftPropertyChanged;
         try
         {
             var recording = _currentSettings().Recording;
             _draft.RecordSystemAudio = recording.RecordSystemAudio;
-            _draft.RecordMicrophone = recording.RecordMicrophone;
             _acceptedValues[nameof(SettingsDraft.RecordSystemAudio)] = _draft.RecordSystemAudio;
-            _acceptedValues[nameof(SettingsDraft.RecordMicrophone)] = _draft.RecordMicrophone;
         }
         finally { _draft.PropertyChanged += OnDraftPropertyChanged; }
     }

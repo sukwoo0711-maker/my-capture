@@ -92,16 +92,14 @@ public sealed class RecordingAudioContractTests
     }
 
     [Fact]
-    public void Mixer_FixedGainDoesNotPumpWhenOneSourceDisappears()
+    public void Pcm_KeepsThePlayedLevelAndClipsOnlyAtFullScale()
     {
-        float[] source = [1, -1, 0.5f, -0.5f];
-        short[] single = new short[4], both = new short[4];
-        RecordingAudioMixer.Mix(source, [], single);
-        RecordingAudioMixer.Mix(source, source, both);
-        Assert.Equal(new short[] { 16384, -16384, 8192, -8192 }, single);
-        Assert.Equal(new short[] { 32767, -32768, 16384, -16384 }, both);
-        RecordingAudioMixer.Mix([float.NaN, float.PositiveInfinity, 8, -8], source, both);
-        Assert.Equal(new short[] { 16384, -16384, 32767, -32768 }, both);
+        short[] pcm = new short[4];
+        RecordingAudioMixer.ToPcm16([1, -1, 0.5f, -0.5f], pcm);
+        Assert.Equal(new short[] { 32767, -32768, 16384, -16384 }, pcm);
+        RecordingAudioMixer.ToPcm16([float.NaN, float.PositiveInfinity, 8, -8], pcm);
+        Assert.Equal(new short[] { 0, 0, 32767, -32768 }, pcm);
+        Assert.Throws<ArgumentException>(() => RecordingAudioMixer.ToPcm16(new float[2], pcm));
         Assert.Equal(0, RecordingAudioMixer.ToPcm16(float.NaN));
         Assert.Equal(1, RecordingAudioMixer.ToPcm16(0.5f / 32768));
         Assert.Equal(-1, RecordingAudioMixer.ToPcm16(-0.5f / 32768));

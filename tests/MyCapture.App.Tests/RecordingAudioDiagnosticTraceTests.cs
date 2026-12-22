@@ -78,20 +78,15 @@ public sealed class RecordingAudioDiagnosticTraceTests
     }
 
     [Fact]
-    public void DiagnosticPreferencesRequireTheExplicitMicrophoneFlag()
+    public void DiagnosticSettingsFollowTheSoundOption()
     {
         string directory = OwnedTestDirectory.Create("mc-audio-diagnostic-options-");
         RecordingAudioSelfTestOptions options = RecordingAudioSelfTestOptions.Parse([RecordingAudioSelfTestOptions.CommandLineSwitch, directory]);
         RecordingSettings settings = RecordingAudioSelfTest.SettingsFor(options);
         Assert.True(settings.RecordSystemAudio);
-        Assert.False(settings.RecordMicrophone);
         Assert.False(settings.IncludeCursor);
-        Assert.True(RecordingAudioSelfTest.SettingsFor(options with { Microphone = true }).RecordMicrophone);
-        RecordingSettings silent = RecordingAudioSelfTest.SettingsFor(options with { SystemAudio = false });
-        Assert.False(silent.RecordSystemAudio);
-        Assert.False(silent.RecordMicrophone);
+        Assert.False(RecordingAudioSelfTest.SettingsFor(options with { SystemAudio = false }).RecordSystemAudio);
         Assert.False(new RecordingSettings().RecordSystemAudio);
-        Assert.False(new RecordingSettings().RecordMicrophone);
     }
 
     private static void WriteFile(string path, RecordingAudioDiagnosticTrace trace, bool audio, int audioFrames = 48_000)
@@ -112,7 +107,7 @@ public sealed class RecordingAudioDiagnosticTraceTests
     {
         var source = new RecordingAudioSourceDiagnostics(new(false, AudioSourceState.Off, 1), 0, 0, 0, 0, 0, 0, 0, 0, 0, null);
         var diagnostics = new RecordingAudioDiagnostics(audio ? AudioEncoderState.Available : AudioEncoderState.Disabled,
-            source, source, audio ? 48_000 : 0, audio ? 48_000 : 0, 0, 10_000_000, 0, 9_000_000,
+            source, audio ? 48_000 : 0, audio ? 48_000 : 0, 0, 10_000_000, 0, 9_000_000,
             0, 0, 0, 0, 0, 0, 0, 0)
         {
             EpochTimestamp = 100_000, TimestampFrequency = 10_000_000,

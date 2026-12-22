@@ -51,9 +51,6 @@ public sealed class RecordingSettings
     /// <summary>Include the default playback device's sound in new recordings. Off by default.</summary>
     public bool RecordSystemAudio { get; set; }
 
-    /// <summary>Include the default microphone in new recordings. Off by default.</summary>
-    public bool RecordMicrophone { get; set; }
-
     /// <summary>Shared player/editor mute choice. Sound is on by default.</summary>
     public bool PlaybackMuted { get; set; }
 
