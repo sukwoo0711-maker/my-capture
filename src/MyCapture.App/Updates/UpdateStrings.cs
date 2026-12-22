@@ -35,6 +35,8 @@ internal static class UpdateStrings
         UpdateErrorKind.AlreadyUpToDate => UpToDate,
         UpdateErrorKind.Cancelled => Cancelled,
         UpdateErrorKind.RateLimited => UiText.Get("Text_875E3EA22A90"),
+        UpdateErrorKind.Stalled => UiText.Get("Update_DownloadStalled"),
+        UpdateErrorKind.DiskFull => UiText.Get("Update_DiskFull"),
         UpdateErrorKind.HashMismatch or UpdateErrorKind.InvalidUrl or UpdateErrorKind.ChecksumParseFailed or UpdateErrorKind.PayloadTooLarge => UiText.Get("Text_C48278DA0670"),
         _ => Failed,
     };

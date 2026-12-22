@@ -96,7 +96,8 @@ public partial class App
             if (notice.Kind == EngagementNoticeKind.UpdateCompleted) notice.Hide();
             notice.ShowUpdateAvailable(installation.AvailableVersion, installation.IsBusy,
                 installation.StatusText ?? SettingsWindow.StoreUpdateStatusText(installation.Snapshot.Phase),
-                failed: installation.Snapshot.Phase == StoreUpdatePhase.Failed);
+                failed: installation.Snapshot.Phase == StoreUpdatePhase.Failed,
+                cancel: installation.CanCancelDownload ? installation.CancelDownload : null);
             return true;
         }
         if (_settings?.StoreUpdate.CompletionNoticeVersion is { } complete)

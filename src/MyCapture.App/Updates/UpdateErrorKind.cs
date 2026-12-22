@@ -19,4 +19,8 @@ public enum UpdateErrorKind
     HashMismatch = 10,
     Cancelled = 11,
     StagingError = 12,
+
+    /// <summary>The download brought nothing for too long. What it received is kept for the next attempt.</summary>
+    Stalled = 13,
+    DiskFull = 14,
 }

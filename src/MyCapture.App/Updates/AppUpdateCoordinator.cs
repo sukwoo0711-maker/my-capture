@@ -29,6 +29,7 @@ internal sealed class AppUpdateCoordinator : IDisposable
     private bool _disposed;
     private long _operation;
     private bool _installationProgressActive;
+    private CancellationTokenSource? _download;
 
     internal AppUpdateCoordinator(UpdateChannel channel, UpdateVersion current, Func<UpdateSettings> settings,
         Action save, Func<Task<bool>> prepare, Action release, Action exit, ILogger log,
@@ -52,6 +53,9 @@ internal sealed class AppUpdateCoordinator : IDisposable
     internal bool IsBusy { get; private set; }
     internal bool ShowInstallationNotice { get; private set; }
     internal bool HasAvailableUpdate => AvailableKey is not null;
+
+    /// <summary>The installer is on its way from GitHub. The Store shows and stops its own downloads.</summary>
+    internal bool CanCancelDownload => _download is { IsCancellationRequested: false };
     internal string? AvailableVersion { get; private set; }
     internal string? AvailableKey { get; private set; }
     internal StoreUpdateSnapshot Snapshot { get; private set; } = new(StoreUpdatePhase.Idle);
@@ -169,6 +173,8 @@ internal sealed class AppUpdateCoordinator : IDisposable
             if (Channel != UpdateChannel.GitHubInstall || _package is null) return;
             await _startupCleanup;
             if (_disposed) return;
+            using var download = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            _download = download;
             Publish(new(StoreUpdatePhase.Downloading), UiText.Get("Update_Verifying"));
             _installationProgressActive = true;
             var result = await _github.DownloadAndStageAsync(_package, _stagingRoot,
@@ -185,11 +191,17 @@ internal sealed class AppUpdateCoordinator : IDisposable
                             : StoreUpdatePhase.Installing, progress.Percent / 100), text);
                     }
                     if (owner.Dispatcher.CheckAccess()) Apply(); else owner.Dispatcher.BeginInvoke((Action)Apply);
-                }), _lifetime.Token);
+                }), download.Token);
             _installationProgressActive = false;
+            _download = null;
             if (_disposed) return;
+            if (result.ErrorKind == UpdateErrorKind.Cancelled)
+            {
+                ShowInstallationNotice = false;
+                Publish(new(StoreUpdatePhase.Canceled)); return;
+            }
             if (!result.Succeeded || result.VerifiedPackage is not { } verified)
-                throw new IOException(result.ErrorMessage ?? "Update download failed.");
+                throw new UpdateException(result.ErrorKind, result.ErrorMessage ?? "Update download failed.");
             Publish(new(StoreUpdatePhase.Installing), UiText.Get("Update_Preparing"));
             if (!await _prepare())
             {
@@ -203,16 +215,21 @@ internal sealed class AppUpdateCoordinator : IDisposable
         catch (Exception error)
         {
             _log.LogError(error, "Update installation failed");
-            Publish(new(StoreUpdatePhase.Failed), UiText.Get("Update_InstallFailed"));
+            Publish(new(StoreUpdatePhase.Failed), error is UpdateException failure
+                ? UpdateStrings.Error(failure.ErrorKind) : UiText.Get("Update_InstallFailed"));
         }
         finally
         {
             _installationProgressActive = false;
+            _download = null;
             if (held && !handedOff) _release();
             IsBusy = false;
             if (!_disposed) Changed?.Invoke();
         }
     }
+
+    /// <summary>Stops the running download. The update stays available and starts over when asked again.</summary>
+    internal void CancelDownload() => _ = _download?.CancelAsync();
 
     internal void DismissAvailable()
     {

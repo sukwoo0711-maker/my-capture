@@ -183,6 +183,40 @@ public sealed partial class SettingsThemePreviewTests
             application.Shutdown();
         });
 
+    [Fact]
+    public Task LibraryOverhaul_ARunningDownloadCanBeCancelledFromTheStatusBar() =>
+        RunIsolated(nameof(LibraryOverhaul_ARunningDownloadCanBeCancelledFromTheStatusBar), () =>
+        {
+            Application application = CreateLibraryMotionApplication();
+            using var scope = UiText.UseLanguage("ko-KR");
+            GalleryWindow window = CreateLibraryUxFixture("mc-notice-cancel-").Window;
+            try
+            {
+                window.Show(); SettleGalleryLayout(window);
+                var notice = new LibraryEngagementNotice(window);
+                var update = (Button)window.FindName("UpdateAvailableButton");
+                var second = (Button)window.FindName("UpdateDismissButton");
+                int cancels = 0, closes = 0;
+                notice.ClosedByUser = _ => closes++;
+
+                notice.ShowUpdateAvailable("4.9.3", busy: true, status: "23%", cancel: () => cancels++);
+                SettleGalleryLayout(window);
+                Assert.False(update.IsEnabled);
+                Assert.True(second.IsVisible);
+                Assert.Equal(UiText.Get("Library.Action.Cancel"), second.Content);
+                second.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert.Equal((1, 0), (cancels, closes));
+
+                notice.ShowUpdateAvailable("4.9.3", busy: true, status: "installing");
+                Assert.False(second.IsVisible);
+                notice.ShowUpdateAvailable("4.9.3", status: "failed", failed: true);
+                Assert.Equal(UiText.Get("Dialog.Close"), second.Content);
+                second.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert.Equal((1, 1), (cancels, closes));
+            }
+            finally { window.CloseForExit(); application.Shutdown(); }
+        });
+
     private sealed class FailedLibraryStoreUpdate : IStorePackageUpdateService
     {
         internal int Installations { get; private set; }

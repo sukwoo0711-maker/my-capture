@@ -24,19 +24,27 @@ public sealed class UpdateServiceOptions
         }
     }
 
-    private TimeSpan _downloadTimeout = TimeSpan.FromMinutes(5);
-    public TimeSpan DownloadTimeout
+    private TimeSpan _stallTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// How long a download may bring nothing before it is given up. A slow line has no other limit:
+    /// it takes as long as it needs, with its progress on screen.
+    /// </summary>
+    public TimeSpan StallTimeout
     {
-        get => _downloadTimeout;
+        get => _stallTimeout;
         init
         {
             if (value <= TimeSpan.Zero)
             {
-                throw new ArgumentOutOfRangeException(nameof(value), "Download timeout must be positive.");
+                throw new ArgumentOutOfRangeException(nameof(value), "Stall timeout must be positive.");
             }
-            _downloadTimeout = value;
+            _stallTimeout = value;
         }
     }
+
+    /// <summary>The clock behind <see cref="StallTimeout"/>.</summary>
+    internal TimeProvider Time { get; init; } = TimeProvider.System;
 
     private long _maxInstallerSizeBytes = 512L * 1024 * 1024; // 512 MiB safety limit
     public long MaxInstallerSizeBytes
@@ -102,9 +110,9 @@ public sealed class UpdateServiceOptions
             throw new ArgumentOutOfRangeException(nameof(CheckTimeout), "Check timeout must be positive.");
         }
 
-        if (DownloadTimeout <= TimeSpan.Zero)
+        if (StallTimeout <= TimeSpan.Zero)
         {
-            throw new ArgumentOutOfRangeException(nameof(DownloadTimeout), "Download timeout must be positive.");
+            throw new ArgumentOutOfRangeException(nameof(StallTimeout), "Stall timeout must be positive.");
         }
     }
 }

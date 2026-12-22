@@ -5330,6 +5330,8 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Update_Verifying" xml:space="preserve"><value>업데이트 확인 중</value></data>
   <data name="Update_Preparing" xml:space="preserve"><value>설치 준비 중</value></data>
   <data name="Update_InstallFailed" xml:space="preserve"><value>업데이트를 설치하지 못했습니다.</value></data>
+  <data name="Update_DownloadStalled" xml:space="preserve"><value>받은 데이터가 없어 내려받기를 멈췄습니다. 네트워크를 확인한 뒤 다시 시도하면 이어서 받습니다.</value></data>
+  <data name="Update_DiskFull" xml:space="preserve"><value>저장 공간이 부족해 업데이트를 내려받지 못했습니다. 공간을 확보한 뒤 다시 시도하십시오.</value></data>
   <data name="Update_RetryAction" xml:space="preserve"><value>다시 시도</value></data>
   <data name="Update_CheckHelp" xml:space="preserve"><value>GitHub에서 이 앱의 새 버전을 확인합니다.</value></data>
   <data name="Update_InstallHelp" xml:space="preserve"><value>작업을 저장한 뒤 새 버전을 설치합니다.</value></data>

@@ -157,8 +157,11 @@ internal sealed partial class GalleryWindow
         action?.Invoke();
     }
 
-    /// <summary>Replaces the version text with a button that installs the update.</summary>
-    internal void SetUpdateAvailable(string label, string toolTip, bool enabled, Action install, Action? dismiss = null)
+    /// <summary>
+    /// Replaces the version text with a button that installs the update. The second button closes a failed
+    /// installation, or does what <paramref name="dismissLabel"/> says.
+    /// </summary>
+    internal void SetUpdateAvailable(string label, string toolTip, bool enabled, Action install, Action? dismiss = null, string? dismissLabel = null)
     {
         _installUpdate = install;
         _dismissUpdate = dismiss;
@@ -169,6 +172,8 @@ internal sealed partial class GalleryWindow
         AutomationProperties.SetHelpText(UpdateAvailableButton, toolTip);
         UpdateAvailableButton.IsEnabled = enabled;
         UpdateAvailableButton.Visibility = Visibility.Visible;
+        UpdateDismissButton.Content = dismissLabel ??= UiText.Get("Dialog.Close");
+        AutomationProperties.SetName(UpdateDismissButton, dismissLabel);
         UpdateDismissButton.Visibility = dismiss is null ? Visibility.Collapsed : Visibility.Visible;
         CurrentVersionLabel.Visibility = Visibility.Collapsed;
     }

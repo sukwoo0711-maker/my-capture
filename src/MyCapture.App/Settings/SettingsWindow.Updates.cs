@@ -42,8 +42,8 @@ internal sealed partial class SettingsWindow
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke((Action)RefreshUpdates); return; }
         if (UpdateCoordinator is not { } coordinator || coordinator.Channel == UpdateChannel.None) return;
         _lastStoreCheck = coordinator.LastCheckUtc;
-        SetStoreUpdateAction(coordinator.HasAvailableUpdate);
-        UpdateAction.IsEnabled = !coordinator.IsBusy;
+        SetStoreUpdateAction(coordinator.HasAvailableUpdate, coordinator.CanCancelDownload);
+        UpdateAction.IsEnabled = !coordinator.IsBusy || coordinator.CanCancelDownload;
         ShowStoreUpdate(coordinator.Snapshot);
         if (coordinator.StatusText is { } text) KoreanWordWrap.Show(UpdateObservedStatus, text);
         AutomationProperties.SetName(UpdateProgress, KoreanWordWrap.Strip(UpdateObservedStatus.Text));
@@ -125,6 +125,12 @@ internal sealed partial class SettingsWindow
     internal async Task RunUpdateActionAsync()
     {
         if (UpdateCoordinator is not { } coordinator) { await RunStoreUpdateActionAsync(); return; }
+        if (coordinator.CanCancelDownload)
+        {
+            coordinator.CancelDownload();
+            UpdateAction.IsEnabled = false;
+            return;
+        }
         if (coordinator.IsBusy || coordinator.Channel == UpdateChannel.None) return;
         SetStatusMessage(string.Empty);
         if (coordinator.HasAvailableUpdate) await coordinator.InstallAsync(this);
@@ -176,9 +182,9 @@ internal sealed partial class SettingsWindow
         }
     }
 
-    private void SetStoreUpdateAction(bool install)
+    private void SetStoreUpdateAction(bool install, bool cancel = false)
     {
-        UpdateAction.Content = UiText.Get(install ? "StoreUpdate_Install" : "StoreUpdate_Check");
+        UpdateAction.Content = cancel ? UpdateStrings.Cancel : UiText.Get(install ? "StoreUpdate_Install" : "StoreUpdate_Check");
         AutomationProperties.SetName(UpdateAction, (string)UpdateAction.Content);
         string help = UpdateCoordinator?.Channel switch
         {
@@ -187,7 +193,7 @@ internal sealed partial class SettingsWindow
             UpdateChannel.GitHubInstall or UpdateChannel.Portable => "Update_CheckHelp",
             _ => install ? "StoreUpdate_InstallHelp" : "StoreUpdate_CheckHelp",
         };
-        AutomationProperties.SetHelpText(UpdateAction, UiText.Get(help));
+        AutomationProperties.SetHelpText(UpdateAction, cancel ? string.Empty : UiText.Get(help));
     }
 
     private sealed class UpdateProgressObserver(SettingsWindow owner, long operation) : IProgress<StoreUpdateSnapshot>
