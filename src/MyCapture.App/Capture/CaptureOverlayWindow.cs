@@ -693,6 +693,12 @@ internal sealed class CaptureSelectionCompletedEventArgs : EventArgs
     internal Task<CaptureSelectionSource>? PendingSource { get; init; }
 
     /// <summary>
+    /// Called once the capture is in the library, while its copy may still run: the session that took it
+    /// goes on from there (its editor opens, the next capture starts) and the copy reports afterwards.
+    /// </summary>
+    internal Action? Saved { get; set; }
+
+    /// <summary>
     /// The selection was made in text capture mode: recognise and copy its text instead of
     /// persisting the image and opening the editor.
     /// </summary>

@@ -470,8 +470,8 @@ public partial class App : Application
             new System.Windows.Input.KeyEventHandler(OnQuickAccessKeyboardRequested));
         _launchedFirstRun = _settings.General.IsFirstRun;
         _hotkeys.Pressed += OnGlobalHotkeyPressed;
-        _overlay.SelectionPersistRequested = e => _capturePersistenceTask = ObserveMemoryWorkAsync(OnCaptureSelectionCompletedAsync(e));
-        _overlay.EditorScreenCaptureRequested = e => _capturePersistenceTask = ObserveMemoryWorkAsync(SaveEditorScreenCaptureAsync(e));
+        _overlay.SelectionPersistRequested = e => DeliverCaptureAsync(e, OnCaptureSelectionCompletedAsync);
+        _overlay.EditorScreenCaptureRequested = e => DeliverCaptureAsync(e, SaveEditorScreenCaptureAsync);
         _overlay.HasVisiblePreservedWindow = () => CaptureEditorRegistry.HasVisibleEditor
             || _galleryWindow is { IsVisible: true, WindowState: not WindowState.Minimized };
         _overlay.EditorSourcePath = () => _currentRecord is { } record ? _queue?.GetFilePath(record, CaptureFileNames.Original) : null;
@@ -1258,6 +1258,9 @@ public partial class App : Application
     private readonly ReceiptKeyboardRouter _receiptKeyboard = new();
     private QuickAccessWindow? _quickAccess;
     private Guid? _latestReceipt;
+    // Advances when a capture command clears what the last capture shows. A copy that reports after that
+    // is still logged and counted, but shows nothing over the newer capture.
+    private int _captureTurn;
     private bool _preparingAdvancedCapture;
 
     private void DismissQuickAccessForCapture()
@@ -1265,6 +1268,7 @@ public partial class App : Application
         CancelIdleMemoryReclamation();
         // Keep the pending card until its save finishes. A queued region checks again then.
         if (IsQuickAccessFirstAnsweringCapture()) return;
+        _captureTurn++;
         _latestReceipt = null;
         CancelQuickAccessFirst();
         // A capture still flying into its card lands at once; the next capture never waits for it.
@@ -1320,8 +1324,8 @@ public partial class App : Application
             e.SelectedBitmap.PixelHeight);
 
         // Keep one identity through original persistence, retries, and edited saves. The
-        // coordinator awaits this handler before opening the editor, so Esc cannot discard
-        // an otherwise successfully captured image from the library.
+        // coordinator waits for the original (e.Saved) before opening the editor, so Esc cannot
+        // discard an otherwise successfully captured image from the library.
         // Page and application details still being read never hold back the save: they are added
         // to this same capture once read (BackfillSourceAsync).
         // Save display identity before persistence and clipboard work can outlive the original layout.
@@ -1361,39 +1365,52 @@ public partial class App : Application
         }
         await pinned;
 
+        // The session, and _currentRecord with it, may end before the copy reports; keep this capture's own.
+        CaptureRecord? saved = write.Saved;
         // A card shown first takes the saved capture now, while the copy may still run.
-        bool receiptTaken = first is not null && _currentRecord is { } saved && BindQuickAccessFirst(first, saved);
+        bool receiptTaken = first is not null && saved is not null && BindQuickAccessFirst(first, saved);
+        // Without a card shown first (another mode, a text capture), the receipt shows once saved and copied.
+        CaptureRecord? receipt = !e.PinRequested && _services is not null && !receiptTaken ? saved : null;
+        IDisposable? pendingReceipt = null;
+        if (receipt is not null)
+        {
+            _latestReceipt = receipt.Id;
+            // The session releases the capture's edit lease once it is saved. Hold the receipt until the
+            // deferred presentation owns its own lease.
+            pendingReceipt = _queue?.AcquireEvictionLease(receipt.Id);
+        }
 
         if (lateSource is not null)
             _sourceBackfillTask = Task.WhenAll(_sourceBackfillTask ?? Task.CompletedTask,
-                BackfillLateSourceAsync(write.Pending, published: write.Saved is not null, lateSource));
+                BackfillLateSourceAsync(write.Pending, published: saved is not null, lateSource));
 
         RecordManualCaptureRegion(e);
         try { _tray?.SetCaptureCount(_queue?.Count ?? 0); }
         catch (Exception ex) { _log?.LogWarning(ex, "Could not update tray count"); }
 
+        // The editor or the next capture waits for the save only: another app can hold the clipboard for a
+        // second or more. A capture the practice window asked for, and one that needs the recovery editor,
+        // keep the session until everything has reported.
+        if (saved is not null && e.PracticeTarget is null) e.Saved?.Invoke();
+
         // A failed save opens the recovery editor in every mode; a saved capture opens one only in the
         // editor mode, and not when it was taken as a pin.
-        CaptureCopyResult copied = await CompleteCaptureCopyAsync(delivery, _currentRecord,
-            opensCaptureEditor: _currentRecord is null || !e.PinRequested && AfterCaptureBehavior.Resolve(
-                _settings?.General.AfterCapture ?? AfterCaptureAction.Editor, originalSaved: true) == AfterCaptureAction.Editor);
+        CaptureCopyResult copied = await CompleteCaptureCopyAsync(delivery, saved,
+            opensCaptureEditor: saved is null || !e.PinRequested && AfterCaptureBehavior.Resolve(
+                _settings?.General.AfterCapture ?? AfterCaptureAction.Editor, originalSaved: true) == AfterCaptureAction.Editor,
+            cardFollows: receipt is not null && _settings?.General.AfterCapture == AfterCaptureAction.QuickAccess);
         // Region, window, full-screen and scrolling captures all complete here. Only a durable result whose
         // copy did not fail counts toward the Store rating invitation, and not one the practice window asked
         // for; a capture taken as a pin is counted by its new pin. A save or copy failure blocks the invitation.
-        bool delivered = _currentRecord is not null && copied != CaptureCopyResult.Failed;
+        bool delivered = saved is not null && copied != CaptureCopyResult.Failed;
         RecordStoreRatingCapture(delivered,
             practice: e.PracticeTarget is not null, pinRequested: e.PinRequested);
         ResolveStoreRatingCapture(first, delivered);
-        if (_services is null || _currentRecord is null) CancelCaptureFlight(e.SelectedBitmap);
-        // Without a card shown first (another mode, a text capture), the receipt shows once saved and copied.
-        if (!e.PinRequested && _services is not null && _currentRecord is { } receipt && !receiptTaken)
+        if (_services is null || saved is null) CancelCaptureFlight(e.SelectedBitmap);
+        if (receipt is not null)
         {
-            _latestReceipt = receipt.Id;
             var selected = e.SelectedBitmap;
             var monitor = e.Frame.Monitor ?? MonitorEnumerator.GetFromCursor();
-            // Clipboard-only and card modes release the edit session once persistence ends.
-            // Hold the receipt until the deferred presentation owns its own lease.
-            IDisposable? pendingReceipt = _queue?.AcquireEvictionLease(receipt.Id);
             bool practice = e.PracticeTarget is not null;
             _ = QuickAccessWindow.Schedule(Dispatcher, new Action(() =>
             {
@@ -1405,7 +1422,8 @@ public partial class App : Application
                     else
                     {
                         if (ReferenceEquals(_currentRecord, receipt)) _overlay?.CurrentEditor?.ShowCaptureReceipt(copied);
-                        ShowCaptureToast(receipt, copied);
+                        // A failed copy has its own notice, which also says the capture is in the library.
+                        if (copied != CaptureCopyResult.Failed) ShowCaptureToast(receipt, copied);
                     }
                 }
                 finally
@@ -1417,7 +1435,7 @@ public partial class App : Application
             }));
             ReceiptTimeline.Mark?.Invoke("card-scheduled");
         }
-        PublishPracticeCapture(e, _currentRecord?.Id);
+        PublishPracticeCapture(e, saved?.Id);
         CompleteWelcomeCaptureAnnouncement();
     }
 
@@ -1536,6 +1554,7 @@ public partial class App : Application
                 firstCaptureTip: _settings.General.FirstCaptureTipShown ? null : UiText.Get("Onboard_FirstCaptureTip"),
                 keyboardRouter: _receiptKeyboard);
             if (copied == CaptureCopyResult.KeptNewer) card.ReportKeptCopy();
+            else if (copied == CaptureCopyResult.Failed) card.ReportFailedCopy();
             if (invitation is not null) AttachStoreRatingInvitation(card, invitation);
             card.PlacementMissed = error => _log?.LogWarning(error, "The capture card missed its bounds; the card stays open");
             ReceiptTimeline.Mark?.Invoke("card-constructed");

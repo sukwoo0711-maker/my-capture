@@ -720,6 +720,12 @@ internal sealed class ThemedShellPresenter(Func<bool> suppressNotification, Func
 
     private void DismissFor(CardKind next) => Dismiss(immediate: _toast is not null && _toastCard == next);
 
+    /// <summary>A capture card now says what the open notice says; other notifications stay.</summary>
+    internal void DismissNotice()
+    {
+        if (_toast is not null && _toastCard == CardKind.Notice) Dismiss(immediate: true);
+    }
+
     private void Dismiss(bool immediate)
     {
         _countdown?.Stop();

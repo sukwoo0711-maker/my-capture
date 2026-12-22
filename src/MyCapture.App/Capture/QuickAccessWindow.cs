@@ -1050,6 +1050,12 @@ internal sealed partial class QuickAccessWindow : Window
         if (copied) ShowSavingWhilePending();
     }
 
+    /// <summary>The copy failed before a card for a saved capture showed: its first line says so, with the retry.</summary>
+    internal void ReportFailedCopy()
+    {
+        if (!_closed) ShowActionResult("Copy", FailureText("Copy"), FeedbackKind.ActionRequired, captureResult: true);
+    }
+
     /// <summary>
     /// The automatic copy found something copied after the capture and left it on the clipboard. Nothing
     /// failed: the line says what was kept, the card closes as usual, and C still copies this capture.
