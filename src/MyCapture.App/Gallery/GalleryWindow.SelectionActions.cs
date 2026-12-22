@@ -232,13 +232,14 @@ internal sealed partial class GalleryWindow
     private void OnImagePreviewCommand(Key key)
     {
         if (_displayedPreview is not { } displayed || !IsVisible) return;
-        if (key is Key.F3 or Key.E)
+        if (key is Key.F3 or Key.P or Key.E or Key.C)
         {
             // Act on the pixels in view, even if another decode is still pending.
             CancelPendingPreview();
             if (_controller.Find(displayed.Id) is not { IsImage: true }) return;
             _viewModel.Select(displayed.Id, false, false);
-            if (key == Key.F3) FloatTile(displayed);
+            if (key == Key.C) CopyFromPreview(displayed);
+            else if (key != Key.E) FloatTile(displayed);
             else { _imagePreview?.Close(); OpenReedit(displayed); }
             return;
         }
@@ -256,6 +257,18 @@ internal sealed partial class GalleryWindow
         }
         ShowPreview(tile);
         if (_decodingPreview) _navigationTarget = tile.Id;
+    }
+
+    // Ctrl+C in the preview copies what the card's Ctrl+C copies, and says so where the user is looking.
+    private async void CopyFromPreview(GalleryItemViewModel displayed)
+    {
+        ExpireActionStatus();
+        bool copied = await CopyRenderedAsync(displayed);
+        if (copied) ConfirmCopy(source: null);
+        // A copy that a newer one replaced left no result to show.
+        if (ActionStatusText is not { Length: > 0 } result) return;
+        if (_imagePreview is GalleryImagePreviewWindow { IsVisible: true } preview && ReferenceEquals(_displayedPreview, displayed))
+            preview.ShowNotice(result, copied ? FeedbackKind.Confirmation : FeedbackKind.Warning);
     }
 
     internal static Window CreateImagePreviewWindow(BitmapSource bitmap, string caption, string accessibleName)

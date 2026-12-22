@@ -22,7 +22,7 @@ internal enum NativePinPressAction
     /// <summary>Move, or resize at an edge.</summary>
     Gesture,
 
-    /// <summary>A Ctrl single click: focus and the copy debounce, as on a WPF pin.</summary>
+    /// <summary>The first press of a Ctrl+double-click: nothing moves and the active window stays, as on a WPF pin.</summary>
     CtrlClick,
 
     /// <summary>A plain double-click with the close-on-double-click setting.</summary>
@@ -51,7 +51,11 @@ internal sealed class NativePinHost : IDisposable
         _pin = pin ?? throw new ArgumentNullException(nameof(pin));
         Window = window ?? throw new ArgumentNullException(nameof(window));
         window.KeyHandler = OnKey;
-        window.PressHandler = OnPress;
+        window.PressHandler = Press;
+        window.MiddlePressed = _pin.OnNativeMiddlePress;
+        window.ControlHeld = () => ReadModifiers().HasFlag(ModifierKeys.Control);
+        // As a WPF pin's drag start: the bar steps aside while the pin moves.
+        window.GestureStarted = _pin.HideHoverBar;
         window.ContextMenuRequested = point => { if (!_pin.IsClosed) _pin.OpenNativeContextMenu(point); };
         window.CloseRequested = () => _pin.Close();
         window.ActiveChanged = _pin.OnNativeActiveChanged;
@@ -118,6 +122,9 @@ internal sealed class NativePinHost : IDisposable
         _detached = true;
         Window.KeyHandler = static _ => true;
         Window.PressHandler = static _ => true;
+        Window.MiddlePressed = null;
+        Window.ControlHeld = null;
+        Window.GestureStarted = null;
         Window.ContextMenuRequested = static _ => { };
         Window.CloseRequested = static () => { };
         Window.SnapEnabled = null;
@@ -200,21 +207,21 @@ internal sealed class NativePinHost : IDisposable
         }
     }
 
-    private bool OnPress(NativePinPress press)
+    /// <summary>A left press on the native window or on the message over it; false when it may start a move or a resize.</summary>
+    internal bool Press(NativePinPress press)
     {
         if (_pin.IsClosed) return true;
         _pin.OnNativeInput();
         switch (RoutePress(press, _pin.CloseOnDoubleClick))
         {
-            case NativePinPressAction.CtrlClick: _pin.OnNativeCtrlClick(); return true;
+            case NativePinPressAction.CtrlClick: return true;
             case NativePinPressAction.Close: _pin.CloseWithExit(); return true;
-            case NativePinPressAction.Recognize: _pin.OnNativeCtrlDoubleClick(); return true;
+            case NativePinPressAction.Recognize: _pin.CopyPinText(); return true;
             case NativePinPressAction.SwitchFold:
                 _pin.SwitchToWpf(PinSwitchReason.Gesture, _pin.ToggleCollapsed);
                 return true;
             default:
-                // As a WPF pin's drag start: the bar steps aside while the pin moves.
-                _pin.OnNativeGestureStarting();
+                _pin.OnNativePlainPress();
                 return false;
         }
     }

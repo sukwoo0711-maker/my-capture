@@ -96,15 +96,18 @@ public sealed class EditorPinCommandTests(Xunit.Abstractions.ITestOutputHelper o
     });
 
     [Theory]
-    [InlineData(true, true, "editor")]
-    [InlineData(true, false, "editor")]
-    [InlineData(false, true, "selector")]
-    [InlineData(false, false, "clipboard")]
-    public void RoutingPrioritizesForegroundEditorThenSelector(bool editor, bool selector, string expected)
+    [InlineData(true, true, false, "editor")]
+    [InlineData(true, false, false, "editor")]
+    [InlineData(false, true, false, "selector")]
+    [InlineData(false, false, false, "clipboard")]
+    // The library preview pins the capture it shows; a selection open over it still comes first.
+    [InlineData(false, true, true, "selector")]
+    [InlineData(false, false, true, "preview")]
+    public void RoutingPrioritizesForegroundEditorThenSelector(bool editor, bool selector, bool preview, string expected)
     {
         var calls = new List<string>();
         PinCommandRouter.Execute(() => editor ? () => calls.Add("editor") : null, () => selector,
-            () => calls.Add("selector"), () => calls.Add("clipboard"));
+            () => calls.Add("selector"), () => preview ? () => calls.Add("preview") : null, () => calls.Add("clipboard"));
         Assert.Equal([expected], calls);
     }
 

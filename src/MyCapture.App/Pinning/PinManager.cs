@@ -273,6 +273,12 @@ internal sealed partial class PinManager
     /// </summary>
     internal TimeSpan SpreadsheetViewWait { get; set; } = ExcelSelectionReader.Budget;
 
+    /// <summary>
+    /// Finds where a pasted copy came from. Null (only a copy of this application's own has a source) until the app
+    /// shell sets it; tests set one with stand-ins.
+    /// </summary>
+    internal PinCopySource? CopySource { get; set; }
+
     /// <summary>Open pins in opening order, newest first, including hidden pins.</summary>
     internal IReadOnlyList<PinWindow> SnapshotOpenPinWindows()
     {
@@ -378,6 +384,7 @@ internal sealed partial class PinManager
     {
         long sheetViewStarted = Stopwatch.GetTimestamp();
         Task<SpreadsheetSelectionView?>? sheetView = StartSpreadsheetViewRead();
+        ClipboardCopyOrigin? origin = CopySource?.FindOrigin();
         ClipboardImageReader.PinReadAttempt read = await (readClipboard ?? ClipboardImageReader.ReadPinAsync)();
 
         switch (read.Outcome.Status)
@@ -390,8 +397,8 @@ internal sealed partial class PinManager
                         : null;
                 // Waiting for the view may resume on a pool thread; windows open on the manager's thread.
                 if (!_dispatcher.CheckAccess())
-                    return await _dispatcher.InvokeAsync(() => OpenPastedPin(read, view));
-                return OpenPastedPin(read, view);
+                    return await _dispatcher.InvokeAsync(() => OpenPastedPin(read, view, origin));
+                return OpenPastedPin(read, view, origin);
 
             case ClipboardImageStatus.Busy:
                 _log.LogInformation("Paste-to-screen: clipboard was busy");
@@ -403,9 +410,11 @@ internal sealed partial class PinManager
         }
     }
 
-    private PasteResult OpenPastedPin(ClipboardImageReader.PinReadAttempt read, SpreadsheetSelectionView? view)
+    private PasteResult OpenPastedPin(ClipboardImageReader.PinReadAttempt read, SpreadsheetSelectionView? view,
+        ClipboardCopyOrigin? origin)
     {
-        PinWindow clipboardPin = OpenPin(read.Content!, activate: false, spreadsheetView: view);
+        PinContent content = CopySource?.Attach(read, origin) ?? read.Content!;
+        PinWindow clipboardPin = OpenPin(content, activate: false, spreadsheetView: view);
         PracticeSignals.Publish(new(PracticeEventKind.PinOpened, Guid.Empty, LogicalPinId: clipboardPin.LogicalPracticeId,
             WindowPinId: clipboardPin.PracticeId, ClipboardSequence: read.ClipboardSequence));
         return PasteResult.Pinned;

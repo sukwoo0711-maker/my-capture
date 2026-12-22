@@ -101,7 +101,6 @@ internal sealed partial class PinWindow
         var origin = PhysicalBounds;
         LeaveTextSelection(restoreFocus: false);
         EndDrag();
-        _ctrlClickTimer.Stop();
         _zoomSettleTimer.Stop();
         _liveZooming = false;
         _imageElement.CacheMode = null;
@@ -147,13 +146,15 @@ internal sealed partial class PinWindow
     {
         StopPeek();
         base.OnPreviewMouseLeftButtonDown(e);
+        // The first press counts for the second one even when a button on the pin takes it.
+        _ = PressModifiers(e);
         HandleCollapseDoubleClick(e);
     }
 
     private bool HandleCollapseDoubleClick(MouseButtonEventArgs e)
     {
         if (e.Handled || _isClosed || _state.IsClickThrough || IsTextSelectionMode || e.ClickCount < 2) return false;
-        ModifierKeys modifiers = _dragInput.Modifiers;
+        ModifierKeys modifiers = PressModifiers(e);
         if (!modifiers.HasFlag(ModifierKeys.Shift) && !(_state.IsCollapsed && modifiers == ModifierKeys.None)) return false;
         ToggleCollapsed();
         e.Handled = true;

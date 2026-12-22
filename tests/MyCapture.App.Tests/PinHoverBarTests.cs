@@ -146,6 +146,9 @@ public sealed class PinHoverBarTests
             PinHoverBar? bar = pin.HoverBarForTest;
             input.Down(pin);
             Assert.True(input.Captured);
+            // A press alone is a click; the bar steps aside once the pin is dragged.
+            Assert.True(pin.IsHoverBarShown);
+            PinSnapTests.MoveTo(pin, input, pin.PhysicalBounds.Left + 40, pin.PhysicalBounds.Top);
             Assert.False(pin.IsHoverBarShown);
             Assert.False(pin.IsHoverBarShowPendingForTest);
             input.Up(pin);

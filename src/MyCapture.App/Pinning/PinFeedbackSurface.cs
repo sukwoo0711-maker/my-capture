@@ -13,11 +13,13 @@ namespace MyCapture.App.Pinning;
 /// <summary>
 /// The bottom message of a native-hosted pin: the pin's own feedback element in a small window owned by
 /// the native HWND, at the pin's bottom centre. Like the message inside a WPF pin it is part of the pin
-/// (screen captures show it), it never activates, a press on it moves the pin and the wheel zooms it.
+/// (screen captures show it), it never activates, a press on it is a press on the pin and the wheel zooms it.
 /// It exists only while a message is on the screen.
 /// </summary>
 internal sealed class PinFeedbackSurface : Window
 {
+    private PinPressControl _pressControl;
+
     internal PinFeedbackSurface(UIElement message)
     {
         WindowStyle = WindowStyle.None;
@@ -46,8 +48,14 @@ internal sealed class PinFeedbackSurface : Window
         };
     }
 
-    /// <summary>A press outside the close button: the pin moves from this screen point (physical pixels).</summary>
-    internal Action<Point>? MoveRequested { get; set; }
+    /// <summary>A left press outside the close button, its screen point in physical pixels.</summary>
+    internal Action<NativePinPress>? PressRequested { get; set; }
+
+    /// <summary>A middle press at a screen point (physical pixels).</summary>
+    internal Action<Point>? MiddlePressRequested { get; set; }
+
+    /// <summary>Reads the keys held during a press; tests substitute them.</summary>
+    internal Func<ModifierKeys> ReadModifiers { get; set; } = static () => Keyboard.Modifiers;
 
     /// <summary>A wheel turn over the message: the delta, the screen point and whether Ctrl is down.</summary>
     internal Action<int, Point, bool>? WheelRequested { get; set; }
@@ -63,9 +71,20 @@ internal sealed class PinFeedbackSurface : Window
     protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnPreviewMouseLeftButtonDown(e);
-        if (IsOnButton(e.OriginalSource as DependencyObject) || MoveRequested is not { } move) return;
+        ModifierKeys held = ReadModifiers();
+        Point screen = PointToScreen(e.GetPosition(this));
+        bool control = _pressControl.Read(e.ClickCount, held.HasFlag(ModifierKeys.Control), ((int)screen.X, (int)screen.Y));
+        if (IsOnButton(e.OriginalSource as DependencyObject) || PressRequested is not { } press) return;
         e.Handled = true;
-        move(PointToScreen(e.GetPosition(this)));
+        press(new NativePinPress(e.ClickCount, control, held.HasFlag(ModifierKeys.Shift), screen));
+    }
+
+    protected override void OnPreviewMouseDown(MouseButtonEventArgs e)
+    {
+        base.OnPreviewMouseDown(e);
+        if (e.ChangedButton != MouseButton.Middle || MiddlePressRequested is not { } press) return;
+        e.Handled = true;
+        press(PointToScreen(e.GetPosition(this)));
     }
 
     protected override void OnMouseWheel(MouseWheelEventArgs e)
@@ -95,8 +114,8 @@ internal sealed class PinFeedbackSurface : Window
 
     private static IntPtr NoActivateHook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (message != 0x0021) return IntPtr.Zero;
+        if (message != PinPointerRules.MouseActivate) return IntPtr.Zero;
         handled = true;
-        return new IntPtr(3); // MA_NOACTIVATE
+        return PinPointerRules.NoActivate;
     }
 }

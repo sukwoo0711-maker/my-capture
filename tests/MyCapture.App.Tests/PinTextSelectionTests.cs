@@ -167,9 +167,11 @@ public sealed class PinTextSelectionTests
             Assert.False(pin.IsClosed);
             Assert.Equal(0, input.Captures);
             Assert.Equal(left, pin.Left);
-            pin.SimulateCtrlSingleClickForTest();
+            input.Modifiers = ModifierKeys.Control;
+            InvokeMouseDown(pin);
+            InvokeMouseDown(pin, doubleClick: true);
             pin.SimulateCtrlDoubleClickForTest();
-            Assert.False(pin.IsCtrlClickTimerRunning);
+            input.Modifiers = ModifierKeys.None;
             Assert.Equal(0, copies);
             Press(pin, Key.Left);
             Assert.Equal(left, pin.Left);
@@ -475,7 +477,7 @@ public sealed class PinTextSelectionTests
     {
         internal int Captures { get; private set; }
         internal bool Captured { get; private set; }
-        public ModifierKeys Modifiers => ModifierKeys.None;
+        public ModifierKeys Modifiers { get; set; }
         public (int X, int Y) CursorPosition => (300, 200);
         public Point LocalAnchor(MouseButtonEventArgs args, PinWindow owner) => new(10, 10);
         public bool LeftButtonPressed(MouseEventArgs args) => true;
