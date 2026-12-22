@@ -151,6 +151,9 @@ internal sealed partial class QuickAccessWindow : Window
     /// <summary>A library, edit or pin choice makes the saved-location reminder unnecessary.</summary>
     internal bool ChoseLibraryEditOrPin { get; private set; }
 
+    /// <summary>The capture is being deleted, or is: closing the card says nothing about where it was saved.</summary>
+    internal bool DeletesCapture { get; private set; }
+
     /// <summary>A newer capture or card dismissed this one, rather than the user's close or its timeout.</summary>
     internal bool WasReplaced { get; private set; }
 
@@ -306,18 +309,18 @@ internal sealed partial class QuickAccessWindow : Window
         {
             Point p = e.GetPosition(preview);
             // There is no file to drag until the capture is saved.
-            if (_captureActions is null || _running.Contains("Drag") || e.LeftButton != MouseButtonState.Pressed
+            if (ReadyCapture is null || _running.Contains("Drag") || e.LeftButton != MouseButtonState.Pressed
                 || !TryBeginPreviewDrag(p)) return;
             await DragPreviewAsync();
         };
         // Each action reads the bound capture when it runs; while there is none, its key does nothing.
         _actions["Copy"] = async () =>
         {
-            if (_captureActions is { } bound) await RunAsync("Copy", bound.Copy, "QuickAccess.Copying", "QuickAccess.Copied");
+            if (ReadyCapture is { } bound) await RunAsync("Copy", bound.Copy, "QuickAccess.Copying", "QuickAccess.Copied");
         };
         _actions["Edit"] = () =>
         {
-            if (_captureActions is not { } bound) return;
+            if (ReadyCapture is not { } bound) return;
             ChoseLibraryEditOrPin = true;
             try { bound.Edit(); }
             catch (Exception error) when (error is not OutOfMemoryException)
@@ -330,7 +333,7 @@ internal sealed partial class QuickAccessWindow : Window
         };
         _actions["Pin"] = async () =>
         {
-            if (_captureActions is { } bound)
+            if (ReadyCapture is { } bound)
             {
                 ChoseLibraryEditOrPin = true;
                 await RunAsync("Pin", async () => { await bound.Pin(); return true; }, "QuickAccess.Pinning", "QuickAccess.Pinned");
@@ -338,11 +341,11 @@ internal sealed partial class QuickAccessWindow : Window
         };
         _actions["Save"] = async () =>
         {
-            if (_captureActions is { } bound) await RunAsync("Save", bound.Save, "QuickAccess.Saving", "QuickAccess.Saved");
+            if (ReadyCapture is { } bound) await RunAsync("Save", bound.Save, "QuickAccess.Saving", "QuickAccess.Saved");
         };
         _actions["CopyText"] = async () =>
         {
-            if (_captureActions is not { } bound) return;
+            if (ReadyCapture is not { } bound) return;
             await RunCoreAsync("CopyText", async () => DescribeTextOutcome(bound.CopyText is null
                 ? new TextCaptureOutcome(TextCaptureStatus.Unavailable, null, 0) : await bound.CopyText()), "QuickAccess.CopyingText");
         };
@@ -350,10 +353,14 @@ internal sealed partial class QuickAccessWindow : Window
         _actions["Activate"] = () => ActivateForKeyboard();
         _actions["Library"] = () =>
         {
-            if (_captureActions is not { } bound) return;
+            if (ReadyCapture is not { } bound) return;
             ChoseLibraryEditOrPin = true;
             bound.Library();
             RequestClose();
+        };
+        _actions["Delete"] = async () =>
+        {
+            if (CanRun("Delete")) await RunCoreAsync("Delete", DeleteCaptureAsync, "QuickAccess.Deleting");
         };
         var actions = new QuickAccessActionPanel();
         int tabIndex = 0;
@@ -673,7 +680,7 @@ internal sealed partial class QuickAccessWindow : Window
     /// </summary>
     internal Task DragPreviewAsync()
     {
-        if (_captureActions is not { } bound) return Task.CompletedTask;
+        if (ReadyCapture is not { } bound) return Task.CompletedTask;
         return RunCoreAsync("Drag", async () => await bound.DragFileAsync(path =>
         {
             // The file is ready; the drag itself is the user's own gesture, not work to wait on.
@@ -1128,12 +1135,46 @@ internal sealed partial class QuickAccessWindow : Window
         UpdateRemaining(FluidMotion.NormalDuration.TimeSpan, FluidMotion.StandardEasing);
     }
 
+    // The bound capture, unless it is being deleted: no other action may start on it then.
+    private QuickAccessCardActions? ReadyCapture => _running.Contains("Delete") ? null : _captureActions;
+
+    /// <summary>An action waits for its own work only; deleting waits for everything the card still does.</summary>
+    private bool CanRun(string action) => ReadyCapture is { } bound && !_running.Contains(action)
+        && (action != "Delete" || (bound.Delete is not null && !IsBusy));
+
     private void SetCaptureActionsEnabled(bool enabled)
     {
         foreach (Button button in _actionButtons.Values) button.IsEnabled = enabled;
-        if (_cardMenu is not null)
-            foreach (MenuItem item in _cardMenu.Items.OfType<MenuItem>())
-                item.IsEnabled = enabled && !_running.Contains((string)item.Tag);
+        UpdateMenuActions();
+    }
+
+    private void UpdateMenuActions()
+    {
+        if (_cardMenu is null) return;
+        foreach (MenuItem item in _cardMenu.Items.OfType<MenuItem>()) item.IsEnabled = CanRun((string)item.Tag);
+    }
+
+    private async Task<(string Message, FeedbackKind Kind)> DeleteCaptureAsync()
+    {
+        SetCaptureActionsEnabled(false);
+        CaptureDeletionResult result = CaptureDeletionResult.InUse;
+        DeletesCapture = true;
+        try { result = await _captureActions!.Delete!(); }
+        finally { DeletesCapture = result == CaptureDeletionResult.Deleted; }
+        switch (result)
+        {
+            case CaptureDeletionResult.InUse:
+                return (WithRetry(UiText.Format("QuickAccess.DeleteInUse", ShortcutCatalog.Get(ShortcutScope.QuickAccess, "Delete").Hint)),
+                    FeedbackKind.ActionRequired);
+            case CaptureDeletionResult.RecycleBinUnavailable:
+                return (LibraryPermanentDeletion.KeptStatus(1), FeedbackKind.ActionRequired);
+        }
+
+        // The card goes with its capture; the notification that offers Undo answers from here.
+        _actionsReleased = true;
+        _captureActions = null;
+        RequestClose();
+        return (string.Empty, FeedbackKind.Echo);
     }
 
     /// <summary>
@@ -1205,7 +1246,12 @@ internal sealed partial class QuickAccessWindow : Window
         string text = action == "Drag"
             ? UiText.Get("QuickAccess.DragFailed")
             : UiText.Format($"QuickAccess.{action}Failed", ShortcutCatalog.Get(ShortcutScope.QuickAccess, action).Hint);
-        // When the line wraps, it breaks before the retry hint rather than inside it.
+        return WithRetry(text);
+    }
+
+    // When the line wraps, it breaks before the retry hint rather than inside it.
+    private static string WithRetry(string text)
+    {
         int hint = text.LastIndexOf(" · ", StringComparison.Ordinal);
         return hint < 0 ? text : text[..(hint + 3)] + text[(hint + 3)..].Replace(' ', ' ');
     }
@@ -1233,7 +1279,7 @@ internal sealed partial class QuickAccessWindow : Window
         if (button is not null) button.IsEnabled = false;
         // The previous result no longer stands while the action runs again.
         if (control is not null) HideSuccessCheck(control);
-        if (menuItem is not null) menuItem.IsEnabled = false;
+        UpdateMenuActions();
         if (!IsHeldForFailure) ShowStatus(UiText.Get(progress), FeedbackKind.Progress);
         if (_running.Count == 1) _progressReveal.Start();
         string message;
@@ -1249,8 +1295,9 @@ internal sealed partial class QuickAccessWindow : Window
         finally
         {
             _running.Remove(action);
-            if (button is not null) button.IsEnabled = true;
-            if (menuItem is not null) menuItem.IsEnabled = _captureActions is not null;
+            if (action == "Delete") SetCaptureActionsEnabled(_captureActions is not null);
+            else if (button is not null) button.IsEnabled = true;
+            UpdateMenuActions();
             if (_running.Count == 0) EndProgressDisplay();
         }
 

@@ -1543,13 +1543,13 @@ public partial class App : Application
         // The newer card replaces the older one at once, without its exit.
         _quickAccess?.CloseNow();
         CaptureFlight? flight = _captureFlight is { } lifted && ReferenceEquals(lifted.Image, image) ? lifted : null;
-        IDisposable lease = _queue.AcquireEvictionLease(record.Id);
+        var lease = new CardCaptureLease(_queue, record.Id);
         QuickAccessWindow? card = null;
         // Decided before the card is built, so an invitation is on the card from its first appearance.
         var invitation = copied is null ? null : OfferStoreRatingOnCard(practice);
         try
         {
-            QuickAccessCardActions actions = CreateQuickAccessActions(record, () => card);
+            QuickAccessCardActions actions = CreateQuickAccessActions(record, () => card, lease);
             card = QuickAccessWindow.ForSavedCapture(image, actions, copied == CaptureCopyResult.Copied, monitor,
                 _settings.General.FirstCaptureTipShown ? null : UiText.Get("Onboard_FirstCaptureTip"), _receiptKeyboard);
             if (copied == CaptureCopyResult.KeptNewer) card.ReportKeptCopy();
@@ -1591,7 +1591,8 @@ public partial class App : Application
     /// editor's, or its rendered file) under its own eviction lease and shows it in
     /// <paramref name="card"/>'s preview.
     /// </summary>
-    private QuickAccessCardActions CreateQuickAccessActions(CaptureRecord record, Func<QuickAccessWindow?> card)
+    /// <param name="lease">The card's own hold on the capture, which deleting it lets go of.</param>
+    private QuickAccessCardActions CreateQuickAccessActions(CaptureRecord record, Func<QuickAccessWindow?> card, CardCaptureLease lease)
     {
         CaptureQueue queue = _queue ?? throw new InvalidOperationException("The capture library is unavailable.");
         CaptureCommitService commit = _commit ?? throw new InvalidOperationException("Capture persistence is unavailable.");
@@ -1641,7 +1642,8 @@ public partial class App : Application
                     return outcome;
                 }
                 : null,
-            actions.DragAsync);
+            actions.DragAsync,
+            () => DeleteCaptureFromCardAsync(record, lease, card()));
     }
 
     /// <summary>

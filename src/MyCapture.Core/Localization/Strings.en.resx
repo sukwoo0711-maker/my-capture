@@ -3408,6 +3408,13 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="QuickAccess.CopyTextFailed" xml:space="preserve"><value>Could not copy text · Press {0} to retry</value></data>
   <data name="QuickAccess.DragFailed" xml:space="preserve"><value>Could not prepare the file · Drag again to retry</value></data>
   <data name="QuickAccess.DragAgain" xml:space="preserve"><value>File ready · Drag again to drop it</value></data>
+  <data name="QuickAccess.Delete" xml:space="preserve"><value>Delete</value></data>
+  <data name="QuickAccess.Deleting" xml:space="preserve"><value>Deleting…</value></data>
+  <data name="QuickAccess.DeleteFailed" xml:space="preserve"><value>Could not delete · Press {0} to retry</value></data>
+  <data name="QuickAccess.DeleteInUse" xml:space="preserve"><value>A capture in use cannot be deleted · Press {0} to retry</value></data>
+  <data name="QuickAccess.DeleteKept" xml:space="preserve"><value>Could not delete the capture. Try again in the library.</value></data>
+  <data name="QuickAccess.Deleted" xml:space="preserve"><value>Moved to the Recycle Bin</value></data>
+  <data name="QuickAccess.DeletedDetail" xml:space="preserve"><value>You can also bring it back from Restore recently deleted in the library.</value></data>
   <data name="QuickAccess.KeepLabel" xml:space="preserve"><value>Keep open</value></data>
   <data name="QuickAccess.KeepName" xml:space="preserve"><value>Keep open</value></data>
   <data name="Hotkey.Clear" xml:space="preserve"><value>Clear</value></data>

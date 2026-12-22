@@ -39,7 +39,10 @@ public sealed class QuickAccessContextMenuTests
             }
             Assert.IsType<Separator>(card.CardMenu.Items[6]);
             Assert.Equal("OpenWith", Assert.IsAssignableFrom<MenuItem>(card.CardMenu.Items[7]).Tag);
-            Assert.Equal(8, card.CardMenu.Items.Count);
+            // Deleting comes last, apart from everything that keeps the capture.
+            Assert.IsType<Separator>(card.CardMenu.Items[8]);
+            Assert.Equal("Delete", Assert.IsAssignableFrom<MenuItem>(card.CardMenu.Items[9]).Tag);
+            Assert.Equal(10, card.CardMenu.Items.Count);
         }
         finally { card.Close(); }
     });

@@ -15,6 +15,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Capture;
 using MyCapture.App.Diagnostics;
 using MyCapture.App.Editing;
+using MyCapture.App.Gallery;
 using MyCapture.App.Pinning;
 using MyCapture.App.Store;
 using MyCapture.App.Themes;
@@ -72,7 +73,8 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
                 () => { copies++; return Task.FromResult(true); }, () => edits++,
                 () => { pins++; return Task.CompletedTask; }, () => { saves++; return Task.FromResult(true); },
                 () => library++, () => Task.FromResult("unused.png"),
-                () => { texts++; return Task.FromResult(new TextCaptureOutcome(TextCaptureStatus.Copied, null, 3)); }));
+                () => { texts++; return Task.FromResult(new TextCaptureOutcome(TextCaptureStatus.Copied, null, 3)); },
+                Delete: () => Task.FromResult(CaptureDeletionResult.InUse)));
             Assert.False(card.IsPending);
             Assert.All(card.CaptureActionControlsForTest, button => Assert.True(button.IsEnabled));
             Assert.True(card.LibraryMenuItemForTest.IsEnabled);
@@ -1120,6 +1122,15 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
         internal void UsePins(PinManager pins) => Set("_pins", pins);
 
         internal void UseReceiptPresenter(ThemedShellPresenter presenter) => Set("_shellPresenter", presenter);
+
+        /// <summary>The library's own deletion, moving captures through <paramref name="trash"/> instead of the Recycle Bin.</summary>
+        internal RecoverableLibraryService UseRecovery(IRecoverableTrash trash)
+        {
+            var recovery = new RecoverableLibraryService(Queue, Paths, trash, NullLogger.Instance);
+            recovery.ConnectAutomaticMaintenance();
+            Set("_libraryRecovery", recovery);
+            return recovery;
+        }
 
         /// <summary>Copies through the clipboard service, whose writes the test process records, instead of <see cref="CopyResult"/>.</summary>
         internal void UseClipboard() => Set("_commit", new CaptureCommitService(Persistence, () => Settings, () => Paths,

@@ -371,7 +371,8 @@ internal sealed class CapturePersistenceService
         return added;
     }
 
-    private Task WaitForSourceBackfillAsync(Guid recordId) =>
+    /// <summary>The late page and application details being written into this capture, if any.</summary>
+    internal Task WaitForSourceBackfillAsync(Guid recordId) =>
         _sourceBackfills.TryGetValue(recordId, out Task? backfill) ? backfill : Task.CompletedTask;
 
     internal bool IsBusy(Guid recordId) =>

@@ -14,7 +14,8 @@ internal sealed record QuickAccessCardActions(
     Action Library,
     Func<Task<string>> Export,
     Func<Task<TextCaptureOutcome>>? CopyText,
-    Func<Func<string, bool>, Task<bool>>? Drag = null)
+    Func<Func<string, bool>, Task<bool>>? Drag = null,
+    Func<Task<CaptureDeletionResult>>? Delete = null)
 {
     /// <summary>
     /// Makes the file a preview drag carries and starts the drag with it. False when
@@ -22,4 +23,16 @@ internal sealed record QuickAccessCardActions(
     /// </summary>
     internal async Task<bool> DragFileAsync(Func<string, bool> start) =>
         Drag is null ? start(await Export()) : await Drag(start);
+}
+
+/// <summary>What deleting a capture from its card came to.</summary>
+internal enum CaptureDeletionResult
+{
+    Deleted,
+
+    /// <summary>Kept: it is open in the editor, or still being written.</summary>
+    InUse,
+
+    /// <summary>Kept: Windows could not move it to the Recycle Bin.</summary>
+    RecycleBinUnavailable,
 }
