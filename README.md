@@ -8,7 +8,7 @@
 
 광고·계정 없이 무료이고 회사 업무에도 씁니다. 캡처와 글자 인식, 번역은 이 PC 안에서 처리하며, 소스 코드는 이 저장소에 MIT 라이선스로 공개되어 있습니다. Windows 11과 Windows 10 버전 22H2(x64·x86)에서 실행하며, ARM64 PC에서는 Windows 11이 필요합니다. 소개 페이지는 <https://mimiloaf.com/mycapture/>입니다.
 
-새 버전이 있으면 앱에서 알려 줍니다. Store와 GitHub 설치형은 **업데이트**로 설치하고, 포터블은 릴리스 페이지에서 새 ZIP을 받습니다. 자동 확인은 **설정 > 정보 > 새 버전 자동 확인**에서 끌 수 있습니다. 배포 형식별 동작과 연결 주소는 [업데이트 안내](docs/install.md#업데이트)에 있습니다.
+새 버전이 있으면 앱에서 알려 줍니다. Store와 GitHub 설치형은 **업데이트**로 설치하고, 포터블은 릴리스 페이지에서 새 ZIP을 받습니다. 자동 확인은 **설정 > 정보·지원 > 새 버전 자동 확인**에서 끌 수 있습니다. 배포 형식별 동작과 연결 주소는 [업데이트 안내](docs/install.md#업데이트)에 있습니다.
 
 Windows 10 버전 22H2의 32비트(x86) 호환판은 Windows 기본 OCR을 사용합니다. AI OCR과 로컬 번역은 64비트판에서 사용할 수 있습니다. x86 설치·포터블 패키지는 GitHub 배포용이며 Store 패키지는 x64입니다.
 
@@ -16,7 +16,7 @@ Windows 10 버전 22H2의 32비트(x86) 호환판은 Windows 기본 OCR을 사�
 
 **엑셀 표와 코드를 원문째 띄우는 핀.** 엑셀에서 범위를 복사해 핀으로 띄우면 엑셀이 클립보드에 함께 넣는 그림을 그대로 보여 주므로 글꼴·채우기·테두리가 시트에서 보던 모양 그대로입니다. 셀 값은 탭 구분 원문으로 핀에 붙어 있습니다. 색 정보를 함께 복사하는 에디터에서 복사한 코드는 에디터 색과 들여쓰기를 유지한 코드 핀이 되고, 그 밖의 텍스트는 글자 그대로 그린 핀이 됩니다. 엑셀이나 에디터에서 `Ctrl+C`를 누른 뒤 `F3`을 누르면 복사한 내용이 핀으로 뜨고, 에디터의 입력 위치는 그대로 남습니다. 핀에서 `Ctrl+더블클릭`은 원문 텍스트만, `Ctrl+C`는 원문 텍스트와 이미지를 함께 복사합니다. 알림과 오른쪽 클릭 메뉴가 무엇을 복사하는지 알려 주며, 메뉴의 **이미지만 복사**는 텍스트를 넣지 않습니다.
 
-**코드를 덮지 않는 핀 조작.** 핀 위에서 `Ctrl+휠`을 굴리면 투명도가 20–100%로 바뀌고, 오른쪽 클릭 메뉴의 '뒤 창 클릭 허용'을 켜면 핀이 떠 있는 자리에서도 아래 창을 클릭해 입력합니다. 휠로 10–800% 확대·축소합니다. `Shift+F3`으로 핀을 모두 숨기거나 다시 보이고, 앱을 다시 실행하면 열려 있던 핀이 다시 뜹니다. 최근 닫은 핀은 20개까지 위치·배율·투명도 그대로 다시 엽니다. 핀은 작업 표시줄과 `Alt+Tab` 목록에 나타나지 않습니다.
+**코드를 덮지 않는 핀 조작.** 핀 위에서 `Ctrl+휠`을 굴리면 불투명도가 20–100%로 바뀌고, 오른쪽 클릭 메뉴의 '뒤 창 클릭 허용'을 켜면 핀이 떠 있는 자리에서도 아래 창을 클릭해 입력합니다. 휠로 10–800% 확대·축소합니다. `Shift+F3`으로 핀을 모두 숨기거나 다시 보이고, 앱을 다시 실행하면 열려 있던 핀이 다시 뜹니다. 최근 닫은 핀은 20개까지 위치·배율·불투명도 그대로 다시 엽니다. 핀은 작업 표시줄과 `Alt+Tab` 목록에 나타나지 않습니다.
 
 **이미지 속 글자 복사.** 데이터시트나 웹 문서를 캡처한 이미지 핀도 `Ctrl+더블클릭`하면 이 PC에서 한국어·영어 글자를 인식해 복사합니다. `Ctrl+Shift+C`로 캡처하면 캡처가 클립보드에 복사되므로, 이어서 `F3`을 누르면 그 캡처가 핀이 됩니다. 이미지 속 표는 CSV·Markdown·탭 구분 형식으로 복사합니다. 텍스트 인식 결과 창의 **번역** 보기는 영어 문단과 표 칸을 이 PC에서 한국어로 옮겨 원문 옆에 번호를 붙여 보여 줍니다. 번역 모델(약 247 MB)은 처음 번역을 켤 때 한 번 내려받으며, 설정에서 삭제할 수 있습니다.
 
@@ -45,7 +45,7 @@ Windows 10 버전 22H2의 32비트(x86) 호환판은 Windows 기본 OCR을 사�
 | `Ctrl+E` | 이미지 핀을 편집기로 열기. 편집기에서 `Ctrl+S`로 저장하면 같은 핀에 반영 |
 | `Shift+더블클릭` | 작은 미리 보기로 접기·펼치기 |
 | 접힌 핀 더블클릭 | 원래 크기로 펼치기 |
-| `Ctrl+휠` | 투명도 20–100% |
+| `Ctrl+휠` | 불투명도 20–100% |
 | 휠, `+`·`-` | 확대·축소 10–800%, 100%에서 한 번 정지 |
 | 드래그 | 화면 가장자리와 다른 핀에 붙여 이동. `Shift`를 누르면 붙이기 해제 |
 | 오른쪽 클릭 | 이미지 편집, 접기·펼치기, 뒤 창 클릭 허용, 원문 텍스트 복사, 닫은 핀 다시 열기, 저장, 모두 닫기 |
@@ -66,9 +66,9 @@ Windows 10 버전 22H2의 32비트(x86) 호환판은 Windows 기본 OCR을 사�
 | 동영상 음소거 / 음소거 해제 | `M` | 플레이어·영상 편집기에서 소리가 있는 영상에 사용. 선택은 두 창이 공유하고 다음 실행에도 유지 |
 | 클립보드 이미지를 GitHub 첨부 URL로 | 설정에서 지정(예: `F9`) | 설정한 이슈 Write 칸에 붙여 넣고 user-attachments URL을 복사 |
 | 편집기 개인정보 가리기 | `Ctrl+Shift+R` | 편집기 안에서. 이 PC에서 인식한 개인정보 후보를 편집 가능한 가림막으로 추가 |
-| 편집기 도장 찍기 | `S` | 편집기 안에서. 한 번 등록한 로고나 블로그 이름을 등록한 위치에 일반 이미지로 추가. 처음에는 이미지 파일을 고르고, 오른쪽 클릭 메뉴에서 이미지 변경, 불투명도, 지우기 |
-| 편집기 빠른 저장 | `Ctrl+S` | 편집기 안에서. PNG 저장 후 편집된 이미지를 클립보드에 복사 |
-| 편집기 다른 이름으로 저장 | `Ctrl+Shift+S` | 편집기 안에서. PNG 저장 후 편집된 이미지를 클립보드에 복사 |
+| 편집기 워터마크 추가 | `S` | 편집기 안에서. 한 번 등록한 로고나 블로그 이름을 등록한 위치에 일반 이미지로 추가. 처음에는 이미지 파일을 고르고, 오른쪽 클릭 메뉴에서 이미지 변경, 불투명도, 표시 방식, 등록 해제 |
+| 편집기 빠른 저장 | `Ctrl+S` | 편집기 안에서. PNG 저장 후 편집된 이미지를 클립보드에 복사하고 편집기를 닫음 |
+| 편집기 다른 이름으로 저장 | `Ctrl+Shift+S` | 편집기 안에서. 저장 위치를 고른 뒤 PNG 저장, 클립보드 복사 후 편집기를 닫음 |
 | 핀 이미지 빠른 저장 | `Ctrl+S` | 핀에 포커스가 있을 때 원본 PNG 저장 |
 | 핀 이미지 다른 이름으로 저장 | `Ctrl+Shift+S` | 오른쪽 클릭 메뉴에서도 실행 가능 |
 
@@ -104,7 +104,7 @@ A Windows pinning tool that keeps your Excel spec table and go-to code snippets 
 
 Free, including for work, with no ads and no account. Capture, text recognition and translation run on this PC, and the source code is in this repository under the MIT License. MyCapture runs on Windows 11 and Windows 10 version 22H2 (x64 or x86); ARM64 PCs need Windows 11. Website: <https://mimiloaf.com/en/mycapture/>
 
-The app automatically checks for new versions and shows an update notice. **Update** installs the new version for Store and GitHub setup installs; portable copies open the release page for a new ZIP. Turn off automatic checks in **Settings > About > Check for new versions automatically**. See [update behavior and network destinations](docs/install.md#english-summary).
+The app automatically checks for new versions and shows an update notice. **Update** installs the new version for Store and GitHub setup installs; portable copies open the release page for a new ZIP. Turn off automatic checks in **Settings > About & support > Check for new versions automatically**. See [update behavior and network destinations](docs/install.md#english-summary).
 
 The 32-bit (x86) compatibility edition for Windows 10 version 22H2 uses Windows OCR. AI OCR and local translation are available in the x64 edition. GitHub provides x64 and x86 setup and portable packages; the Store package is x64.
 
@@ -159,9 +159,9 @@ A click-through pin does not take clicks, so press `Shift+F3` twice or choose Tu
 | Mute or unmute a video | `M` in the player or video editor when the video has audio; both windows share the choice and remember it across sessions |
 | Turn the clipboard image into a GitHub attachment URL | Assign in Settings (for example `F9`) |
 | Redact personal data (in the editor) | `Ctrl+Shift+R` |
-| Place your logo stamp (in the editor) | `S` (the first time you choose the picture; right-click the button for change, opacity and remove) |
-| Save the editor image or the focused pin | `Ctrl+S` |
-| Save as | `Ctrl+Shift+S` |
+| Add your watermark (in the editor) | `S` (the first time you choose the picture; right-click the button to change it, set its opacity and style, or remove it) |
+| Save the editor image or the focused pin | `Ctrl+S` (the editor also copies the image and closes) |
+| Save as | `Ctrl+Shift+S` (the editor also copies the image and closes) |
 
 A new install sets `Ctrl+Shift+C` for region capture, `Ctrl+Shift+X` for recording, `Ctrl+Shift+Z` to open the library, `F3` to pin the clipboard, `Shift+F3` to hide or show all pins and `Ctrl+Shift+F3` to reopen a closed pin. MyCapture takes the first four even when another app registered them first, so while it runs those apps' same shortcuts (such as `F3` search in File Explorer or `Ctrl+Shift+Z` redo in editors) do not work. The first launch says so in a **Core shortcuts** notice; change the keys or turn this off in **Settings → Shortcuts**. The GitHub attachment shortcut stays unassigned. Settings from earlier versions keep their saved keys.
 
