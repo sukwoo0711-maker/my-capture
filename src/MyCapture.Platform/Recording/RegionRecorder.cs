@@ -39,6 +39,12 @@ public sealed record RecordingResult(
     /// </summary>
     public bool Interrupted { get; init; }
 
+    /// <summary>
+    /// True when Windows.Graphics.Capture could not be used, or stopped, and the slower compatible
+    /// capture took over without being asked for.
+    /// </summary>
+    public bool CaptureFellBack { get; init; }
+
     private RecordingFrameMetrics Metrics => new(DurationMs, Fps, EmittedFrames);
 
     /// <summary>Frames that should have been produced over the recorded (unpaused) time.</summary>
@@ -428,6 +434,7 @@ public sealed class RegionRecorder : IDisposable
                 {
                     HighResolutionTimer = delay?.IsHighResolution == true,
                 },
+                CaptureFellBack = _grabber.FallbackReason is not null,
                 PausedMs = timeline.PausedMs,
                 PauseCount = timeline.PauseCount,
                 Interrupted = interrupted,

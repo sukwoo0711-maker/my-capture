@@ -211,7 +211,7 @@ internal sealed partial class GalleryVideoPlayerWindow : Window, IGalleryVideoPl
         _frameOpenVersion++;
         ResetFrameSeeking();
         _lastFrameId = null;
-        _showFrameButton.Visibility = Visibility.Collapsed;
+        _showFrameButton.Visibility = _pinFrameButton.Visibility = Visibility.Collapsed;
         _title.Text = title;
         _autoPlayPending = DiagnosticOptions?.OpenMode switch
         {

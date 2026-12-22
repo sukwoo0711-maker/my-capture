@@ -3775,6 +3775,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="RecordingDiscard_Status" xml:space="preserve"><value>녹화를 버리는 중</value></data>
   <data name="RecordingStatus_Saved" xml:space="preserve"><value>저장됨</value></data>
   <data name="RecordingStatus_Interrupted" xml:space="preserve"><value>녹화가 중간에 멈춰 앞부분만 저장했습니다.</value></data>
+  <data name="RecordingStatus_CaptureFellBack" xml:space="preserve"><value>호환 모드로 바뀌어 녹화됨</value></data>
   <data name="RecordingRecovered_Title" xml:space="preserve"><value>끊긴 녹화를 되살렸습니다</value></data>
   <data name="RecordingRecovered_Body" xml:space="preserve"><value>지난번에 끝나지 않은 녹화 {0}개를 라이브러리에 저장했습니다.</value></data>
   <data name="RecordingUnopenable_Title" xml:space="preserve"><value>열 수 없는 녹화가 {0}개 있습니다</value></data>
@@ -4806,7 +4807,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Onboard_RecordSelectInstruction" xml:space="preserve"><value>녹화할 영역을 드래그하십시오</value></data>
   <data name="Onboard_RecordSelectTitle" xml:space="preserve"><value>MyCapture — 녹화 영역 선택</value></data>
   <data name="Onboard_RecordMore" xml:space="preserve"><value>녹화 옵션</value></data>
-  <data name="Onboard_RecordMoreHelp" xml:space="preserve"><value>녹화 영역에 현재 시각을 표시할지 고릅니다.</value></data>
+  <data name="Onboard_RecordMoreHelp" xml:space="preserve"><value>현재 시각과 워터마크를 넣을지 고르고, 녹화 중에는 녹화를 버릴 수 있습니다.</value></data>
   <data name="Onboard_RecordShowTime" xml:space="preserve"><value>시각 표시</value></data>
   <data name="Onboard_RecordAreaTip" xml:space="preserve"><value>녹화 영역 {0}</value></data>
   <data name="Onboard_PinTip" xml:space="preserve"><value>드래그: 이동 · 휠·테두리: 크기 · 오른쪽 클릭: 메뉴</value></data>

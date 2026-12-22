@@ -1916,7 +1916,11 @@ public partial class App : Application
             queue,
             paths,
             _services.GetRequiredService<ILogger<MyCapture.App.Recording.VideoLibraryService>>());
-        _videoFrameCapture = new MyCapture.App.Recording.VideoFrameCaptureService(queue, _persistence, _videoLibrary.IsWriting);
+        _videoFrameCapture = new MyCapture.App.Recording.VideoFrameCaptureService(queue, _persistence, _videoLibrary.IsWriting)
+        {
+            PinImage = (image, provenance, link) =>
+                (_pins ?? throw new InvalidOperationException("Pinning is unavailable.")).PinImage(image, provenance, link),
+        };
         _videoLibrary.VideoAdded += (_, _) =>
             _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
