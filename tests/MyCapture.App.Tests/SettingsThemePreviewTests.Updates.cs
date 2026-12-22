@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -36,7 +35,7 @@ public sealed partial class SettingsThemePreviewTests
                 using var coordinator = new AppUpdateCoordinator(channel, new UpdateVersion(4, 1, 0),
                     () => settings.Updates, () => { }, () => Task.FromResult(false), () => { },
                     () => Assert.Fail("The settings fixture cannot exit the application."), NullLogger.Instance,
-                    AppContext.BaseDirectory, Path.Combine(Path.GetTempPath(), "mc-settings-update-unused"),
+                    AppContext.BaseDirectory, AppContext.BaseDirectory,
                     github: github, store: _ => store, open: opened.Add, clock: () => checkedAt);
                 SettingsWindow window = CreateOffscreenSettingsWindow(settings);
                 try
@@ -115,7 +114,7 @@ public sealed partial class SettingsThemePreviewTests
             using var coordinator = new AppUpdateCoordinator(UpdateChannel.GitHubInstall, new UpdateVersion(4, 1, 0),
                 () => settings.Updates, () => { }, () => Task.FromResult(false), () => { },
                 () => Assert.Fail("The settings fixture cannot exit the application."), NullLogger.Instance,
-                AppContext.BaseDirectory, Path.Combine(Path.GetTempPath(), "mc-settings-update-unused"), github: github);
+                AppContext.BaseDirectory, AppContext.BaseDirectory, github: github);
             SettingsWindow window = CreateOffscreenSettingsWindow(settings);
             try
             {

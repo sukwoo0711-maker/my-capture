@@ -188,33 +188,47 @@ public sealed partial class SettingsThemePreviewTests
         RunIsolated(nameof(LibraryOverhaul_ARunningDownloadCanBeCancelledFromTheStatusBar), () =>
         {
             Application application = CreateLibraryMotionApplication();
-            using var scope = UiText.UseLanguage("ko-KR");
-            GalleryWindow window = CreateLibraryUxFixture("mc-notice-cancel-").Window;
-            try
+            foreach (string language in new[] { "ko-KR", "en-US" })
             {
-                window.Show(); SettleGalleryLayout(window);
-                var notice = new LibraryEngagementNotice(window);
-                var update = (Button)window.FindName("UpdateAvailableButton");
-                var second = (Button)window.FindName("UpdateDismissButton");
-                int cancels = 0, closes = 0;
-                notice.ClosedByUser = _ => closes++;
+                using var scope = UiText.UseLanguage(language);
+                GalleryWindow window = CreateLibraryUxFixture("mc-notice-cancel-").Window;
+                try
+                {
+                    window.Show(); SettleGalleryLayout(window);
+                    var notice = new LibraryEngagementNotice(window);
+                    var bar = (Grid)window.FindName("LibraryStatusBar");
+                    var update = (Button)window.FindName("UpdateAvailableButton");
+                    var second = (Button)window.FindName("UpdateDismissButton");
+                    int cancels = 0, closes = 0;
+                    notice.ClosedByUser = _ => closes++;
 
-                notice.ShowUpdateAvailable("4.9.3", busy: true, status: "23%", cancel: () => cancels++);
-                SettleGalleryLayout(window);
-                Assert.False(update.IsEnabled);
-                Assert.True(second.IsVisible);
-                Assert.Equal(UiText.Get("Library.Action.Cancel"), second.Content);
-                second.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                Assert.Equal((1, 0), (cancels, closes));
+                    // The longest label a download shows, and one longer than the button may grow.
+                    foreach (string status in new[] { UiText.Format("Update_DownloadingPercent", 100), new string('W', 80) })
+                    {
+                        notice.ShowUpdateAvailable("4.9.3", busy: true, status: status, cancel: () => cancels++);
+                        SettleGalleryLayout(window);
+                        Assert.False(update.IsEnabled);
+                        Assert.True(second.IsVisible);
+                        Assert.Equal(UiText.Get("Library.Action.Cancel"), second.Content);
+                        // Nothing cuts the button off at the end of the bar.
+                        var column = (StackPanel)second.Parent;
+                        Assert.Null(LayoutInformation.GetLayoutClip(column));
+                        Assert.Null(LayoutInformation.GetLayoutClip(second));
+                        Assert.InRange(second.TranslatePoint(new Point(second.ActualWidth, 0), bar).X, 0, bar.ActualWidth + 0.5);
+                    }
+                    second.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    Assert.Equal((1, 0), (cancels, closes));
 
-                notice.ShowUpdateAvailable("4.9.3", busy: true, status: "installing");
-                Assert.False(second.IsVisible);
-                notice.ShowUpdateAvailable("4.9.3", status: "failed", failed: true);
-                Assert.Equal(UiText.Get("Dialog.Close"), second.Content);
-                second.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                Assert.Equal((1, 1), (cancels, closes));
+                    notice.ShowUpdateAvailable("4.9.3", busy: true, status: "installing");
+                    Assert.False(second.IsVisible);
+                    notice.ShowUpdateAvailable("4.9.3", status: "failed", failed: true);
+                    Assert.Equal(UiText.Get("Dialog.Close"), second.Content);
+                    second.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    Assert.Equal((1, 1), (cancels, closes));
+                }
+                finally { window.CloseForExit(); }
             }
-            finally { window.CloseForExit(); application.Shutdown(); }
+            application.Shutdown();
         });
 
     private sealed class FailedLibraryStoreUpdate : IStorePackageUpdateService
