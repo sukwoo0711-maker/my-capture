@@ -1027,7 +1027,8 @@ internal sealed class PinScene : TutorialScene
             menu.Arrange(new Rect(menu.DesiredSize));
             menu.UpdateLayout();
             Items = menu.Items.OfType<MenuItem>().ToArray();
-            if (Items.Count == 0 || Items.Any(item => item.ActualHeight <= 0))
+            // An item that does not apply to this pin is collapsed and takes no room.
+            if (Items.Count == 0 || Items.Any(item => item.Visibility == Visibility.Visible && item.ActualHeight <= 0))
                 throw new InvalidOperationException("The detached menu did not lay out its items.");
             Size size = menu.RenderSize;
             Rect screen = Stage.SceneBounds;
