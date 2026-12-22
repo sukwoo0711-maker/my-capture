@@ -20,11 +20,22 @@ public sealed partial class CaptureQueue
         return MutateSavedSearchAsync(id, new(id ?? Guid.NewGuid(), name, query), cancellationToken);
     }
 
+    /// <summary>Deletes a saved search; the library's undo history brings it back in the same place.</summary>
     public Task<CaptureSavedSearch?> DeleteSavedSearchAsync(Guid id, CancellationToken cancellationToken = default) =>
         MutateSavedSearchAsync(id, null, cancellationToken);
 
+    private async Task<LibraryUndoResult> RestoreSavedSearchAsync(CaptureSavedSearch deleted, int position)
+    {
+        try
+        {
+            await MutateSavedSearchAsync(null, deleted, CancellationToken.None, position);
+            return LibraryUndoResult.Restored;
+        }
+        catch (ArgumentException) { return LibraryUndoResult.Invalidated; } // Its name has been used again since.
+    }
+
     private async Task<CaptureSavedSearch?> MutateSavedSearchAsync(Guid? id, CaptureSavedSearch? replacement,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, int position = int.MaxValue)
     {
         await _savedSearchGate.WaitAsync(cancellationToken);
         CaptureSavedSearch[] previous = _savedSearches.ToArray();
@@ -42,7 +53,7 @@ public sealed partial class CaptureQueue
                 if (replacement is null) _savedSearches.RemoveAt(index);
                 else _savedSearches[index] = replacement;
             }
-            else if (replacement is not null) _savedSearches.Add(replacement);
+            else if (replacement is not null) _savedSearches.Insert(Math.Min(position, _savedSearches.Count), replacement);
             try { await PublishSavedSearchesAsync(reservation); }
             catch
             {
@@ -51,6 +62,8 @@ public sealed partial class CaptureQueue
                 await PublishSavedSearchesAsync(null);
                 throw;
             }
+            if (index >= 0 && replacement is null)
+                LibraryUndo.Record(LibraryUndoKind.SavedSearch, () => RestoreSavedSearchAsync(previous[index], index));
             return replacement;
         }
         finally { _savedSearchGate.Release(); }

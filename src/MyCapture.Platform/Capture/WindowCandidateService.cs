@@ -167,14 +167,14 @@ public sealed class WindowCandidateService
         return false;
     }
 
-    private static string ReadClassName(IntPtr hwnd, StringBuilder buffer)
+    internal static string ReadClassName(IntPtr hwnd, StringBuilder buffer)
     {
         buffer.Clear();
         int length = NativeMethods.GetClassName(hwnd, buffer, buffer.Capacity);
         return length > 0 ? buffer.ToString() : string.Empty;
     }
 
-    private static bool IsCloaked(IntPtr hwnd)
+    internal static bool IsCloaked(IntPtr hwnd)
     {
         int result = NativeMethods.DwmGetWindowAttributeInt32(
             hwnd,

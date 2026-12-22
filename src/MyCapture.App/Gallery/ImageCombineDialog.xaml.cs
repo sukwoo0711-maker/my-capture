@@ -18,6 +18,7 @@ internal sealed partial class ImageCombineDialog : Window
     }
 
     private readonly ObservableCollection<SourceItem> _items = [];
+    internal ListRowDrag RowDrag { get; }
     private ImageCombineLayout? _layout;
     private bool _rendering;
     private bool _closed;
@@ -45,6 +46,8 @@ internal sealed partial class ImageCombineDialog : Window
     internal ImageCombineDialog(string title, IReadOnlyList<BitmapSource> images)
     {
         InitializeComponent();
+        RowDrag = new ListRowDrag(Order, MoveRow) { CanDrag = () => !_rendering };
+        Closed += (_, _) => RowDrag.Drop();
         Title = title;
         Width = Math.Min(Width, Math.Max(MinWidth, SystemParameters.WorkArea.Width - 32));
         Height = Math.Min(Height, Math.Max(MinHeight, SystemParameters.WorkArea.Height - 32));
@@ -103,19 +106,20 @@ internal sealed partial class ImageCombineDialog : Window
         e.Handled = true;
     }
 
-    private void Move(int delta)
+    private void Move(int delta) => MoveRow(Order.SelectedIndex, Order.SelectedIndex + delta);
+
+    private bool MoveRow(int from, int to)
     {
-        int selected = Order.SelectedIndex;
-        int next = selected + delta;
-        if (selected < 0 || next < 0 || next >= _items.Count) return;
-        _items.Move(selected, next);
-        Order.SelectedIndex = next;
-        MoveUp.IsEnabled = next > 0;
-        MoveDown.IsEnabled = next < _items.Count - 1;
-        Order.ScrollIntoView(_items[next]);
-        if (Order.IsKeyboardFocusWithin && Order.ItemContainerGenerator.ContainerFromIndex(next) is ListBoxItem row)
+        if (from < 0 || to < 0 || to >= _items.Count) return false;
+        _items.Move(from, to);
+        Order.SelectedIndex = to;
+        MoveUp.IsEnabled = to > 0;
+        MoveDown.IsEnabled = to < _items.Count - 1;
+        Order.ScrollIntoView(_items[to]);
+        if (Order.IsKeyboardFocusWithin && Order.ItemContainerGenerator.ContainerFromIndex(to) is ListBoxItem row)
             row.Focus();
         UpdatePreview();
+        return true;
     }
 
     private static bool Number(TextBox field, int minimum, int maximum, out int value) =>

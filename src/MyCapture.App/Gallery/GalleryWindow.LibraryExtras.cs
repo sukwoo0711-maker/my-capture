@@ -134,6 +134,7 @@ internal sealed partial class GalleryWindow
         LibraryUndoKind.Tags => UiText.Get("Library.Undo.Tags"),
         LibraryUndoKind.Pin => UiText.Get("Library.Undo.Pin"),
         LibraryUndoKind.Title => UiText.Get("Library.Undo.Title"),
+        LibraryUndoKind.SavedSearch => UiText.Get("Library.Undo.SavedSearch"),
         _ => UiText.Get("Library.Undo.Unavailable"),
     };
 

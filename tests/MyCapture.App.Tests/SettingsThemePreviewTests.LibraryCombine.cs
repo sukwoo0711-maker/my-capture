@@ -1,6 +1,8 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MyCapture.App.Diagnostics;
@@ -138,5 +140,58 @@ public sealed partial class SettingsThemePreviewTests
                 }
             }
             finally { FluidMotion.AnimationsEnabledOverrideForTest = null; application.Shutdown(); }
+        });
+
+    [Fact]
+    public Task LibraryCombine_DraggingARowReordersThePicturesOnTheDropAndEscPutsItBack() =>
+        RunIsolated(nameof(LibraryCombine_DraggingARowReordersThePicturesOnTheDropAndEscPutsItBack), () =>
+        {
+            var application = CreateLibraryMotionApplication();
+            FluidMotion.AnimationsEnabledOverrideForTest = false;
+            using var language = UiText.UseLanguage("ko-KR");
+            ThemeService.Apply(AppTheme.GlassLight);
+            BitmapSource[] inputs = new[] { 40, 60, 80, 100 }.Select(width =>
+                BitmapSource.Create(width, 30, 96, 96, PixelFormats.Bgr32, null, new int[width * 30], width * 4)).ToArray();
+            var dialog = new ImageCombineDialog(UiText.Get("Combine.Action"), inputs)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -10000, Top = -10000, ShowInTaskbar = false, ShowActivated = false,
+            };
+            try
+            {
+                dialog.Show();
+                SettleGalleryLayout(dialog);
+                object[] rows = [.. dialog.Order.Items.Cast<object>()];
+                object[] Order() => [.. dialog.Order.Items.Cast<object>()];
+                Point Center(int position)
+                {
+                    var row = (ListBoxItem)dialog.Order.ItemContainerGenerator.ContainerFromIndex(position);
+                    return row.TranslatePoint(new Point(row.ActualWidth / 2, row.ActualHeight / 2), dialog.Order);
+                }
+
+                ImageSource before = dialog.Picture.Source;
+                Assert.True(dialog.RowDrag.Begin(rows[0], Center(0)));
+                Assert.NotNull(dialog.RowDrag.Lifted);
+                dialog.RowDrag.Update(Center(2));
+                Assert.Equal(2, dialog.RowDrag.Target);
+                Assert.True(dialog.RowDrag.ShiftOf(rows[1]) < 0);
+                Assert.Equal(rows, Order());
+                Assert.Same(before, dialog.Picture.Source);
+                dialog.RowDrag.End(commit: true);
+                Assert.Equal([rows[1], rows[2], rows[0], rows[3]], Order());
+                Assert.Same(rows[0], dialog.Order.SelectedItem);
+                Assert.NotSame(before, dialog.Picture.Source);
+
+                // Esc puts the row back instead of closing the window.
+                Assert.True(dialog.RowDrag.Begin(rows[1], Center(0)));
+                dialog.RowDrag.Update(Center(3));
+                KeyEventArgs escape = EditorKeysTests.KeyArgs(dialog, Key.Escape, ime: false, Keyboard.PreviewKeyDownEvent);
+                dialog.Order.RaiseEvent(escape);
+                Assert.True(escape.Handled);
+                Assert.False(dialog.RowDrag.IsDragging);
+                Assert.True(dialog.IsVisible);
+                Assert.Equal([rows[1], rows[2], rows[0], rows[3]], Order());
+            }
+            finally { dialog.Close(); FluidMotion.AnimationsEnabledOverrideForTest = null; application.Shutdown(); }
         });
 }

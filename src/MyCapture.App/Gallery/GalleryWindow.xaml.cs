@@ -981,7 +981,7 @@ internal sealed partial class GalleryWindow : Window
         glyph.SetResourceReference(SymbolIcon.StrokeProperty, "Text.Secondary");
         _statusDismiss = new Button
         {
-            Content = glyph, Margin = new Thickness(8, 0, 0, 0), Visibility = Visibility.Collapsed,
+            Content = glyph, Height = 32, MinHeight = 32, Margin = new Thickness(8, 0, 0, 0), Visibility = Visibility.Collapsed,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
             ToolTip = UiText.Get("Feedback.Dismiss"),
         };
@@ -1053,7 +1053,7 @@ internal sealed partial class GalleryWindow : Window
             return;
         }
 
-        _statusCountdown?.Start(MyCapture.App.Themes.FeedbackTiming.DisplayTime(_statusKind));
+        _statusCountdown?.Start(StatusActionStays ? null : MyCapture.App.Themes.FeedbackTiming.DisplayTime(_statusKind));
         // Export counts change quickly; only the start of the export and its outcome are read out.
         if (_statusKind != MyCapture.App.Themes.FeedbackKind.Progress || previous != MyCapture.App.Themes.FeedbackKind.Progress)
         {

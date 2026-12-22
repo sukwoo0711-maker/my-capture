@@ -64,6 +64,13 @@ public sealed partial class SourceAppResolver
         return new SourceAppIdentity(name, path, CaptureSourceText.NormalizeAppUserModelId(id));
     }
 
+    /// <summary>Whether a process runs the application with this recorded executable or packaged application ID.</summary>
+    internal static bool IsApp(uint processId, string path, string appUserModelId) =>
+        path.Length > 0 && string.Equals(CaptureSourceText.NormalizeLocalPath(ReadImagePath(processId)), path,
+            StringComparison.OrdinalIgnoreCase)
+        || appUserModelId.Length > 0 && string.Equals(CaptureSourceText.NormalizeAppUserModelId(ReadAppUserModelId(processId)),
+            appUserModelId, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// The packaged application ID of a process (GetApplicationUserModelId); null for a desktop process,
     /// which reports APPMODEL_ERROR_NO_APPLICATION.

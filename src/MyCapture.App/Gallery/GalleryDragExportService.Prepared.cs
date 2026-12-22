@@ -28,10 +28,16 @@ internal sealed partial class GalleryDragExportService
         /// <summary>Keeps the files although the gesture is over.</summary>
         internal void MarkPublished() => _published = true;
 
+        /// <summary>
+        /// Nothing was dropped. Browsers read the files while the pointer only passes over them, so a request
+        /// alone does not mean that a target took them.
+        /// </summary>
+        internal void MarkUnused() => _published = false;
+
         /// <summary>Hands the files to the target that asked for them, or null when they cannot be written.</summary>
         internal string[]? Deliver()
         {
-            if (_closed && _copying is null) return null;
+            if (_closed && !_published) return null;
             try
             {
                 string[] files = StartCopying().GetAwaiter().GetResult();

@@ -53,7 +53,7 @@ internal sealed class DocumentPathService
         if (!StillMatches(candidate) || BoundedNativeProbe.IsHungAppWindow(candidate.Handle)) return string.Empty;
         string path = SourceDocument.ResolvePath(appPath, candidate.Title, []);
         if (path.Length == 0 && SourceDocument.AppId(appPath) is "excel" or "winword" or "powerpnt")
-            path = OfficeDocumentPath.Read(candidate.Handle, SourceDocument.AppId(appPath), cancellation);
+            path = OfficeDocumentPath.Read(candidate.Handle, SourceDocument.AppId(appPath), candidate.Title, cancellation);
         if (path.Length == 0)
         {
             cancellation.ThrowIfCancellationRequested();

@@ -1,3 +1,4 @@
+using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -9,7 +10,7 @@ namespace MyCapture.Platform.Capture;
 /// <summary>Reads the object model of an existing Office window; never creates or activates Office.</summary>
 internal static class OfficeDocumentPath
 {
-    internal static string Read(IntPtr window, string appId, CancellationToken cancellation)
+    internal static string Read(IntPtr window, string appId, string title, CancellationToken cancellation)
     {
         var objects = new List<object>();
         try
@@ -40,8 +41,11 @@ internal static class OfficeDocumentPath
             };
             // FullName of an unsaved Office document can be just "Book1". Path must be present.
             string directory = Get(document, "Path") as string ?? string.Empty;
-            return directory.Length == 0 ? string.Empty
-                : CaptureSourceText.NormalizeLocalPath(Get(document, "FullName") as string);
+            if (directory.Length == 0) return string.Empty;
+            string name = Get(document, "FullName") as string ?? string.Empty;
+            string path = CaptureSourceText.NormalizeLocalPath(name);
+            // Microsoft 365 names a document in a OneDrive or SharePoint folder by its web address.
+            return path.Length > 0 ? path : SyncedDocument.LocalPath(name, title, OneDriveFolders.Read(), File.Exists);
 
             object Get(object target, string name)
             {
