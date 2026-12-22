@@ -46,6 +46,7 @@ internal sealed class PinTextSelectionView : Grid
     private int _activeRow;
     private int _activeColumn;
     private bool _hasCellSelection;
+    private bool _wholeRows, _wholeColumns;
     private bool _dragSelecting;
     private Point _dragPoint;
     private double _zoom = 1;
@@ -251,6 +252,31 @@ internal sealed class PinTextSelectionView : Grid
     internal (string Text, bool IncludesHeader)? TableExportSource() =>
         _table is { } table ? (table.ExportSource(), table.IncludesHeader) : null;
 
+    /// <summary>The modifiers that count for a press on a cell; the pin's own rule (<see cref="PinPressControl"/>).</summary>
+    internal Func<MouseButtonEventArgs, ModifierKeys>? PressModifiers { get; set; }
+
+    /// <summary>Raised by a double-click with Ctrl on a cell, which is then the selection.</summary>
+    internal event Action? CellCopyRequested;
+
+    /// <summary>Says which cell, rows or columns a copy took; null for everything and for an ordinary range.</summary>
+    internal string? CopiedNotice
+    {
+        get
+        {
+            const int maxCharacters = 24;
+            if (_table?.Copied is not { } copied) return null;
+            string name = copied.Name;
+            if (name.Length > maxCharacters)
+                name = name[..(char.IsHighSurrogate(name[maxCharacters - 1]) ? maxCharacters - 1 : maxCharacters)].TrimEnd() + "…";
+            return copied.Kind switch
+            {
+                PinTableSelection.CopiedKind.Rows => name.Length > 0 ? UiText.Format("Pin_CopyRowDone", name) : UiText.Format("Pin_CopyRowsDone", copied.Count),
+                PinTableSelection.CopiedKind.Columns => name.Length > 0 ? UiText.Format("Pin_CopyColumnDone", name) : UiText.Format("Pin_CopyColumnsDone", copied.Count),
+                _ => name.Length > 0 ? UiText.Format("Pin_CopyCellDone", name) : UiText.Get("Pin_CopyEmptyCellDone"),
+            };
+        }
+    }
+
     internal string? SelectedOriginalText
     {
         get
@@ -422,7 +448,9 @@ internal sealed class PinTextSelectionView : Grid
         else TextBox?.SelectAll();
     }
 
-    internal void SelectCells(int row, int column, int endRow, int endColumn)
+    /// <param name="wholeRows">Takes the rows of the range to their end; the view stays at the cell the keys are on.</param>
+    /// <param name="wholeColumns">Takes the columns of the range to their end; with both, the whole table.</param>
+    internal void SelectCells(int row, int column, int endRow, int endColumn, bool wholeRows = false, bool wholeColumns = false)
     {
         if (_table is null || TableGrid is null || _table.Rows.Count == 0 || _table.ColumnCount == 0) return;
         _anchorRow = Math.Clamp(row, 0, _table.Rows.Count - 1);
@@ -430,12 +458,17 @@ internal sealed class PinTextSelectionView : Grid
         _activeRow = Math.Clamp(endRow, 0, _table.Rows.Count - 1);
         _activeColumn = Math.Clamp(endColumn, 0, _table.ColumnCount - 1);
         _hasCellSelection = true;
-        _table.Select(_anchorRow, _anchorColumn, _activeRow, _activeColumn);
+        (_wholeRows, _wholeColumns) = (wholeRows, wholeColumns);
+        _table.Select(_anchorRow, _anchorColumn, _activeRow, _activeColumn, wholeRows, wholeColumns);
         TableGrid.CurrentCell = new DataGridCellInfo(TableGrid.Items[_activeRow], TableGrid.Columns[_activeColumn]);
         TableGrid.SelectedCells.Clear();
-        for (int selectedRow = Math.Min(_anchorRow, _activeRow); selectedRow <= Math.Max(_anchorRow, _activeRow); selectedRow++)
+        int firstRow = wholeColumns ? 0 : Math.Min(_anchorRow, _activeRow);
+        int lastRow = wholeColumns ? _table.Rows.Count - 1 : Math.Max(_anchorRow, _activeRow);
+        int firstColumn = wholeRows ? 0 : Math.Min(_anchorColumn, _activeColumn);
+        int lastColumn = wholeRows ? _table.ColumnCount - 1 : Math.Max(_anchorColumn, _activeColumn);
+        for (int selectedRow = firstRow; selectedRow <= lastRow; selectedRow++)
         {
-            for (int selectedColumn = Math.Min(_anchorColumn, _activeColumn); selectedColumn <= Math.Max(_anchorColumn, _activeColumn); selectedColumn++)
+            for (int selectedColumn = firstColumn; selectedColumn <= lastColumn; selectedColumn++)
             {
                 TableGrid.SelectedCells.Add(new DataGridCellInfo(TableGrid.Items[selectedRow], TableGrid.Columns[selectedColumn]));
             }
@@ -459,7 +492,7 @@ internal sealed class PinTextSelectionView : Grid
                 default: return;
             }
         }
-        if (extend && _hasCellSelection) SelectCells(_anchorRow, _anchorColumn, row, column);
+        if (extend && _hasCellSelection) SelectCells(_anchorRow, _anchorColumn, row, column, _wholeRows, _wholeColumns);
         else SelectCells(row, column, row, column);
     }
 
@@ -496,24 +529,41 @@ internal sealed class PinTextSelectionView : Grid
                 row += shift ? -1 : 1;
                 shift = false;
                 break;
+            case Key.Space when shift || control:
+                // As in a spreadsheet: Shift takes the rows of the selection, Ctrl its columns, one after the other everything.
+                SelectCells(_anchorRow, _anchorColumn, row, column, shift || _wholeRows, control || _wholeColumns);
+                return true;
             case Key.Space:
                 break;
             default:
                 return false;
         }
-        if (shift && _hasCellSelection) SelectCells(_anchorRow, _anchorColumn, row, column);
+        if (shift && _hasCellSelection) SelectCells(_anchorRow, _anchorColumn, row, column, _wholeRows, _wholeColumns);
         else SelectCells(row, column, row, column);
         return true;
     }
 
     private void OnTableMouseDown(object sender, MouseButtonEventArgs e)
     {
-        TableGrid!.Focus();
-        _dragPoint = e.GetPosition(TableGrid);
-        if (!SelectCellAt(_dragPoint, (Keyboard.Modifiers & ModifierKeys.Shift) != 0)) return;
-        _dragSelecting = TableGrid.CaptureMouse();
+        if (PressCellAt(e.GetPosition(TableGrid!), e)) e.Handled = true;
+    }
+
+    /// <summary>A press on the table: selects the cell, or copies it when it completes a double-click with Ctrl.</summary>
+    internal bool PressCellAt(Point point, MouseButtonEventArgs e)
+    {
+        ModifierKeys modifiers = PressModifiers?.Invoke(e) ?? Keyboard.Modifiers;
+        // Ctrl copies a cell for the window that is active, which focusing this one would change (PinPointerRules).
+        if ((modifiers & ModifierKeys.Control) == 0 || Window.GetWindow(this) is { IsActive: true }) TableGrid!.Focus();
+        _dragPoint = point;
+        if (!SelectCellAt(point, (modifiers & ModifierKeys.Shift) != 0)) return false;
+        if (e.ClickCount == 2 && (modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == ModifierKeys.Control)
+        {
+            CellCopyRequested?.Invoke();
+            return true;
+        }
+        _dragSelecting = TableGrid!.CaptureMouse();
         if (_dragSelecting) _dragScrollTimer!.Start();
-        e.Handled = true;
+        return true;
     }
 
     private void OnTableMouseMove(object sender, MouseEventArgs e)

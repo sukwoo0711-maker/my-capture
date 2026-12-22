@@ -12,6 +12,7 @@ internal sealed partial class PinTableSelection
     // Source spans retain complete cell values without duplicating the table for its preview.
     private readonly IReadOnlyList<CellRange[]> _cells;
     private CellSelection? _selection;
+    private bool _wholeRows, _wholeColumns;
     private bool _selectAll;
 
     internal PinTableSelection(string original)
@@ -97,6 +98,11 @@ internal sealed partial class PinTableSelection
                 return GetCellValue(selection.FirstRow, selection.FirstColumn);
             }
 
+            if (IsTruncated && (_wholeRows || _wholeColumns))
+            {
+                return ReadWhole(selection);
+            }
+
             var text = new StringBuilder();
             for (int row = selection.FirstRow; row <= selection.LastRow; row++)
             {
@@ -120,17 +126,26 @@ internal sealed partial class PinTableSelection
         }
     }
 
-    internal void Select(int row, int column, int endRow, int endColumn)
+    /// <param name="wholeRows">Takes the rows to their end, also past the columns shown.</param>
+    /// <param name="wholeColumns">Takes the columns to their end, also past the rows shown; with both, everything.</param>
+    internal void Select(int row, int column, int endRow, int endColumn, bool wholeRows = false, bool wholeColumns = false)
     {
+        if (wholeRows && wholeColumns)
+        {
+            SelectAll();
+            return;
+        }
+
         row = Math.Clamp(row, 0, RowCount - 1);
         endRow = Math.Clamp(endRow, 0, RowCount - 1);
         column = Math.Clamp(column, 0, ColumnCount - 1);
         endColumn = Math.Clamp(endColumn, 0, ColumnCount - 1);
         _selection = new(
-            Math.Min(row, endRow),
-            Math.Min(column, endColumn),
-            Math.Max(row, endRow),
-            Math.Max(column, endColumn));
+            wholeColumns ? 0 : Math.Min(row, endRow),
+            wholeRows ? 0 : Math.Min(column, endColumn),
+            wholeColumns ? RowCount - 1 : Math.Max(row, endRow),
+            wholeRows ? ColumnCount - 1 : Math.Max(column, endColumn));
+        (_wholeRows, _wholeColumns) = (wholeRows, wholeColumns);
         _selectAll = false;
     }
 
@@ -226,6 +241,71 @@ internal sealed partial class PinTableSelection
         return value.ToString();
     }
 
+    /// <summary>
+    /// The name of what a copy takes: the cell's text, or the first text of one whole row or column. Null for everything
+    /// and for an ordinary range.
+    /// </summary>
+    internal (CopiedKind Kind, int Count, string Name)? Copied
+    {
+        get
+        {
+            if (_selectAll || _selection is not { } selection) return null;
+            int rows = selection.LastRow - selection.FirstRow + 1, columns = selection.LastColumn - selection.FirstColumn + 1;
+            if (_wholeRows) return (CopiedKind.Rows, rows, rows == 1 ? NameOf(selection) : string.Empty);
+            if (_wholeColumns) return (CopiedKind.Columns, columns, columns == 1 ? NameOf(selection) : string.Empty);
+            return rows == 1 && columns == 1 ? (CopiedKind.Cell, 1, NameOf(selection)) : null;
+        }
+    }
+
+    private string NameOf(CellSelection selection)
+    {
+        for (int row = selection.FirstRow; row <= selection.LastRow; row++)
+        {
+            for (int column = selection.FirstColumn; column <= selection.LastColumn && column < Rows[row].Count; column++)
+            {
+                string[] words = Rows[row][column].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (words.Length > 0) return string.Join(' ', words);
+            }
+        }
+
+        return string.Empty;
+    }
+
+    // Rows and columns taken to their end go past the cells kept for the preview, so the source is read again.
+    private string ReadWhole(CellSelection selection)
+    {
+        int lastRow = _wholeColumns ? int.MaxValue : selection.LastRow;
+        int lastColumn = _wholeRows ? int.MaxValue : selection.LastColumn;
+        int index = _cells[selection.FirstRow][0].Start;
+        var text = new StringBuilder();
+        for (int row = selection.FirstRow; row <= lastRow; row++)
+        {
+            if (row > selection.FirstRow) text.Append("\r\n");
+            int column = 0;
+            char separator;
+            do
+            {
+                CellRange cell = ReadCellRange(_original, ref index);
+                separator = index < _original.Length ? _original[index++] : '\0';
+                if (column >= selection.FirstColumn && column <= lastColumn)
+                {
+                    if (column > selection.FirstColumn) text.Append('\t');
+                    AppendTsvCell(text, ReadCell(_original, cell, int.MaxValue, out _));
+                }
+
+                column++;
+            }
+            while (separator == '\t');
+
+            // A short row keeps its missing cells, as in a range.
+            text.Append('\t', Math.Max(0, selection.LastColumn - Math.Max(column - 1, selection.FirstColumn)));
+            if (separator == '\r' && index < _original.Length && _original[index] == '\n') index++;
+            if (index == _original.Length) break;
+        }
+
+        return text.ToString();
+    }
+
     private string GetCellValue(int row, int column) =>
         column < _cells[row].Length
             ? ReadCell(_original, _cells[row][column], int.MaxValue, out _)
@@ -243,6 +323,9 @@ internal sealed partial class PinTableSelection
         text.Append(value.Replace("\"", "\"\"", StringComparison.Ordinal));
         text.Append('"');
     }
+
+    /// <summary>What a copy takes, for the notice that names it.</summary>
+    internal enum CopiedKind { Cell, Rows, Columns }
 
     private readonly record struct CellRange(int Start, int Length, bool Quoted);
     private readonly record struct CellSelection(int FirstRow, int FirstColumn, int LastRow, int LastColumn);

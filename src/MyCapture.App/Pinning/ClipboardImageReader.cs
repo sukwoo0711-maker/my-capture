@@ -226,8 +226,7 @@ internal static class ClipboardImageReader
         Func<byte[], BitmapSource?> decodePng,
         Func<string, bool, Task<BitmapSource>> renderText,
         Func<uint, Task<CapturedAttempt>> captureSameGenerationFallback,
-        Func<string, Task<BitmapSource>>? renderMarkdown = null,
-        Func<string, Task<BitmapSource>>? readImageFile = null)
+        Func<string, Task<BitmapSource>>? renderMarkdown = null)
     {
         ArgumentNullException.ThrowIfNull(decodePng);
         ArgumentNullException.ThrowIfNull(renderText);
@@ -240,7 +239,7 @@ internal static class ClipboardImageReader
 
         if (captured.ImageFile is { } file)
         {
-            BitmapSource picture = await (readImageFile is null ? PinImageFile.ReadAsync(file) : readImageFile(file)).ConfigureAwait(false);
+            BitmapSource picture = await PinImageFile.ReadAsync(file).ConfigureAwait(false);
             return PinReadAttempt.Success(PinContent.FromImage(picture, provenance: CaptureProvenance.Create(documentPath: file)));
         }
 

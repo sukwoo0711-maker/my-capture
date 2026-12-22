@@ -259,6 +259,63 @@ public sealed partial class PinTextSelectionViewTests
     });
 
     [Fact]
+    public void ShiftSpaceTakesRowsAndCtrlSpaceColumnsAsInASpreadsheet() => StaTestHost.Run(() =>
+    {
+        using var culture = UiText.UseLanguage("en-US");
+        const string original = "a\tb\tc\r\nd\te\tf\r\ng\th\ti\r\n";
+        var view = new PinTextSelectionView(PinContent.FromText(Image(), original, true));
+        Layout(view);
+        DataGrid grid = view.TableGrid!;
+        view.SelectCells(1, 1, 1, 1);
+        Assert.Equal("‘e’ copied", view.CopiedNotice);
+
+        Assert.True(view.HandleTableNavigationKey(Key.Space, ModifierKeys.Shift));
+        Assert.Equal("d\te\tf", view.SelectedOriginalText);
+        Assert.Equal("Row ‘d’ copied", view.CopiedNotice);
+        Assert.Equal(3, grid.SelectedCells.Count);
+        Assert.Equal(1, grid.CurrentCell.Column.DisplayIndex); // The keys stay on their cell.
+        view.MoveCell(Key.Down, extend: true);
+        Assert.Equal("d\te\tf\r\ng\th\ti", view.SelectedOriginalText);
+        Assert.Equal("2 rows copied", view.CopiedNotice);
+        Assert.True(view.HandleTableNavigationKey(Key.Home, ModifierKeys.Shift | ModifierKeys.Control));
+        Assert.Equal("a\tb\tc\r\nd\te\tf", view.SelectedOriginalText);
+
+        view.SelectCells(1, 1, 1, 1);
+        Assert.True(view.HandleTableNavigationKey(Key.Space, ModifierKeys.Control));
+        Assert.Equal("b\r\ne\r\nh", view.SelectedOriginalText);
+        Assert.Equal("Column ‘b’ copied", view.CopiedNotice);
+        view.MoveCell(Key.Right, extend: true);
+        Assert.Equal("b\tc\r\ne\tf\r\nh\ti", view.SelectedOriginalText);
+        Assert.Equal("2 columns copied", view.CopiedNotice);
+        Assert.Equal(6, grid.SelectedCells.Count);
+        Assert.True(view.HandleTableNavigationKey(Key.Space, ModifierKeys.Shift));
+        Assert.Same(original, view.SelectedOriginalText);
+        Assert.Null(view.CopiedNotice);
+        view.MoveCell(Key.Left, extend: false);
+        Assert.Equal("e", view.SelectedOriginalText);
+        Assert.Single(grid.SelectedCells);
+    });
+
+    [Fact]
+    public void SelectingAWholeRowOrColumnKeepsTheViewWhereItIs() => StaTestHost.Run(() =>
+    {
+        string row = string.Join('\t', Enumerable.Repeat("a cell wide enough to scroll", 12));
+        var view = new PinTextSelectionView(PinContent.FromText(Image(), string.Join("\r\n", Enumerable.Repeat(row, 40)), true));
+        WithHostedView(view, () =>
+        {
+            ScrollViewer scroll = Descendants<ScrollViewer>(view.TableGrid!).First();
+            view.SelectCells(0, 0, 0, 0);
+            foreach (ModifierKeys modifiers in new[] { ModifierKeys.Shift, ModifierKeys.Control })
+            {
+                Assert.True(view.HandleTableNavigationKey(Key.Space, modifiers));
+                view.UpdateLayout();
+                Assert.Equal((0, 0), (scroll.HorizontalOffset, scroll.VerticalOffset));
+            }
+            Assert.True(scroll.ScrollableWidth > 0 && scroll.ScrollableHeight > 0);
+        });
+    });
+
+    [Fact]
     public void TableDragBeyondViewportScrollsAndExtendsSelection() => StaTestHost.Run(() =>
     {
         string original = string.Join("\r\n", Enumerable.Range(0, 20).Select(index => $"row{index}"));
