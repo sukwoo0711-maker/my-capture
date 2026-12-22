@@ -565,7 +565,7 @@ public sealed class RecoverableLibraryServiceTests
             return reloaded;
         }
     }
-    private sealed class FakeTrash(string root) : IRecoverableTrash
+    internal sealed class FakeTrash(string root) : IRecoverableTrash
     {
         private readonly WindowsRecycleBin _identity = new();
         public bool FailRecycle { get; set; }

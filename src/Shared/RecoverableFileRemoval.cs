@@ -292,18 +292,22 @@ public sealed class RecoverableFileRemoval
             if (!ancestor.Exists || (ancestor.Attributes & FileAttributes.ReparsePoint) == 0) continue;
             // Redirected Windows profiles are supported. Resolve the parent by handle while
             // retaining the final component itself (which may be an owned link).
-            string parent = Path.GetDirectoryName(path)!;
-            using SafeFileHandle handle = CreateFileW(NativePath(parent), 0, 7, 0, 3, 0x02000000, 0);
-            if (handle.IsInvalid) throw new IOException("Cannot resolve the cleanup parent.");
-            var buffer = new System.Text.StringBuilder(32768);
-            uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0);
-            if (length == 0 || length >= buffer.Capacity) throw new IOException("Cannot resolve the cleanup parent.");
-            string resolved = buffer.ToString();
-            if (resolved.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) resolved = @"\\" + resolved.Substring(8);
-            else if (resolved.StartsWith(@"\\?\", StringComparison.Ordinal)) resolved = resolved.Substring(4);
-            return Path.Combine(resolved, Path.GetFileName(path));
+            return Path.Combine(FinalPath(Path.GetDirectoryName(path)!), Path.GetFileName(path));
         }
         return path;
+    }
+
+    /// <summary>The path of an existing directory without the links on the way to it.</summary>
+    internal static string FinalPath(string directory)
+    {
+        using SafeFileHandle handle = CreateFileW(NativePath(directory), 0, 7, 0, 3, 0x02000000, 0);
+        if (handle.IsInvalid) throw new IOException("Cannot resolve the linked directory.");
+        var buffer = new System.Text.StringBuilder(32768);
+        uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0);
+        if (length == 0 || length >= buffer.Capacity) throw new IOException("Cannot resolve the linked directory.");
+        string resolved = buffer.ToString();
+        if (resolved.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return @"\\" + resolved.Substring(8);
+        return resolved.StartsWith(@"\\?\", StringComparison.Ordinal) ? resolved.Substring(4) : resolved;
     }
 
     // Native handle validation must support long staging paths even when the caller's
