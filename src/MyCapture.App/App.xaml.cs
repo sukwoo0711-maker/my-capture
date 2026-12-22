@@ -1548,11 +1548,8 @@ public partial class App : Application
         try
         {
             QuickAccessCardActions actions = CreateQuickAccessActions(record, () => card);
-            card = new QuickAccessWindow(image, actions.Copy, actions.Edit, actions.Pin, actions.Save, actions.Library,
-                actions.Export, targetMonitor: monitor, copyText: actions.CopyText,
-                copiedToClipboard: copied == CaptureCopyResult.Copied,
-                firstCaptureTip: _settings.General.FirstCaptureTipShown ? null : UiText.Get("Onboard_FirstCaptureTip"),
-                keyboardRouter: _receiptKeyboard);
+            card = QuickAccessWindow.ForSavedCapture(image, actions, copied == CaptureCopyResult.Copied, monitor,
+                _settings.General.FirstCaptureTipShown ? null : UiText.Get("Onboard_FirstCaptureTip"), _receiptKeyboard);
             if (copied == CaptureCopyResult.KeptNewer) card.ReportKeptCopy();
             else if (copied == CaptureCopyResult.Failed) card.ReportFailedCopy();
             if (invitation is not null) AttachStoreRatingInvitation(card, invitation);
@@ -1615,7 +1612,8 @@ public partial class App : Application
                 Core.Capture.CaptureProvenance.FromRecord(record), copied: link.OnClipboardCopy),
             bitmap => _pins?.PinImage(bitmap, Core.Capture.CaptureProvenance.FromRecord(record), link),
             async bitmap => (await saver.QuickSaveAsync(bitmap, record.SourcePageUrl)).Status == PinSaveStatus.Saved,
-            record.SourcePageUrl, new GalleryDragExportService(queue));
+            record.SourcePageUrl, new GalleryDragExportService(queue),
+            () => ReferenceEquals(_currentRecord, record) && _overlay?.CurrentEditor is not null ? null : record);
         var actions = CreateActions(PinCaptureLink.From(record));
         return new QuickAccessCardActions(() => CreateActions(CurrentPinLink(record)).CopyAsync(),
             () =>
@@ -1640,7 +1638,8 @@ public partial class App : Application
                     RecordStoreRatingTextCopy(outcome.Status);
                     return outcome;
                 }
-                : null);
+                : null,
+            actions.DragAsync);
     }
 
     /// <summary>

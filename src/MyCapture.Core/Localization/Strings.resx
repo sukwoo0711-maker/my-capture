@@ -3407,6 +3407,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="QuickAccess.SaveFailed" xml:space="preserve"><value>저장하지 못했습니다 · {0}로 다시 시도</value></data>
   <data name="QuickAccess.CopyTextFailed" xml:space="preserve"><value>텍스트를 복사하지 못했습니다 · {0}로 다시 시도</value></data>
   <data name="QuickAccess.DragFailed" xml:space="preserve"><value>파일을 준비하지 못했습니다 · 다시 끌어서 시도</value></data>
+  <data name="QuickAccess.DragAgain" xml:space="preserve"><value>파일이 준비되었습니다 · 다시 끌어서 놓기</value></data>
   <data name="QuickAccess.KeepLabel" xml:space="preserve"><value>자동으로 닫지 않음</value></data>
   <data name="QuickAccess.KeepName" xml:space="preserve"><value>자동으로 닫지 않음</value></data>
   <data name="Hotkey.Clear" xml:space="preserve"><value>지우기</value></data>
