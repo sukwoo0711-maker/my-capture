@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.IO;
+using System.Windows.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Pinning;
@@ -189,8 +190,14 @@ public sealed class PracticeShellTests
         finally { guide.Close(); }
     });
 
-    [Fact]
-    public void CompletingTheFirstPinPersistsFirstRunWithoutApplyingUnseenStartupOrOcrChoices() => StaTestHost.Run(() =>
+    [Theory]
+    [InlineData("pinned", true, 1)]
+    [InlineData("pinned", false, 1)]
+    [InlineData("skipped", true, 1)]
+    [InlineData("skipped", false, 1)]
+    [InlineData("closed during the full practice", true, 1)]
+    [InlineData("closed before the choice", true, 0)]
+    public void TheFirstPinAppliesTheStartupChoiceItShowedButNoUnseenChoice(string route, bool start, int applied) => StaTestHost.Run(() =>
     {
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         string root = OwnedTestDirectory.Create("first-pin-unseen-choices-");
@@ -205,6 +212,7 @@ public sealed class PracticeShellTests
             Ocr = { Quality = OcrQuality.Fast, UpscaleFactor = 1 },
         };
         var app = (App)RuntimeHelpers.GetUninitializedObject(typeof(App));
+        typeof(DispatcherObject).GetField("_dispatcher", flags)!.SetValue(app, Dispatcher.CurrentDispatcher);
         typeof(App).GetField("_settings", flags)!.SetValue(app, settings);
         typeof(App).GetField("_services", flags)!.SetValue(app, services);
         typeof(App).GetField("_launchedFirstRun", flags)!.SetValue(app, true);
@@ -216,26 +224,46 @@ public sealed class PracticeShellTests
         {
             Assert.True(guide.IsFirstPinExperience);
             Assert.False(guide.PreferencesShown);
-            guide.StartAtSignInCheck.IsChecked = true;
+            guide.StartAtSignInCheck.IsChecked = start;
             guide.AccurateOcrCheck.IsChecked = true;
-            guide.FirstPin.BeginAttempt(42);
-            PracticeSignals.Publish(new(PracticeEventKind.PinOpened, Guid.Empty, ClipboardSequence: 42,
-                LogicalPinId: Guid.NewGuid(), WindowPinId: Guid.NewGuid()));
-            Assert.Equal(FirstPinState.Pinned, guide.FirstPin.State);
-            PracticeJourneyDriver.Click(guide.TryNowButton);
-            Assert.Equal(WelcomeOutcome.FirstPinCompleted, guide.Outcome);
+            if (route == "pinned")
+            {
+                guide.FirstPin.BeginAttempt(42);
+                PracticeSignals.Publish(new(PracticeEventKind.PinOpened, Guid.Empty, ClipboardSequence: 42,
+                    LogicalPinId: Guid.NewGuid(), WindowPinId: Guid.NewGuid()));
+                Assert.Equal(FirstPinState.Pinned, guide.FirstPin.State);
+                PracticeJourneyDriver.Click(guide.TryNowButton);
+            }
+            else if (route == "skipped")
+            {
+                PracticeJourneyDriver.Click(guide.SkipButton);
+                PracticeJourneyDriver.Click(guide.TryNowButton);
+            }
+            else
+            {
+                if (route == "closed during the full practice")
+                {
+                    PracticeJourneyDriver.Click(guide.SkipButton);
+                    PracticeJourneyDriver.Click(guide.FullPracticeButton);
+                    Assert.False(guide.PreferencesShown);
+                }
+                guide.Close();
+            }
+            typeof(App).GetField("_preparingExit", flags)!.SetValue(app, true); // The library it asks for next is not under test.
+            Assert.Equal(route == "pinned" ? WelcomeOutcome.FirstPinCompleted : WelcomeOutcome.Closed, guide.Outcome);
             Assert.False(settings.General.IsFirstRun);
-            Assert.False(settings.General.LaunchAtLogin);
+            Assert.Equal(start && applied > 0, settings.General.LaunchAtLogin);
             Assert.Equal(OcrQuality.Fast, settings.Ocr.Quality);
             Assert.Equal(1, settings.Ocr.UpscaleFactor);
             AppSettings saved = store.Load();
             Assert.False(saved.General.IsFirstRun);
-            Assert.False(saved.General.LaunchAtLogin);
+            Assert.Equal(start && applied > 0, saved.General.LaunchAtLogin);
             Assert.Equal(OcrQuality.Fast, saved.Ocr.Quality);
             Assert.Equal(1, saved.Ocr.UpscaleFactor);
-            Assert.Equal(0, startup.Requests);
+            Assert.Equal(applied, startup.Requests);
+            Assert.Equal(start && applied > 0, startup.IsEnabled());
             Assert.Null(typeof(App).GetField("_onboardingWindow", flags)!.GetValue(app));
-            Assert.Equal(AfterWelcome.Nothing, FirstRunPlan.Next(guide.Outcome));
+            Assert.Equal(route == "pinned" ? AfterWelcome.Nothing : AfterWelcome.OpenLibrary, FirstRunPlan.Next(guide.Outcome));
         }
         finally
         {
@@ -282,9 +310,10 @@ public sealed class PracticeShellTests
 
     private sealed class RecordingStartup : IStartupRegistration
     {
+        private bool _enabled;
         internal int Requests { get; private set; }
-        public bool IsEnabled() => false;
-        public StartupApplyResult Apply(bool desiredEnabled) { Requests++; return StartupApplyResult.Ok(desiredEnabled); }
+        public bool IsEnabled() => _enabled;
+        public StartupApplyResult Apply(bool desiredEnabled) { Requests++; _enabled = desiredEnabled; return StartupApplyResult.Ok(desiredEnabled); }
         public bool ReconcileOnStartup(bool settingEnabled) { Requests++; return false; }
     }
 }

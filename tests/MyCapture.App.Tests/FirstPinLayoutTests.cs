@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -6,6 +7,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using MyCapture.App.Diagnostics;
 using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
 using MyCapture.Core.Primitives;
@@ -205,6 +207,70 @@ public sealed class FirstPinLayoutTests(ITestOutputHelper output)
         }
         finally { guide.Close(); }
     });
+
+    [Theory]
+    [InlineData("ko-KR", true, 1)]
+    [InlineData("en-US", true, 1)]
+    [InlineData("ko-KR", false, 1)]
+    [InlineData("en-US", false, 1.5)]
+    [InlineData("ko-KR", true, 1.5)]
+    public void TheLastFirstPinPageOffersStartAtSignIn(string language, bool pinned, double textScale) => StaTestHost.Run(() =>
+    {
+        using var culture = UiText.UseLanguage(language);
+        WelcomeWindow guide = Create(AppTheme.GlassLight, new WelcomeOptions
+        {
+            FirstPinExperience = true, TextScale = textScale, ReducedMotion = true,
+        });
+        try
+        {
+            guide.Show();
+            Drain(guide);
+            Assert.False(guide.StartAtSignInCheck.IsVisible || guide.StartAtSignInShown);
+            if (pinned)
+            {
+                guide.FirstPin.BeginAttempt(42);
+                Assert.True(guide.Notify(new(PracticeEventKind.PinOpened, guide.Session.Id, ClipboardSequence: 42,
+                    LogicalPinId: Guid.NewGuid(), WindowPinId: Guid.NewGuid())));
+            }
+            else PracticeJourneyDriver.Click(guide.SkipButton);
+            Drain(guide);
+            Assert.True(guide.StartAtSignInCheck.IsVisible && guide.StartAtSignInCheck.IsChecked == true && guide.StartAtSignInShown);
+            Assert.False(guide.AccurateOcrCheck.IsVisible || guide.AccurateOcrHelp.IsVisible);
+            AssertInside(guide, guide.StartAtSignInCheck);
+            AssertInside(guide, guide.FullPracticeButton);
+            AssertInside(guide, guide.TryNowButton);
+            Assert.True(guide.StartAtSignInCheck.TranslatePoint(new Point(), guide).Y
+                >= guide.InstructionBlock.TranslatePoint(new Point(0, guide.InstructionBlock.ActualHeight), guide).Y);
+            SaveEvidence(guide, $"first-pin-{(pinned ? "pinned" : "skipped")}-{language}-{textScale * 100:0}.png");
+
+            // Its state carries over to the last page of the full practice, which has every choice.
+            guide.StartAtSignInCheck.IsChecked = false;
+            PracticeJourneyDriver.Click(guide.FullPracticeButton);
+            Drain(guide);
+            Assert.False(guide.StartAtSignInCheck.IsVisible);
+            guide.Session.StartGroup(PracticeStep.A1);
+            PracticeJourneyDriver.AdvanceTo(guide.Session, PracticeStep.Results);
+            Drain(guide);
+            Assert.True(guide.StartAtSignInCheck.IsVisible && guide.AccurateOcrCheck.IsVisible && guide.AccurateOcrHelp.IsVisible);
+            Assert.False(guide.StartAtSignIn);
+        }
+        finally { guide.Close(); }
+    });
+
+    private static void SaveEvidence(WelcomeWindow guide, string name)
+    {
+        string? requested = Environment.GetEnvironmentVariable("MYCAPTURE_THEME_PREVIEW_EVIDENCE");
+        if (string.IsNullOrWhiteSpace(requested)) return;
+        // Past the window's entrance.
+        for (DateTime settled = DateTime.UtcNow.AddMilliseconds(600); DateTime.UtcNow < settled;) Drain(guide);
+        var content = (FrameworkElement)guide.Content;
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(guide);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using FileStream stream = File.Create(DiagnosticOutputPaths.Child(DiagnosticOutputPaths.Create(requested), name));
+        encoder.Save(stream);
+    }
 
     private static WelcomeWindow Create(AppTheme theme, WelcomeOptions options)
     {
