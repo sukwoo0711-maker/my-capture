@@ -1,11 +1,14 @@
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Pinning;
+using MyCapture.App.Themes;
+using MyCapture.Core.Localization;
 using MyCapture.Core.Pin;
 using MyCapture.Core.Settings;
 using MyCapture.Core.Storage;
@@ -152,6 +155,55 @@ public sealed class PinSessionShutdownTests
         });
 
     [Fact]
+    public Task LostRendering_KeepsPinsAsksWithoutAWindowAndStartsTheAppAgain() =>
+        Isolated(nameof(LostRendering_KeepsPinsAsksWithoutAWindowAndStartsTheAppAgain), () => LoseRendering(startAgain: true));
+
+    [Fact]
+    public Task LostRendering_CancelOnlyEndsTheApp() =>
+        Isolated(nameof(LostRendering_CancelOnlyEndsTheApp), () => LoseRendering(startAgain: false));
+
+    /// <summary>
+    /// WPF's render thread really ends here, as a failing graphics driver ends it. Every window of the process
+    /// stays blank from then on and reports the failure again whenever it opens, moves or closes.
+    /// </summary>
+    private static void LoseRendering(bool startAgain)
+    {
+        using var fixture = new ShutdownFixture();
+        StartupSuppressedApp app = fixture.App;
+        MethodInfo handler = typeof(MyCapture.App.App).GetMethod("OnDispatcherUnhandledException",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        app.DispatcherUnhandledException += (sender, e) => handler.Invoke(app, [sender, e]);
+        string instance = @"Local\MyCapture.RenderTest." + Guid.NewGuid().ToString("N");
+        fixture.SetAppField("_singleInstanceMutex", new Mutex(initiallyOwned: true, instance));
+        PinWindow pin = fixture.OpenPin();
+        pin.State.SetZoom(1.9);
+        var messages = new List<string>();
+        int dialogs = -1;
+        double saved = 0;
+        app.AskToStartAgain = message =>
+        {
+            messages.Add(message);
+            dialogs = app.Windows.OfType<ThemedDialog>().Count();
+            saved = Assert.Single(fixture.Store.Load()).Pin.Zoom;
+            return startAgain;
+        };
+        var started = new List<(string File, string Arguments, bool Earlier)>();
+        app.StartProcess = command => started.Add((command.FileName, command.Arguments, Mutex.TryOpenExisting(instance, out _)));
+
+        EndRenderThread();
+        app.Dispatcher.BeginInvoke(new Action(() =>
+            throw Marshal.GetExceptionForHR(unchecked((int)0x88980406))!));
+        fixture.WaitForExit();
+
+        Assert.Equal([UiText.Get("Dialog.RenderingLost")], messages);
+        Assert.Equal(0, dialogs);
+        Assert.Equal(1.9, saved);
+        Assert.True(pin.IsClosed);
+        // The next process finds no earlier one, so it becomes the resident app, in the tray.
+        Assert.Equal(startAgain ? [(Environment.ProcessPath!, "--background", false)] : [], started);
+    }
+
+    [Fact]
     public Task SessionEnding_SavesAfterExistingHandlersAndSurvivesFrameworkClosure() =>
         Isolated(nameof(SessionEnding_SavesAfterExistingHandlersAndSurvivesFrameworkClosure), () =>
         {
@@ -230,6 +282,22 @@ public sealed class PinSessionShutdownTests
 
     private static Task Isolated(string name, Action verify) =>
         SettingsThemePreviewTests.RunIsolated(name, verify, typeof(PinSessionShutdownTests));
+
+    /// <summary>Sends WPF's render thread a command it does not know. It gives up, for the whole process.</summary>
+    private static void EndRenderThread()
+    {
+        const BindingFlags any = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        Type context = typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext", throwOnError: true)!;
+        object current = context.GetMethod("From", any, [typeof(Dispatcher)])!.Invoke(null, [Dispatcher.CurrentDispatcher])!;
+        object channel = context.GetProperty("Channel", any)!.GetValue(current)!;
+        byte[] command = Enumerable.Repeat((byte)0xEE, 16).ToArray();
+        Marshal.ThrowExceptionForHR(SendCommand(command, command.Length, false,
+            (IntPtr)channel.GetType().GetField("_hChannel", any)!.GetValue(channel)!));
+        channel.GetType().GetMethod("Commit", any)!.Invoke(channel, null);
+    }
+
+    [DllImport("wpfgfx_cor3.dll", EntryPoint = "MilResource_SendCommand")]
+    private static extern int SendCommand(byte[] command, int size, [MarshalAs(UnmanagedType.Bool)] bool separate, IntPtr channel);
 
     private static SessionEndingCancelEventArgs SessionEndingArgs(ReasonSessionEnding reason)
     {

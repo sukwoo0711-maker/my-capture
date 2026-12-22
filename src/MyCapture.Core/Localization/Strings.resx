@@ -3446,6 +3446,8 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Tools.StepNumber" xml:space="preserve"><value>단계 번호</value></data>
   <data name="Dialog.Access" xml:space="preserve"><value>선택한 파일이나 폴더에 접근할 수 없습니다. 접근 권한을 확인하거나 다른 위치를 선택하십시오.</value></data>
   <data name="Dialog.AppFailure" xml:space="preserve"><value>작업을 완료할 수 없습니다</value></data>
+  <data name="Dialog.RenderingLost" xml:space="preserve"><value>그래픽 장치 오류로 MyCapture 창을 더 표시할 수 없습니다. 확인을 누르면 MyCapture를 다시 시작하고, 취소를 누르면 종료합니다. 저장하지 않은 편집 내용은 다음에 시작할 때 편집 초안에서 복구할 수 있습니다.</value></data>
+  <data name="Dialog.Repeated" xml:space="preserve"><value>같은 오류가 {0}번 더 발생했습니다.</value></data>
   <data name="Dialog.Cancel" xml:space="preserve"><value>취소</value></data>
   <data name="Dialog.Close" xml:space="preserve"><value>닫기</value></data>
   <data name="Feedback.Dismiss" xml:space="preserve"><value>알림 닫기</value></data>
