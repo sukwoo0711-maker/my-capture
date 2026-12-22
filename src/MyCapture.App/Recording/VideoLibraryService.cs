@@ -690,9 +690,15 @@ internal sealed class VideoLibraryService
         ValidateDecodedTimeline(info, record, record.DurationMs, allowShorterThanExpected: true);
         RecordingAudioExpectation? expectedAudio = record.ExpectedAudio is bool present
             ? new(present, present ? 48_000 : 0, present ? 2 : 0)
-            : CaptureCompletionProbeForTest is null ? RecordingAudioExpectation.FromSource(stagePath) : null;
+            : CaptureCompletionProbeForTest is not null ? null
+            : interrupted ? RecordingAudioExpectation.FromInterrupted(stagePath) : RecordingAudioExpectation.FromSource(stagePath);
         if (expectedAudio is { Present: true })
-            await Task.Run(() => expectedAudio.Validate(stagePath, info.DurationMs, cancellationToken), cancellationToken);
+        {
+            await Task.Run(
+                () => expectedAudio.Validate(stagePath, info.DurationMs, cancellationToken, mayEndEarly: interrupted),
+                cancellationToken);
+        }
+
         record.ExpectedAudio ??= expectedAudio?.Present;
         return info;
     }
@@ -708,7 +714,8 @@ internal sealed class VideoLibraryService
         double expectedDurationMs,
         CancellationToken cancellationToken,
         bool allowShorterThanExpected = false,
-        RecordingAudioExpectation? expectedAudio = null)
+        RecordingAudioExpectation? expectedAudio = null,
+        bool soundMayEndEarly = false)
     {
         if (FindConclusiveFileDefect(stagePath) is { } defect)
         {
@@ -734,7 +741,12 @@ internal sealed class VideoLibraryService
 
         ValidateDecodedTimeline(info, record, expectedDurationMs, allowShorterThanExpected);
         if (expectedAudio is { Present: true })
-            await Task.Run(() => expectedAudio.Validate(stagePath, info.DurationMs, cancellationToken), cancellationToken);
+        {
+            await Task.Run(
+                () => expectedAudio.Validate(stagePath, info.DurationMs, cancellationToken, soundMayEndEarly),
+                cancellationToken);
+        }
+
         return info;
     }
 
@@ -931,8 +943,8 @@ internal sealed class VideoLibraryService
                     : _abandonedCaptureProbeForTest(writing);
                 RecordingAudioExpectation? expectedAudio = recovered.ExpectedAudio is bool present
                     ? new(present, present ? 48_000 : 0, present ? 2 : 0)
-                    : _abandonedCaptureProbeForTest is null ? RecordingAudioExpectation.FromSource(writing) : null;
-                expectedAudio?.Validate(writing, mediaInfo.DurationMs);
+                    : _abandonedCaptureProbeForTest is null ? RecordingAudioExpectation.FromInterrupted(writing) : null;
+                expectedAudio?.Validate(writing, mediaInfo.DurationMs, mayEndEarly: true);
                 recovered.ExpectedAudio ??= expectedAudio?.Present;
                 int framesPerSecond = recovered.FrameRate is >= 1 and <= 120
                     ? recovered.FrameRate
@@ -1086,7 +1098,9 @@ internal sealed class VideoLibraryService
                         allowShorterThanExpected: true,
                         expectedAudio: recovered.ExpectedAudio is bool present
                             ? new(present, present ? 48_000 : 0, present ? 2 : 0)
-                            : RecordingAudioExpectation.FromSource(publicationCandidate))
+                            : RecordingAudioExpectation.FromInterrupted(publicationCandidate),
+                        // A recovered recording may have broken off; refusing it would not bring the rest back.
+                        soundMayEndEarly: true)
                     .GetAwaiter()
                     .GetResult();
                 recovered.DurationMs = playable.DurationMs;

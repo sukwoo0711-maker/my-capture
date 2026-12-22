@@ -30,9 +30,26 @@ internal sealed record RecordingAudioExpectation(bool Present, int SampleRate, i
         catch (Exception error) { throw new RecordingAudioPreservationException(error); }
     }
 
+    /// <summary>
+    /// What is left of the sound of a recording that broke off. It reaches the file a little after the
+    /// picture it belongs to, so it can end earlier or be missing; the picture is kept either way.
+    /// </summary>
+    internal static RecordingAudioExpectation FromInterrupted(string source)
+    {
+        RecordingAudioExpectation found = FromSource(source);
+        if (!found.Present) return found;
+        try
+        {
+            using var reader = new MediaFoundationAudioReader(source);
+            return reader.ReadNext() is null ? new(false, 0, 0) : found;
+        }
+        catch (Exception error) { throw new RecordingAudioPreservationException(error); }
+    }
+
     internal bool IsValid => Present ? SampleRate == 48_000 && Channels == 2 : SampleRate == 0 && Channels == 0;
 
-    internal void Validate(string result, double durationMs, CancellationToken token = default)
+    /// <param name="mayEndEarly">A recording that broke off: its sound can stop before its picture.</param>
+    internal void Validate(string result, double durationMs, CancellationToken token = default, bool mayEndEarly = false)
     {
         if (!IsValid) throw new RecordingAudioPreservationException();
         if (!Present) return;
@@ -50,6 +67,7 @@ internal sealed record RecordingAudioExpectation(bool Present, int SampleRate, i
             const long codecFrameTicks = 1_024L * 10_000_000 / 48_000;
             if (Math.Abs(first.Timestamp100ns) > codecFrameTicks)
                 throw new InvalidDataException("The completed audio does not decode at the start.");
+            if (mayEndEarly) return;
             double expectedEnd = durationMs * 10_000;
             bool CoversEnd(DecodedAudioBlock block) => block.Timestamp100ns <= expectedEnd
                 && block.EndTimestamp100ns + codecFrameTicks >= expectedEnd;
