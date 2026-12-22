@@ -99,6 +99,14 @@ public static class SourceDocument
         }
     }
 
+    /// <summary>Whether a document window's title starts with the file's name, with or without its extension.</summary>
+    internal static bool TitleNames(string? title, string path)
+    {
+        string text = (title ?? string.Empty).TrimStart(' ', '*', '●', '•'), name = Path.GetFileNameWithoutExtension(path);
+        return name.Length > 0 && text.StartsWith(name, StringComparison.OrdinalIgnoreCase)
+            && (text.Length == name.Length || !char.IsLetterOrDigit(text[name.Length]));
+    }
+
     public static string ShortenPath(string path, int maxLength)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxLength, 5);

@@ -60,6 +60,27 @@ public sealed class WindowSourceServiceTests
         Assert.Equal(0u, SourceAppResolver.ResolveContentProcess("ApplicationFrameWindow", 12, () => [12, 12]));
     }
 
+    [Fact]
+    public void SyncedFoldersComeFromWhatTheOneDriveClientRecorded()
+    {
+        SyncedFolder? Read(params (string Name, string Value)[] values) =>
+            OneDriveFolders.Create(name => values.FirstOrDefault(value => value.Name == name).Value);
+
+        Assert.Equal(new SyncedFolder("https://d.docs.live.net", @"C:\Users\min\OneDrive", "0A1B2C3D4E5F6071"),
+            Read(("LibraryType", "personal"), ("UrlNamespace", "https://d.docs.live.net"), ("MountPoint", @"C:\Users\min\OneDrive"),
+                ("CID", "0A1B2C3D4E5F6071")));
+        // A work account records an ID as well, but its addresses do not contain it.
+        const string work = "https://contoso-my.sharepoint.com/personal/min_contoso_com/Documents/";
+        Assert.Equal(new SyncedFolder(work, @"C:\Users\min\OneDrive - Contoso"),
+            Read(("LibraryType", "mysite"), ("UrlNamespace", work), ("MountPoint", @"C:\Users\min\OneDrive - Contoso"),
+                ("CID", "5f1d6c1e-0000-4c4c-9a9a-2b2b2b2b2b2b")));
+        Assert.Null(Read(("UrlNamespace", work)));
+        Assert.Null(Read(("MountPoint", @"C:\Users\min\OneDrive")));
+        Assert.Null(Read(("UrlNamespace", work), ("MountPoint", "OneDrive")));
+        // Whatever this PC has, reading it never fails and gives folders on a disk.
+        Assert.All(OneDriveFolders.Read(), folder => Assert.True(Path.IsPathFullyQualified(folder.LocalFolder)));
+    }
+
     [Theory]
     [InlineData("CabinetWClass", true)]
     [InlineData("cabinetwclass", true)]
