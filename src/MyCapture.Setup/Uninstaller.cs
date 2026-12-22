@@ -61,7 +61,7 @@ public static class Uninstaller
                 if (options.TestRegistryKey != null && (options.TestRegistryKey != manifest.TestRegistryKey || !PathSafety.Equal(options.TestStartMenu, manifest.TestStartMenu)))
                     throw new SetupException(30, "Uninstall test targets do not match the installed ownership manifest.");
                 progress.Stage(SetupStage.StoppingApplication);
-                AppProcesses.Stop(Path.Combine(root, "MyCapture.exe"), false, true, message => log.Write("INFO", message));
+                AppProcesses.Stop(Path.Combine(root, "MyCapture.exe"), false, true, message => log.Write("INFO", message), progress: progress);
                 FileRemoval.RemoveStaleWorkers(message => log.Write("INFO", message));
                 progress.Stage(SetupStage.PreparingRemoval);
                 string workerRoot = Path.Combine(Path.GetTempPath(), FileRemoval.WorkerPrefix + Guid.NewGuid().ToString("N"));

@@ -164,7 +164,7 @@ public sealed class Installer
         {
             FileRemoval.RemoveStaleWorkers(Info);
             progress.Stage(SetupStage.StoppingApplication);
-            AppProcesses.Stop(Path.Combine(installRoot, "MyCapture.exe"), update != null, false, Info);
+            AppProcesses.Stop(Path.Combine(installRoot, "MyCapture.exe"), update != null, false, Info, progress: progress);
             // install.ps1 preserves unmanifested files only for updater sessions. A direct
             // reinstall replaces the whole root and then deletes the previous tree.
             if (update != null) PathSafety.PreserveUserFiles(installRoot, stage);

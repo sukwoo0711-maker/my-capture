@@ -92,7 +92,14 @@ public partial class App
 
     /// <summary>Store API can install after this gate; the app remains alive to show progress.</summary>
     internal Task<bool> PrepareForStoreUpdateAsync() => PrepareForAppExitAsync(AppExitReason.StoreUpdate);
-    internal async Task<bool> RequestSafeShutdownAsync()
+
+    private Task<bool>? _safeShutdown;
+
+    /// <summary>One exit at a time: another request, from the tray or from setup, gets the answer of the first.</summary>
+    internal Task<bool> RequestSafeShutdownAsync() =>
+        _safeShutdown is { } exit && (!exit.IsCompleted || _shutdownRequested) ? exit : _safeShutdown = ExitSafelyAsync();
+
+    private async Task<bool> ExitSafelyAsync()
     {
         await StopLegacyImportForExitAsync();
         if (_storeInstallationPending) return false;

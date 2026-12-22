@@ -122,6 +122,52 @@ public sealed class SetupWindowTests
         });
     }
 
+    [Theory]
+    [InlineData("ko-KR", 1F, "취소", "강제 종료")][InlineData("ko-KR", 1.5F, "취소", "강제 종료")][InlineData("ko-KR", 2F, "취소", "강제 종료")]
+    [InlineData("en-US", 1F, "Cancel", "Force close")][InlineData("en-US", 2F, "Cancel", "Force close")]
+    public void AnAppThatStaysOpenIsLeftToThePersonInTheSetupWindow(string culture, float scale, string cancel, string force)
+    {
+        Fixture.Sta(() =>
+        {
+            Thread.CurrentThread.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            var log = new SetupLog(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "setup-window-close.log"), AppDomain.CurrentDomain.BaseDirectory, true, false);
+            foreach (string pressed in new[] { "finish", "forceClose", "" })
+            using (var window = (SetupWindow)Activator.CreateInstance(typeof(SetupWindow), BindingFlags.Instance | BindingFlags.NonPublic,
+                null, new object[] { false, log, (Func<ISetupProgress, int>)(_ => 0), (Action)(() => { }) }, CultureInfo.InvariantCulture)!)
+            {
+                Assert.NotEqual(IntPtr.Zero, window.Handle); window.Scale(new SizeF(scale, scale)); window.PerformLayout();
+                var finish = Field<Button>(window, "finish"); var forceClose = Field<Button>(window, "forceClose"); var status = Field<Label>(window, "status");
+                window.Stage(SetupStage.StoppingApplication);
+                Assert.Equal(AppCloseChoice.Wait, window.AppStillRunning(TimeSpan.FromSeconds(9))); Application.DoEvents();
+                Assert.False(finish.Enabled || Shown(forceClose));
+
+                Assert.Equal(AppCloseChoice.Wait, window.AppStillRunning(TimeSpan.FromSeconds(10))); Application.DoEvents();
+                Assert.True(finish.Enabled && Shown(forceClose)); Assert.Equal(cancel, finish.Text); Assert.Equal(force, forceClose.Text);
+                foreach (var button in new[] { finish, forceClose })
+                {
+                    Assert.True(button.Parent!.ClientRectangle.Contains(button.Bounds));
+                    Assert.True(TextRenderer.MeasureText(button.Text, button.Font).Width < button.Width);
+                }
+                Assert.False(finish.Bounds.IntersectsWith(forceClose.Bounds));
+                Size required = TextRenderer.MeasureText(status.Text, status.Font, new Size(status.Width, int.MaxValue), TextFormatFlags.WordBreak);
+                Assert.True(required.Height <= status.Height, "The sentence must fit without clipping.");
+
+                // Enter leaves the app alone. The app may also close by itself while the buttons are there.
+                Assert.Same(finish, window.AcceptButton);
+                if (pressed.Length == 0) { window.Stage(SetupStage.ReplacingVersion); Application.DoEvents(); }
+                else typeof(Button).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(Field<Button>(window, pressed), new object[] { EventArgs.Empty });
+                Assert.False(finish.Enabled || Shown(forceClose));
+                Assert.Equal(pressed == "finish" ? AppCloseChoice.Cancel : pressed.Length == 0 ? AppCloseChoice.Wait : AppCloseChoice.ForceClose,
+                    window.AppStillRunning(TimeSpan.FromSeconds(9)));
+            }
+            return 0;
+        });
+    }
+
+    /// <summary>The form itself is never shown here, so only the control's own flag says whether it would be.</summary>
+    private static bool Shown(Control control) =>
+        (bool)typeof(Control).GetMethod("GetState", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(control, new object[] { 2 })!;
+
     private static T Field<T>(Form window, string name) =>
         (T)typeof(SetupWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
 }

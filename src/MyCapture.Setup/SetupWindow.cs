@@ -23,8 +23,10 @@ internal sealed class SetupWindow : Form, ISetupProgress
     private readonly LinkLabel openLog = new LinkLabel();
     private readonly Button finish = new Button();
     private readonly Button openApplication = new Button();
-    private bool completed, launchRequested, closeOnSuccess;
+    private readonly Button forceClose = new Button();
+    private bool completed, launchRequested, closeOnSuccess, askingToClose;
     private int exitCode = ExitCodes.Unexpected;
+    private int closeChoice; // AppCloseChoice: the buttons write it, the worker reads it.
 
     private SetupWindow(bool uninstall, SetupLog log, Func<ISetupProgress, int> work, Action? launch)
         : this(uninstall, log, work, launch, false, null, false, null) { }
@@ -53,11 +55,18 @@ internal sealed class SetupWindow : Form, ISetupProgress
         var footer = new Panel { BackColor = SystemColors.Control, Dock = DockStyle.Bottom, Size = new Size(ClientSize.Width, 52) };
         finish.SetBounds(361, 13, 75, 27); finish.Text = strings.Close; finish.Enabled = false;
         finish.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        finish.Click += (_, __) => { launchRequested = !uninstall && exitCode == 0 && launchChoice.Checked && launchChoice.Visible; Close(); };
+        finish.Click += (_, __) =>
+        {
+            if (!completed) { Choose(AppCloseChoice.Cancel); return; }
+            launchRequested = !uninstall && exitCode == 0 && launchChoice.Checked && launchChoice.Visible; Close();
+        };
         openApplication.SetBounds(214, 13, 139, 27); openApplication.Text = strings.OpenApplication;
         openApplication.Anchor = AnchorStyles.Top | AnchorStyles.Right; openApplication.Visible = false;
         openApplication.Click += (_, __) => { launchRequested = true; Close(); };
-        footer.Controls.AddRange(new Control[] { finish, openApplication });
+        forceClose.Bounds = openApplication.Bounds; forceClose.Text = strings.ForceClose;
+        forceClose.Anchor = openApplication.Anchor; forceClose.Visible = false;
+        forceClose.Click += (_, __) => Choose(AppCloseChoice.ForceClose);
+        footer.Controls.AddRange(new Control[] { finish, openApplication, forceClose });
         Controls.AddRange(new Control[] { heading, status, progress, launchChoice, openLog, footer });
         AcceptButton = finish;
         FormClosing += (_, e) => { if (!completed) e.Cancel = true; };
@@ -114,8 +123,42 @@ internal sealed class SetupWindow : Form, ISetupProgress
         worker.SetApartmentState(ApartmentState.STA); worker.Start();
     }
 
+    public AppCloseChoice AppStillRunning(TimeSpan waited)
+    {
+        // Saving normally ends well before this. Until then the plain "closing" line is enough.
+        if (waited >= TimeSpan.FromSeconds(10)) Post(OfferCloseChoice);
+        return (AppCloseChoice)Volatile.Read(ref closeChoice);
+    }
+
+    /// <summary>The wait goes on behind the two buttons, and they leave when the app closes by itself.</summary>
+    private void OfferCloseChoice()
+    {
+        if (askingToClose || completed || closeChoice != (int)AppCloseChoice.Wait) return;
+        askingToClose = true;
+        status.Text = strings.AppStillRunning;
+        progress.Style = ProgressBarStyle.Marquee;
+        forceClose.Visible = true;
+        finish.Text = strings.Cancel; finish.Enabled = true; finish.Focus();
+    }
+
+    private void Choose(AppCloseChoice choice)
+    {
+        Volatile.Write(ref closeChoice, (int)choice);
+        EndCloseChoice();
+    }
+
+    private void EndCloseChoice()
+    {
+        if (!askingToClose) return;
+        askingToClose = false;
+        status.Text = strings.Stage(SetupStage.StoppingApplication);
+        forceClose.Visible = false;
+        finish.Text = strings.Close; finish.Enabled = false;
+    }
+
     private void Complete(int result)
     {
+        EndCloseChoice();
         exitCode = result; completed = true;
         if (result == 0 && closeOnSuccess) { Close(); return; }
         heading.Text = result == 0 ? strings.SuccessHeading(uninstall) : update ? strings.UpdateFailureHeading : strings.FailureHeading(uninstall);
@@ -152,6 +195,7 @@ internal sealed class SetupWindow : Form, ISetupProgress
     });
     public void Stage(SetupStage stage) => Post(() =>
     {
+        EndCloseChoice();
         status.Text = strings.Stage(stage);
         progress.Style = stage is SetupStage.RollingBack or SetupStage.WaitingForParent ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
         switch (stage)
