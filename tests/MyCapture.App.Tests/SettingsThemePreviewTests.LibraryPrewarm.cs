@@ -115,6 +115,8 @@ public sealed partial class SettingsThemePreviewTests
             Set("_capturePersistenceTask", Task.CompletedTask);
             Set("_sourceBackfillTask", Task.CompletedTask);
             Set("_galleryWindow", f.Window);
+            var memory = new IdleMemoryReclamation();
+            Set("_idleMemory", memory);
             try
             {
                 // The image editor goes first.
@@ -140,6 +142,13 @@ public sealed partial class SettingsThemePreviewTests
                 }
                 Assert.True(rows.ActualWidth > 0);
                 Assert.False(f.Window.IsVisible);
+
+                // What the preparation left behind is collected once, before a capture needs the time.
+                Assert.True(memory.IsPending);
+                Assert.True(memory.TryCollect(long.MaxValue, isIdle: true, static () => { }));
+                Call("RequestLibraryPrewarm");
+                PumpIdle();
+                Assert.False(memory.IsPending);
             }
             finally { f.Window.CloseForExit(); application.Shutdown(); }
         });

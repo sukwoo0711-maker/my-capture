@@ -35,8 +35,11 @@ public partial class App
     {
         try
         {
-            if (!await GalleryPrewarm.RunAtIdleAsync(EnsureGalleryWindow, () => LibraryPrewarmStopped() || !CanReclaimIdleMemory()))
-                _libraryPrewarm?.Interrupted();
+            // What the preparation left behind goes at the next quiet moment, not in the first capture: the
+            // picture taken there has WPF ask for a collection that would carry all of it.
+            if (await GalleryPrewarm.RunAtIdleAsync(EnsureGalleryWindow, () => LibraryPrewarmStopped() || !CanReclaimIdleMemory()))
+                ScheduleIdleMemoryReclamation();
+            else _libraryPrewarm?.Interrupted();
         }
         catch (Exception ex) { _log?.LogDebug(ex, "Library prewarm failed"); }
     }
