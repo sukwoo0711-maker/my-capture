@@ -24,9 +24,10 @@ public partial class App
     private ContinuousCaptureWindow? _series;
     private Task _combinedSaves = Task.CompletedTask;
 
+    // Regions picked for one picture exist only here, so it is saved even while the app gets ready to leave:
+    // the exit waits for it (see PreparePendingCaptureForExitAsync).
     private void QueueCombinedSave(ImageCombineResult result)
     {
-        if (_preparingExit || _storeInstallationPending) return;
         var task = SaveCombinedAsync(result);
         _combinedSaves = _combinedSaves.IsCompleted ? task : Task.WhenAll(_combinedSaves, task);
     }
@@ -219,7 +220,7 @@ public partial class App
 
     private async Task ReviewSeriesAsync(BatchCapture batch)
     {
-        if (_queue is null) return;
+        if (_queue is null || _persistence is null) return;
         var records = batch.Saved;
         var thumbs = records.Select(r => _queue.GetFilePath(r, CaptureFileNames.Thumbnail)).ToArray();
         var previews = await Task.Run(() => thumbs.Select(ImageCodec.TryLoad).ToArray());
@@ -235,9 +236,27 @@ public partial class App
         }
         if (open.HasValue) EnsureGalleryWindow()?.OpenCapture(open.Value, false);
         if (!combine) return;
-        var files = records.Select(r => _queue.GetFilePath(r, CaptureFileNames.Original)).ToArray();
-        var images = await Task.Run(() => files.Select(p => ImageCodec.TryLoad(p) ?? throw new IOException()).ToArray());
-        await ChooseCombinationAsync(images, batch.Sources);
+        await ChooseCombinationAsync(await ReadCurrentAsync(_queue, _persistence, records), batch.Sources);
+    }
+
+    /// <summary>
+    /// The pictures as the library has them by now. One can be edited while the result is open, and what was
+    /// covered or cut off there has to stay out of the combined picture.
+    /// </summary>
+    private static async Task<BitmapSource[]> ReadCurrentAsync(CaptureQueue queue, CapturePersistenceService persistence,
+        IReadOnlyList<CaptureRecord> records)
+    {
+        while (true)
+        {
+            // An edit being saved right now counts: its picture is not in the library yet.
+            while (records.Any(record => persistence.IsSaving(record.Id))) await Task.Delay(30);
+            long[] revisions = [.. records.Select(record => record.ContentRevision)];
+            // Before any edit the rendered picture may carry the window title, which is not part of the region.
+            string[] files = [.. records.Select(record => queue.GetFilePath(record,
+                record.ContentRevision == 0 ? CaptureFileNames.Original : CaptureFileNames.Rendered))];
+            var images = await Task.Run(() => files.Select(path => ImageCodec.TryLoad(path) ?? throw new IOException()).ToArray());
+            if (records.Select(record => record.ContentRevision).SequenceEqual(revisions)) return images;
+        }
     }
 
     /// <summary>The window listing what a continuous capture saved. A choice closes it.</summary>
@@ -311,7 +330,7 @@ public partial class App
 
     private async Task SaveCombinedAsync(ImageCombineResult result)
     {
-        if (_persistence is null || _queue is null || _preparingExit) return;
+        if (_persistence is null || _queue is null) return;
         uint requestedAt = ClipboardWriter.GetVersion();
         var png = new CapturePng(result.Image, SourcePageUrl.Normalize((await result.Source).PageUrl));
         CaptureRecord? saved = null;

@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Capture;
 using MyCapture.App.Editing;
 using MyCapture.App.Gallery;
+using MyCapture.Core.Annotations;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Localization;
 using MyCapture.Core.Primitives;
@@ -20,6 +21,7 @@ using MyCapture.Core.Queue;
 using MyCapture.Core.Settings;
 using MyCapture.Core.Storage;
 using MyCapture.Platform.Capture;
+using MyCapture.Platform.Imaging;
 using MyCapture.Platform.Shell;
 using MyCapture.Tests;
 using Xunit;
@@ -176,6 +178,65 @@ public sealed class BatchCaptureFlowTests
     });
 
     /// <summary>
+    /// The result of a series is an ordinary window, so a picture it lists can be edited beside it. What was
+    /// covered there must not come back in the combined picture, also when the edit is still being saved.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APictureCoveredWhileTheResultIsOpenIsCombinedAsItIsNow(bool saveFinished) => StaTestHost.Run(() =>
+    {
+        using var shell = new Shell { Windows = [Page], PageUrl = First };
+        Task run = shell.RunBatch(new CaptureSelectorRequest(CaptureSelectorAction.Continuous)
+        {
+            BatchFrame = Frame(), BatchWindows = [Page],
+            PendingBatchWindows = Task.FromResult<IReadOnlyList<WindowCandidate>>([Page]),
+        }, [OverPage]);
+        var strip = shell.WaitForWindow<ContinuousCaptureWindow>();
+        shell.WaitUntil(() => shell.Queue.Count == 1);
+        strip.RequestCapture();
+        shell.WaitUntil(() => shell.Queue.Count == 2);
+        strip.Close();
+        Window review = shell.WaitForWindow<Window>(window => window.Title == UiText.Format("Batch.ReviewTitle", 2));
+
+        CaptureRecord covered = shell.Queue.Records.MinBy(record => record.CreatedAt)!;
+        Task edit = shell.Persistence.FinalizeAsync(covered, Black(covered.Width, covered.Height), new AnnotationDocument(),
+            new Dictionary<string, BitmapSource>(), covered.ContentRevision);
+        if (saveFinished) shell.Wait(edit);
+        else Assert.True(shell.Persistence.IsSaving(covered.Id));
+        Click(review, UiText.Get("Batch.Combine"));
+        var combine = shell.WaitForWindow<ImageCombineDialog>();
+        ((ButtonBase)combine.FindName("Save")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        shell.Wait(run);
+        shell.Wait(shell.CombinedSaves);
+
+        CaptureQueue saved = shell.Reload();
+        CaptureRecord combined = saved.Records.MaxBy(record => record.CreatedAt)!;
+        BitmapSource picture = ImageCodec.TryLoad(saved.GetFilePath(combined, CaptureFileNames.Rendered))!;
+        Assert.True(picture.PixelHeight > covered.Height * 2);
+        Assert.Equal([0, 0, 0], Pixel(picture, 10, 10));
+        Assert.NotEqual([0, 0, 0], Pixel(picture, 10, picture.PixelHeight - 10));
+    });
+
+    /// <summary>The regions of a combined picture exist only in its window, so the exit waits for the picture.</summary>
+    [Fact]
+    public void ACombinedPictureSavedWhileTheAppGetsReadyToLeaveIsKept() => StaTestHost.Run(() =>
+    {
+        using var shell = new Shell();
+        Task run = shell.RunBatch(new CaptureSelectorRequest(CaptureSelectorAction.MultipleRegions)
+        {
+            BatchFrame = Frame(), BatchWindows = [Page],
+            PendingBatchWindows = Task.FromResult<IReadOnlyList<WindowCandidate>>([Page]),
+        }, [OverPage, OverPage with { Y = 200 }], combine: true);
+        var combine = shell.WaitForWindow<ImageCombineDialog>();
+        shell.PreparingExit = true;
+        ((ButtonBase)combine.FindName("Save")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        shell.Wait(run);
+        shell.Wait(shell.CombinedSaves);
+        Assert.Single(shell.Reload().Records);
+    });
+
+    /// <summary>
     /// The readers answer one capture at a time, so the first read of a picture taken right after another can
     /// start after the user has already turned the page. Both of its reads then agree on a page it does not show.
     /// </summary>
@@ -230,6 +291,20 @@ public sealed class BatchCaptureFlowTests
             pixels, (int)Desktop.Width * 4);
         bitmap.Freeze();
         return new FrozenFrame(bitmap, Desktop, null, 0);
+    }
+
+    private static BitmapSource Black(int width, int height)
+    {
+        BitmapSource bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, new byte[width * height * 4], width * 4);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    private static byte[] Pixel(BitmapSource picture, int x, int y)
+    {
+        byte[] pixel = new byte[4];
+        new FormatConvertedBitmap(picture, PixelFormats.Bgra32, null, 0).CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+        return pixel[..3];
     }
 
     private static void Click(Window window, string label)
@@ -295,6 +370,7 @@ public sealed class BatchCaptureFlowTests
                     return ScreenCaptureEngine.Crop(Frame(), region);
                 },
             };
+            Persistence = persistence;
             Set("_queue", Queue);
             Set("_settings", _settings);
             Set("_persistence", persistence);
@@ -306,7 +382,9 @@ public sealed class BatchCaptureFlowTests
         }
 
         internal CaptureQueue Queue { get; }
+        internal CapturePersistenceService Persistence { get; }
         internal CaptureOverlayCoordinator Coordinator { get; }
+        internal bool PreparingExit { set => Set("_preparingExit", value); }
 
         /// <summary>The desktop's windows and the page they show, as the next picture finds them.</summary>
         internal IReadOnlyList<WindowCandidate> Windows { get; init; } = [];
