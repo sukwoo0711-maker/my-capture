@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Xml.Linq;
 using Xunit;
 
@@ -148,6 +149,60 @@ public sealed class SetupContractsTests
         Code(15, () => AppProcesses.Stop(own.Executable, true, false, _ => { }, new[] { own })); Assert.False(own.Killed);
         AppProcesses.Stop(own.Executable, false, false, _ => { }, Array.Empty<IAppProcess>());
     }
+    [Fact] public void AnAppThatKnowsTheRequestClosesItselfAndIsNeverEnded()
+    {
+        var own = new FakeProcess(@"C:\installed\MyCapture.exe") { ExitsAfter = 4 }; var request = new FakeRequest(); var progress = new FakeProgress();
+        AppProcesses.Stop(own.Executable, false, false, _ => { }, new[] { own }, progress, ids => { Assert.Equal(new[] { own.Id }, ids); return request; });
+        Assert.False(own.Killed || own.Closed); Assert.Equal(3, progress.Asked); Assert.True(request.Disposed && own.Disposed);
+    }
+    [Theory][InlineData(false, 15)][InlineData(true, 33)]
+    public void ARefusedRequestStopsSetupAndLeavesTheAppRunning(bool uninstall, int code)
+    {
+        var own = new FakeProcess(@"C:\installed\MyCapture.exe"); var progress = new FakeProgress();
+        Code(code, () => AppProcesses.Stop(own.Executable, false, uninstall, _ => { }, new[] { own }, progress, _ => new FakeRequest { Refused = true }));
+        Assert.False(own.Killed || own.Closed); Assert.Equal(0, progress.Asked);
+    }
+    [Theory][InlineData(false, 15)][InlineData(true, 33)]
+    public void OnlyThePersonCanEndAnAppThatDoesNotClose(bool uninstall, int code)
+    {
+        var own = new FakeProcess(@"C:\installed\MyCapture.exe");
+        Code(code, () => AppProcesses.Stop(own.Executable, false, uninstall, _ => { }, new[] { own }, new FakeProgress(AppCloseChoice.Wait, AppCloseChoice.Cancel), _ => new FakeRequest()));
+        Assert.False(own.Killed || own.Closed);
+        AppProcesses.Stop(own.Executable, false, uninstall, _ => { }, new[] { own }, new FakeProgress(AppCloseChoice.Wait, AppCloseChoice.ForceClose), _ => new FakeRequest());
+        Assert.True(own.Killed);
+    }
+    [Fact] public void UnattendedSetupWaitsAMinuteAndThenStopsWithoutEndingTheApp()
+    {
+        Assert.Equal(AppCloseChoice.Wait, NullSetupProgress.Instance.AppStillRunning(TimeSpan.FromSeconds(59)));
+        Assert.Equal(AppCloseChoice.Cancel, NullSetupProgress.Instance.AppStillRunning(TimeSpan.FromSeconds(60)));
+    }
+    [Fact] public void OlderVersionsCloseTheWayTheyDidAndNobodyElseIsAsked()
+    {
+        const string installed = @"C:\installed\MyCapture.exe";
+        var own = new FakeProcess(installed);
+        AppProcesses.Stop(installed, false, false, _ => { }, new[] { own }, new FakeProgress(), _ => null); Assert.True(own.Closed && own.Killed);
+        Func<IEnumerable<int>, IAppExitRequest?> unexpected = _ => throw new InvalidOperationException("Nobody may be asked.");
+        // An update never stops an app that was started again; a request could reach the other copy; nothing runs.
+        own = new FakeProcess(installed); Code(15, () => AppProcesses.Stop(installed, true, false, _ => { }, new[] { own }, null, unexpected)); Assert.False(own.Killed);
+        own = new FakeProcess(installed); AppProcesses.Stop(installed, false, true, _ => { }, new[] { own, new FakeProcess(@"C:\portable\MyCapture.exe") }, null, unexpected); Assert.True(own.Killed);
+        AppProcesses.Stop(installed, false, false, _ => { }, Array.Empty<IAppProcess>(), null, unexpected);
+    }
+    [Fact] public void TheRequestIsReadFromTheAppsOwnEvent()
+    {
+        string name = @"Local\MyCapture.ExitTest." + Guid.NewGuid().ToString("N");
+        Assert.Null(AppExitRequest.Send(new[] { 1 }, name));
+        using (var app = new EventWaitHandle(false, EventResetMode.ManualReset, name))
+        {
+            using (var request = AppExitRequest.Send(new[] { 1 }, name)!)
+            {
+                Assert.True(app.WaitOne(0)); Assert.False(request.Refused);
+                app.Reset(); Assert.True(request.Refused);
+            }
+            // A setup that gives up takes its request back.
+            using (AppExitRequest.Send(new[] { 1 }, name)!) Assert.True(app.WaitOne(0));
+            Assert.False(app.WaitOne(0));
+        }
+    }
     [Fact] public void ExitMappingKeepsInstallAndUninstallTaxonomy()
     {
         foreach (int code in Enumerable.Range(10, 12).Concat(Enumerable.Range(30, 6)).Append(0))
@@ -213,9 +268,21 @@ public sealed class SetupContractsTests
     private sealed class FakeProcess : IAppProcess
     {
         public FakeProcess(string path) { Executable = path; }
-        public int Id => 123; public string Executable { get; } public bool Killed, Disposed;
-        public void Close() { } public bool Wait(int milliseconds) => Killed;
+        public int Id => 123; public string Executable { get; } public bool Killed, Closed, Disposed;
+        public int ExitsAfter = int.MaxValue; private int waits;
+        public void Close() => Closed = true; public bool Wait(int milliseconds) => Killed || ++waits >= ExitsAfter;
         public void Kill() => Killed = true; public void Dispose() => Disposed = true;
+    }
+    private sealed class FakeRequest : IAppExitRequest
+    {
+        public bool Refused { get; set; } public bool Disposed; public void Dispose() => Disposed = true;
+    }
+    private sealed class FakeProgress : ISetupProgress
+    {
+        private readonly AppCloseChoice[] choices; public int Asked;
+        public FakeProgress(params AppCloseChoice[] value) { choices = value; }
+        public AppCloseChoice AppStillRunning(TimeSpan waited) => Asked++ < choices.Length ? choices[Asked - 1] : AppCloseChoice.Wait;
+        public void Stage(SetupStage stage) { } public void Files(int done, int total) { } public void Version(string version) { }
     }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadLibraryEx(string file, IntPtr reserved, uint flags);
     [DllImport("kernel32.dll")] private static extern bool FreeLibrary(IntPtr module);

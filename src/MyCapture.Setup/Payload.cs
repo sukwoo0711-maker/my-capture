@@ -4,6 +4,9 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Threading;
 
 namespace MyCapture.Setup;
 
@@ -107,11 +110,45 @@ public interface IAppProcess : IDisposable
     void Kill();
 }
 
+/// <summary>The running app closes itself: it saves, and asks about a recording or open edits first.</summary>
+public interface IAppExitRequest : IDisposable
+{
+    /// <summary>The person cancelled in the app, or it is in the middle of work it cannot leave.</summary>
+    bool Refused { get; }
+}
+
+public sealed class AppExitRequest : IAppExitRequest
+{
+    /// <summary>MyCapture.App has the same name in ExitRequestSignal. Versions before 7.0.0 have no such event.</summary>
+    public const string Name = @"Local\MyCapture.Exit.{6F2A1C34-9B7E-4D51-8A0C-3E5D7B912F48}";
+    private readonly EventWaitHandle signal;
+    private AppExitRequest(EventWaitHandle value) { signal = value; }
+
+    /// <returns>Null when the running app does not know the request.</returns>
+    public static IAppExitRequest? Send(IEnumerable<int> processes, string name = Name)
+    {
+        EventWaitHandle? signal;
+        try { if (!EventWaitHandle.TryOpenExisting(name, EventWaitHandleRights.Synchronize | EventWaitHandleRights.Modify, out signal)) return null; }
+        catch (Exception e) when (e is UnauthorizedAccessException || e is IOException || e is WaitHandleCannotBeOpenedException) { return null; }
+        // The app may have to ask something. Setup is in front, so only setup can let that question come forward.
+        foreach (int id in processes) AllowSetForegroundWindow(id);
+        signal.Set();
+        return new AppExitRequest(signal);
+    }
+    public bool Refused => !signal.WaitOne(0);
+    /// <summary>Nobody waits any more: an app that was still starting must not close later for a setup that gave up.</summary>
+    public void Dispose() { signal.Reset(); signal.Dispose(); }
+    [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int processId);
+}
+
 public static class AppProcesses
 {
-    public static void Stop(string executable, bool update, bool uninstall, Action<string> log, IEnumerable<IAppProcess>? processes = null)
+    /// <param name="ask">Replaced by tests. Without it, given <paramref name="processes"/> are not the real app and nothing is asked.</param>
+    public static void Stop(string executable, bool update, bool uninstall, Action<string> log, IEnumerable<IAppProcess>? processes = null,
+        ISetupProgress? progress = null, Func<IEnumerable<int>, IAppExitRequest?>? ask = null)
     {
         var matches = new List<IAppProcess>(); bool otherCopy = false;
+        IAppExitRequest? request = null;
         try
         {
             foreach (var process in processes ?? Process.GetProcessesByName("MyCapture").Select(p => new AppProcess(p)))
@@ -127,10 +164,15 @@ public static class AppProcesses
             }
             if (!uninstall && otherCopy) throw new SetupException(15, "Another copy of MyCapture is running. Exit it from its tray menu, then run setup again. No installed files were replaced.");
             if (update && matches.Count != 0) throw new SetupException(15, "MyCapture is running again; update will not stop it or discard work.");
+            // Only one copy listens in a session, so with another copy running the request could reach that one.
+            if (matches.Count != 0 && !otherCopy)
+                request = ask != null ? ask(matches.Select(p => p.Id)) : processes == null ? AppExitRequest.Send(matches.Select(p => p.Id)) : null;
+            var waited = Stopwatch.StartNew();
             foreach (var process in matches)
             {
                 try
                 {
+                    if (request != null) { WaitForExit(process, request, waited, progress ?? NullSetupProgress.Instance, log); continue; }
                     log("Stopping running MyCapture process " + process.Id + ".");
                     try { process.Close(); } catch { }
                     if (!process.Wait(4000)) { process.Kill(); if (!process.Wait(6000)) throw new IOException("Process did not stop."); }
@@ -138,7 +180,25 @@ public static class AppProcesses
                 catch (Exception e) { throw new SetupException(uninstall ? 33 : 15, "Unable to stop MyCapture process " + process.Id + ": " + e.Message); }
             }
         }
-        finally { foreach (var process in matches) process.Dispose(); }
+        finally { request?.Dispose(); foreach (var process in matches) process.Dispose(); }
+    }
+    /// <summary>The app takes as long as it needs to save. Only the person can decide to end it before that.</summary>
+    private static void WaitForExit(IAppProcess process, IAppExitRequest request, Stopwatch waited, ISetupProgress progress, Action<string> log)
+    {
+        log("Asked MyCapture process " + process.Id + " to close.");
+        while (!process.Wait(200))
+        {
+            if (request.Refused) throw new IOException("MyCapture was asked to close and stayed open.");
+            switch (progress.AppStillRunning(waited.Elapsed))
+            {
+                case AppCloseChoice.Cancel: throw new IOException("MyCapture did not close.");
+                case AppCloseChoice.ForceClose:
+                    log("Ending MyCapture process " + process.Id + " as chosen in the setup window.");
+                    process.Kill();
+                    if (!process.Wait(6000)) throw new IOException("Process did not stop.");
+                    return;
+            }
+        }
     }
     private sealed class AppProcess : IAppProcess
     {

@@ -90,6 +90,68 @@ public sealed class PinSessionShutdownTests
         });
 
     [Fact]
+    public Task SetupRequest_TakesTheNormalExitAndIsRefusedWhenThatExitIs() =>
+        Isolated(nameof(SetupRequest_TakesTheNormalExitAndIsRefusedWhenThatExitIs), () =>
+        {
+            using var fixture = new ShutdownFixture();
+            PinWindow pin = fixture.OpenPin();
+            string name = @"Local\MyCapture.ExitTest." + Guid.NewGuid().ToString("N");
+            using var signal = new ExitRequestSignal(name);
+            signal.Listen(fixture.App.Dispatcher, fixture.App.RequestSafeShutdownAsync);
+            using EventWaitHandle setup = EventWaitHandle.OpenExisting(name);
+
+            // A capture that is still being written, or a question answered with Cancel.
+            fixture.App.PrepareCapturePersistenceForExitAsync = () => Task.FromResult(false);
+            setup.Set();
+            WindowDetectOverlayTests.PumpUntil(() => !setup.WaitOne(0));
+            Assert.False(pin.IsClosed);
+
+            fixture.App.PrepareCapturePersistenceForExitAsync = null;
+            pin.State.SetZoom(1.6);
+            setup.Set();
+            fixture.WaitForExit();
+
+            Assert.True(setup.WaitOne(0));
+            Assert.True(pin.IsClosed);
+            Assert.Equal(1.6, Assert.Single(fixture.Store.Load()).Pin.Zoom);
+        });
+
+    [Fact]
+    public Task SetupRequest_DuringAnExitGetsTheAnswerOfThatExit() =>
+        Isolated(nameof(SetupRequest_DuringAnExitGetsTheAnswerOfThatExit), () =>
+        {
+            using var fixture = new ShutdownFixture();
+            string name = @"Local\MyCapture.ExitTest." + Guid.NewGuid().ToString("N");
+            using var signal = new ExitRequestSignal(name);
+            signal.Listen(fixture.App.Dispatcher, fixture.App.RequestSafeShutdownAsync);
+            using EventWaitHandle setup = EventWaitHandle.OpenExisting(name);
+            var asked = new List<TaskCompletionSource<bool>>();
+            fixture.App.PrepareCapturePersistenceForExitAsync = () => { asked.Add(new()); return asked[^1].Task; };
+
+            // The person chose Exit in the tray and is still answering when setup starts.
+            Task<bool> tray = fixture.App.RequestSafeShutdownAsync();
+            setup.Set();
+            WindowDetectOverlayTests.PumpUntil(() => asked.Count == 1);
+            WindowDetectOverlayTests.Pump();
+            Thread.Sleep(50);
+            WindowDetectOverlayTests.Pump();
+            Assert.True(setup.WaitOne(0));
+            asked[0].SetResult(false);
+            WindowDetectOverlayTests.PumpUntil(() => !setup.WaitOne(0));
+            Wait(tray);
+            Assert.False(tray.Result);
+            Assert.Single(asked);
+
+            tray = fixture.App.RequestSafeShutdownAsync();
+            setup.Set();
+            WindowDetectOverlayTests.PumpUntil(() => asked.Count == 2);
+            asked[1].SetResult(true);
+            fixture.WaitForExit();
+            Assert.True(setup.WaitOne(0));
+            Assert.Equal(2, asked.Count);
+        });
+
+    [Fact]
     public Task SessionEnding_SavesAfterExistingHandlersAndSurvivesFrameworkClosure() =>
         Isolated(nameof(SessionEnding_SavesAfterExistingHandlersAndSurvivesFrameworkClosure), () =>
         {
@@ -239,10 +301,10 @@ public sealed class PinSessionShutdownTests
             return preparation.GetAwaiter().GetResult();
         }
 
-        private void SetAppField(string field, object value) =>
+        internal void SetAppField(string field, object value) =>
             typeof(MyCapture.App.App).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(App, value);
 
-        private void WaitForExit()
+        internal void WaitForExit()
         {
             if (_exited) return;
             var frame = new DispatcherFrame();

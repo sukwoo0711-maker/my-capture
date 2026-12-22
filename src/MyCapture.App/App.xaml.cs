@@ -46,6 +46,7 @@ public partial class App : Application
     private Mutex? _singleInstanceMutex;
     private EventWaitHandle? _activationSignal;
     private ResidentReadySignal? _residentReady;
+    private ExitRequestSignal? _exitRequest;
     private LaunchStatusPresentation? _launchStatus;
     private LaunchTimingLog? _launchTiming;
     private RegisteredWaitHandle? _activationWait;
@@ -211,6 +212,7 @@ public partial class App : Application
 
         // The probe's readiness event carries its instance suffix so it never resets the user's own resident signal.
         _residentReady = new ResidentReadySignal(ResidentReadySignal.Name + instanceSuffix);
+        _exitRequest = new ExitRequestSignal(ExitRequestSignal.Name + instanceSuffix);
         _launchTiming.Activation(startupTask ? LaunchActivationKind.StartupTask
             : quietLaunch ? LaunchActivationKind.Background : LaunchActivationKind.Regular);
         _launchStatus = LaunchStatusPresentation.Start(quietLaunch,
@@ -248,6 +250,7 @@ public partial class App : Application
             InitializeShell(quietLaunch, FindSwitch(e.Args, SettingsCommandLineSwitch) >= 0, selectorVariants);
             if (s_residentProbe?.LibraryFirstPage == true) _libraryFirstPageShellFinished = System.Diagnostics.Stopwatch.GetTimestamp();
             StartActivationListener();
+            _exitRequest.Listen(Dispatcher, RequestSafeShutdownAsync);
             _residentReady.MarkReady();
             _launchStatus.Complete();
         }
@@ -3035,6 +3038,8 @@ public partial class App : Application
         // Last: services log while they dispose. Dispose writes every queued line first.
         _fileLog?.Dispose();
         _launchFallbackLog?.Dispose();
+        // Until here setup finds the event and waits for this exit instead of ending the process.
+        _exitRequest?.Dispose();
 
         if (_singleInstanceMutex is not null)
         {
