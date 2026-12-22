@@ -411,18 +411,22 @@ public sealed class RecoverableLibraryServiceTests
         Assert.Equal(2, fixture.JournalFiles().Count(file => file.EndsWith(".intent.json", StringComparison.Ordinal)));
     }
 
-    [Fact]
-    public async Task CompletedMarkerCannotHideOriginal_WhenIndexRollbackWasInterrupted()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // An index that does not name its folder, as 6.6.0 wrote it: the load itself takes the capture back.
+    public async Task CompletedMarkerCannotHideOriginal_WhenIndexRollbackWasInterrupted(bool indexNamesItsFolder)
     {
-        var fixture = new Fixture(); Assert.True(fixture.Queue.Remove(fixture.Record.Id));
+        var fixture = new Fixture();
+        if (indexNamesItsFolder) fixture.Queue.Load();
+        Assert.True(fixture.Queue.Remove(fixture.Record.Id));
         var entry = Assert.Single(fixture.Service.RecentDeleted());
         fixture.Trash.RestoreDirectory(fixture.Trash.Receipt!);
         File.WriteAllText(Path.Combine(fixture.Paths.DataRoot, "deleted-captures", $"{entry.Token:N}.restored.json"),
             System.Text.Json.JsonSerializer.Serialize(new { RestoredAt = DateTimeOffset.UtcNow }));
         fixture.Queue.Load();
-        Assert.Null(fixture.Queue.Find(fixture.Record.Id));
+        Assert.Equal(indexNamesItsFolder, fixture.Queue.Find(fixture.Record.Id) is null);
         await fixture.Service.RecoverInterruptedRestoresAsync();
-        Assert.NotNull(fixture.Queue.Find(fixture.Record.Id));
+        Assert.Equal(fixture.Record.Id, Assert.Single(fixture.Queue.Records).Id);
         Assert.Equal("original pixels", File.ReadAllText(Path.Combine(fixture.Original, CaptureFileNames.Original)));
     }
 

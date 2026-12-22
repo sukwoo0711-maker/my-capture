@@ -200,6 +200,7 @@ public sealed class NewCapturePublicationTests : IDisposable
     public void Dispose()
     {
         _release.Set();
+        _queue.BeforePublicationWriteForTest = null;
         _queue.Save(); // Nothing writes to the folder any more.
         _workspace.Dispose();
         _writerHeld.Dispose();
