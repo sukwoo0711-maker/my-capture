@@ -25,7 +25,7 @@ using Xunit;
 
 namespace MyCapture.App.Tests;
 
-public sealed class VideoFrameCaptureTests
+public sealed partial class VideoFrameCaptureTests
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
 

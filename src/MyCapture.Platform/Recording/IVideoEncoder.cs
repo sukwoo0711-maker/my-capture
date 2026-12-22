@@ -37,6 +37,12 @@ public readonly record struct EncoderFrame(
 {
     /// <summary>Layout of <see cref="Pixels"/>; must match the encoder's input format.</summary>
     public VideoEncoderInputFormat Format { get; init; }
+
+    /// <summary>
+    /// True when <see cref="Pixels"/> are those of the frame written just before this one, so the
+    /// encoder need not read them again.
+    /// </summary>
+    public bool RepeatsPrevious { get; init; }
 }
 
 /// <summary>

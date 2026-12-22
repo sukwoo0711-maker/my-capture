@@ -2,9 +2,12 @@ using System.Globalization;
 using System.IO;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Editing;
+using MyCapture.App.Pinning;
 using MyCapture.App.Threading;
+using MyCapture.Core.Capture;
 using MyCapture.Core.Queue;
 using MyCapture.Core.Recording;
+using MyCapture.Platform.Imaging;
 
 namespace MyCapture.App.Recording;
 
@@ -89,6 +92,30 @@ internal sealed class VideoFrameCaptureService
             return await _write(result, pixels.Bitmap);
         }
         finally { lock (_pendingTitles) _pendingTitles.Remove(title); }
+    }
+
+    /// <summary>Opens a picture as a screen pin; null where there are no pins.</summary>
+    internal Action<BitmapSource, CaptureProvenance, PinCaptureLink>? PinImage { get; set; }
+
+    /// <summary>
+    /// Floats a saved frame as the library floats a card: its stored picture, with where it came from and
+    /// the link to its library item.
+    /// </summary>
+    internal async Task PinAsync(Guid id)
+    {
+        Action<BitmapSource, CaptureProvenance, PinCaptureLink> pin = PinImage
+            ?? throw new InvalidOperationException("Pinning is unavailable.");
+        CaptureRecord record = _queue.Find(id) is { IsImage: true } saved ? saved
+            : throw new InvalidOperationException("The saved frame is no longer in the library.");
+        using IDisposable lease = _queue.AcquireEvictionLease(id);
+        string path = _queue.GetFilePath(record, CaptureFileNames.Rendered);
+        BitmapSource image = await Task.Run(() =>
+        {
+            BitmapSource? picture = ImageCodec.TryLoad(path);
+            if (picture is { IsFrozen: false }) picture.Freeze();
+            return picture;
+        }) ?? throw new IOException("The saved frame could not be read.");
+        pin(image, CaptureProvenance.FromRecord(record), PinCaptureLink.From(record));
     }
 
     internal bool CanCapture(Guid id, long revision) => _queue.Find(id) is { IsVideo: true } source

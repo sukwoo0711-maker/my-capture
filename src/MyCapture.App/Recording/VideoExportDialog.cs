@@ -45,6 +45,9 @@ internal sealed class VideoExportDialog : Window
     /// <summary>Folder of the last export in this session; the next save dialog opens there.</summary>
     private static string? s_lastFolder;
 
+    /// <summary>Under this name Windows keeps the folder of the last export for the next time the app runs.</summary>
+    internal static readonly Guid SaveDialogState = new("5b0a1f6e-3c0d-4b7e-9a63-0f2d6c1e7a48");
+
     private readonly RecordingResult _recording;
     private readonly VideoEditDocument _document;
     private readonly ILoggerFactory _logs;
@@ -1199,6 +1202,7 @@ internal sealed class VideoExportDialog : Window
             Filter = extension == ".gif" ? "GIF (*.gif)|*.gif" : "MP4 (*.mp4)|*.mp4",
             AddExtension = true, OverwritePrompt = true,
             FileName = DefaultExportName(_recording.OutputPath, extension),
+            ClientGuid = SaveDialogState,
         };
         if (s_lastFolder is not null && Directory.Exists(s_lastFolder)) dialog.InitialDirectory = s_lastFolder;
         if (dialog.ShowDialog(this) != true) return null;

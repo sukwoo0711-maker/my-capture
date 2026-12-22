@@ -12,6 +12,8 @@ using MyCapture.Core.Recording;
 using MyCapture.Core.Settings;
 using MyCapture.Core.Storage;
 using MyCapture.Platform.Capture;
+using MyCapture.Platform.Display;
+using MyCapture.Platform.Imaging;
 using MyCapture.Platform.Recording;
 using Xunit;
 
@@ -127,6 +129,91 @@ public sealed class RecordingInterruptedTests
         }
     }
 
+    /// <summary>
+    /// A finished recording whose picture cannot be made is in the library at once with a placeholder. It was
+    /// reported as not saved, and stayed out of the library until the next start, although its file was there.
+    /// </summary>
+    [Fact]
+    public async Task ARecordingWhoseThumbnailCannotBeMadeIsSaved()
+    {
+        string root = OwnedTestDirectory.Create("mc-recording-thumbnail-");
+        try
+        {
+            AppPaths paths = AppPaths.CreateForRoot(root);
+            var queue = new CaptureQueue(paths, new QueueSettings(), NullLogger<CaptureQueue>.Instance);
+            queue.Load();
+            var library = new VideoLibraryService(queue, paths, NullLogger<VideoLibraryService>.Instance,
+                recoverableRemovalForTest: File.Delete);
+            VideoCaptureWriteSession session = library.BeginCapture(expectedFrameRate: 10);
+            FrameIndexClip.Encode(session.StagingOutputPath, 320, 180, 10, FrameIndexClip.Constant(10, 10));
+            // The check of the finished file passes; the decoder that makes the picture then gets nothing.
+            library.CaptureCompletionProbeForTest = (path, _) =>
+            {
+                File.WriteAllBytes(path, File.ReadAllBytes(path)[..64]);
+                return new VideoMediaInfo(320, 180, 1_000);
+            };
+
+            VideoLibraryItem item = await library.CompleteCaptureAsync(session,
+                new RecordingResult(session.StagingOutputPath, 1_000, 10, 10, 320, 180));
+            session.Dispose();
+
+            Assert.Equal(item.Record.Id, Assert.Single(queue.Records).Id);
+            Assert.False(library.IsBusy(item.Record.Id));
+            Assert.True(File.Exists(library.SourcePath(item.Record)));
+            var placeholder = ImageCodec.TryLoad(queue.GetFilePath(item.Record, CaptureFileNames.Thumbnail));
+            Assert.NotNull(placeholder);
+            Assert.Equal(320.0 / 180, (double)placeholder.PixelWidth / placeholder.PixelHeight, 1);
+        }
+        finally
+        {
+            OwnedTestDirectory.Delete(root);
+        }
+    }
+
+    [Fact]
+    public void ARecordingAcrossADisplayEdgeKnowsThatTheCompatibleCaptureTookOver() => StaTestHost.Run(() =>
+    {
+        RectD primary = MonitorEnumerator.GetPrimary().Bounds;
+        var sink = new CountingSink(64, 48);
+        using var recorder = new RegionRecorder(
+            new RegionFrameGrabber(NewEngine(), includeCursor: false, backend: RecordingCaptureBackend.WindowsGraphicsCapture),
+            _ => sink, NullLogger.Instance);
+        recorder.Start(new RectD(primary.Left - 16, primary.Top + 16, 64, 48), "unused.mp4",
+            new RecordingSettings { FrameRate = RecordingFrameRate.Fps15 });
+        Assert.True(SpinWait.SpinUntil(() => sink.Count >= 2, RecordingTestTimeouts.CaptureThread));
+        Assert.True(recorder.Stop().CaptureFellBack);
+    });
+
+    /// <summary>Frames that went missing after Windows.Graphics.Capture gave way to GDI say why.</summary>
+    [Theory]
+    [InlineData(15, false, "끊긴 프레임 15 (50.0%)")]
+    [InlineData(15, true, "끊긴 프레임 15 (50.0%) · 호환 모드로 바뀌어 녹화됨")]
+    [InlineData(30, true, "끊긴 프레임 없음")]
+    public void DroppedFramesNameTheCompatibleCaptureThatTookOver(int frames, bool fellBack, string expected) => StaTestHost.Run(() =>
+    {
+        using var language = UiText.UseLanguage("ko-KR");
+        string root = OwnedTestDirectory.Create("mc-recording-fallback-");
+        try
+        {
+            string clip = Path.Combine(root, "clip.mp4");
+            File.WriteAllBytes(clip, [0, 1, 2, 3]);
+            var recording = new RecordingResult(clip, 1_000, 30, frames, 320, 180) { CaptureFellBack = fellBack };
+            var editor = new VideoEditorWindow(recording, AppPaths.CreateForRoot(root), NullLoggerFactory.Instance,
+                VideoEditDocument.CreateFor(320, 180, 1_000));
+            try
+            {
+                Assert.Equal(expected, typeof(VideoEditorWindow)
+                    .GetMethod("RecordingHealth", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(editor, null));
+            }
+            finally { editor.Close(); }
+        }
+        finally
+        {
+            OwnedTestDirectory.WaitForMediaFilesReleased(root);
+            OwnedTestDirectory.Delete(root);
+        }
+    });
+
     [Fact]
     public void AGdiCopyThatFailsForAWhileRepeatsTheLastFrameInsteadOfEndingTheRecording()
     {
@@ -149,6 +236,7 @@ public sealed class RecordingInterruptedTests
         Assert.Equal(sink.Count, result.EmittedFrames);
         // The failed copies kept the picture of the last good one.
         Assert.All(sink.Checksums.Skip(2).Take(4), checksum => Assert.Equal(sink.Checksums[1], checksum));
+        Assert.Equal([false, false, true, true, true, true, false, false, false], sink.Repeats.Take(9));
     }
 
     [Fact]
@@ -267,6 +355,7 @@ public sealed class RecordingInterruptedTests
     private sealed class CountingSink(int width, int height) : IVideoEncoder
     {
         private readonly List<int> _checksums = [];
+        private readonly List<bool> _repeats = [];
 
         public int Width => width;
 
@@ -278,11 +367,17 @@ public sealed class RecordingInterruptedTests
 
         internal int[] Checksums { get { lock (_checksums) return [.. _checksums]; } }
 
+        internal bool[] Repeats { get { lock (_checksums) return [.. _repeats]; } }
+
         public void WriteFrame(in EncoderFrame frame)
         {
             var hash = new HashCode();
             hash.AddBytes(frame.Pixels.AsSpan(0, frame.Stride * frame.Height));
-            lock (_checksums) _checksums.Add(hash.ToHashCode());
+            lock (_checksums)
+            {
+                _checksums.Add(hash.ToHashCode());
+                _repeats.Add(frame.RepeatsPrevious);
+            }
         }
 
         public void Complete() => OnComplete?.Invoke();

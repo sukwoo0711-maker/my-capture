@@ -3852,6 +3852,7 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="RecordingDiscard_Status" xml:space="preserve"><value>Discarding the recording</value></data>
   <data name="RecordingStatus_Saved" xml:space="preserve"><value>Saved</value></data>
   <data name="RecordingStatus_Interrupted" xml:space="preserve"><value>The recording stopped early, so only the first part was saved.</value></data>
+  <data name="RecordingStatus_CaptureFellBack" xml:space="preserve"><value>Recorded in compatibility mode</value></data>
   <data name="RecordingRecovered_Title" xml:space="preserve"><value>Interrupted recording recovered</value></data>
   <data name="RecordingRecovered_Body" xml:space="preserve"><value>{0} {0:plural:recording that was|recordings that were} not finished last time {0:plural:is|are} now in the library.</value></data>
   <data name="RecordingUnopenable_Title" xml:space="preserve"><value>{0} {0:plural:recording|recordings} cannot be opened</value></data>
@@ -4913,7 +4914,7 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="Onboard_RecordSelectInstruction" xml:space="preserve"><value>Drag over the area to record</value></data>
   <data name="Onboard_RecordSelectTitle" xml:space="preserve"><value>MyCapture — Select an area to record</value></data>
   <data name="Onboard_RecordMore" xml:space="preserve"><value>Recording options</value></data>
-  <data name="Onboard_RecordMoreHelp" xml:space="preserve"><value>Choose whether the recording shows the current time.</value></data>
+  <data name="Onboard_RecordMoreHelp" xml:space="preserve"><value>Add the current time or a watermark, or discard the recording while it runs.</value></data>
   <data name="Onboard_RecordShowTime" xml:space="preserve"><value>Show time</value></data>
   <data name="Onboard_RecordAreaTip" xml:space="preserve"><value>Recording area {0}</value></data>
   <data name="Onboard_PinTip" xml:space="preserve"><value>Drag: move · Wheel or edge: size · Right-click: menu</value></data>

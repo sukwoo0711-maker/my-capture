@@ -70,7 +70,7 @@ internal static class FrameIndexClip
         return index;
     }
 
-    private static void Draw(byte[] pixels, int width, int height, int stride, int index)
+    internal static void Draw(byte[] pixels, int width, int height, int stride, int index)
     {
         int band = height / 6;
         for (int y = 0; y < height; y++)

@@ -1006,7 +1006,8 @@ internal sealed partial class VideoEditorWindow : Window
 
     private string RecordingHealth() => _recording.DroppedFrames == 0
         ? UiText.Get("Text_C1BE53C8ADAF")
-        : UiText.Format("Text_271908EF0BBE", _recording.DroppedFrames, _recording.DropRate);
+        : UiText.Format("Text_271908EF0BBE", _recording.DroppedFrames, _recording.DropRate)
+            + (_recording.CaptureFellBack ? " · " + UiText.Get("RecordingStatus_CaptureFellBack") : string.Empty);
 
     private Grid _timelineCache = null!;
 

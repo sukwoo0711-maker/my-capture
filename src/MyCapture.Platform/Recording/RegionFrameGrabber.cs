@@ -109,6 +109,12 @@ public sealed class RegionFrameGrabber : IDisposable
     public string? FallbackReason { get; private set; }
 
     /// <summary>
+    /// True when the latest <see cref="GrabInto"/> left the buffer as it was: the screen has not
+    /// changed since the frame before. False when it is not known, as with every GDI copy.
+    /// </summary>
+    public bool FrameRepeated { get; private set; }
+
+    /// <summary>
     /// Time the first <see cref="GrabInto"/> spent creating the backend session, or waiting for
     /// the WGC session that <see cref="Open"/> started.
     /// </summary>
@@ -208,22 +214,25 @@ public sealed class RegionFrameGrabber : IDisposable
                 // A quiet WGC session can reuse the destination as-is. Restore
                 // the unmarked pixels before either a reuse or a fresh copy.
                 _cursorPatch?.Restore(_buffer, Stride);
-                _wgc.CaptureInto(_buffer, Stride);
+                bool changed = _wgc.CaptureInto(_buffer, Stride);
                 if (_includeCursor && _cursorHighlight)
                 {
-                    PaintCursorHighlight(_buffer, Stride, Width, Height, (int)_region.Left, (int)_region.Top);
+                    changed |= PaintCursorHighlight(_buffer, Stride, Width, Height, (int)_region.Left, (int)_region.Top);
                 }
+
+                FrameRepeated = !changed;
             }
             catch (Exception ex) when (ex is COMException or InvalidOperationException or TimeoutException
                 or NotSupportedException or ObjectDisposedException)
             {
                 FallBackToGdi($"WGC capture failed: {ex.GetType().Name}: {ex.Message}", ex);
                 CaptureWithGdi();
+                FrameRepeated = false; // Even without a copy: the ring has been taken off.
             }
         }
         else
         {
-            CaptureWithGdi();
+            FrameRepeated = !CaptureWithGdi();
         }
 
         _hasFrame = true;
@@ -236,7 +245,8 @@ public sealed class RegionFrameGrabber : IDisposable
     /// WGC does when no new frame arrives: the desktop cannot be read while the session is locked
     /// or an elevation prompt is up, and that must not end the recording.
     /// </summary>
-    private void CaptureWithGdi()
+    /// <returns>False when the last picture was kept.</returns>
+    private bool CaptureWithGdi()
     {
         try
         {
@@ -247,6 +257,8 @@ public sealed class RegionFrameGrabber : IDisposable
                 _log?.LogInformation("GDI recording capture resumed after {Failed} repeated frame(s)", _failedGdiGrabs);
                 _failedGdiGrabs = 0;
             }
+
+            return true;
         }
         catch (InvalidOperationException ex) when (_hasFrame)
         {
@@ -258,6 +270,7 @@ public sealed class RegionFrameGrabber : IDisposable
             // The next frame starts from fresh device contexts.
             _session?.Dispose();
             _session = null;
+            return false;
         }
     }
 
@@ -374,17 +387,18 @@ public sealed class RegionFrameGrabber : IDisposable
     /// WGC composites the pointer itself, so only the emphasis ring is drawn here, with the
     /// same radius, width and colours as the GDI path's <c>Ellipse</c>.
     /// </summary>
-    private void PaintCursorHighlight(byte[] pixels, int stride, int width, int height, int originX, int originY)
+    /// <returns>True when the ring differs from the one in the frame before.</returns>
+    private bool PaintCursorHighlight(byte[] pixels, int stride, int width, int height, int originX, int originY)
     {
+        (int X, int Y, bool Pressed)? pointer = null;
         var info = new NativeMethods.CURSORINFO { cbSize = Marshal.SizeOf<NativeMethods.CURSORINFO>() };
-        if (!NativeMethods.GetCursorInfo(ref info) || (info.flags & NativeMethods.CURSOR_SHOWING) == 0)
+        if (NativeMethods.GetCursorInfo(ref info) && (info.flags & NativeMethods.CURSOR_SHOWING) != 0)
         {
-            return;
+            pointer = (info.ptScreenPos.X - originX, info.ptScreenPos.Y - originY,
+                (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0);
         }
 
-        bool pressed = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0;
-        (_cursorPatch ??= new()).Paint(pixels, stride, width, height,
-            info.ptScreenPos.X - originX, info.ptScreenPos.Y - originY, pressed);
+        return (_cursorPatch ??= new()).Paint(pixels, stride, width, height, pointer);
     }
 
     private const int PressedRadius = 18, PressedPen = 5;
@@ -395,6 +409,7 @@ public sealed class RegionFrameGrabber : IDisposable
         private const int Side = 2 * Reach + 1;
         private readonly byte[] _original = new byte[Side * Side * 4];
         private int _offset, _rowBytes, _rows;
+        private (int X, int Y, bool Pressed)? _ring;
 
         internal void Restore(byte[] pixels, int stride)
         {
@@ -403,9 +418,15 @@ public sealed class RegionFrameGrabber : IDisposable
             _rows = 0;
         }
 
-        internal void Paint(byte[] pixels, int stride, int width, int height, int x, int y, bool pressed)
+        /// <summary>Draws the ring of one frame, or none when no pointer reaches into the picture.</summary>
+        /// <returns>True when that differs from the frame before.</returns>
+        internal bool Paint(byte[] pixels, int stride, int width, int height, (int X, int Y, bool Pressed)? pointer)
         {
-            if (x < -Reach || y < -Reach || x >= width + Reach || y >= height + Reach) return;
+            if (pointer is { } at && (at.X < -Reach || at.Y < -Reach || at.X >= width + Reach || at.Y >= height + Reach))
+                pointer = null;
+            bool changed = pointer != _ring;
+            _ring = pointer;
+            if (pointer is not (int x, int y, bool pressed)) return changed;
             int left = Math.Max(0, x - Reach), top = Math.Max(0, y - Reach);
             _offset = top * stride + left * 4;
             _rowBytes = (Math.Min(width, x + Reach + 1) - left) * 4;
@@ -413,6 +434,7 @@ public sealed class RegionFrameGrabber : IDisposable
             for (int row = 0; row < _rows; row++)
                 Buffer.BlockCopy(pixels, _offset + row * stride, _original, row * _rowBytes, _rowBytes);
             PaintRing(pixels, stride, width, height, x, y, pressed);
+            return changed;
         }
     }
 

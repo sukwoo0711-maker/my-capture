@@ -42,6 +42,12 @@ public sealed record RecordingResult(
     /// </summary>
     public bool Interrupted { get; init; }
 
+    /// <summary>
+    /// True when Windows.Graphics.Capture could not be used, or stopped, and the slower compatible
+    /// capture took over without being asked for.
+    /// </summary>
+    public bool CaptureFellBack { get; init; }
+
     private RecordingFrameMetrics Metrics => new(DurationMs, Fps, EmittedFrames);
 
     /// <summary>Frames that should have been produced over the recorded (unpaused) time.</summary>
@@ -439,6 +445,7 @@ public sealed partial class RegionRecorder : IDisposable
                 {
                     HighResolutionTimer = delay?.IsHighResolution == true,
                 },
+                CaptureFellBack = _grabber.FallbackReason is not null,
                 PausedMs = timeline.PausedMs,
                 PauseCount = timeline.PauseCount,
                 Interrupted = interrupted,
@@ -515,7 +522,10 @@ public sealed partial class RegionRecorder : IDisposable
                     // switched-off display would end up in the clip.
                     KeepAwake(true);
                     phaseStarted = Stopwatch.GetTimestamp();
-                    var frame = new EncoderFrame(pixels, _grabber.Width, _grabber.Height, _grabber.Stride, timestampMs);
+                    var frame = new EncoderFrame(pixels, _grabber.Width, _grabber.Height, _grabber.Stride, timestampMs)
+                    {
+                        RepeatsPrevious = _grabber.FrameRepeated,
+                    };
                     try
                     {
                         _encoder!.WriteFrame(frame);

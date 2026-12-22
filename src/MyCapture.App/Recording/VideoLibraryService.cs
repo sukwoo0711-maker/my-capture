@@ -291,13 +291,14 @@ internal sealed class VideoLibraryService
             AtomicFile.WriteAllText(Path.Combine(directory, CaptureFileNames.VideoEdits), editsJson);
             openLatency?.Mark(RecordingOpenStage.Publish);
 
+            // The recording is checked and published; without a picture of it the card shows the
+            // placeholder a recovered one gets, instead of the recording counting as not saved.
             BitmapSource thumbnail = await CreateThumbnailAsync(
                 sourcePath,
                 record.Width,
                 record.Height,
                 Math.Min(100, Math.Max(0, record.DurationMs / 2)),
-                cancellationToken,
-                allowFallback: false);
+                cancellationToken);
             _ = ImageCodec.SaveJpeg(
                 thumbnail,
                 Path.Combine(directory, CaptureFileNames.Thumbnail),
@@ -328,7 +329,11 @@ internal sealed class VideoLibraryService
                 record.TotalBytes);
             openLatency?.Mark(RecordingOpenStage.Publish);
             // The record describes only the saved clip; the editor opened next says it is not all of it.
-            RecordingResult recording = ToRecordingResult(record, document) with { Interrupted = result.Interrupted };
+            RecordingResult recording = ToRecordingResult(record, document) with
+            {
+                Interrupted = result.Interrupted,
+                CaptureFellBack = result.CaptureFellBack,
+            };
             return new VideoLibraryItem(record, recording, document);
         }
         catch (Exception ex)
