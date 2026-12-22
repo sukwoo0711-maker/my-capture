@@ -120,36 +120,104 @@ public sealed class RecoverableLibraryServiceTests
         fixture.Service.ConnectAutomaticMaintenance(completed: result => completed = result);
         Assert.Equal(0, fixture.Queue.ExpireHistory(DateTimeOffset.Now));
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        // The index publication finished before the move; the move holds no queue lock.
-        Assert.Null(fixture.Queue.Find(fixture.Record.Id));
-        Assert.Empty(fixture.Service.RecentDeleted());
+        // The capture stays listed until its files have left, and another one is saved meanwhile.
+        Assert.NotNull(fixture.Queue.Find(fixture.Record.Id));
+        CaptureRecord saved = fixture.AddRecord(0);
         release.Set();
         await fixture.Service.MaintenanceCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(saved.Id, Assert.Single(fixture.Queue.Records).Id);
         Assert.False(Directory.Exists(fixture.Original));
         Assert.Equal("original pixels", File.ReadAllText(Path.Combine(fixture.Trash.Receipt!.RecycledPath, CaptureFileNames.Original)));
-        Assert.Equal((1, 1), (fixture.Trash.Attempts, fixture.Trash.Moves));
+        Assert.Equal((1, 1), (fixture.Trash.RecycleBatches, fixture.Trash.Moves));
+        Assert.Empty(fixture.Service.RecentDeleted());
         Assert.Equal(1, completed!.RemovedCount);
         Assert.Equal(0, completed.CleanupPendingCount);
         Assert.Empty(fixture.JournalFiles());
     }
 
     [Fact]
-    public async Task AutomaticEviction_FailedMoveLeavesAnOrphanWithoutRetrying()
+    public async Task AutomaticCleanup_ThatCannotMoveTheFiles_KeepsTheCaptureListedForTheNextTime()
     {
         var fixture = new Fixture();
         CaptureBatchRemovalResult? completed = null;
-        int attempts = 0;
-        fixture.Service.BeforePermanentDeleteForTest = _ => attempts++;
         fixture.Service.ConnectAutomaticMaintenance(completed: result => completed = result);
         using (new FileStream(Path.Combine(fixture.Original, CaptureFileNames.Original), FileMode.Open, FileAccess.Read, FileShare.None))
         {
             Assert.Equal(0, fixture.Queue.ExpireHistory(DateTimeOffset.Now));
             await fixture.Service.MaintenanceCompletion.WaitAsync(TimeSpan.FromSeconds(5));
         }
-        Assert.Null(fixture.Queue.Find(fixture.Record.Id));
-        Assert.Equal(1, attempts);
-        Assert.Equal(1, completed!.CleanupPendingCount);
-        Assert.Equal((1, 0), (fixture.Trash.Attempts, fixture.Trash.Moves));
+        Assert.Equal((1, 0), (fixture.Trash.RecycleBatches, fixture.Trash.Moves));
+        Assert.Equal((0, 0), (completed!.RemovedCount, completed.CleanupPendingCount));
+        Assert.NotNull(fixture.Queue.Find(fixture.Record.Id));
+        Assert.NotNull(fixture.Reload().Find(fixture.Record.Id));
+
+        // The program that held the file has closed it.
+        fixture.Queue.ExpireHistory(DateTimeOffset.Now);
+        await fixture.Service.MaintenanceCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(fixture.Queue.Records);
+        Assert.Equal((2, 1), (fixture.Trash.RecycleBatches, fixture.Trash.Moves));
+    }
+
+    [Fact]
+    public async Task AutomaticCleanup_WithoutARecycleBin_KeepsTheCapturesAndTriesThemOnce()
+    {
+        var fixture = new Fixture(); fixture.Trash.RecycleUnavailable = true;
+        CaptureRecord[] extra = fixture.AddRecords(CaptureQueue.AutomaticRemovalBatch + 5, age: 20);
+        fixture.Service.ConnectAutomaticMaintenance();
+        fixture.Queue.ExpireHistory(DateTimeOffset.Now);
+        await fixture.Service.MaintenanceCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Nothing is destroyed without a question and nothing becomes a folder the library does not show.
+        Assert.Equal(extra.Length + 1, fixture.Queue.Count);
+        Assert.All(fixture.Queue.Records, record => Assert.True(File.Exists(fixture.Queue.GetFilePath(record, CaptureFileNames.Original))));
+        Assert.Equal((1, 0), (fixture.Trash.RecycleBatches, fixture.Trash.Moves));
+
+        // The captures saved afterwards do not ask Windows for the same ones again.
+        fixture.AddRecord(0);
+        fixture.Queue.ExpireHistory(DateTimeOffset.Now);
+        await fixture.Service.MaintenanceCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, fixture.Trash.RecycleBatches);
+    }
+
+    [Fact]
+    public async Task AutomaticCleanup_RefusedForOneCapture_StillMovesTheOthers()
+    {
+        var fixture = new Fixture();
+        CaptureRecord[] extra = fixture.AddRecords(3, age: 20);
+        fixture.Trash.Refused.Add(fixture.Original); // larger than the Recycle Bin
+        fixture.Service.ConnectAutomaticMaintenance();
+        fixture.Queue.ExpireHistory(DateTimeOffset.Now);
+        await fixture.Service.MaintenanceCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(fixture.Record.Id, Assert.Single(fixture.Queue.Records).Id);
+        Assert.Equal((1, extra.Length), (fixture.Trash.RecycleBatches, fixture.Trash.Moves));
+        Assert.Equal(fixture.Record.Id, Assert.Single(fixture.Reload().Records).Id);
+    }
+
+    [Fact]
+    public async Task AutomaticCleanup_GoesOnStepByStepUntilTheItemCapHolds()
+    {
+        var fixture = new Fixture();
+        CaptureRecord[] extra = fixture.AddRecords(2 * CaptureQueue.AutomaticRemovalBatch, age: 20);
+        CaptureRecord newest = fixture.AddRecord(0);
+        fixture.Service.ConnectAutomaticMaintenance();
+        fixture.Queue.UpdateLimits(new QueueSettings { MaxItems = 1 });
+        await fixture.Service.MaintenanceCompletion.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(newest.Id, Assert.Single(fixture.Queue.Records).Id);
+        Assert.Equal((3, extra.Length + 1), (fixture.Trash.RecycleBatches, fixture.Trash.Moves));
+    }
+
+    [Fact]
+    public async Task AutomaticCleanup_WhileTheCaptureDriveIsAway_KeepsTheRecords()
+    {
+        var fixture = new Fixture();
+        fixture.Service.ConnectAutomaticMaintenance();
+        string away = fixture.Paths.CapturesRoot + "-away";
+        Directory.Move(fixture.Paths.CapturesRoot, away);
+        fixture.Queue.ExpireHistory(DateTimeOffset.Now);
+        await fixture.Service.MaintenanceCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.NotNull(fixture.Queue.Find(fixture.Record.Id));
+        Directory.Move(away, fixture.Paths.CapturesRoot);
+        Assert.NotNull(fixture.Reload().Find(fixture.Record.Id));
     }
 
     [Fact]
@@ -213,31 +281,55 @@ public sealed class RecoverableLibraryServiceTests
     }
 
     [Fact]
-    public async Task RecycleRefusal_NeverPromptsOrInvokesPermanentDeletion()
+    public async Task OnlyRefusedCapturesAreAskedAbout_AndOnlyAnAnswerDeletesThem()
     {
-        int prompts = 0, deletions = 0;
-        Task<CaptureBatchRemovalResult> Delete(IReadOnlyList<Guid> ids) { deletions++; return Task.FromResult(new CaptureBatchRemovalResult(ids.Count, 0)); }
-        Assert.Null(await LibraryPermanentDeletion.ResolveAsync([], _ => { prompts++; return true; }, Delete));
-        Assert.Null(await LibraryPermanentDeletion.ResolveAsync([Guid.NewGuid()], _ => { prompts++; return true; }, Delete));
-        Assert.Equal((0, 0), (prompts, deletions));
+        var prompts = new List<int>();
+        var deleted = new List<Guid>();
+        Task<CaptureBatchRemovalResult> Delete(IReadOnlyList<Guid> ids) { deleted.AddRange(ids); return Task.FromResult(new CaptureBatchRemovalResult(ids.Count, 0)); }
+        Assert.Null(await LibraryPermanentDeletion.ResolveAsync([], count => { prompts.Add(count); return true; }, Delete));
+        Assert.Empty(prompts);
+        Guid[] refused = [Guid.NewGuid(), Guid.NewGuid()];
+        Assert.Null(await LibraryPermanentDeletion.ResolveAsync(refused, count => { prompts.Add(count); return false; }, Delete));
+        Assert.Equal([2], prompts);
+        Assert.Empty(deleted);
+        Assert.Equal(2, (await LibraryPermanentDeletion.ResolveAsync(refused, count => { prompts.Add(count); return true; }, Delete))!.RemovedCount);
+        Assert.Equal([2, 2], prompts);
+        Assert.Equal(refused, deleted);
     }
 
     [Fact]
-    public async Task LegacyPermanentRequest_PreservesFilesWhenRecyclingIsUnavailable()
+    public async Task ConfirmedPermanentDeletion_RemovesTheFilesAndTheRecord()
     {
         var fixture = new Fixture(); fixture.Trash.RecycleUnavailable = true;
+        CaptureRecord kept = fixture.AddRecord(1);
         CaptureBatchRemovalResult refused = await fixture.Queue.RemoveManyAsync([fixture.Record.Id]);
         CaptureBatchRemovalResult result = await fixture.Queue.RemoveManyPermanentlyAsync(refused.RecycleUnavailableIds);
-        Assert.Equal(0, result.RemovedCount);
-        Assert.Equal(0, result.CleanupPendingCount);
-        Assert.NotNull(fixture.Queue.Find(fixture.Record.Id));
-        Assert.True(Directory.Exists(fixture.Original));
+        Assert.Equal((1, 0), (result.RemovedCount, result.CleanupPendingCount));
+        Assert.False(Directory.Exists(fixture.Original));
+        Assert.Equal(kept.Id, Assert.Single(fixture.Queue.Records).Id);
+        Assert.Equal(kept.Id, Assert.Single(fixture.Reload().Records).Id);
         Assert.Equal(0, fixture.Trash.Moves);
+        // Undo has nothing to offer for it.
         Assert.Empty(fixture.JournalFiles());
+        Assert.Empty(fixture.Service.RecentDeleted());
     }
 
     [Fact]
-    public async Task FolderDelete_WhenWindowsCannotRecycle_PreservesFolderOnLegacyRetry()
+    public async Task ConfirmedPermanentDeletion_OfACaptureInUse_LeavesAllOfItAndSaysSo()
+    {
+        var fixture = new Fixture(); fixture.Trash.RecycleUnavailable = true;
+        string[] files = Directory.GetFiles(fixture.Original).Order().ToArray();
+        string inUse = files[^1]; // the others would already be gone if files went one by one
+        using (new FileStream(inUse, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.Equal(0, (await fixture.Queue.RemoveManyPermanentlyAsync([fixture.Record.Id])).RemovedCount);
+        Assert.NotNull(fixture.Queue.Find(fixture.Record.Id));
+        Assert.Equal(files, Directory.GetFiles(fixture.Original).Order());
+        Assert.Equal(1, (await fixture.Queue.RemoveManyPermanentlyAsync([fixture.Record.Id])).RemovedCount);
+        Assert.False(Directory.Exists(fixture.Original));
+    }
+
+    [Fact]
+    public async Task FolderDelete_WhenWindowsCannotRecycle_RemovesTheFolderOnceConfirmed()
     {
         var fixture = new Fixture(); fixture.Trash.RecycleUnavailable = true;
         CaptureFolder folder = await fixture.Queue.CreateFolderAsync("Fixture folder");
@@ -249,9 +341,9 @@ public sealed class RecoverableLibraryServiceTests
         Assert.NotNull(fixture.Queue.FindFolder(folder.Id));
         CaptureFolderDeletionResult permanent = await fixture.Queue.DeleteFolderScopeAsync(scope,
             id => refused.RecycleUnavailableIds.Contains(id), permanent: true);
-        Assert.Equal(0, permanent.RemovedFolders);
-        Assert.Equal(0, permanent.RemovedCaptures);
-        Assert.True(Directory.Exists(fixture.Original));
+        Assert.Equal((1, 1), (permanent.RemovedFolders, permanent.RemovedCaptures));
+        Assert.Null(fixture.Queue.FindFolder(folder.Id));
+        Assert.False(Directory.Exists(fixture.Original));
         Assert.Equal(0, fixture.Trash.Moves);
     }
 
@@ -450,14 +542,27 @@ public sealed class RecoverableLibraryServiceTests
             Service = new RecoverableLibraryService(Queue, Paths, Trash, NullLogger.Instance);
             Queue.PrepareRemoval = Service.PrepareRemoval;
         }
-        public CaptureRecord AddRecord(int age)
+        public CaptureRecord AddRecord(int age) => AddRecords(1, age)[0];
+        public CaptureRecord[] AddRecords(int count, int age)
         {
-            var record = new CaptureRecord { Id = Guid.NewGuid(), TotalBytes = 25, CreatedAt = DateTimeOffset.Now.AddDays(-age) };
-            Queue.Add(record);
-            string path = Queue.GetDirectory(record); Directory.CreateDirectory(path);
-            File.WriteAllText(Path.Combine(path, CaptureFileNames.Original), "owned additional pixels");
-            Queue.SaveRecordMetaOrThrow(record); Queue.Save();
-            return record;
+            var records = new CaptureRecord[count];
+            for (int index = 0; index < count; index++)
+            {
+                CaptureRecord record = records[index] = new() { Id = Guid.NewGuid(), TotalBytes = 25, CreatedAt = DateTimeOffset.Now.AddDays(-age) };
+                Queue.Add(record);
+                string path = Queue.GetDirectory(record); Directory.CreateDirectory(path);
+                File.WriteAllText(Path.Combine(path, CaptureFileNames.Original), "owned additional pixels");
+                Queue.SaveRecordMetaOrThrow(record);
+            }
+            Queue.Save();
+            return records;
+        }
+        /// <summary>The library as the next start reads it.</summary>
+        public CaptureQueue Reload()
+        {
+            var reloaded = new CaptureQueue(Paths, new QueueSettings(), NullLogger<CaptureQueue>.Instance);
+            reloaded.Load();
+            return reloaded;
         }
     }
     private sealed class FakeTrash(string root) : IRecoverableTrash

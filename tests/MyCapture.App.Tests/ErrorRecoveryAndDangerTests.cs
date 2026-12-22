@@ -228,8 +228,7 @@ public sealed class ErrorRecoveryAndDangerTests
         SaveEvidence(recycle, $"delete-confirm-{language}");
         recycle.Close();
 
-        var permanent = new ThemedDialog(UiText.Format("LibrarySelection_RecycleUnavailableMessage", 2), UiText.Get("LibrarySelection_RecycleUnavailableTitle"),
-            MessageBoxButton.OKCancel, MessageBoxResult.Cancel, okLabel: UiText.Get("LibrarySelection_PermanentDelete"), destructive: true);
+        ThemedDialog permanent = LibraryPermanentDeletion.CreatePermanentConfirmation(2);
         Show(permanent);
         Assert.Same(permanent.FindResource("Button.Danger"), ActionButtons(permanent)[0].Style);
         Assert.Same(permanent.FindResource("Button.Secondary"), ActionButtons(permanent)[1].Style);

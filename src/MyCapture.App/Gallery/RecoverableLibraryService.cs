@@ -36,8 +36,8 @@ public sealed record DeletedLibraryOverview(IReadOnlyList<DeletedLibraryEntry> R
 public sealed record LibraryBatchRestoreResult(int Restored, int Failed);
 
 /// <summary>
-/// Manual deletion records an in-app undo receipt. Automatic eviction also recycles its files
-/// after index publication, without adding entries to the library's undo menu.
+/// Manual deletion records an in-app undo receipt. Automatic eviction also recycles its files,
+/// without adding entries to the library's undo menu.
 /// Durable capture identities survive both application restart and Shell recycling.
 /// </summary>
 public sealed class RecoverableLibraryService
@@ -46,12 +46,16 @@ public sealed class RecoverableLibraryService
     internal const int MaxJournalEntries = 200;
     private readonly CaptureQueue _queue;
     private readonly IRecoverableTrash _trash;
+    private readonly string _capturesRoot;
     private readonly string _journalRoot;
     private readonly ILogger _log;
     private readonly object _gate = new();
     private bool _maintenanceRunning;
     private readonly Dictionary<string, HashSet<Guid>> _pendingMaintenance = [];
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> _attemptedMaintenance = new();
+    // Captures the Recycle Bin would not take from automatic cleanup. They stay in the library, and
+    // the captures saved after them do not try them again before the next start.
+    private readonly HashSet<Guid> _refusedMaintenance = [];
     private readonly HashSet<Task> _pendingRestores = [];
     private readonly AsyncLocal<Guid?> _batch = new();
     private readonly AsyncLocal<Action<int>?> _recycleProgress = new();
@@ -73,6 +77,7 @@ public sealed class RecoverableLibraryService
         _queue = queue;
         _trash = trash;
         _log = log;
+        _capturesRoot = paths.CapturesRoot;
         _journalRoot = ValidatedFilePaths.CreateDirectory(Path.Combine(paths.DataRoot, "deleted-captures"));
         _retentionNoticeFile = Path.Combine(paths.DataRoot, "retention-notice.json");
     }
@@ -116,8 +121,12 @@ public sealed class RecoverableLibraryService
 
     public ICaptureRemovalTransaction? PrepareRemoval(CaptureRecord record, string reason)
     {
-        if (CaptureQueue.IsPermanentRemovalReason(reason))
-            return new PermanentRemoval(this, record, TryGetDirectory(record));
+        if (LeavesWithoutUndo(reason))
+        {
+            CaptureRemovalAdmission removal = RemoveWithoutUndo([record], reason)[0];
+            if (removal.Failure is { } kept) ExceptionDispatchInfo.Throw(kept);
+            return removal.Transaction;
+        }
         if (BeginRecycle(record, reason) is not { } entry) return null;
         RecycledPathReceipt? receipt = null;
         Exception? failure = null;
@@ -136,18 +145,12 @@ public sealed class RecoverableLibraryService
     /// before the Shell moves anything, the moves share one Shell operation (one move per capture
     /// took about 0.2 s each, over 20 s for a hundred), and each capture then finishes exactly as
     /// <see cref="PrepareRemoval"/> finishes it. The journal's size cap is checked once per batch,
-    /// not once per capture. Automatic eviction changes nothing before its index publication.
+    /// not once per capture.
     /// </summary>
     public IReadOnlyList<CaptureRemovalAdmission> PrepareRemovals(IReadOnlyList<CaptureRecord> records, string reason)
     {
+        if (LeavesWithoutUndo(reason)) return RemoveWithoutUndo(records, reason);
         var admissions = new CaptureRemovalAdmission[records.Count];
-        if (CaptureQueue.IsPermanentRemovalReason(reason))
-        {
-            for (int index = 0; index < records.Count; index++)
-                admissions[index] = new(new PermanentRemoval(this, records[index], TryGetDirectory(records[index])));
-            return admissions;
-        }
-
         var pending = new List<(int Index, DeletedLibraryCapture Entry)>(records.Count);
         for (int index = 0; index < records.Count; index++)
         {
@@ -352,22 +355,70 @@ public sealed class RecoverableLibraryService
         catch (InvalidDataException) { return null; } // outside the captures root: never delete it
     }
 
+    private static bool LeavesWithoutUndo(string reason) =>
+        reason == CaptureQueue.ManualPermanentReason || CaptureQueue.IsAutomaticRemovalReason(reason);
+
     /// <summary>
-    /// Moves an evicted capture directory to the Recycle Bin after the index stopped naming it: it
-    /// holds the user's own capture. <see cref="CaptureQueue.GetDirectory"/> already confined the
-    /// path to the captures root without links below it.
+    /// Removes captures that get no restore entry: automatic cleanup moves them to the Recycle Bin in one
+    /// Shell operation, and a deletion the user confirmed as permanent deletes them. They hold the user's
+    /// own captures, so one that cannot go keeps its record; it never becomes a folder the library does not
+    /// show. A process that ends before the index is written leaves entries without files, which the next
+    /// load drops. <see cref="CaptureQueue.GetDirectory"/> already confined each path to the captures root
+    /// without links below it.
     /// </summary>
-    private bool DeleteCaptureDirectory(Guid id, string? directory)
+    private CaptureRemovalAdmission[] RemoveWithoutUndo(IReadOnlyList<CaptureRecord> records, string reason)
     {
-        if (directory is null || !Directory.Exists(directory)) return true;
-        BeforePermanentDeleteForTest?.Invoke(id);
-        if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+        var admissions = new CaptureRemovalAdmission[records.Count];
+        var moving = new List<(int Index, string Directory)>(records.Count);
+        for (int index = 0; index < records.Count; index++)
         {
-            _log.LogWarning("Capture {Id} directory became a link; leaving it in place", id);
-            return false;
+            CaptureRecord record = records[index];
+            BeforePermanentDeleteForTest?.Invoke(record.Id);
+            if (TryGetDirectory(record) is not { } directory || !Directory.Exists(directory))
+            {
+                // Nothing is left to remove, unless the drive that holds every capture is away.
+                if (Directory.Exists(_capturesRoot)) admissions[index] = new(FilesGone.Instance);
+                continue;
+            }
+            try
+            {
+                if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+                    _log.LogWarning("Capture {Id} directory became a link; leaving it in place", record.Id);
+                else if (reason == CaptureQueue.ManualPermanentReason)
+                    admissions[index] = DeletePermanently(directory, record.IsVideo ? CaptureFileNames.VideoSource : CaptureFileNames.Original);
+                else
+                    moving.Add((index, directory));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { admissions[index] = new(null, ex); }
         }
-        _trash.RecycleDirectory(directory);
-        return !Directory.Exists(directory);
+        if (moving.Count == 0) return admissions;
+
+        string[] directories = moving.Select(item => item.Directory).ToArray();
+        IReadOnlyList<RecycleOutcome> outcomes;
+        try { outcomes = _trash.RecycleDirectories(directories); }
+        catch (Exception ex) { outcomes = directories.Select(path => new RecycleOutcome(path, null, ex)).ToArray(); }
+        for (int position = 0; position < moving.Count; position++)
+        {
+            (int index, string directory) = moving[position];
+            Exception? failure = position < outcomes.Count ? outcomes[position].Failure
+                : new IOException("The Shell did not confirm a recoverable Recycle Bin move.");
+            // The Shell can report a failure after the move itself.
+            admissions[index] = failure is null || !Directory.Exists(directory) ? new(FilesGone.Instance) : new(null, failure);
+        }
+        return admissions;
+    }
+
+    /// <summary>
+    /// The original goes last, so a deletion cut short leaves a capture that is still listed. Once it is
+    /// gone the record goes too, even if the drive holds on to the emptied folder.
+    /// </summary>
+    private CaptureRemovalAdmission DeletePermanently(string directory, string original)
+    {
+        try { OwnedFileRemoval.DeleteWholeDirectory(directory, last: original); }
+        catch (IOException ex) when (File.Exists(Path.Combine(directory, original)) || !Directory.Exists(_capturesRoot))
+        { return new(null, ex); }
+        catch (IOException ex) { _log.LogWarning(ex, "The folder of a deleted capture stayed behind"); }
+        return new(FilesGone.Instance);
     }
 
     public Task<IReadOnlyList<DeletedLibraryCapture>> RecentDeletedAsync(int limit = 20)
@@ -545,10 +596,9 @@ public sealed class RecoverableLibraryService
     }
 
     /// <summary>Connect on the queue owner (the UI dispatcher in production). Capacity and
-    /// retention eviction delete files on a worker after the index publication; user
-    /// deletions move to the Recycle Bin on a worker. Publication resumes on that owner.
-    /// Overlapping triggers do not retry a failed removal continuously when the transaction
-    /// releases its eviction leases.</summary>
+    /// retention eviction and user deletions move the files to the Recycle Bin on a worker, and
+    /// publication resumes on that owner. Overlapping triggers do not retry a failed removal
+    /// continuously when the transaction releases its eviction leases.</summary>
     public void ConnectAutomaticMaintenance(Func<Guid, bool>? canRemove = null,
         Action<CaptureBatchRemovalResult>? completed = null)
     {
@@ -563,17 +613,24 @@ public sealed class RecoverableLibraryService
                 foreach (CaptureRecord record in records) _attemptedMaintenance.TryAdd(record.Id, 0);
             return PrepareRemovals(records, reason);
         };
-        _queue.ScheduleAutomaticRemoval = (ids, reason) =>
+        _queue.ScheduleAutomaticRemoval = (requested, reason) =>
         {
+            Guid[] ids = requested.Where(id => !_refusedMaintenance.Contains(id)).ToArray();
+            if (ids.Length == 0) return;
             if (_maintenanceRunning)
             {
-                if (!_pendingMaintenance.TryGetValue(reason, out var pending)) _pendingMaintenance[reason] = pending = [];
-                pending.UnionWith(ids);
+                QueueMaintenance(ids, reason);
                 return;
             }
             _maintenanceRunning = true;
             MaintenanceCompletion = RunAutomaticMaintenanceAsync(ids, reason, canRemove, completed);
         };
+    }
+
+    private void QueueMaintenance(IReadOnlyList<Guid> ids, string reason)
+    {
+        if (!_pendingMaintenance.TryGetValue(reason, out var pending)) _pendingMaintenance[reason] = pending = [];
+        pending.UnionWith(ids);
     }
 
     private async Task RunAutomaticMaintenanceAsync(IReadOnlyList<Guid> ids, string reason,
@@ -589,6 +646,11 @@ public sealed class RecoverableLibraryService
                 CaptureBatchRemovalResult result = await _queue.RemoveAutomaticallyAsync(ids, reason, canRemove);
                 if (reason == "retention-age") NoteRetentionDeletion(result.RemovedCount);
                 completed?.Invoke(result);
+                // One transaction takes a limited number. The rest follows, unless nothing went at all:
+                // then this drive has no Recycle Bin, and every other capture would only be refused too.
+                bool refused = result.RemovedCount == 0 && result.RecycleUnavailableIds.Count > 0;
+                _refusedMaintenance.UnionWith(refused ? ids : result.RecycleUnavailableIds);
+                if (result.RemovedCount > 0 && ids.Count > CaptureQueue.AutomaticRemovalBatch) QueueMaintenance(ids, reason);
                 // Failed/attempted IDs are not retried because a trigger overlapped this
                 // same transaction. Distinct new work is drained against current state.
                 foreach (HashSet<Guid> pending in _pendingMaintenance.Values) pending.ExceptWith(_attemptedMaintenance.Keys);
@@ -861,12 +923,10 @@ public sealed class RecoverableLibraryService
         finally { lock (_gate) _retiringFolders.Remove(Path.GetFileName(folder)); }
     }
 
-    private sealed class PermanentRemoval(RecoverableLibraryService owner, CaptureRecord record, string? directory)
-        : ICaptureRemovalTransaction
+    private sealed class FilesGone : ICaptureRemovalTransaction
     {
-        // Nothing changes before the index publication, so there is nothing to undo.
-        public bool Rollback() => true;
-        public bool Complete() => owner.DeleteCaptureDirectory(record.Id, directory);
+        internal static readonly FilesGone Instance = new();
+        public bool Rollback() => false;
     }
     private sealed class RemovalTransaction(RecoverableLibraryService owner, DeletedLibraryCapture entry,
         RecycledPathReceipt? receipt) : ICaptureRemovalTransaction

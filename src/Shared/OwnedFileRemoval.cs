@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
@@ -10,8 +12,9 @@ namespace MyCapture.Core.Storage;
 /// <summary>
 /// Deletes what the app made for itself: temporary files, edit drafts, replaced renders, export
 /// staging, downloads and installer files. They are gone at once, because in the Recycle Bin they only
-/// fill the disk and bury what the user deleted. Captures and recordings are the user's own; they never
-/// come here but go through <see cref="RecoverableFileRemoval"/>.
+/// fill the disk and bury what the user deleted. Captures and recordings are the user's own and go
+/// through <see cref="RecoverableFileRemoval"/>; only a deletion that the user has confirmed as permanent
+/// comes here, to <see cref="DeleteWholeDirectory"/>.
 /// </summary>
 /// <remarks>
 /// Every entry is deleted through a handle on the entry itself, so a link goes without its target. Every
@@ -47,6 +50,45 @@ public static class OwnedFileRemoval
         Delete(path, expectedIdentity);
     }
 
+    /// <summary>
+    /// Deletes a directory with everything in it, or nothing at all while something in it is in use: every
+    /// entry is opened for deletion before the first one goes.
+    /// </summary>
+    /// <param name="last">The file that goes after all the others. While it is there, the rest may be there too.</param>
+    public static void DeleteWholeDirectory(string path, string? last = null)
+    {
+        path = RecoverableFileRemoval.ValidatePath(path);
+        var directory = new DirectoryInfo(RecoverableFileRemoval.NativePath(path));
+        if (!directory.Exists) throw new DirectoryNotFoundException(path);
+        var entries = new List<SafeFileHandle>();
+        try
+        {
+            OpenTree(directory, entries, last);
+            foreach (SafeFileHandle entry in entries)
+            {
+                Delete(entry);
+                entry.Dispose(); // The name goes with its handle, and the directory has to be empty.
+            }
+        }
+        catch (UnauthorizedAccessException error) { throw new IOException(error.Message, error.HResult); }
+        finally { foreach (SafeFileHandle entry in entries) entry.Dispose(); }
+    }
+
+    // Every entry before the directory that holds it.
+    private static void OpenTree(DirectoryInfo directory, List<SafeFileHandle> entries, string? last)
+    {
+        if (!IsLink(directory))
+        {
+            foreach (FileSystemInfo entry in directory.GetFileSystemInfos()
+                .OrderBy(entry => string.Equals(entry.Name, last, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (entry is DirectoryInfo child) OpenTree(child, entries, last);
+                else if (Open(entry.FullName, null) is { } file) entries.Add(file);
+            }
+        }
+        if (Open(directory.FullName, null) is { } self) entries.Add(self);
+    }
+
     private static void DeleteChildren(DirectoryInfo directory)
     {
         ExceptionDispatchInfo? failure = null;
@@ -68,9 +110,13 @@ public static class OwnedFileRemoval
 
     private static void Delete(string path, string? expectedIdentity)
     {
-        const int invalidFunction = 1, notSupported = 50, invalidParameter = 87;
         using SafeFileHandle? handle = Open(path, expectedIdentity);
-        if (handle is null) return;
+        if (handle is not null) Delete(handle);
+    }
+
+    private static void Delete(SafeFileHandle handle)
+    {
+        const int invalidFunction = 1, notSupported = 50, invalidParameter = 87;
         // DELETE | POSIX_SEMANTICS | IGNORE_READONLY_ATTRIBUTE: the name is free at once even while a
         // scanner still reads the file. FAT and network volumes only know the plain flag.
         int flags = 0x1 | 0x2 | 0x10, plain = 1;

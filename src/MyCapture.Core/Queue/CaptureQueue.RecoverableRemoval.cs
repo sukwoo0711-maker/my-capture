@@ -4,16 +4,16 @@ using MyCapture.Core.Storage;
 namespace MyCapture.Core.Queue;
 
 /// <summary>
-/// A removal prepared before the index changes. A user deletion has already moved the capture
-/// to the Recycle Bin, and <see cref="Rollback"/> restores its exact original directory. A
-/// deferred removal (automatic eviction) changes nothing
-/// until <see cref="Complete"/>, which runs only after the index stops naming the capture.
+/// A removal prepared before the index changes. The files have already left the library, so the
+/// index never stops naming a capture that is still on disk where nobody would find it. After a
+/// user deletion <see cref="Rollback"/> restores the exact original directory.
 /// </summary>
 public interface ICaptureRemovalTransaction
 {
+    /// <returns><see langword="false"/> when the files are gone and the record must go as well.</returns>
     bool Rollback();
 
-    /// <summary>Runs off the queue owner after the index publication is durable.</summary>
+    /// <summary>What is left to do off the queue owner after the index publication is durable.</summary>
     /// <returns><see langword="false"/> when the files could not be removed yet.</returns>
     bool Complete() => true;
 }
@@ -26,8 +26,17 @@ public readonly record struct CaptureRemovalAdmission(ICaptureRemovalTransaction
 
 public sealed partial class CaptureQueue
 {
-    /// <summary>Legacy request name; removal still requires recoverable recycling.</summary>
+    /// <summary>
+    /// The user confirmed a permanent deletion, which the library offers only for captures Windows
+    /// has just refused to move to the Recycle Bin.
+    /// </summary>
     public const string ManualPermanentReason = "manual-permanent";
+
+    /// <summary>
+    /// Automatic cleanup moves at most this many captures before it writes the index, so the list is
+    /// never far behind the files and closing the app waits for one short step.
+    /// </summary>
+    public const int AutomaticRemovalBatch = 50;
 
     /// <summary>
     /// Item-cap and retention eviction run without a user request. Bytes are no longer a reason:
@@ -35,13 +44,6 @@ public sealed partial class CaptureQueue
     /// </summary>
     public static bool IsAutomaticRemovalReason(string reason) =>
         reason is "capacity" or "retention-age" or "item-limit";
-
-    /// <summary>
-    /// Automatic eviction publishes its index change before recoverable cleanup. Other requests
-    /// recycle first, so a refused move preserves both the capture and its index entry.
-    /// </summary>
-    public static bool IsPermanentRemovalReason(string reason) =>
-        IsAutomaticRemovalReason(reason);
 
     private readonly HashSet<Guid> _removalReservations = [];
     private int _automaticLeaseReleaseDepth;
@@ -157,9 +159,9 @@ public sealed partial class CaptureQueue
     }
 
     /// <summary>
-    /// Compatibility entry point for older callers. Connected removal services recycle captures
-    /// before changing the index. Without a connected removal service this is the
-    /// standalone index removal, whose <see cref="Evicted"/> handler owns the files.
+    /// Deletes captures from disk instead of moving them to the Recycle Bin. Only an explicit,
+    /// confirmed user request after a Recycle Bin refusal calls it. Without a connected removal service
+    /// this is the standalone index removal, whose <see cref="Evicted"/> handler owns the files.
     /// </summary>
     public Task<CaptureBatchRemovalResult> RemoveManyPermanentlyAsync(IEnumerable<Guid> ids,
         Func<Guid, bool>? canRemove = null, CancellationToken cancellationToken = default) =>
@@ -318,13 +320,14 @@ public sealed partial class CaptureQueue
         {
             DateTimeOffset cutoff = DateTimeOffset.Now - CaptureRetention.TimeToLive(_limits);
             return _records.Where(record => Available(record) && record.IsImage && !record.IsPinned
-                && record.FolderId is null && record.RetentionReference <= cutoff).ToArray();
+                && record.FolderId is null && record.RetentionReference <= cutoff)
+                .OrderBy(record => record.RetentionReference).Take(AutomaticRemovalBatch).ToArray();
         }
         // Re-evaluate the current item cap and ownership after waiting for the publication slot.
         var excluded = _records.Where(record => !Available(record)).Select(record => record.Id).ToHashSet();
         var selected = new List<CaptureRecord>();
         int count = HistoryCount;
-        while (count > _limits.MaxItems)
+        while (count > _limits.MaxItems && selected.Count < AutomaticRemovalBatch)
         {
             CaptureRecord? victim = FindOldestUnpinned(excluded);
             if (victim is null) break;
