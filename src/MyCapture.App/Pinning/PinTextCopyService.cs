@@ -36,7 +36,10 @@ internal static class PinTextCopyService
         OcrRequest request)
     {
         OcrResult result = await RecognizeAsync(image, ocr, request);
-        return result.HasText && await copyText(result.Text);
+        if (!result.HasText) return false;
+        string text = result.Lines.Count == 0 ? result.Text
+            : await Task.Run(() => OcrExtractionAnalyzer.TextForCopy(result));
+        return await copyText(text);
     }
 
     internal static Task<OcrResult> RecognizeAsync(BitmapSource image, IOcrService ocr,

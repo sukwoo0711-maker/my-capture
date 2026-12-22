@@ -164,12 +164,12 @@ public sealed class OcrTests
     }
 
     [Fact]
-    public void BuildBlockText_NormalizesWhitespaceAndDropsAdjacentDuplicates()
+    public void BuildBlockText_NormalizesWhitespaceAndKeepsAdjacentRows()
     {
         string block = OcrPlanner.BuildBlockText(
             ["  Hello\tworld ", "Hello   world", " ", "안녕  OCR"]);
 
-        Assert.Equal("Hello world\n안녕 OCR", block);
+        Assert.Equal("Hello world\nHello world\n안녕 OCR", block);
     }
 
     // ---- OcrRect: coordinate unscale ----------------------------------------------

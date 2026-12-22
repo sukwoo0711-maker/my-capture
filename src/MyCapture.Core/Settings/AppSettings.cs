@@ -488,6 +488,8 @@ public sealed class StampSettings
         double.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
 }
 
+public enum OcrTableCopyFormat { Tsv, Csv, Markdown }
+
 public sealed class OcrSettings
 {
     /// <summary>
@@ -501,6 +503,8 @@ public sealed class OcrSettings
     /// are derived from this value on load and save.
     /// </summary>
     public OcrQuality Quality { get; set; } = OcrQuality.Fast;
+
+    public OcrTableCopyFormat TableCopyFormat { get; set; }
 
     /// <summary>The result-window accuracy suggestion was dismissed or accepted.</summary>
     public bool AccuracySuggestionDismissed { get; set; }

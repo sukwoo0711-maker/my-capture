@@ -227,7 +227,6 @@ public static class OcrPlanner
         ArgumentNullException.ThrowIfNull(lines);
 
         var kept = new List<string>();
-        string? previous = null;
         foreach (string line in lines)
         {
             if (line is null)
@@ -236,11 +235,9 @@ public static class OcrPlanner
             }
 
             string normalized = NormalizeWord(line);
-            if (normalized.Length > 0 &&
-                !string.Equals(previous, normalized, StringComparison.Ordinal))
+            if (normalized.Length > 0)
             {
                 kept.Add(normalized);
-                previous = normalized;
             }
         }
 

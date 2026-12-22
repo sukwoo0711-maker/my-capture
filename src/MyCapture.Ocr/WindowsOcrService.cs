@@ -14,7 +14,7 @@ namespace MyCapture.Ocr;
 /// <para>
 /// The service owns the pipeline: decode the requested source (bytes, file, or bitmap) →
 /// choose a language and an effective scale via <see cref="OcrPlanner"/> → prepare a
-/// nearest-neighbour upscaled bitmap for small UI text → recognise → map every box back to
+/// bilinearly upscaled bitmap for small UI text → recognise → map every box back to
 /// original image pixels → normalise text → return a typed <see cref="OcrResult"/>. The WinRT
 /// engine itself lives behind <see cref="IOcrRecognizer"/>, so this whole pipeline is
 /// exercisable in tests with a fake recognizer.
@@ -218,9 +218,8 @@ public sealed class WindowsOcrService : IOcrService
     }
 
     /// <summary>
-    /// Applies the effective scale: nearest-neighbour upscale for small UI text (crisp glyph
-    /// edges), a plain resize when shrinking an oversized source to fit the engine. Accurate
-    /// mode stretches contrast first so faint receipt ink survives the later scale.
+    /// Applies a pixel-compatible bilinear upscale for small UI text. Accurate mode stretches
+    /// contrast first so faint receipt ink survives the later scale.
     /// </summary>
     private static BitmapSource Prepare(
         BitmapSource source,
@@ -239,9 +238,7 @@ public sealed class WindowsOcrService : IOcrService
             return current;
         }
 
-        return scale > 1.0
-            ? ImageCodec.UpscaleForRecognition(current, scale)
-            : ImageCodec.Resize(current, scale);
+        return ImageCodec.UpscaleForRecognition(current, scale);
     }
 
     private async Task<OrientationResult> RecognizeOrientationAsync(
@@ -253,15 +250,54 @@ public sealed class WindowsOcrService : IOcrService
         bool localCorrection,
         CancellationToken cancellationToken)
     {
+        if (scale >= 1)
+            return await RecognizeRegionAsync(source, scale, rotation, languagePasses, enhanceContrast,
+                localCorrection, cancellationToken).ConfigureAwait(false);
+
+        // An oversized scroll must keep at least one input pixel per source pixel. Split in
+        // reading axes and rotate only the current crop so even a sideways scan stays bounded.
+        int width = rotation is 90 or 270 ? source.PixelHeight : source.PixelWidth;
+        int height = rotation is 90 or 270 ? source.PixelWidth : source.PixelHeight;
+        var combined = new OcrTileResults();
+        var angles = new List<double?>();
+        OrientationResult? dominant = null;
+        foreach (OcrTile tile in OcrTile.Split(width, height, Math.Min(3200, _recognizer.MaxImageDimension)))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            OrientationResult region = await RecognizeRegionAsync(tile.Read(source, rotation), 1, rotation,
+                languagePasses, enhanceContrast, localCorrection, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!region.RecognizerWasAvailable) return region;
+            if (dominant is null || region.Score > dominant.Score) dominant = region;
+            angles.Add(region.TextAngle);
+            combined.Add(tile, region.Lines);
+        }
+        IReadOnlyList<OcrLine> lines = combined.Finish();
+        return new OrientationResult(rotation, dominant!.LanguageTag, lines, OcrPlanner.ScoreLines(lines),
+            true, OcrResult.MostTilted(angles));
+    }
+
+    private async Task<OrientationResult> RecognizeRegionAsync(
+        BitmapSource source,
+        double scale,
+        int rotation,
+        IReadOnlyList<string?> languagePasses,
+        bool enhanceContrast,
+        bool localCorrection,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         BitmapSource prepared = Prepare(Rotate(source, rotation), scale, enhanceContrast, localCorrection);
         var passes = new List<LanguageResult>(languagePasses.Count);
         bool recognizerWasAvailable = false;
 
         foreach (string? language in languagePasses)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             RecognizedText? recognized = await _recognizer
                 .RecognizeAsync(prepared, language, cancellationToken)
                 .ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (recognized is null)
             {

@@ -59,7 +59,7 @@ public sealed class OcrEditingEvidenceTests
             {
                 window.RequestPinAsync().GetAwaiter().GetResult();
                 Assert.NotNull(pin);
-                Assert.Equal(OcrTableExport.Tsv(window.CurrentTable()), pin.OriginalText);
+                Assert.Equal(OcrTableExport.PinTsv(window.CurrentTable()), pin.OriginalText);
                 SaveBitmap(pin.PinnedContent.Image, language, theme, "table-pin");
             }
             finally { manager.CloseAllForExit(); }

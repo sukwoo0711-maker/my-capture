@@ -8,6 +8,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using MyCapture.Core.Settings;
 using MyCapture.Ocr;
 
 namespace MyCapture.App.Ocr;
@@ -109,7 +110,7 @@ internal sealed partial class OcrResultWindow
             IsReadOnly = false, AutoGenerateColumns = false, CanUserAddRows = false, CanUserDeleteRows = false,
             CanUserResizeRows = false, HeadersVisibility = DataGridHeadersVisibility.Column,
             SelectionMode = DataGridSelectionMode.Extended, SelectionUnit = DataGridSelectionUnit.CellOrRowHeader,
-            ClipboardCopyMode = DataGridClipboardCopyMode.IncludeHeader,
+            ClipboardCopyMode = DataGridClipboardCopyMode.None,
             GridLinesVisibility = DataGridGridLinesVisibility.All, BorderThickness = new Thickness(0),
             MinRowHeight = 34, FontSize = TypeScale.Body, Visibility = Visibility.Collapsed,
         };
@@ -137,15 +138,18 @@ internal sealed partial class OcrResultWindow
         _tableGrid.SetResourceReference(DataGrid.HorizontalGridLinesBrushProperty, "Border.Subtle");
         _tableGrid.SetResourceReference(DataGrid.VerticalGridLinesBrushProperty, "Border.Subtle");
         AutomationProperties.SetName(_tableGrid, UiText.Get("OCR410_Table"));
-        _tableGrid.CopyingRowClipboardContent += (_, e) =>
-        {
-            for (int index = 0; index < e.ClipboardRowContent.Count; index++)
+        _tableGrid.CommandBindings.Add(new System.Windows.Input.CommandBinding(
+            System.Windows.Input.ApplicationCommands.Copy, (_, e) =>
             {
-                var cell = e.ClipboardRowContent[index];
-                e.ClipboardRowContent[index] = new DataGridClipboardCellContent(cell.Item, cell.Column,
-                    OcrTableExport.SpreadsheetLiteral(cell.Content?.ToString() ?? ""));
-            }
-        };
+                if (_editingCell) return;
+                e.Handled = true;
+                CopyTableSelection();
+            }, (_, e) =>
+            {
+                if (_editingCell) return;
+                e.CanExecute = _tableGrid.SelectedCells.Count > 0;
+                e.Handled = true;
+            }));
         results.Children.Add(_tableGrid);
         results.Children.Add(BuildTranslationPanel());
         Grid.SetColumn(results, 2);
@@ -170,22 +174,26 @@ internal sealed partial class OcrResultWindow
 
     private void AddAdvancedActions(Panel buttons)
     {
-        // In table mode these replace Copy and export, with the same order: the primary copy first.
         _tableActions = new WrapPanel { Visibility = Visibility.Collapsed };
-        foreach (var action in new (string Key, Action Execute)[]
+        foreach (var (key, format) in new (string, OcrTableCopyFormat?)[]
         {
-            ("OCR410_CopyTsv", () => CopyValue(_currentExtraction is null ? "" : OcrTableExport.Tsv(CurrentTable()))),
-            ("OCR410_CopyCsv", () => CopyValue(_currentExtraction is null ? "" : OcrTableExport.Csv(CurrentTable()))),
-            ("OCR410_CopyMarkdown", () => CopyValue(_currentExtraction is null ? "" : OcrTableExport.Markdown(CurrentTable()))),
-            ("OCR410_OpenExcel", OpenExcel),
+            ("OCR410_CopyTsv", OcrTableCopyFormat.Tsv),
+            ("OCR410_CopyCsv", OcrTableCopyFormat.Csv),
+            ("OCR410_CopyMarkdown", OcrTableCopyFormat.Markdown),
+            ("OCR410_OpenExcel", null),
         })
         {
-            var button = MakeButton(UiText.Get(action.Key), UiText.Get(action.Key));
+            var button = MakeButton(UiText.Get(key), UiText.Get(key));
             button.Margin = new Thickness(0, 2, 8, 2);
-            button.SetResourceReference(StyleProperty, action.Key == "OCR410_CopyTsv" ? "Button.Primary" : "Button.Ghost");
-            button.Click += (_, _) => action.Execute();
+            button.SetResourceReference(StyleProperty, format == _copyFormat ? "Button.Primary" : "Button.Ghost");
+            if (format is { } choice)
+            {
+                _copyFormats.Add(choice, button);
+                button.Click += (_, _) => CopyTable(choice);
+            }
+            else button.Click += (_, _) => OpenExcel();
             _tableActions.Children.Add(button);
-            if (action.Key == "OCR410_CopyTsv")
+            if (format == OcrTableCopyFormat.Tsv)
             {
                 _tablePinButton = CreatePinButton();
                 _tableActions.Children.Add(_tablePinButton);
@@ -302,8 +310,7 @@ internal sealed partial class OcrResultWindow
         if (!_modeChosen)
         {
             _updatingAdvanced = true;
-            _tabs.SelectedIndex = _allExtraction.Table.HasStructure && _allExtraction.Table.Columns.Any(column => column.IsNumeric)
-                ? 0 : _allExtraction.Code.Language is not null ? 1 : 2;
+            _tabs.SelectedIndex = (int)_allExtraction.InitialMode;
             _updatingAdvanced = false;
         }
         SetHeaderEstimate();
@@ -467,32 +474,128 @@ internal sealed partial class OcrResultWindow
         CompletePreservedRerun(message);
     }
 
-    private void OpenExcel()
+    private readonly Dictionary<OcrTableCopyFormat, Button> _copyFormats = [];
+    private OcrTableCopyFormat _copyFormat;
+    private Action<OcrTableCopyFormat>? _saveCopyFormat;
+    private long _copyRequest;
+    internal Func<string, uint, bool> TryWriteText { get; set; } = ClipboardWriter.TrySetTextAtVersion;
+
+    internal void ConfigureTableCopy(OcrTableCopyFormat format, Action<OcrTableCopyFormat>? save)
+    {
+        _saveCopyFormat = save;
+        _copyFormat = _copyFormats.ContainsKey(format) ? format : OcrTableCopyFormat.Tsv;
+        foreach (var (key, button) in _copyFormats)
+            button.SetResourceReference(StyleProperty, key == _copyFormat ? "Button.Primary" : "Button.Ghost");
+    }
+
+    private void CopyTable(OcrTableCopyFormat format)
+    {
+        if (_currentExtraction is null) return;
+        CommitTableEdit();
+        var table = CurrentTable();
+        CopyValue(format switch
+        {
+            OcrTableCopyFormat.Csv => OcrTableExport.Csv(table),
+            OcrTableCopyFormat.Markdown => OcrTableExport.Markdown(table),
+            _ => OcrTableExport.Tsv(table),
+        }, format: format);
+    }
+
+    private void CopyTableSelection()
+    {
+        var selected = _tableGrid.SelectedCells;
+        if (selected.Count == 0) { CopyTable(_copyFormat); return; }
+        if (selected.Count == (long)_tableGrid.Items.Count * _tableGrid.Columns.Count)
+        {
+            CopyTable(_copyFormat);
+            return;
+        }
+
+        // Use the visible order. A hole inside a rectangular selection is an empty
+        // field, never the contents of an unselected cell.
+        var cells = selected.Where(cell => cell.Item is EditableRow && cell.Column is not null)
+            .Select(cell => ((EditableRow)cell.Item, cell.Column)).ToHashSet();
+        if (cells.Count == 0) return;
+        int left = cells.Min(cell => cell.Column.DisplayIndex);
+        int right = cells.Max(cell => cell.Column.DisplayIndex);
+        var columns = _tableGrid.Columns.Where(column => column.DisplayIndex >= left && column.DisplayIndex <= right)
+            .OrderBy(column => column.DisplayIndex).Select(column => (column, index: _tableGrid.Columns.IndexOf(column))).ToArray();
+        var rows = _tableGrid.Items.Cast<EditableRow>().ToArray();
+        var included = cells.Select(cell => cell.Item1).ToHashSet();
+        int first = Array.FindIndex(rows, included.Contains), last = Array.FindLastIndex(rows, included.Contains);
+        if (first < 0) return;
+        var text = new System.Text.StringBuilder();
+        for (int i = first; i <= last; i++)
+        {
+            if (i > first) text.Append("\r\n");
+            foreach (var (column, index) in columns)
+            {
+                if (column.DisplayIndex > left) text.Append('\t');
+                if (cells.Contains((rows[i], column)))
+                    text.Append(OcrTableExport.TsvCell(rows[i].Cells[index].Text));
+            }
+        }
+        CopyValue(text.ToString(), complete: false);
+    }
+
+    private async void OpenExcel()
     {
         if (_currentExtraction?.Table.Rows.Count is not > 0) return;
-        try { _ = OcrExcelExport.Open(CurrentTable()); }
+        CommitTableEdit();
+        var table = CurrentTable();
+        long revision = EditRevision;
+        try
+        {
+            await Task.Run(() => OcrExcelExport.Open(table));
+            if (revision == EditRevision) _delivered.Add(OcrExtractionMode.Table);
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException
             or Win32Exception or InvalidOperationException or NotSupportedException)
         {
-            _status.Text = UiText.Get("OCR410_ExcelFailed") + " "
-                + MyCapture.App.Themes.ThemedDialog.RecoveryMessage(error);
+            if (revision == EditRevision)
+                _status.Text = UiText.Get("OCR410_ExcelFailed") + " " + ThemedDialog.RecoveryMessage(error);
         }
     }
 
-    private void CopyValue(string text)
+    private void CopyValue(string text, bool complete = true, OcrTableCopyFormat? format = null)
     {
-        if (text.Length == 0) return;
-        try
+        if (complete && text.Length == 0) return;
+        long request = ++_copyRequest, revision = EditRevision;
+        var mode = ExtractionMode;
+        uint version = ClipboardWriter.GetVersion();
+        int attempts = 0;
+        System.Windows.Threading.DispatcherTimer? retry = null;
+        Write();
+
+        void Write()
         {
-            ClipboardWriter.SetText(text);
-            _status.Text = UiText.Get("OCR410_Copied");
+            if (request != _copyRequest || revision != EditRevision || _allowClose)
+            {
+                retry?.Stop();
+                return;
+            }
+            bool current = attempts == 0 || ClipboardWriter.GetVersion() == version;
+            bool written;
+            try { written = current && TryWriteText(text, version); }
+            catch (System.Runtime.InteropServices.COMException) { written = false; }
+            if (!written && current && ++attempts < 4)
+            {
+                retry ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(40),
+                    System.Windows.Threading.DispatcherPriority.Background, (_, _) => Write(), Dispatcher);
+                return;
+            }
+            retry?.Stop();
+            if (written)
+            {
+                if (complete && revision == EditRevision) _delivered.Add(mode);
+                if (format is { } choice && _copyFormat != choice)
+                {
+                    ConfigureTableCopy(choice, _saveCopyFormat);
+                    _saveCopyFormat?.Invoke(choice);
+                }
+            }
+            _status.Text = UiText.Get(written ? "OCR410_Copied" : "Text_75425A6D9BE8");
+            TextCopied?.Invoke(written);
         }
-        catch (System.Runtime.InteropServices.COMException)
-        {
-            _status.Text = UiText.Get("Text_75425A6D9BE8");
-            TextCopied?.Invoke(false);
-            return;
-        }
-        TextCopied?.Invoke(true);
     }
 }

@@ -1,6 +1,7 @@
 using MyCapture.Core.Platform;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -47,6 +48,7 @@ internal sealed class NeuralOcrEngine : IDisposable
     private readonly Timer _engineIdle;
     private readonly Timer _rowIdle;
     private RapidOcr? _engine;
+    private bool _usingBundledDetector;
     private TextRecognizer? _rowReader;
     private long _retryInitializationAt;
     internal Func<long> InitializationClock { get; init; } = static () => Environment.TickCount64;
@@ -115,7 +117,7 @@ internal sealed class NeuralOcrEngine : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         if (!AppArchitecture.SupportsNeuralOcr) return OcrResult.Unavailable(UiText.Get("Text_D6580A6EEFB2"));
-        if (!await _store.EnsureAsync(cancellationToken).ConfigureAwait(false))
+        if (!await _store.EnsureRequiredAsync(cancellationToken).ConfigureAwait(false))
         {
             return OcrResult.Unavailable(UiText.Get("Text_D6580A6EEFB2"));
         }
@@ -141,30 +143,18 @@ internal sealed class NeuralOcrEngine : IDisposable
             return OcrResult.Failed(UiText.Get("Text_475D185DC33B"), TimeSpan.Zero);
         }
 
-        if (request.EnhanceContrast)
-        {
-            source = ImageCodec.StretchContrastForRecognition(source);
-        }
-
         try
         {
-            (BitmapSource pixels, SKAlphaType alpha) = ForSkia(source);
-            using SKBitmap bitmap = CopyToSkia(pixels, alpha, new Int32Rect(0, 0, pixels.PixelWidth, pixels.PixelHeight));
             lock (_sync)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 // The idle timer may have taken the sessions since the check above; they load again.
                 if (!TryInitializeLocked()) return OcrResult.Unavailable(UiText.Get("Text_D6580A6EEFB2"));
                 RapidOcr engine = _engine ?? throw new InvalidOperationException("PP-OCR session was not initialized.");
                 SetEngineIdle(Timeout.InfiniteTimeSpan);
                 try
                 {
-                    _wholeStageObserved?.Invoke(WholeObservationStage.BeforeDetect, Stopwatch.GetTimestamp());
-                    RapidOcrNet.OcrResult raw = _wholeProgressObserved is { } progress
-                        ? engine.Detect(bitmap, CreateOptions(), progress, cancellationToken)
-                        : engine.Detect(bitmap, CreateOptions(), cancellationToken);
-                    _wholeStageObserved?.Invoke(WholeObservationStage.AfterDetect, Stopwatch.GetTimestamp());
-                    _wholeResultObserved?.Invoke(raw);
-                    return ToResult(raw);
+                    return DetectRegions(engine, source, request.EnhanceContrast, cancellationToken);
                 }
                 finally
                 {
@@ -181,6 +171,82 @@ internal sealed class NeuralOcrEngine : IDisposable
             _log.LogWarning(ex, "PP-OCR detect failed");
             return OcrResult.Failed(UiText.Get("Text_AA254F35F02E"), TimeSpan.Zero);
         }
+    }
+
+    private OcrResult DetectRegions(RapidOcr engine, BitmapSource source, bool enhanceContrast,
+        CancellationToken cancellationToken)
+    {
+        // RapidOCR scales the longest detector edge to 1024. Bound the source the detector
+        // sees while retaining full-resolution pixels for recognition and word positions.
+        const int limit = 1536;
+        if (Math.Max(source.PixelWidth, source.PixelHeight) <= limit)
+        {
+            using SKBitmap whole = PrepareRegion(source, enhanceContrast);
+            return Detect(whole);
+        }
+
+        var watch = Stopwatch.StartNew();
+        var combined = new OcrTileResults();
+        var angles = new List<double?>();
+        foreach (OcrTile tile in OcrTile.Split(source.PixelWidth, source.PixelHeight, limit))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using SKBitmap bitmap = PrepareRegion(tile.Read(source), enhanceContrast);
+            SKRectI area = ContentArea(bitmap);
+            if (area.IsEmpty) continue;
+            using var subset = new SKBitmap();
+            if (!bitmap.ExtractSubset(subset, area))
+                throw new InvalidOperationException("The OCR region could not be extracted.");
+            OcrResult reading = Detect(subset);
+            angles.Add(reading.TextAngle);
+            combined.Add(tile, reading.Lines, area.Left, area.Top);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        IReadOnlyList<OcrLine> lines = combined.Finish();
+        return lines.Count == 0 ? OcrResult.NoText("ko-KR", watch.Elapsed)
+            : OcrResult.Success(OcrPlanner.BuildBlockText(lines.Select(line => line.Text)),
+                "ko-KR", lines, watch.Elapsed, OcrResult.MostTilted(angles));
+
+        OcrResult Detect(SKBitmap bitmap)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _wholeStageObserved?.Invoke(WholeObservationStage.BeforeDetect, Stopwatch.GetTimestamp());
+            RapidOcrNet.OcrResult raw = _wholeProgressObserved is { } progress
+                ? engine.Detect(bitmap, CreateOptions(), progress, cancellationToken)
+                : engine.Detect(bitmap, CreateOptions(), cancellationToken);
+            _wholeStageObserved?.Invoke(WholeObservationStage.AfterDetect, Stopwatch.GetTimestamp());
+            _wholeResultObserved?.Invoke(raw);
+            cancellationToken.ThrowIfCancellationRequested();
+            return ToResult(raw);
+        }
+    }
+
+    private static SKBitmap PrepareRegion(BitmapSource source, bool enhanceContrast)
+    {
+        if (enhanceContrast) source = ImageCodec.StretchContrastForRecognition(source);
+        (BitmapSource pixels, SKAlphaType alpha) = ForSkia(source);
+        return CopyToSkia(pixels, alpha, new Int32Rect(0, 0, pixels.PixelWidth, pixels.PixelHeight));
+    }
+
+    // Uniform margins would consume the detector's pixel budget. Keep padding around ink
+    // and use only exact BGRA matches so even faint text stays in the input.
+    private static SKRectI ContentArea(SKBitmap bitmap)
+    {
+        const int padding = 24;
+        ReadOnlySpan<int> pixels = MemoryMarshal.Cast<byte, int>(bitmap.GetPixelSpan());
+        int left = bitmap.Width, top = bitmap.Height, right = 0, bottom = 0;
+        for (int y = 0; y < bitmap.Height; y++)
+        {
+            ReadOnlySpan<int> row = pixels.Slice(y * (bitmap.RowBytes / 4), bitmap.Width);
+            int first = row.IndexOfAnyExcept(pixels[0]);
+            if (first < 0) continue;
+            left = Math.Min(left, first);
+            right = Math.Max(right, row.LastIndexOfAnyExcept(pixels[0]) + 1);
+            top = Math.Min(top, y);
+            bottom = y + 1;
+        }
+        return bottom == 0 ? SKRectI.Empty : new SKRectI(Math.Max(0, left - padding), Math.Max(0, top - padding),
+            Math.Min(bitmap.Width, right + padding), Math.Min(bitmap.Height, bottom + padding));
     }
 
     internal static RapidOcrOptions CreateOptions() => RapidOcrOptions.Default with
@@ -243,17 +309,19 @@ internal sealed class NeuralOcrEngine : IDisposable
         {
             // An idle timer that found the lock taken gave up its turn; the quiet spell starts again.
             SetEngineIdle(_engineIdleRelease);
-            return true;
+            if (!_usingBundledDetector || InitializationClock() < _retryInitializationAt || !_store.HasDetector)
+                return true;
         }
 
-        if (_disposed || InitializationClock() < _retryInitializationAt || !_store.HasRequiredModels)
+        if (_disposed || _engine is null && (InitializationClock() < _retryInitializationAt || !_store.HasRequiredModels))
         {
             return false;
         }
 
         string? cls = Bundled(RapidOcr.DefaultClsModelPath);
         string? bundledDet = Bundled(RapidOcr.DefaultDetModelPath);
-        string det = _store.IsPresent(OcrModelCatalog.Detection)
+        bool downloaded = _engine is not null || _store.HasDetector;
+        string det = downloaded
             ? _store.PathFor(OcrModelCatalog.Detection)
             : bundledDet ?? string.Empty;
         string rec = _store.PathFor(OcrModelCatalog.Recognition);
@@ -265,7 +333,7 @@ internal sealed class NeuralOcrEngine : IDisposable
                 AppContext.BaseDirectory,
                 Environment.ProcessPath);
             _retryInitializationAt = InitializationClock() + 30_000;
-            return false;
+            return _engine is not null;
         }
 
         RapidOcr? engine = null;
@@ -286,7 +354,12 @@ internal sealed class NeuralOcrEngine : IDisposable
             }
             _wholeSessionInitializing?.Invoke(options, det, cls, rec, keys);
             engine.InitModels(det, cls, rec, keys, options);
+            // A download can finish during continuous indexing. Keep the working bundled
+            // session until its replacement initializes, then swap between readings under _sync.
+            RapidOcr? previous = _engine;
             Volatile.Write(ref _engine, engine);
+            _usingBundledDetector = !downloaded;
+            previous?.Dispose();
             // An engine loaded and then not used, e.g. by an image that fails to decode, still leaves.
             SetEngineIdle(_engineIdleRelease);
             _log.LogInformation("PP-OCR session ready det={Det} rec={Rec}", det, rec);
@@ -297,7 +370,7 @@ internal sealed class NeuralOcrEngine : IDisposable
             if (!ReferenceEquals(_engine, engine)) engine?.Dispose();
             _log.LogWarning(ex, "PP-OCR session could not be created det={Det} rec={Rec} keys={Keys}", det, rec, keys);
             _retryInitializationAt = InitializationClock() + 30_000;
-            return false;
+            return _engine is not null;
         }
     }
 

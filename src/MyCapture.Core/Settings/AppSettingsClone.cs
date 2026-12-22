@@ -166,6 +166,7 @@ public static class AppSettingsClone
             : s.UpscaleFactor,
         CacheResults = s.CacheResults,
         AccuracySuggestionDismissed = s.AccuracySuggestionDismissed,
+        TableCopyFormat = s.TableCopyFormat,
     };
 
     private static GeneralSettings Clone(GeneralSettings s) => new()

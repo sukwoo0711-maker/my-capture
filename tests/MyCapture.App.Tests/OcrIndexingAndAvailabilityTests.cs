@@ -22,7 +22,7 @@ namespace MyCapture.App.Tests;
 /// the language-pack availability advisory (so the dependency is never silent) and the
 /// batch indexing service's control-flow outcomes (so a missing engine degrades cleanly).
 /// </summary>
-public sealed class OcrIndexingAndAvailabilityTests : KoreanCaptionTest
+public sealed class OcrIndexingAndAvailabilityTests(Xunit.Abstractions.ITestOutputHelper output) : KoreanCaptionTest
 {
     // ---- OcrAvailability advisory ----
 
@@ -139,6 +139,42 @@ public sealed class OcrIndexingAndAvailabilityTests : KoreanCaptionTest
             Calls++;
             return Task.FromResult(OcrResult.Failed("temporary"));
         }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task AutomaticIndexYieldsBetweenImagesAndResumesWithoutRepeating(int pauseAfter)
+    {
+        string root = OwnedTestDirectory.Create("ocr-defer-");
+        try
+        {
+            var gallery = NewGallery(out var queue, root);
+            for (int i = 0; i < 3; i++)
+            {
+                var record = new CaptureRecord { Width = 1, Height = 1 };
+                queue.Add(record);
+                Directory.CreateDirectory(queue.GetDirectory(record));
+                File.WriteAllBytes(queue.GetFilePath(record, CaptureFileNames.Original), [1]);
+            }
+            var reader = new FakeOcr(true);
+            bool busy = true;
+            var service = new OcrIndexingService(gallery, reader, queue.GetDirectory,
+                () => new OcrSettings(), NullLogger<OcrIndexingService>.Instance)
+            {
+                ShouldDeferAutomaticPass = () => Task.FromResult(busy && reader.Calls >= pauseAfter),
+            };
+            var paused = await service.IndexMissingAsync(automatic: true);
+            Assert.Equal(pauseAfter, reader.Calls);
+            Assert.Equal(3 - pauseAfter, gallery.RecordsMissingOcr().Count);
+            Assert.Equal(OcrIndexingOutcome.Deferred, paused);
+            busy = false;
+            Assert.Equal(OcrIndexingOutcome.Completed, await service.IndexMissingAsync(automatic: true));
+            Assert.Equal(3, reader.Calls);
+            Assert.Empty(gallery.RecordsMissingOcr());
+            output.WriteLine("Automatic indexing paused and resumed; all three generations indexed once.");
+        }
+        finally { OwnedTestDirectory.Delete(root); }
     }
 
     [Fact]

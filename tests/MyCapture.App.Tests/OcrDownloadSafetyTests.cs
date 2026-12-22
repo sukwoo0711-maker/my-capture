@@ -191,7 +191,8 @@ public sealed class OcrDownloadSafetyTests
         fixture.WriteLegacyFiles();
         int requests = fixture.Handler.Calls;
         Assert.True(await coordinator.EnsureAsync(quality, background, CancellationToken.None));
-        Assert.Equal(requests, fixture.Handler.Calls);
+        Assert.Equal(requests + (usesNeural ? 1 : 0), fixture.Handler.Calls);
+        if (usesNeural) Assert.Equal(OcrModelCatalog.Detection.Uri, fixture.Handler.Requests[^1]);
         fixture.AssertLegacyFilesUnchanged();
     }
 

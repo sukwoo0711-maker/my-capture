@@ -100,7 +100,10 @@ internal sealed class TextCaptureService
             bool copied;
             try
             {
-                copied = await _copyText(result.Text).ConfigureAwait(false);
+                string text = OcrExtractionAnalyzer.TextForCopy(result);
+                if (cancellationToken.IsCancellationRequested)
+                    return new TextCaptureOutcome(TextCaptureStatus.Cancelled, result, 0);
+                copied = await _copyText(text).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {

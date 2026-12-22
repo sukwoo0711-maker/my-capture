@@ -127,19 +127,24 @@ internal sealed class OcrResultPresenter : IDisposable
         Action<OcrResult>? onFreshResult = null)
     {
         if (_disposed || _mutationSuspensions != 0) return;
-        // A cached result replaces the current request just as decisively as a new recognition.
-        // Clear ownership before changing callbacks so a late result from A can never be rendered
-        // under B's label or persisted through B's callback.
-        CancelInFlight();
-        _setBusy(false);
-        _currentRequestFactory = requestFactory ?? throw new ArgumentNullException(nameof(requestFactory));
-        _currentContext = contextLabel ?? string.Empty;
-        _onFreshResult = onFreshResult;
-        _currentSnapshot = null;
-        _currentSourceRequest = null;
-        long version = _presentationVersion;
-        _window.ShowResult(cachedResult, _currentContext);
-        if (version == _presentationVersion) _ = LoadCachedImageAsync(requestFactory, version);
+        long owner = _presentationVersion;
+        _window.PresentAfterConfirmation(() =>
+        {
+            if (_disposed || _mutationSuspensions != 0 || owner != _presentationVersion) return;
+            // A cached result replaces the current request just as decisively as a new recognition.
+            // Clear ownership before changing callbacks so a late result from A can never be rendered
+            // under B's label or persisted through B's callback.
+            CancelInFlight();
+            _setBusy(false);
+            _currentRequestFactory = requestFactory ?? throw new ArgumentNullException(nameof(requestFactory));
+            _currentContext = contextLabel ?? string.Empty;
+            _onFreshResult = onFreshResult;
+            _currentSnapshot = null;
+            _currentSourceRequest = null;
+            long version = _presentationVersion;
+            _window.ShowResult(cachedResult, _currentContext);
+            if (version == _presentationVersion) _ = LoadCachedImageAsync(requestFactory, version);
+        });
     }
 
     /// <summary>
@@ -153,12 +158,17 @@ internal sealed class OcrResultPresenter : IDisposable
         Action<OcrResult>? onFreshResult = null)
     {
         if (_disposed || _mutationSuspensions != 0) return;
-        _currentRequestFactory = requestFactory ?? throw new ArgumentNullException(nameof(requestFactory));
-        _currentContext = contextLabel ?? string.Empty;
-        _onFreshResult = onFreshResult;
-        _currentSnapshot = null;
-        _currentSourceRequest = null;
-        Run();
+        long owner = _presentationVersion;
+        _window.PresentAfterConfirmation(() =>
+        {
+            if (_disposed || _mutationSuspensions != 0 || owner != _presentationVersion) return;
+            _currentRequestFactory = requestFactory ?? throw new ArgumentNullException(nameof(requestFactory));
+            _currentContext = contextLabel ?? string.Empty;
+            _onFreshResult = onFreshResult;
+            _currentSnapshot = null;
+            _currentSourceRequest = null;
+            Run();
+        });
     }
 
     private void Rerun()

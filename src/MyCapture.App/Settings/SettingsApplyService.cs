@@ -145,6 +145,7 @@ public sealed class SettingsApplyService
         // The library's fold button owns this choice; an older draft must not undo it.
         next.General.LibraryDetailsCollapsed = previous.General.LibraryDetailsCollapsed;
         next.Ocr.AccuracySuggestionDismissed |= previous.Ocr.AccuracySuggestionDismissed;
+        next.Ocr.TableCopyFormat = previous.Ocr.TableCopyFormat;
         next.Pin.ClickThroughHintShownCount = previous.Pin.ClickThroughHintShownCount;
         ReconcileFolderDestination(next.Queue, _queue, applyFolderDestination);
         var messages = new List<string>();

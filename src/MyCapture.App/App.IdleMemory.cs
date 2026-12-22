@@ -42,7 +42,7 @@ public partial class App
         !_shutdownRequested && !_preparingExit && !_storeInstallationPending
         && _overlay?.IsActive != true && _recorder?.IsActive != true
         && !_preparingAdvancedCapture && _overlay?.IsCountingDown != true && _scrollCancellation is null
-        && !_pasteToScreenInFlight && !_gitHubUploadInFlight && !_ocrMemoryBusy && !_indexingRunning
+        && !_pasteToScreenInFlight && !_gitHubUploadInFlight && !_ocrMemoryBusy && (!_indexingRunning || _indexingDeferred)
         && _textCaptureCancellation is null
         && _capturePersistenceTask.IsCompleted && _sourceBackfillTask.IsCompleted
         && _pins?.IsInteractionActive != true

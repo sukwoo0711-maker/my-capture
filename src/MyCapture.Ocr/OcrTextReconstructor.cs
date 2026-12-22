@@ -2,7 +2,7 @@ namespace MyCapture.Ocr;
 
 internal static class OcrTextReconstructor
 {
-    internal static IReadOnlyList<OcrParagraph> Build(IReadOnlyList<OcrLayoutRow> rows)
+    internal static IReadOnlyList<OcrParagraph> Build(IReadOnlyList<OcrLayoutRow> rows, bool readAcross = false)
     {
         if (rows.Count == 0) return [];
         double height = OcrGeometry.Median(rows.Select(row => row.Bounds.Height));
@@ -10,7 +10,8 @@ internal static class OcrTextReconstructor
             OcrGeometry.CharacterWidth(rows.SelectMany(row => row.Words)) * 3);
         var runs = rows.SelectMany(row => row.Runs(wordGap)).ToList();
         var blocks = new List<List<OcrLayoutRun>>();
-        OrderBlocks(runs, height, blocks, 0);
+        if (readAcross) blocks.Add(runs);
+        else OrderBlocks(runs, height, blocks, 0);
         var paragraphs = new List<OcrParagraph>();
         foreach (var block in blocks)
         {
