@@ -44,6 +44,41 @@ public sealed class RecordingAudioLibraryTests
     }
 
     [Fact]
+    public async Task ARecordingKnownToHaveNoSoundKeepsAcceptingItsEdits()
+    {
+        // The file has a sound track, as an interrupted recording can that lost its sound; what is known about it decides.
+        Fixture fixture = Create(false);
+        using VideoEditSession edit = fixture.Library.BeginEdit(fixture.Record);
+        string stage = fixture.Library.CreateRenderStagingPath(fixture.Record);
+        RecordingAudioEditingTests.Encode(stage, audioSeconds: 0);
+        await fixture.Library.CommitEditAsync(fixture.Record, edit, VideoEditDocument.CreateFor(64, 64, 3000), stage);
+        Assert.Equal(1, fixture.Record.ContentRevision);
+        Assert.False(fixture.Record.ExpectedAudio);
+    }
+
+    [Fact]
+    public async Task ASilentRecordingIsStoredWithTheSameWritesAsBefore()
+    {
+        string root = OwnedTestDirectory.Create("mc-audio-silent-capture-");
+        AppPaths paths = AppPaths.CreateForRoot(root);
+        var queue = new CaptureQueue(paths, new QueueSettings(), NullLogger<CaptureQueue>.Instance);
+        var library = new VideoLibraryService(queue, paths, NullLogger<VideoLibraryService>.Instance);
+        using VideoCaptureWriteSession capture = library.BeginCapture(10);
+        RecordingResult silent = RecordingAudioEditingTests.Encode(capture.StagingOutputPath, 0) with { ExpectedAudio = false };
+        string pending = queue.GetFilePath(capture.Record, CaptureFileNames.VideoPending);
+        string begun = File.ReadAllText(pending), beforeValidation = string.Empty;
+        library.CaptureCompletionProbeForTest = (path, token) =>
+        {
+            beforeValidation = File.ReadAllText(pending);
+            return VideoFrameRenderPipeline.Probe(path, token);
+        };
+        VideoLibraryItem item = await library.CompleteCaptureAsync(capture, silent);
+        Assert.Equal(begun, beforeValidation);
+        Assert.False(item.Recording.ExpectedAudio);
+        Assert.False(Assert.Single(queue.Records).ExpectedAudio);
+    }
+
+    [Fact]
     public async Task RecoveredDraftReencodesAudioAndKeepsTheImmutableSource()
     {
         Fixture fixture = Create(null);

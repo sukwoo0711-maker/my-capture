@@ -108,29 +108,8 @@ internal sealed class VideoExportDialog : Window
     private int _settingsRevision;
     private int _sampleRequest;
     private double _sampleMotion;
-    private int? _audioBitrate;
 
-    private int AudioBitrate
-    {
-        get
-        {
-            if (_audioBitrate is int known) return known;
-            if (_recording.ExpectedAudio == true) return (_audioBitrate = AudioEncoderOptions.BitrateBitsPerSecond).Value;
-            try
-            {
-                return (_audioBitrate = File.Exists(_recording.OutputPath)
-                    && MediaFoundationAudioReader.ReadSourceInfo(_recording.OutputPath) is not null
-                        ? AudioEncoderOptions.BitrateBitsPerSecond : 0).Value;
-            }
-            catch (Exception error)
-            {
-                _logs.CreateLogger("VideoExport").LogWarning(error, "Could not read the source audio size budget");
-                // A metadata failure cannot promise the smaller silent-file estimate. Saving
-                // performs the mandatory probe again and reports the preservation failure.
-                return (_audioBitrate = AudioEncoderOptions.BitrateBitsPerSecond).Value;
-            }
-        }
-    }
+    private int AudioBitrate => _recording.ExpectedAudio == true ? AudioEncoderOptions.BitrateBitsPerSecond : 0;
 
     internal VideoExportDialog(RecordingResult recording, VideoEditDocument document, ILoggerFactory logs, bool gif)
     {
@@ -1293,9 +1272,6 @@ internal sealed class VideoExportDialog : Window
                     file.Refresh();
                 }
 
-                if (!gif)
-                    RecordingAudioExpectation.FromSource(source).Validate(temp,
-                        Math.Ceiling(SpanMs * Math.Max(1, _recording.Fps) / 1000) * 1000 / Math.Max(1, _recording.Fps), token);
                 // Hold the source against replacement through an alias while the result takes
                 // its final name; the lexical check above cannot see junctions or hard links.
                 using var sourceProtection = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);

@@ -208,7 +208,8 @@ internal sealed class VideoLibraryService
             record.FrameCount = Math.Max(1, result.EmittedFrames);
             record.ExpectedAudio = result.ExpectedAudio;
             record.UpdatedAt = DateTimeOffset.Now;
-            if (record.ExpectedAudio is not null)
+            // If publication fails, recovery has to know that this file must have its sound.
+            if (record.ExpectedAudio == true)
                 AtomicFile.WriteAllText(Path.Combine(directory, CaptureFileNames.VideoPending),
                     JsonSerializer.Serialize(record, JsonOptions));
 
@@ -383,8 +384,9 @@ internal sealed class VideoLibraryService
                 editDocument.SourceDurationMs);
             cancellationToken.ThrowIfCancellationRequested();
 
-            RecordingAudioExpectation expectedAudio = record.ExpectedAudio == true
-                ? new(true, 48_000, 2) : RecordingAudioExpectation.FromSource(SourcePath(record));
+            RecordingAudioExpectation expectedAudio = record.ExpectedAudio is bool present
+                ? new(present, present ? 48_000 : 0, present ? 2 : 0)
+                : await Task.Run(() => RecordingAudioExpectation.FromSource(SourcePath(record)), cancellationToken);
             _ = await ValidateCompletedRenderAsync(
                 stagePath,
                 record,

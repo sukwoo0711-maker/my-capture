@@ -126,6 +126,20 @@ public sealed class RecordingAudioEditingTests
     }
 
     [Fact]
+    public async Task ARecordingKnownToHaveNoSoundIsExportedWithoutLookingForIt()
+    {
+        string root = OwnedTestDirectory.Create("mc-audio-known-silent-");
+        RecordingResult source = Encode(Path.Combine(root, "source.mp4")) with { ExpectedAudio = false };
+        string target = Path.Combine(root, "silent.mp4");
+        await StaThreadTask.RunAsync(() => TrimReencoder.Reencode(source.OutputPath, target, 0, 3000, source, options =>
+        {
+            Assert.Null(options.Audio);
+            return new MediaFoundationVideoEncoder(options with { AllowHardwareEncoder = false }, NullLogger.Instance);
+        }, NullLogger.Instance, renderOptions: new() { PreferHardwareDecode = false }));
+        Assert.Equal((1, 0), MediaFoundationAudioReader.GetStreamCounts(target));
+    }
+
+    [Fact]
     public async Task PersistedAudioExpectationRejectsASourceThatLostItsTrack()
     {
         string root = OwnedTestDirectory.Create("mc-audio-missing-source-");

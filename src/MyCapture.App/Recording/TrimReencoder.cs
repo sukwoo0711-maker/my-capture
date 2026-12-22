@@ -79,7 +79,8 @@ internal static class TrimReencoder
         RecordingAudioExpectation expectedAudio;
         try
         {
-            expectedAudio = recording.ExpectedAudio == true ? new(true, 48_000, 2)
+            expectedAudio = recording.ExpectedAudio is bool present
+                ? new(present, present ? 48_000 : 0, present ? 2 : 0)
                 : RecordingAudioExpectation.FromSource(sourcePath);
         }
         catch (Exception error) { throw new RecordingAudioPreservationException(error); }

@@ -206,11 +206,7 @@ public sealed class RecordingAudioPlaybackTests
         using var fixture = new Fixture();
         var store = new SettingsStore(fixture.Paths, NullLogger<SettingsStore>.Instance);
         AppSettings settings = store.Load();
-        var preference = new PlaybackAudioPreference(() => settings.Recording.PlaybackMuted, muted =>
-        {
-            settings.Recording.PlaybackMuted = muted;
-            store.Save(settings);
-        });
+        PlaybackAudioPreference preference = PlaybackAudioPreference.Saved(() => settings, store);
         using var engine = new ControlledEngine { Automatic = true };
         GalleryVideoPlayerWindow player = fixture.Player(new ControlledEngine { Automatic = true }, preference);
         VideoEditorWindow editor = fixture.Editor(engine, preference: preference);
@@ -229,6 +225,7 @@ public sealed class RecordingAudioPlaybackTests
             Assert.False(player.HandleMuteShortcut(Key.M, ModifierKeys.None, null, isRepeat: true));
             Assert.True(player.HandleMuteShortcut(Key.M, ModifierKeys.None, null));
             Silent(player.MediaForDiagnostic); Silent(editor.MediaForTest);
+            Assert.True(store.WaitForPendingSaves(TimeSpan.FromSeconds(5)));
             Assert.True(new SettingsStore(fixture.Paths, NullLogger<SettingsStore>.Instance).Load().Recording.PlaybackMuted);
             Assert.False(editor.HandleShortcut(Key.M, ModifierKeys.None, new PasswordBox()));
             _ = SetActiveWindow(new WindowInteropHelper(editor).Handle);
@@ -244,6 +241,7 @@ public sealed class RecordingAudioPlaybackTests
         finally { player.Close(); editor.Close(); }
         Assert.Equal(0, VideoPlaybackAudio.ActiveCount);
         Assert.Equal(0, MediaElementPreviewEngine.ActiveCount);
+        Assert.True(store.WaitForPendingSaves(TimeSpan.FromSeconds(5)));
         settings = new SettingsStore(fixture.Paths, NullLogger<SettingsStore>.Instance).Load();
         Assert.True(settings.Recording.PlaybackMuted);
         GalleryVideoPlayerWindow reopened = fixture.Player(new ControlledEngine { Automatic = true }, preference);
@@ -251,6 +249,64 @@ public sealed class RecordingAudioPlaybackTests
         finally { reopened.Close(); }
         Assert.Equal(0, VideoPlaybackAudio.ActiveCount);
         Assert.Equal(0, MediaElementPreviewEngine.ActiveCount);
+    });
+
+    [Fact]
+    public void TheMuteChoiceAppliesAtOnceWhileTheSettingsFileIsBusy()
+    {
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        AppPaths paths = AppPaths.CreateForRoot(OwnedTestDirectory.Create("mc-audio-mute-save-"));
+        paths.EnsureCreated();
+        int writer = 0, changes = 0;
+        var store = new SettingsStore(paths, NullLogger<SettingsStore>.Instance)
+        {
+            WriteAllText = (path, json) =>
+            {
+                writer = Environment.CurrentManagedThreadId;
+                entered.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(3))) throw new TimeoutException("The settings file stayed busy.");
+                AtomicFile.WriteAllText(path, json);
+            },
+        };
+        var settings = new AppSettings();
+        PlaybackAudioPreference preference = PlaybackAudioPreference.Saved(() => settings, store);
+        preference.Changed += () => changes++;
+        try
+        {
+            preference.Toggle();
+            Assert.True(preference.IsMuted);
+            Assert.Equal(1, changes);
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(3)));
+            Assert.NotEqual(Environment.CurrentManagedThreadId, writer);
+            Assert.False(store.WaitForPendingSaves(TimeSpan.Zero));
+        }
+        finally { release.Set(); }
+        Assert.True(store.WaitForPendingSaves(TimeSpan.FromSeconds(5)));
+        Assert.True(new SettingsStore(paths, NullLogger<SettingsStore>.Instance).Load().Recording.PlaybackMuted);
+    }
+
+    [Fact]
+    public Task TheExportEstimateUsesWhatTheEditorKnowsAboutTheSound() => Run(nameof(TheExportEstimateUsesWhatTheEditorKnowsAboutTheSound), () =>
+    {
+        using var culture = UiText.UseLanguage("ko-KR");
+        foreach (bool audio in new[] { true, false })
+        {
+            using var fixture = new Fixture();
+            using var engine = new ControlledEngine { Automatic = true };
+            VideoEditorWindow editor = fixture.Editor(engine);
+            try
+            {
+                fixture.Open(editor, audio);
+                string? estimate = null;
+                editor.ExportDialogHostForTest = dialog => { estimate = dialog.EstimateText; dialog.Close(); };
+                Invoke(editor, "OpenExport", false);
+                // The recording is a dummy file: a dialog that opened it would budget for a sound it cannot rule out.
+                long bytes = VideoExportDialog.EstimateMp4Bytes(320, 180, 10, 10_000, 0, audio ? AudioEncoderOptions.BitrateBitsPerSecond : 0);
+                Assert.Contains(VideoExportDialog.FormatSize(bytes), Assert.IsType<string>(estimate), StringComparison.Ordinal);
+            }
+            finally { editor.Close(); }
+        }
     });
 
     [Fact]
