@@ -42,7 +42,8 @@ public sealed class ReleaseUxInteractionTests
                 Assert.Equal(new[] { "Help.Capture", "Help.Annotation", "Workspace.Library", "Help.Video", "Text_33EFD44366A7", "Help.QuickAccess" }
                     .Select(UiText.Get), tabs.Items.OfType<TabItem>().Select(tab => (string)tab.Header));
                 var library = Assert.IsType<StackPanel>(Assert.IsType<ScrollViewer>(((TabItem)tabs.Items[2]).Content).Content);
-                Assert.Equal(ShortcutCatalog.Help(ShortcutScope.Library).Select(row => (UiText.Get(row.Action), row.Keys)),
+                Assert.Equal(new[] { ShortcutScope.Library, ShortcutScope.Preview, ShortcutScope.Compare, ShortcutScope.Ocr }
+                    .SelectMany(ShortcutCatalog.Help).Select(row => (UiText.Get(row.Action), row.Keys)),
                     library.Children.OfType<UniformGrid>().Select(row => (ShortcutHelpRowAssertions.Title(row), ShortcutHelpRowAssertions.Keys(row))));
                 // The catalog renders the tab, so also pin the library keys the help has always listed.
                 string[] libraryKeys = library.Children.OfType<UniformGrid>().Select(ShortcutHelpRowAssertions.Keys).ToArray();

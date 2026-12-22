@@ -94,9 +94,9 @@ public sealed partial class SettingsThemePreviewTests
                         view.Search.Text = "Ctrl+C";
                         Drain(help);
                         Border[] rows = view.VisibleResults();
-                        // Editor, library, the pin and the quick-access alias. The pin's original-text row is
-                        // Ctrl+double-click only, so it no longer answers a search for Ctrl+C.
-                        Assert.Equal(4, rows.Length);
+                        // Editor, library, its preview, the text recognition window, the pin and the quick-access alias. The
+                        // pin's original-text row is Ctrl+double-click only, so it no longer answers a search for Ctrl+C.
+                        Assert.Equal(6, rows.Length);
                         Assert.DoesNotContain(rows, row => Descendants(row).OfType<TextBlock>()
                             .Any(text => KoreanWordWrap.Strip(text.Text) == UiText.Get("Text_976A6C92B870")));
                         foreach (Border row in rows)

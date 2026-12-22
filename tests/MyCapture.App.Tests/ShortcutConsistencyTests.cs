@@ -24,6 +24,10 @@ public sealed class ShortcutConsistencyTests
     [InlineData("QuickAccess")]
     [InlineData("Selector")]
     [InlineData("Library")]
+    [InlineData("Preview")]
+    [InlineData("Compare")]
+    [InlineData("Ocr")]
+    [InlineData("Batch")]
     public void EveryCatalogBindingHasExactlyOneHelpRow(string scopeName)
     {
         ShortcutScope scope = Enum.Parse<ShortcutScope>(scopeName);
@@ -47,7 +51,9 @@ public sealed class ShortcutConsistencyTests
             TabControl tabs = ShortcutHelpSearchTests.View(help).Tabs;
             foreach (var (scope, category) in new[] { (ShortcutScope.Annotation, "Help.Annotation"),
                 (ShortcutScope.Crop, "Help.Annotation"), (ShortcutScope.Selector, "Help.Capture"),
-                (ShortcutScope.QuickAccess, "Help.QuickAccess"), (ShortcutScope.Library, "Workspace.Library") })
+                (ShortcutScope.QuickAccess, "Help.QuickAccess"), (ShortcutScope.Library, "Workspace.Library"),
+                (ShortcutScope.Preview, "Workspace.Library"), (ShortcutScope.Compare, "Workspace.Library"),
+                (ShortcutScope.Ocr, "Workspace.Library"), (ShortcutScope.Batch, "Help.Capture") })
             {
                 TabItem tab = Assert.Single(tabs.Items.OfType<TabItem>(), item => Equals(item.Header, UiText.Get(category)));
                 UniformGrid[] rows = ((StackPanel)((ScrollViewer)tab.Content).Content).Children.OfType<UniformGrid>().ToArray();

@@ -2,7 +2,7 @@ using System.Windows.Input;
 
 namespace MyCapture.App;
 
-internal enum ShortcutScope { Annotation, Crop, QuickAccess, Video, Ocr, Selector, Library, Pin }
+internal enum ShortcutScope { Annotation, Crop, QuickAccess, Video, Ocr, Selector, Library, Pin, Preview, Compare, Batch }
 internal sealed record ShortcutDefinition(ShortcutScope Scope, string Command, Key Key, ModifierKeys Modifiers, string Hint);
 internal sealed record ShortcutHelpEntry(string Action, IReadOnlyList<ShortcutDefinition> Shortcuts, string? GestureKey = null)
 {
@@ -14,7 +14,12 @@ internal sealed record ShortcutHelpEntry(string Action, IReadOnlyList<ShortcutDe
 /// <summary>Shared source for routing and the small hints next to actions.</summary>
 internal static class ShortcutCatalog
 {
-    internal static string SearchAliases(string action) => action == "Stamp_Place" ? UiText.Get("Stamp_SearchAliases") : string.Empty;
+    internal static string SearchAliases(string action) => action switch
+    {
+        "Stamp_Place" => UiText.Get("Stamp_SearchAliases"),
+        "Onboard_PinOpacity" or "Pin_ResetView" => UiText.Get("Pin_OpacitySearchAliases"),
+        _ => string.Empty,
+    };
 
     internal static readonly IReadOnlyList<ShortcutDefinition> All = Build();
     private static IReadOnlyList<ShortcutDefinition> Build()
@@ -154,10 +159,40 @@ internal static class ShortcutCatalog
         Add(ShortcutScope.Pin, "Copy", Key.C, "Ctrl+C", ModifierKeys.Control);
         Add(ShortcutScope.Pin, "Edit", Key.E, "Ctrl+E", ModifierKeys.Control);
         Add(ShortcutScope.Pin, "Save", Key.S, "Ctrl+S", ModifierKeys.Control);
+        Add(ShortcutScope.Pin, "SaveAs", Key.S, "Ctrl+Shift+S", ModifierKeys.Control | ModifierKeys.Shift);
         Add(ShortcutScope.Pin, "SelectText", Key.F2, "F2");
+        Add(ShortcutScope.Pin, "SelectRows", Key.Space, "Shift+Space", ModifierKeys.Shift);
+        Add(ShortcutScope.Pin, "SelectColumns", Key.Space, "Ctrl+Space", ModifierKeys.Control);
+        Add(ShortcutScope.Pin, "SelectAll", Key.A, "Ctrl+A", ModifierKeys.Control);
         Add(ShortcutScope.Pin, "Recapture", Key.F5, "F5");
         Add(ShortcutScope.Pin, "UndoRecapture", Key.Z, "Ctrl+Z", ModifierKeys.Control);
-        Add(ShortcutScope.Pin, "Close", Key.Escape, "Esc");
+        foreach (var (command, key, hint) in new[] { ("Opacity", Key.O, "O"), ("ZoomIn", Key.OemPlus, "+"), ("ZoomIn", Key.Add, "+"),
+            ("ZoomOut", Key.OemMinus, "-"), ("ZoomOut", Key.Subtract, "-"), ("ZoomActual", Key.D0, "0"), ("ZoomActual", Key.NumPad0, "0"),
+            ("Close", Key.Escape, "Esc"), ("Close", Key.Delete, "Del") })
+            Add(ShortcutScope.Pin, command, key, hint);
+        foreach (var (key, hint) in new[] { (Key.Left, "←"), (Key.Right, "→"), (Key.Up, "↑"), (Key.Down, "↓") })
+        {
+            Add(ShortcutScope.Pin, "Move", key, hint);
+            Add(ShortcutScope.Pin, "MoveFast", key, "Shift+" + hint, ModifierKeys.Shift);
+        }
+        foreach (var (command, key, hint) in new[] { ("Browse", Key.Left, "←"), ("Browse", Key.Right, "→"), ("Edit", Key.E, "E"),
+            ("Pin", Key.P, "P"), ("Pin", Key.F3, "F3"), ("Close", Key.Escape, "Esc"), ("Close", Key.Space, "Space") })
+            Add(ShortcutScope.Preview, command, key, hint);
+        foreach (var (command, key, hint) in new[] { ("Copy", Key.C, "Ctrl+C"), ("Zoom", Key.OemPlus, "Ctrl++"), ("Zoom", Key.Add, "Ctrl++"),
+            ("Zoom", Key.OemMinus, "Ctrl+−"), ("Zoom", Key.Subtract, "Ctrl+−"), ("ZoomFit", Key.D0, "Ctrl+0"), ("ZoomFit", Key.NumPad0, "Ctrl+0"),
+            ("ZoomActual", Key.D1, "Ctrl+1"), ("ZoomActual", Key.NumPad1, "Ctrl+1") })
+            Add(ShortcutScope.Preview, command, key, hint, ModifierKeys.Control);
+        Add(ShortcutScope.Compare, "Swap", Key.S, "Ctrl+Shift+S", ModifierKeys.Control | ModifierKeys.Shift);
+        Add(ShortcutScope.Compare, "Divider", Key.Left, "←");
+        Add(ShortcutScope.Compare, "Divider", Key.Right, "→");
+        Add(ShortcutScope.Compare, "Close", Key.Escape, "Esc");
+        Add(ShortcutScope.Batch, "Save", Key.Enter, "Enter");
+        Add(ShortcutScope.Batch, "Combine", Key.Enter, "Ctrl+Enter", ModifierKeys.Control);
+        Add(ShortcutScope.Batch, "Delete", Key.Delete, "Del");
+        Add(ShortcutScope.Batch, "Undo", Key.Back, "Backspace");
+        Add(ShortcutScope.Batch, "Undo", Key.Z, "Ctrl+Z", ModifierKeys.Control);
+        Add(ShortcutScope.Batch, "Toolbar", Key.F6, "F6");
+        Add(ShortcutScope.Batch, "Cancel", Key.Escape, "Esc");
         return definitions.AsReadOnly();
     }
 
@@ -215,6 +250,16 @@ internal static class ShortcutCatalog
                 Row("Shortcuts.Search", "Search"), Row("Folder410.NewFolder", "NewFolder"),
                 Row("Shortcuts.Back", "Back"), Row("Shortcuts.Forward", "Forward"), Row("Shortcuts.Parent", "Parent"), Row("Shortcuts.SelectAll", "SelectAll"),
                 new("Shortcuts.MouseNavigation", [], "Shortcuts.MouseButtons"), new("Shortcuts.LibraryDrag", [], "Shortcuts.Drag")],
+            // Windows without a tab of their own: their rows name the window and follow the tab they are opened from.
+            ShortcutScope.Preview => [Row("Shortcuts.PreviewBrowse", "Browse"), Row("Shortcuts.PreviewEdit", "Edit"),
+                Row("Shortcuts.PreviewPin", "Pin"), Row("Shortcuts.PreviewCopy", "Copy"), Row("Shortcuts.PreviewZoom", "Zoom"),
+                Row("Shortcuts.PreviewFit", "ZoomFit"), Row("Shortcuts.PreviewActual", "ZoomActual"), Row("Shortcuts.PreviewClose", "Close")],
+            ShortcutScope.Compare => [Row("Shortcuts.CompareSwap", "Swap"), Row("Shortcuts.CompareDivider", "Divider"),
+                Row("Shortcuts.CompareClose", "Close")],
+            ShortcutScope.Ocr => [Row("Shortcuts.OcrCopy", "Copy"), Row("Shortcuts.OcrExport", "Export"), Row("Shortcuts.OcrClose", "Close")],
+            ShortcutScope.Batch => [Row("Shortcuts.BatchSave", "Save"), Row("Shortcuts.BatchCombine", "Combine"),
+                Row("Shortcuts.BatchDelete", "Delete"), Row("Shortcuts.BatchUndo", "Undo"), Row("Shortcuts.BatchToolbar", "Toolbar"),
+                Row("Shortcuts.BatchCancel", "Cancel")],
             _ => throw new ArgumentOutOfRangeException(nameof(scope)),
         };
     }
