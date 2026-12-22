@@ -15,6 +15,8 @@ public enum RecordingAudioSourceEvent { Opened, Closed }
 /// Run owns every native object on its calling MTA thread. Cancellation requests release; it
 /// must never marshal native release to the UI or video thread. Callbacks borrow their PCM.
 /// A source instance is used for one generation, and disposed on that same thread.
+/// Run returns before it is cancelled when the sound now comes out of another device or in
+/// another format; the session then opens a new source. A device that fails throws.
 /// </summary>
 public interface IRecordingAudioPacketSource : IDisposable
 {
@@ -29,6 +31,8 @@ public sealed record RecordingAudioSourceDiagnostics(RecordingAudioSourceStatus 
     long OverflowFrames, long TimestampErrors, long Failures, double DriftPpm, string? LastFailure)
 {
     public int PeakPendingCorrectedFrames { get; init; }
+    /// <summary>Times the sound was picked up again at a new place, as after a spell without packets.</summary>
+    public long Realignments { get; init; }
 }
 
 public sealed record RecordingAudioDiagnostics(AudioEncoderState EncoderState,

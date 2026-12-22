@@ -4,6 +4,8 @@ namespace MyCapture.Core.Recording;
 /// Estimates device frames per QPC second from capture timestamps, never packet arrival times.
 /// A device generation/discontinuity needs a fresh estimator. Invalid or backwards observations
 /// do not change its anchor. The owner can query phase as well as slope before accepting PCM.
+/// Drivers read their clocks unsteadily. Over the first packets that outweighs drift, so the
+/// slope never leaves what the corrector may apply, and later it averages out over the window.
 /// With trusted observations at most 10 ms apart, the window spans at most 2.01 seconds.
 /// A -500 to +500 ppm step therefore contributes at most 2.01 ms of transient rate lag;
 /// timestamp quantization, nominal conversion and the corrector's lookahead are separate.
@@ -13,6 +15,8 @@ namespace MyCapture.Core.Recording;
 public sealed class RecordingAudioDriftEstimator
 {
     public const long ObservationWindow100ns = 20_000_000;
+    /// <summary>The most a time stamp may disagree with the device position and still be unsteadiness.</summary>
+    public const long MaximumJitter100ns = 400_000;
     private const int MaximumObservations = 256;
     private readonly Queue<(long Position, long Qpc100ns)> _observations = [];
     private long _lastPosition;
@@ -43,22 +47,25 @@ public sealed class RecordingAudioDriftEstimator
         }
         if (devicePosition <= _lastPosition || qpc100ns <= _lastQpc100ns) return false;
         var anchor = _observations.Peek();
-        long cutoff = qpc100ns - ObservationWindow100ns;
+        // By position, which has no jitter: choosing by time would favour readings that came early,
+        // and that bias adds up over a long recording.
+        long cutoff = devicePosition - NominalSampleRate * ObservationWindow100ns / RecordingAudioFormat.TicksPerSecond;
         foreach (var observation in _observations)
         {
-            if (observation.Qpc100ns > cutoff) break;
+            if (observation.Position > cutoff) break;
             anchor = observation;
         }
-        double ratio = (devicePosition - anchor.Position) * (double)RecordingAudioFormat.TicksPerSecond
-            / (qpc100ns - anchor.Qpc100ns) / NominalSampleRate;
+        long elapsed = qpc100ns - anchor.Qpc100ns;
+        double played = (devicePosition - anchor.Position) * (double)RecordingAudioFormat.TicksPerSecond / NominalSampleRate;
         // A timestamp reset or a missing/discontinuous device position is not clock drift.
-        if (!double.IsFinite(ratio) || Math.Abs(ratio - 1) > 0.01) return false;
-        RateRatio = ratio;
+        if (Math.Abs(played - elapsed) > Math.Max(MaximumJitter100ns, elapsed * 0.01)) return false;
+        const double limit = RecordingAudioDriftCorrector.MaximumCorrectionPpm / 1_000_000;
+        RateRatio = Math.Clamp(played / elapsed, 1 - limit, 1 + limit);
         _lastPosition = devicePosition;
         _lastQpc100ns = qpc100ns;
         _observations.Enqueue((devicePosition, qpc100ns));
         while (_observations.Count > MaximumObservations
-            || (_observations.Count > 1 && _observations.Peek().Qpc100ns < anchor.Qpc100ns))
+            || (_observations.Count > 1 && _observations.Peek().Position < anchor.Position))
             _observations.Dequeue();
         HasEstimate = true;
         return true;

@@ -29,11 +29,13 @@ internal sealed class WasapiCaptureSource : IRecordingAudioPacketSource
             cancellationToken.ThrowIfCancellationRequested();
             enumerator = (IRecordingDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(
                 new Guid("bcde0395-e52f-467c-8e3d-c4579291692e"), true)!)!;
-            Check(enumerator.GetDefaultAudioEndpoint(RenderFlow, 0, out device));
-            Check(device.GetId(out string id));
-            notification = new(id, ready);
+            // Registered first, so that a change while the device is being opened is not missed.
+            notification = new(ready);
             Check(enumerator.RegisterEndpointNotificationCallback(notification));
             registered = true;
+            Check(enumerator.GetDefaultAudioEndpoint(RenderFlow, 0, out device));
+            Check(device.GetId(out string id));
+            notification.Endpoint = id;
             cancellationToken.ThrowIfCancellationRequested();
             Guid iid = new("1cb9ad4c-dbfa-4c32-b178-c2f568a703b2");
             Check(device.Activate(ref iid, 23, IntPtr.Zero, out object audioClient));
@@ -43,7 +45,8 @@ internal sealed class WasapiCaptureSource : IRecordingAudioPacketSource
             var format = RecordingNativeAudioFormat.Read(formatPointer);
             // Event capture plus a 10 ms watchdog also services silent loopback endpoints.
             const uint loopbackWithEvents = 0x00020000u | 0x00040000u;
-            Check(client.Initialize(0, loopbackWithEvents, 1_000_000, 0, formatPointer, IntPtr.Zero));
+            // Half a second: on a busy PC this thread can be kept waiting, and what does not fit is lost.
+            Check(client.Initialize(0, loopbackWithEvents, 5_000_000, 0, formatPointer, IntPtr.Zero));
             cancellationToken.ThrowIfCancellationRequested();
             Check(client.SetEventHandle(ready.SafeWaitHandle.DangerousGetHandle()));
             iid = new("c8adbd64-e71e-48a0-a4de-185c395cd317");
@@ -56,7 +59,8 @@ internal sealed class WasapiCaptureSource : IRecordingAudioPacketSource
             WaitHandle[] waits = [cancellationToken.WaitHandle, ready];
             while (!cancellationToken.IsCancellationRequested)
             {
-                if (notification.Changed) throw new InvalidOperationException("Default endpoint or format changed.");
+                // Windows now plays to another device or in another format; the session opens that one.
+                if (notification.Changed) return;
                 for (int drained = 0; drained < 64 && !cancellationToken.IsCancellationRequested; drained++)
                 {
                     Check(capture.GetNextPacketSize(out uint available));
@@ -104,16 +108,20 @@ internal sealed class WasapiCaptureSource : IRecordingAudioPacketSource
     [DllImport("ole32.dll")] private static extern void CoUninitialize();
 
     [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
-    private sealed class EndpointNotification(string endpoint, EventWaitHandle signal) : IRecordingEndpointNotification
+    private sealed class EndpointNotification(EventWaitHandle signal) : IRecordingEndpointNotification
     {
+        private static readonly Guid AudioEngineDeviceFormat = new("f19f064d-082c-4e27-bc73-6882a1bb8e4c");
         private int _changed;
+        internal volatile string? Endpoint;
         internal bool Changed => Volatile.Read(ref _changed) != 0;
         private int Change() { Interlocked.Exchange(ref _changed, 1); try { signal.Set(); } catch (ObjectDisposedException) { } return 0; }
-        public int OnDeviceStateChanged(string id, uint state) => id == endpoint ? Change() : 0;
+        public int OnDeviceStateChanged(string id, uint state) => id == Endpoint ? Change() : 0;
         public int OnDeviceAdded(string id) => 0;
-        public int OnDeviceRemoved(string id) => id == endpoint ? Change() : 0;
+        public int OnDeviceRemoved(string id) => id == Endpoint ? Change() : 0;
         public int OnDefaultDeviceChanged(int flow, int role, string? id) => flow == RenderFlow && role == 0 ? Change() : 0;
-        public int OnPropertyValueChanged(string id, RecordingPropertyKey key) => id == endpoint ? Change() : 0;
+        // Devices have many properties that change without any effect on the stream.
+        public int OnPropertyValueChanged(string id, RecordingPropertyKey key) =>
+            id == Endpoint && key.Format == AudioEngineDeviceFormat && key.Id == 0 ? Change() : 0;
     }
 }
 

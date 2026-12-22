@@ -64,6 +64,34 @@ public sealed class RecordingAudioDriftTests
         Assert.Equal(96_100, estimator.DevicePositionAt(20_000_500), 6);
     }
 
+    [Fact]
+    public void UnsteadyClockReadings_AreAveragedOutInsteadOfRejected()
+    {
+        var estimator = new RecordingAudioDriftEstimator(48_000);
+        var corrector = new RecordingAudioDriftCorrector();
+        float[] input = new float[960];
+        float[] output = new float[RecordingAudioDriftCorrector.MaximumOutputFrames(480) * 2];
+        var jitter = new Random(3);
+        const double actualRatio = 1.00005;
+        double ahead = 0, aheadAfterStart = 0;
+        for (int packet = 0; packet < 6_000; packet++)
+        {
+            // 0.3 ms over the first 10 ms packet looks like a clock that is 3 % off.
+            long exact = (long)Math.Round(packet * 480 / (48_000 * actualRatio) * 10_000_000);
+            Assert.True(estimator.Observe(packet * 480, 1_000_000 + exact + jitter.Next(-3_000, 3_001)));
+            corrector.Process(input, output, estimator.RateRatio);
+            Assert.InRange(estimator.PartsPerMillion, -1_000.001, 1_000.001);
+            if (packet > 200) Assert.InRange(estimator.PartsPerMillion, 50 - 301, 50 + 301);
+            ahead = corrector.OutputFrames - (packet + 1) * 480 / actualRatio;
+            if (packet == 200) aheadAfterStart = ahead;
+        }
+        // The first two seconds can cost what the corrector may apply, 2 ms. The rest of the minute adds nothing.
+        Assert.InRange(Math.Abs(aheadAfterStart), 0, 102);
+        Assert.InRange(Math.Abs(ahead - aheadAfterStart), 0, 29);
+        // A jump is still not drift.
+        Assert.False(estimator.Observe(6_000 * 480, 1_000_000 + 6_000 * 100_000L + 1_000_000));
+    }
+
     [Theory]
     [InlineData(-500)]
     [InlineData(-100)]

@@ -108,7 +108,7 @@ public sealed class RecordingAudioCaptureTests
         Assert.All(silence.Samples.ToArray(), value => Assert.Equal(0, value));
         session.Commit(silence);
         source.Send(Packet(clock, 0, .7f));
-        source.Send(Packet(clock, 480, .7f, frames: 24_000));
+        for (int second = 0; second < 3; second++) source.Send(Packet(clock, 480 + second * 48_000L, .7f, frames: 48_000));
         Assert.True(session.Snapshot().System.OverflowFrames > 0);
         RecordingAudioBlock next = session.RenderNext(960);
         Assert.Equal(480, next.StartSample);
@@ -119,17 +119,17 @@ public sealed class RecordingAudioCaptureTests
     }
 
     [Fact]
-    public void TimestampErrorClosesGenerationAndLateCallbackCannotReviveIt()
+    public void InvalidPacketClosesGenerationAndLateCallbackCannotReviveIt()
     {
         var clock = new ManualClock(); var sources = new FakeSources();
         using var session = new RecordingAudioSession(clock.GetTimestamp(), clock.TimestampFrequency, sources.Create, clock);
         FakeSource source = sources.Get();
         long old = session.Snapshot().System.Status.Generation;
-        source.Send(Packet(clock, 0, 1) with { Flags = RecordingAudioPacketFlags.TimestampError });
+        source.Send(Packet(clock, 0, 1) with { SampleRate = 1 });
         Wait(() => session.Snapshot().System.Status.State == AudioSourceState.Unavailable);
         source.ReplayOld(Packet(clock, 480, 1));
         Assert.True(session.Snapshot().System.Status.Generation > old);
-        Assert.Equal(1, session.Snapshot().System.TimestampErrors);
+        Assert.Equal(1, session.Snapshot().System.Failures);
         Assert.True(session.Snapshot().System.RejectedPackets > 0);
         Assert.All(session.RenderNext(480).Samples.ToArray(), value => Assert.Equal(0, value));
         Stop(session, clock);
@@ -167,6 +167,166 @@ public sealed class RecordingAudioCaptureTests
         Assert.Equal(0, session.Snapshot().System.TimestampErrors);
         Stop(session, clock);
         Assert.Equal(finalSignalEnd + 480, session.Snapshot().ActiveSampleBudget);
+    }
+
+    [Theory]
+    [InlineData(4_800, false)] // the device counter stood still while nothing was played
+    [InlineData(4_800, true)]
+    [InlineData(0, true)] // it started again from zero
+    [InlineData(148_800, false)] // it ran on without packets
+    public void SoundAfterASpellWithoutPacketsStartsAtItsOwnTime(long resumedPosition, bool discontinuity)
+    {
+        var clock = new ManualClock(); var sources = new FakeSources();
+        using var session = new RecordingAudioSession(clock.GetTimestamp(), clock.TimestampFrequency, sources.Create, clock);
+        FakeSource source = sources.Get();
+        var pcm = new List<short>();
+        for (int packet = 0; packet < 10; packet++) source.Send(Packet(clock, packet * 480, .5f));
+        clock.Advance(3_100);
+        Drain(3_000 * 48);
+        // Many devices deliver nothing between two sounds. The next one begins 3.1 seconds in.
+        for (int packet = 0; packet < 10; packet++)
+            source.Send(Packet(clock, 3_100 * 48 + packet * 480, -.5f) with
+            {
+                DevicePosition = resumedPosition + packet * 480,
+                Flags = discontinuity && packet == 0 ? RecordingAudioPacketFlags.Discontinuity : RecordingAudioPacketFlags.None,
+            });
+        clock.Advance(100);
+        Stop(session, clock);
+        Drain(3_200 * 48);
+        Assert.Equal(0, session.Snapshot().System.Failures);
+        Assert.Equal(1, session.Snapshot().System.OpenedObjects);
+        // Whole on both sides, away from the converter's edges, and silent in between.
+        Assert.All(pcm.GetRange(96 * 2, (4_800 - 192) * 2), value => Assert.InRange(value, (short)16_200, (short)16_600));
+        Assert.All(pcm.GetRange((4_800 + 96) * 2, (3_000 * 48 - 192) * 2), value => Assert.Equal(0, value));
+        Assert.All(pcm.GetRange((3_100 * 48 + 96) * 2, (4_800 - 192) * 2), value => Assert.InRange(value, (short)-16_600, (short)-16_200));
+
+        void Drain(long end)
+        {
+            while (session.OutputFrames < end)
+            {
+                RecordingAudioBlock block = session.RenderNext(end);
+                pcm.AddRange(block.Samples.ToArray()); session.Commit(block);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(44_100)]
+    [InlineData(48_000)]
+    public void UnsteadyTimeStampsLeaveTheSoundWhole(int rate)
+    {
+        // Device clocks are read a little early or late, by up to 0.3 ms here. That is not a gap.
+        var clock = new ManualClock(); var sources = new FakeSources();
+        using var session = new RecordingAudioSession(clock.GetTimestamp(), clock.TimestampFrequency, sources.Create, clock);
+        FakeSource source = sources.Get();
+        var jitter = new Random(7);
+        int frames = rate / 100;
+        float[] constant = Enumerable.Repeat(.5f, frames * 2).ToArray();
+        for (int packet = 0; packet < 150; packet++)
+            source.Send(new(constant, rate, packet * frames, clock.Epoch + packet * 100_000L + jitter.Next(-3_000, 3_001)));
+        clock.Advance(1_500);
+        Stop(session, clock);
+        RecordingAudioBlock block = session.RenderNext(72_000, 72_000);
+        Assert.Equal(0, session.Snapshot().System.Failures);
+        Assert.Equal(0, session.Snapshot().System.OverflowFrames);
+        Assert.All(block.Samples.Slice(480 * 2, (72_000 - 960) * 2).ToArray(),
+            value => Assert.InRange(value, (short)16_200, (short)16_600));
+    }
+
+    [Fact]
+    public void PacketsWithoutAUsableTimeStampAreStillHeard()
+    {
+        var clock = new ManualClock(); var sources = new FakeSources();
+        using var session = new RecordingAudioSession(clock.GetTimestamp(), clock.TimestampFrequency, sources.Create, clock);
+        FakeSource source = sources.Get();
+        for (int packet = 0; packet < 100; packet++)
+        {
+            clock.Advance(10);
+            source.Send(Packet(clock, packet * 480, .5f) with { Qpc100ns = 0, Flags = RecordingAudioPacketFlags.TimestampError });
+        }
+        Stop(session, clock);
+        RecordingAudioBlock block = session.RenderNext(48_000, 48_000);
+        Assert.Equal(0, session.Snapshot().System.Failures);
+        Assert.Equal(100, session.Snapshot().System.TimestampErrors);
+        Assert.All(block.Samples.Slice(96 * 2, (48_000 - 192) * 2).ToArray(),
+            value => Assert.InRange(value, (short)16_200, (short)16_600));
+    }
+
+    [Fact]
+    public void ASlowFrameDoesNotCostAnySound()
+    {
+        // The writer is the thread that also grabs and encodes the picture.
+        var clock = new ManualClock(); var sources = new FakeSources();
+        using var session = new RecordingAudioSession(clock.GetTimestamp(), clock.TimestampFrequency, sources.Create, clock);
+        FakeSource source = sources.Get();
+        for (int packet = 0; packet < 150; packet++) source.Send(Packet(clock, packet * 480, .5f));
+        clock.Advance(1_500);
+        Stop(session, clock);
+        RecordingAudioBlock block = session.RenderNext(72_000, 72_000);
+        Assert.Equal(0, session.Snapshot().System.OverflowFrames);
+        Assert.All(block.Samples.Slice(96 * 2, (72_000 - 192) * 2).ToArray(),
+            value => Assert.InRange(value, (short)16_200, (short)16_600));
+    }
+
+    [Fact]
+    public void SoundThatArrivesAFifthOfASecondLateIsStillRecorded()
+    {
+        var clock = new ManualClock(); var sources = new FakeSources();
+        var sink = new FakeEncoder(AudioEncoderState.Available);
+        using var recorder = NewRecorder(sink, _ => { }, sources.Create, clock: clock);
+        recorder.Start(new RectD(0, 0, 32, 24), "unused.mp4", new RecordingSettings { RecordSystemAudio = true });
+        FakeSource source = sources.Get();
+        clock.Advance(500);
+        Wait(() => recorder.AudioDiagnostics.LastVideoTimestamp100ns >= 4_600_000);
+        Thread.Sleep(150); // the writer wakes at least every 50 ms and has written what it will
+        for (int packet = 0; packet < 20; packet++) source.Send(Packet(clock, 300 * 48 + packet * 480, .5f));
+        RecordingResult result = recorder.Stop();
+        Assert.Equal(0, result.AudioDiagnostics!.System.RejectedPackets);
+        Assert.InRange(sink.LoudFrames, 200 * 48 - 192, 200 * 48);
+    }
+
+    [Theory]
+    [InlineData(null)] // another default device, or another format
+    [InlineData(unchecked((int)0x88890004))] // unplugged
+    public void APlaybackDeviceThatChangesIsFollowedAtOnceAndWithoutAMessage(int? failure)
+    {
+        var clock = new ManualClock(); var sources = new FakeSources();
+        using var session = new RecordingAudioSession(clock.GetTimestamp(), clock.TimestampFrequency, sources.Create, clock);
+        FakeSource first = sources.Get();
+        for (int packet = 0; packet < 200; packet++) first.Send(Packet(clock, packet * 480, .5f));
+        clock.Advance(2_000);
+        RecordingAudioBlock before = session.RenderNext(72_000, 72_000);
+        session.Commit(before);
+        long change = Stopwatch.GetTimestamp();
+        if (failure is { } hresult) first.Fail(new COMException("unplugged", hresult)); else first.Finish();
+        FakeSource second = sources.Get(2);
+        Assert.InRange(Stopwatch.GetElapsedTime(change).TotalMilliseconds, 0, 450);
+        Assert.Equal(AudioSourceState.Capturing, session.Snapshot().System.Status.State);
+        for (int packet = 0; packet < 10; packet++) second.Send(Packet(clock, 96_000 + packet * 480, -.5f) with { DevicePosition = packet * 480 });
+        clock.Advance(100);
+        Stop(session, clock);
+        Assert.Equal(failure is null ? 0 : 1, session.Snapshot().System.Failures);
+        // What the first device played until the change is kept as well.
+        RecordingAudioBlock after = session.RenderNext(100_800, 28_800);
+        short[] pcm = [.. before.Samples.Span, .. after.Samples.Span];
+        Assert.All(pcm[(96 * 2)..((96_000 - 96) * 2)], value => Assert.InRange(value, (short)16_200, (short)16_600));
+        Assert.All(pcm[((96_000 + 96) * 2)..((100_800 - 96) * 2)], value => Assert.InRange(value, (short)-16_600, (short)-16_200));
+    }
+
+    [Fact]
+    public void ADeviceThatCannotBeOpenedAgainIsReportedAsUnavailable()
+    {
+        var clock = new ManualClock(); var sources = new FakeSources();
+        using var session = new RecordingAudioSession(clock.GetTimestamp(), clock.TimestampFrequency, sources.Create, clock);
+        FakeSource first = sources.Get();
+        clock.Advance(2_000);
+        first.Fail(new COMException("unplugged", unchecked((int)0x88890004)));
+        FakeSource second = sources.Get(2);
+        second.Fail(new COMException("no endpoint", unchecked((int)0x80070490)));
+        Wait(() => session.Snapshot().System.Status.State == AudioSourceState.Unavailable);
+        Assert.Contains("80070490", session.Snapshot().System.LastFailure);
+        Assert.True(session.Snapshot().System.Status.Enabled);
+        Stop(session, clock);
     }
 
     [Theory]
@@ -386,9 +546,7 @@ public sealed class RecordingAudioCaptureTests
         try
         {
             source.Send(new(Enumerable.Repeat(.5f, rate / 10 * 2).ToArray(), rate, 0, clock.Epoch));
-            if (packetFailure)
-                source.Send(new(new float[882], rate, 4_410, clock.Epoch + 1_000_000,
-                    RecordingAudioPacketFlags.TimestampError));
+            if (packetFailure) source.Send(new(new float[882], 1, 4_410, clock.Epoch + 1_000_000));
             else source.Fail(new COMException("device release delayed after failure", unchecked((int)0x88890004)));
             Assert.True(exitEntered.Wait(TimeSpan.FromSeconds(5)));
             clock.Advance(100);
@@ -575,11 +733,11 @@ public sealed class RecordingAudioCaptureTests
     }
 
     private static RegionRecorder NewRecorder(FakeEncoder sink, Action<VideoEncoderOptions> options,
-        RecordingAudioSourceFactory factory, Action? beforeFrame = null)
+        RecordingAudioSourceFactory factory, Action? beforeFrame = null, TimeProvider? clock = null)
     {
         var grabber = new RegionFrameGrabber(new ScreenCaptureEngine(NullLogger<ScreenCaptureEngine>.Instance),
             false, false, null, null, (pixels, _, _, _) => { beforeFrame?.Invoke(); Array.Fill(pixels, (byte)30); });
-        return new(grabber, value => { options(value); return sink; }, NullLogger.Instance, audioSourceFactory: factory);
+        return new(grabber, value => { options(value); return sink; }, NullLogger.Instance, clock, factory);
     }
 
     private static RecordingAudioPacket Packet(ManualClock clock, long position, float value, int frames = 480) =>
@@ -637,6 +795,7 @@ public sealed class RecordingAudioCaptureTests
             Assert.True(complete.Wait(TimeSpan.FromSeconds(5)));
         }
         public void Fail(Exception error) => _commands.Add(() => throw error);
+        public void Finish() => _commands.CompleteAdding();
         public void ReplayOld(RecordingAudioPacket packet) => _callback!(packet);
         public void Dispose() { _commands.Dispose(); _started.Dispose(); }
     }
@@ -655,6 +814,7 @@ public sealed class RecordingAudioCaptureTests
         public int Width => 32; public int Height => 24;
         private long _lastFrame100ns = -1, _audioFrames; private int _videoCount;
         public int FailingFrame { get; init; } = -1;
+        public int LoudFrames { get; private set; }
         public HashSet<byte[]> FrameBuffers { get; } = new(ReferenceEqualityComparer.Instance);
         public int VideoCount => Volatile.Read(ref _videoCount);
         public long AudioFrames => Interlocked.Read(ref _audioFrames);
@@ -673,6 +833,7 @@ public sealed class RecordingAudioCaptureTests
             // The sound follows the picture without gaps and never runs past the frames written so far.
             Assert.Equal(AudioFrames, block.StartSample);
             Assert.InRange(block.EndSample, 1, RecordingAudioFormat.SampleAt100ns(_lastFrame100ns + 10_000_000 / 30));
+            for (int i = 0; i < block.Samples.Length; i += 2) if (Math.Abs((int)block.Samples.Span[i]) > 16_000) LoudFrames++;
             Interlocked.Add(ref _audioFrames, block.FrameCount);
         }
         public void Complete() => Completed = true;
