@@ -3195,6 +3195,9 @@ Actual reduction {2}% · {3}</value></data>
   <data name="MediaExport_Percent" xml:space="preserve"><value>{0}%</value></data>
   <data name="MediaExport_Remaining" xml:space="preserve"><value>About {0:N0} s left</value></data>
   <data name="MediaExport_OpenFolder" xml:space="preserve"><value>Open folder</value></data>
+  <data name="MediaExport_CopyHelp" xml:space="preserve"><value>Makes the file without asking where to save it and puts it on the clipboard. The file is kept for two days.</value></data>
+  <data name="MediaExport_Copied" xml:space="preserve"><value>Copied · {0} · {1}</value></data>
+  <data name="MediaExport_CopiedAdjusted" xml:space="preserve"><value>Copied · {0} · {1} · Lowered to {3} px wide at {4} fps to stay under the {2} share limit.</value></data>
   <data name="MediaExport_EditedSuffix" xml:space="preserve"><value>_edited</value></data>
   <data name="MediaExport_Hint" xml:space="preserve"><value>The original video stays unchanged.</value></data>
   <data name="MediaExport_AdviceCurrentShort" xml:space="preserve"><value>Recommended · under the {0} limit</value></data>
@@ -3418,6 +3421,11 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Library.Source.ShowLess" xml:space="preserve"><value>Show less</value></data>
   <data name="Library.Source.PathCopied" xml:space="preserve"><value>Path copied</value></data>
   <data name="Library.Image.Copied" xml:space="preserve"><value>Image copied</value></data>
+  <data name="Library.File.Copy" xml:space="preserve"><value>Copy file</value></data>
+  <data name="Library.File.CopyHint" xml:space="preserve"><value>Copy file (Ctrl+C)</value></data>
+  <data name="Library.File.Copying" xml:space="preserve"><value>Copying file</value></data>
+  <data name="Library.File.Copied" xml:space="preserve"><value>{0} {0:plural:file|files} copied</value></data>
+  <data name="Library.File.CopyFailed" xml:space="preserve"><value>Could not copy the file. Please try again.</value></data>
   <data name="Library.Source.CopyPathFailed" xml:space="preserve"><value>Could not copy the path. Please try again.</value></data>
   <data name="Library.Source.OpenFolderFailed" xml:space="preserve"><value>Could not open the folder.</value></data>
   <data name="Library.Source.FolderMissing" xml:space="preserve"><value>The folder could not be found. It may have been moved or deleted.</value></data>
@@ -4440,9 +4448,6 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="Combine.Height" xml:space="preserve"><value>Match height (px)</value></data>
   <data name="Combine.InvalidHeight" xml:space="preserve"><value>Enter a whole number from 1 to {0} px for the height.</value></data>
   <data name="Gallery.Preview.Hint" xml:space="preserve"><value>← → Browse    F3 Pin    E Edit    Esc Close</value></data>
-  <data name="GifExport.CopyFile" xml:space="preserve"><value>Copy GIF file</value></data>
-  <data name="GifExport.CopiedFile" xml:space="preserve"><value>GIF file copied.</value></data>
-  <data name="GifExport.CopyFailed" xml:space="preserve"><value>Couldn’t copy the GIF file.</value></data>
   <data name="Gallery.Compare.Diff" xml:space="preserve"><value>Highlight changes</value></data>
   <data name="Gallery.Compare.Count" xml:space="preserve"><value>{0:N0} different pixels · {1}</value></data>
   <data name="Gallery.Compare.Share" xml:space="preserve"><value>{0:0.#}%</value></data>
@@ -5825,7 +5830,7 @@ Install the model?</value></data>
     <value>Include · Leave out the mouse pointer in this capture</value>
   </data>
   <data name="Shortcuts.LibraryCopy" xml:space="preserve">
-    <value>Copy image</value>
+    <value>Copy image or video</value>
   </data>
   <data name="Shortcuts.LibraryOpen" xml:space="preserve">
     <value>Re-edit image / play video</value>

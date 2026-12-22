@@ -14,6 +14,8 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
+using MyCapture.App.Editing;
+using MyCapture.App.Gallery;
 using MyCapture.App.Themes;
 using MyCapture.App.Threading;
 using MyCapture.Core.Recording;
@@ -85,7 +87,7 @@ internal sealed class VideoExportDialog : Window
     private readonly MediaExportProgressRow _progressRow = new();
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _openFolder;
-    private readonly Button _copyGif;
+    private readonly Button _copy;
     private readonly Button _export;
     private readonly Button _close;
     private readonly DispatcherTimer _sampleTimer;
@@ -256,24 +258,19 @@ internal sealed class VideoExportDialog : Window
         _openFolder.Visibility = Visibility.Collapsed;
         Grid.SetColumn(_openFolder, 1);
         statusRow.Children.Add(_openFolder);
-        statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _copyGif = MediaExportVisuals.Button(this, UiText.Get("GifExport.CopyFile"));
-        _copyGif.Visibility = Visibility.Collapsed;
-        _copyGif.Margin = new Thickness(8, 0, 0, 0);
-        _copyGif.Click += async (_, _) => await CopyGifAsync();
-        Grid.SetColumn(_copyGif, 2);
-        statusRow.Children.Add(_copyGif);
         Grid.SetRow(statusRow, 2);
         root.Children.Add(statusRow);
 
         var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        _copy = MediaExportVisuals.Button(this, UiText.Get("QuickAccess.Copy")).AsDialogAction();
+        _copy.ToolTip = UiText.Get("MediaExport_CopyHelp");
         _export = MediaExportVisuals.Button(this, UiText.Get("MediaExport_Export"), "MediaExport_ArrowExport", true).AsDialogAction();
         _close = MediaExportVisuals.Button(this, UiText.Get("MediaExport_Close")).AsDialogAction();
         AutomationProperties.SetAcceleratorKey(_close, "Esc");
         _close.ToolTip = UiText.Get("MediaExport_Close") + "  Esc";
         AutomationProperties.SetAcceleratorKey(_progressRow.CancelButton, "Esc");
         _progressRow.CancelButton.ToolTip = AutomationProperties.GetName(_progressRow.CancelButton) + "  Esc";
-        footer.Children.Add(_export); footer.Children.Add(_close);
+        footer.Children.Add(_copy); footer.Children.Add(_export); footer.Children.Add(_close);
         Grid.SetRow(footer, 3); root.Children.Add(footer);
         Content = root;
 
@@ -298,6 +295,7 @@ internal sealed class VideoExportDialog : Window
         _applyAdvice.Click += (_, _) => ApplyRecommendation();
         _switchToMp4.Click += (_, _) => ApplyRecommendation();
         _export.Click += async (_, _) => await ExportAsync();
+        _copy.Click += async (_, _) => await CopyAsync();
         _progressRow.CancelButton.Click += (_, _) => CancelExport();
         _openFolder.Click += (_, _) => OpenFolder();
         _close.Click += (_, _) => Close();
@@ -472,6 +470,7 @@ internal sealed class VideoExportDialog : Window
         _samplePanel.Stop();
         _settings.IsEnabled = false;
         _export.IsEnabled = false;
+        _copy.IsEnabled = false;
 
         // ExportAsync owns partial-file cleanup and requests Close again when it finishes.
         if (_working)
@@ -618,7 +617,6 @@ internal sealed class VideoExportDialog : Window
         if (!_working)
         {
             ShowStatus(UiText.Get("MediaExport_Hint"));
-            _copyGif.Visibility = Visibility.Collapsed;
             _openFolder.Visibility = Visibility.Collapsed;
             _savedPath = null;
         }
@@ -1213,12 +1211,13 @@ internal sealed class VideoExportDialog : Window
     /// the chosen name; a recording without edits is copied. A cancelled or failed export leaves
     /// nothing behind.
     /// </summary>
-    internal async Task ExportAsync()
+    /// <param name="copy">Puts the file on the clipboard instead of asking where to save it (<see cref="CopyAsync"/>).</param>
+    internal async Task ExportAsync(bool copy = false)
     {
         if (_working || _closed || _closeRequested) return;
         bool gif = IsGif;
         string extension = gif ? ".gif" : ".mp4";
-        string? destination = ChooseDestination(extension);
+        string? destination = copy ? await ReserveCopyAsync(extension) : ChooseDestination(extension);
         if (destination is null || _closed || _closeRequested || _working) return;
         int target = TargetReductionPercent;
         GifExportQuality quality = SelectedQuality;
@@ -1336,14 +1335,19 @@ internal sealed class VideoExportDialog : Window
             temporary = null;
             if (_closed) return;
             _savedPath = full;
-            ShowStatus(gif
-                ? adjusted is null
-                    ? UiText.Format("GifExport_SavedSize", Path.GetFileName(full), FormatSize(savedBytes))
-                    : UiText.Format("GifExport_SavedAdjusted", Path.GetFileName(full), FormatSize(savedBytes),
-                        FormatSize(shareLimit ?? 0), AnimatedGifExporter.FitWithin(_recording.Width, _recording.Height, adjusted.LongEdge).Width, adjusted.FramesPerSecond)
-                : UiText.Format("MediaExport_Saved", Path.GetFileName(full)));
-            _openFolder.Visibility = Visibility.Visible;
-            _copyGif.Visibility = gif ? Visibility.Visible : Visibility.Collapsed;
+            string name = Path.GetFileName(full), size = FormatSize(savedBytes);
+            string result = adjusted is not null
+                ? UiText.Format(copy ? "MediaExport_CopiedAdjusted" : "GifExport_SavedAdjusted", name, size,
+                    FormatSize(shareLimit ?? 0), AnimatedGifExporter.FitWithin(_recording.Width, _recording.Height, adjusted.LongEdge).Width, adjusted.FramesPerSecond)
+                : copy ? UiText.Format("MediaExport_Copied", name, size)
+                : gif ? UiText.Format("GifExport_SavedSize", name, size)
+                : UiText.Format("MediaExport_Saved", name);
+            if (!copy)
+            {
+                ShowStatus(result);
+                _openFolder.Visibility = Visibility.Visible;
+            }
+            else if (!_closeRequested) await CopyFileAsync(full, result);
         }
         catch (OperationCanceledException)
         {
@@ -1392,34 +1396,44 @@ internal sealed class VideoExportDialog : Window
 
     internal string RemainingText => _progressRow.RemainingText;
 
-    internal static DataObject GifFileData(string file)
+    /// <summary>
+    /// Puts the file these settings make on the clipboard: the one already made with them, or a new one in the
+    /// folder dragged-out files use, which keeps it for two days. Nobody has to choose a place for a file that is
+    /// only to be pasted.
+    /// </summary>
+    internal async Task CopyAsync()
     {
-        string path = Path.GetFullPath(file);
-        if (!string.Equals(Path.GetExtension(path), ".gif", StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
-            throw new FileNotFoundException();
-        var data = new DataObject();
-        data.SetFileDropList([path]);
-        return data;
+        if (_working || _closed || _closeRequested || !_copy.IsEnabled) return;
+        if (_savedPath is { } made && File.Exists(made))
+            await CopyFileAsync(made, UiText.Format("MediaExport_Copied", Path.GetFileName(made), FormatSize(new FileInfo(made).Length)));
+        else
+            await ExportAsync(copy: true);
     }
 
-    private async Task CopyGifAsync()
+    private async Task CopyFileAsync(string file, string result)
     {
-        if (_savedPath is not { } file || _working || _closed || !_copyGif.IsEnabled) return;
-        _copyGif.IsEnabled = false;
+        _copy.IsEnabled = false;
+        bool copied = await ClipboardImageService.CopyFilesAsync([file]);
+        _copy.IsEnabled = !_working && !_closeRequested;
+        if (!_closed && _savedPath == file) ShowStatus(copied ? result : UiText.Get("Text_75425A6D9BE8"), failed: !copied);
+    }
+
+    /// <summary>The folder a copied export is made in; tests give one of their own.</summary>
+    internal string? CopyFolderForTest { get; set; }
+
+    private async Task<string?> ReserveCopyAsync(string extension)
+    {
         try
         {
-            await StaThreadTask.RunAsync(() =>
-            {
-                ClipboardWriter.SetDataObject(GifFileData(file), true);
-                return true;
-            }, "MyCapture GIF clipboard");
-            if (!_closed && _savedPath == file) ShowStatus(UiText.Get("GifExport.CopiedFile"));
+            return await Task.Run(() => GalleryExportFiles.Reserve(
+                CopyFolderForTest ?? new GalleryDragExportService().StagingRoot, extension, DateTimeOffset.Now));
         }
-        catch (Exception error) when (error is not OutOfMemoryException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            if (!_closed && _savedPath == file) ShowStatus(UiText.Get("GifExport.CopyFailed"), failed: true);
+            _logs.CreateLogger("VideoExport").LogWarning(error, "The folder for copied exports is unavailable");
+            if (!_closed) ShowStatus(UiText.Format("MediaExport_Error", ThemedDialog.RecoveryMessage(error)), failed: true);
+            return null;
         }
-        finally { _copyGif.IsEnabled = true; }
     }
 
     private void OpenFolder()
@@ -1440,6 +1454,7 @@ internal sealed class VideoExportDialog : Window
         _working = working;
         _settings.IsEnabled = !working && !_closeRequested;
         _export.IsEnabled = !working && !_closeRequested;
+        _copy.IsEnabled = _export.IsEnabled;
         // Esc cancels active work; it only closes the idle dialog.
         AutomationProperties.SetAcceleratorKey(_close, working ? string.Empty : "Esc");
         _close.ToolTip = UiText.Get("MediaExport_Close") + (working ? string.Empty : "  Esc");
@@ -1449,7 +1464,6 @@ internal sealed class VideoExportDialog : Window
         {
             _progressRow.Start(UiText.Get("MediaExport_Exporting"));
             ShowStatus(UiText.Get("MediaExport_Exporting"));
-            _copyGif.Visibility = Visibility.Collapsed;
             _openFolder.Visibility = Visibility.Collapsed;
             _savedPath = null;
         }

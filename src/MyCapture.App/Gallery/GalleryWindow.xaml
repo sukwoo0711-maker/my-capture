@@ -180,6 +180,13 @@
                     <themes:SymbolIcon Size="16" Data="{StaticResource Icon.Copy}" Stroke="{DynamicResource Text.Secondary}" Fill="Transparent" />
                 </MenuItem.Icon>
             </MenuItem>
+            <MenuItem Tag="CopyFile" Header="{loc:Text Library.File.Copy}" CommandParameter="{Binding}" Click="OnCopyClick" InputGestureText="Ctrl+C"
+                      AutomationProperties.Name="{loc:Text Library.File.Copy}"
+                      Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}">
+                <MenuItem.Icon>
+                    <themes:SymbolIcon Size="16" Data="{StaticResource Icon.Copy}" Stroke="{DynamicResource Text.Secondary}" Fill="Transparent" />
+                </MenuItem.Icon>
+            </MenuItem>
             <MenuItem Tag="ExportImage" Header="{loc:Text Library.ExportImage}"
                       CommandParameter="{Binding}"
                       AutomationProperties.Name="{loc:Text Library.ExportImage}"
@@ -2132,9 +2139,20 @@
                                 <TextBlock x:Name="FloatSelectedLabel" Text="{loc:Text QuickAccess.Pin}" Margin="{DynamicResource CommandButton.IconLabelGap}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="CopySelectedButton" Style="{StaticResource LibraryUx.CommandButton}"
-                                IsEnabled="{Binding CanReduceSelected}" CommandParameter="{Binding SingleSelectedTile}" Click="OnCopyClick"
-                                ToolTip="{loc:Text Text_59D43391538F}" AutomationProperties.Name="{loc:Text Text_42A667BC71B0}">
+                        <Button x:Name="CopySelectedButton"
+                                IsEnabled="{Binding HasSingleSelection}" CommandParameter="{Binding SingleSelectedTile}" Click="OnCopyClick">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource LibraryUx.CommandButton}">
+                                    <Setter Property="ToolTip" Value="{loc:Text Text_59D43391538F}" />
+                                    <Setter Property="AutomationProperties.Name" Value="{loc:Text Text_42A667BC71B0}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding CanGifSelected}" Value="True">
+                                            <Setter Property="ToolTip" Value="{loc:Text Library.File.CopyHint}" />
+                                            <Setter Property="AutomationProperties.Name" Value="{loc:Text Library.File.Copy}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
                             <StackPanel Orientation="Horizontal">
                                 <Grid VerticalAlignment="Center">
                                     <themes:SymbolIcon Size="16" Data="{StaticResource Icon.Copy}" Style="{StaticResource LibraryUx.CommandGlyph}" Fill="Transparent"

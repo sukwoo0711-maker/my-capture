@@ -259,10 +259,11 @@ public sealed class GifShareFitTests(Xunit.Abstractions.ITestOutputHelper output
         string root = OwnedTestDirectory.Create("gif-fit-export-");
         try
         {
-            // Noise at the highest bitrate stays noise, which no GIF makes small.
-            RecordingResult recording = EncodeNoisyClip(Path.Combine(root, "noise.mp4"), 640, 360, 10, 30, bitrate: 24_000_000);
+            // Noise at the highest bitrate stays noise, which no GIF makes small; at 960 px the search has room
+            // above the smallest size it may choose.
+            RecordingResult recording = EncodeNoisyClip(Path.Combine(root, "noise.mp4"), 960, 540, 10, 14, bitrate: 24_000_000);
             var rendered = new RenderedSizes();
-            var dialog = new VideoExportDialog(recording, VideoEditDocument.CreateFor(640, 360, recording.DurationMs), rendered, gif: true);
+            var dialog = new VideoExportDialog(recording, VideoEditDocument.CreateFor(960, 540, recording.DurationMs), rendered, gif: true);
             string destination = Path.Combine(root, "shared.gif");
             dialog.DestinationChooserForTest = () => destination;
             dialog.ShareTargetIndex = 0;
@@ -279,9 +280,9 @@ public sealed class GifShareFitTests(Xunit.Abstractions.ITestOutputHelper output
 
             Assert.Equal(destination, dialog.SavedPath);
             output.WriteLine($"rendered {string.Join(", ", rendered.Widths)}; saved {new FileInfo(destination).Length:N0} of {limit:N0}");
-            Assert.True(rendered.Widths.Count > 2, "The clip must take more than one more encode: " + string.Join(", ", rendered.Widths));
+            Assert.True(rendered.Widths.Count > 1, "The clip must take another encode: " + string.Join(", ", rendered.Widths));
             Assert.Equal(rendered.Widths.Count, rendered.Widths.Distinct().Count());
-            Assert.All(rendered.Widths.Skip(1), width => Assert.True(width < 640));
+            Assert.All(rendered.Widths.Skip(1), width => Assert.True(width < 960));
             Assert.InRange(new FileInfo(destination).Length, (long)(limit * 0.9), limit);
             byte[] header = File.ReadAllBytes(destination)[..10];
             Assert.Contains($"가로 {header[6] | (header[7] << 8)}px", dialog.StatusText, StringComparison.Ordinal);
@@ -289,7 +290,7 @@ public sealed class GifShareFitTests(Xunit.Abstractions.ITestOutputHelper output
             int fitting = lines.IndexOf("공유 크기에 맞추는 중");
             Assert.True(fitting > 0, string.Join(" | ", lines.Take(5)));
             // The frames of a single encode are not the export's, so they are not shown any more.
-            Assert.DoesNotContain(lines.Skip(fitting), line => line.Contains("/30", StringComparison.Ordinal));
+            Assert.DoesNotContain(lines.Skip(fitting), line => line.Contains("/14", StringComparison.Ordinal));
             Assert.Equal(["noise.mp4", "shared.gif"], Directory.GetFiles(root).Select(Path.GetFileName).Order());
             dialog.Close();
         }

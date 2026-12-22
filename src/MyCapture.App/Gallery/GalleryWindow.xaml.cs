@@ -852,7 +852,8 @@ internal sealed partial class GalleryWindow : Window
         if (ResolveTileFromCommand(sender) is GalleryItemViewModel tile)
         {
             e.Handled = true;
-            if (await CopyRenderedAsync(tile)) ConfirmCopy(sender);
+            if (tile.IsVideo) await CopyFilesAsync(tile, sender);
+            else if (await CopyRenderedAsync(tile)) ConfirmCopy(sender);
         }
     }
 

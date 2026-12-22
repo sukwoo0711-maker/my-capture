@@ -21,7 +21,7 @@ using Xunit;
 
 namespace MyCapture.App.Tests;
 
-public sealed class GalleryWindowsInputTests
+public sealed partial class GalleryWindowsInputTests
 {
     [Fact]
     public Task ClipboardAndIncomingCaptureKeepFilteredMultiSelectionAndAnIndependentKeyboardTarget() =>
