@@ -34,9 +34,15 @@ public sealed record FrozenFrame(
     /// <summary>Whether the bitmap shows <see cref="Cursor"/>.</summary>
     public bool ShowsCursor { get; init; }
 
+    /// <summary>The memory the screen was drawn into, kept only by a grab that is about to be shown.</summary>
+    public FrameSection? Section { private get; init; }
+
+    /// <summary>Hands that memory over once; null when it was not kept or somebody has it already.</summary>
+    public FrameSection? TakeSection() => Section is { } kept && kept.TryTake() ? kept : null;
+
     /// <summary>The same moment with the pointer in the picture if it was out of it, and the other way round.</summary>
     public FrozenFrame WithCursorToggled() => Cursor is { } cursor
-        ? this with { Bitmap = cursor.Apply(Bitmap, !ShowsCursor), ShowsCursor = !ShowsCursor }
+        ? this with { Bitmap = cursor.Apply(Bitmap, !ShowsCursor), ShowsCursor = !ShowsCursor, Section = null }
         : throw new InvalidOperationException("The frame holds no pointer.");
 
     public int PixelWidth => Bitmap.PixelWidth;
@@ -158,17 +164,27 @@ public sealed class ScreenCaptureEngine
     /// their boundary without being split or clipped. The pointer is kept with the frame either
     /// way: the selector can put it into the picture or take it out.
     /// </remarks>
-    public FrozenFrame CaptureVirtualDesktop(bool includeCursor)
+    public FrozenFrame CaptureVirtualDesktop(bool includeCursor) => CaptureVirtualDesktop(includeCursor, forDisplay: false);
+
+    /// <summary>
+    /// The same grab for a selector that shows it: the frame also keeps the memory it was drawn into
+    /// (<see cref="FrozenFrame.TakeSection"/>), and whoever asked for it frees that memory.
+    /// </summary>
+    public FrozenFrame CaptureVirtualDesktopForDisplay(bool includeCursor) =>
+        CaptureVirtualDesktop(includeCursor, forDisplay: true);
+
+    private FrozenFrame CaptureVirtualDesktop(bool includeCursor, bool forDisplay)
     {
         var stopwatch = Stopwatch.StartNew();
         RectD bounds = MonitorEnumerator.GetVirtualDesktopBounds();
-        BitmapSource bitmap = CaptureRegionToDibSection(bounds, includeCursor, keepCursor: true, out CapturedCursor? cursor)
+        BitmapSource bitmap = CaptureRegionToDibSection(bounds, includeCursor, keepCursor: true, out CapturedCursor? cursor,
+                forDisplay, out FrameSection? section)
             ?? CaptureRegionCore(bounds, includeCursor, ToBitmapSource);
         stopwatch.Stop();
 
         return new FrozenFrame(bitmap, bounds, null, stopwatch.Elapsed.TotalMilliseconds)
         {
-            Cursor = cursor, ShowsCursor = includeCursor,
+            Cursor = cursor, ShowsCursor = includeCursor, Section = section,
         };
     }
 
@@ -179,7 +195,7 @@ public sealed class ScreenCaptureEngine
     {
         // BitBlt straight into a DIB section: its memory already holds top-down BGRX rows, so the
         // frame is copied once into the frozen bitmap instead of read back with GetDIBits first.
-        return CaptureRegionToDibSection(screenBounds, includeCursor, keepCursor: false, out _)
+        return CaptureRegionToDibSection(screenBounds, includeCursor, keepCursor: false, out _, keepSection: false, out _)
             ?? CaptureRegionCore(screenBounds, includeCursor, ToBitmapSource);
     }
 
@@ -188,9 +204,10 @@ public sealed class ScreenCaptureEngine
     /// caller then uses the compatible-bitmap readback.
     /// </summary>
     private BitmapSource? CaptureRegionToDibSection(RectD screenBounds, bool includeCursor, bool keepCursor,
-        out CapturedCursor? cursor)
+        out CapturedCursor? cursor, bool keepSection, out FrameSection? kept)
     {
         cursor = null;
+        kept = null;
         RectD pixels = screenBounds.ToPixelBounds();
         int width = Math.Max(1, (int)pixels.Width);
         int height = Math.Max(1, (int)pixels.Height);
@@ -250,7 +267,14 @@ public sealed class ScreenCaptureEngine
 
             // GDI batches per thread; the section memory is complete only after a flush.
             _ = NativeMethods.GdiFlush();
-            return FromTopDownBgrx(bits, width, height);
+            BitmapSource bitmap = FromTopDownBgrx(bits, width, height);
+            if (keepSection)
+            {
+                kept = new FrameSection(section, bits, width, height);
+                section = IntPtr.Zero;
+            }
+
+            return bitmap;
         }
         finally
         {

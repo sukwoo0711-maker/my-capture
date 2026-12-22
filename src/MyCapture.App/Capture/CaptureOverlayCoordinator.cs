@@ -20,7 +20,8 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
     private readonly WindowCandidateService _windowCandidates;
     private readonly ILogger<CaptureOverlayCoordinator> _log;
     private readonly Dispatcher _dispatcher;
-    private readonly Func<bool, FrozenFrame> _acquireFrame;
+    // Null uses the capture engine; tests bring their own pictures.
+    private readonly Func<bool, FrozenFrame>? _acquireFrame;
     private readonly Func<RectD> _desktopBounds;
     private readonly Func<RectD, IReadOnlyList<WindowCandidate>> _readWindowCandidates;
     private CapturePreparation? _preparation;
@@ -79,7 +80,13 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
 
         public void Dispose()
         {
-            if (!_consumed) Cancel();
+            if (!_consumed)
+            {
+                Cancel();
+                // Nothing will show this frame: its display memory goes as soon as the grab is done.
+                _ = Acquisition.ContinueWith(grab => grab.Result.Frame?.TakeSection()?.Dispose(), CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
             _consumed = true;
         }
     }
@@ -176,7 +183,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
         _captureEngine = captureEngine ?? throw new ArgumentNullException(nameof(captureEngine));
         _windowCandidates = windowCandidates ?? throw new ArgumentNullException(nameof(windowCandidates));
         _log = log ?? throw new ArgumentNullException(nameof(log));
-        _acquireFrame = acquireFrame ?? captureEngine.CaptureVirtualDesktop;
+        _acquireFrame = acquireFrame;
         _desktopBounds = desktopBounds ?? MonitorEnumerator.GetVirtualDesktopBounds;
         _readWindowCandidates = readWindowCandidates ?? windowCandidates.GetCandidates;
         _dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
@@ -597,7 +604,9 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             return DispatchAsync(() =>
             {
                 SelectorTimeline.Mark?.Invoke("frame-dispatch-enter");
-                return ShowPreparedFrame(preparation, frame, failure, confirmedWindows);
+                try { return ShowPreparedFrame(preparation, frame, failure, confirmedWindows); }
+                // The selector that shows the frame has taken its memory by now; otherwise nothing will.
+                finally { frame?.TakeSection()?.Dispose(); }
             });
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default).Unwrap();
 
@@ -617,7 +626,8 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             {
                 if (preparation.Cancelled) throw new OperationCanceledException();
                 SelectorTimeline.Mark?.Invoke("grab-start");
-                FrozenFrame acquired = _acquireFrame(includeCursor);
+                FrozenFrame acquired = _acquireFrame is { } acquire ? acquire(includeCursor)
+                    : _captureEngine.CaptureVirtualDesktopForDisplay(includeCursor);
                 SelectorTimeline.Mark?.Invoke("grab-done");
                 if (!acquired.Bitmap.IsFrozen)
                     throw new InvalidOperationException("Capture acquisition must return a frozen bitmap.");
@@ -1442,7 +1452,8 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
         bool includeCursor = selection.Frame.Cursor is null ? _includeCursor : selection.Frame.ShowsCursor;
         RectD region = ScreenRegion(selection);
         (FrozenFrame fresh, IReadOnlyList<WindowCandidate> windows, Task<IReadOnlyList<WindowCandidate>> confirmed) =
-            await CaptureWithWindowsAsync(region, () => _acquireFrame(includeCursor)).ConfigureAwait(true);
+            await CaptureWithWindowsAsync(region, () => _acquireFrame is { } acquire ? acquire(includeCursor)
+                : _captureEngine.CaptureVirtualDesktop(includeCursor)).ConfigureAwait(true);
         if (fresh.ScreenBounds.ToPixelBounds() != selection.Frame.ScreenBounds.ToPixelBounds())
             throw UserFacingError.Mark(new InvalidOperationException(UiText.Get("Capture.DisplayChanged")));
         System.Windows.Media.Imaging.BitmapSource crop = selection.Freeform is { } outline

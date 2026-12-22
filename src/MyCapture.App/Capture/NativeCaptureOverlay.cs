@@ -145,7 +145,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         if (_palette["CaptureGuide.Dimmer"] is not SolidColorBrush dimmer)
             throw new InvalidOperationException("The diagnostic DIB renderer requires a solid dimmer brush.");
         bool parallel = ChromeStrategy == NativeSelectorChromeStrategy.Parallel;
-        _dib = new NativeSelectorDib(frame.Bitmap, dimmer, deferPixels: parallel);
+        _dib = new NativeSelectorDib(frame.Bitmap, dimmer, deferPixels: parallel, frame.TakeSection());
         DibAllocations++;
         Frame = frame;
         if (parallel)

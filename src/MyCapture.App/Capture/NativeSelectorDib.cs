@@ -6,6 +6,7 @@ using System.Windows.Media.Imaging;
 using MyCapture.App.Diagnostics;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
+using MyCapture.Platform.Capture;
 
 namespace MyCapture.App.Capture;
 
@@ -13,6 +14,7 @@ namespace MyCapture.App.Capture;
 internal sealed class NativeSelectorDib : IDisposable
 {
     private BitmapSource? _source;
+    private readonly FrameSection? _section;
     private readonly NativeSelectorPixels _pixels;
     private IntPtr _previous;
     private bool _initialized;
@@ -38,10 +40,15 @@ internal sealed class NativeSelectorDib : IDisposable
     internal long PixelsDimmedInPlace { get; private set; }
     internal int InitializeCount => _initialized ? 1 : 0;
 
-    internal NativeSelectorDib(BitmapSource source, SolidColorBrush dimmer, bool deferPixels = false)
+    /// <param name="section">
+    /// The memory the frame was grabbed into, when the grab kept it. It becomes this display and is freed with
+    /// it: the pixels are already there, so nothing is allocated or copied before they can be dimmed.
+    /// </param>
+    internal NativeSelectorDib(BitmapSource source, SolidColorBrush dimmer, bool deferPixels = false, FrameSection? section = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(dimmer);
+        _section = section;
         Width = source.PixelWidth;
         Height = source.PixelHeight;
         Stride = checked(Width * 4);
@@ -55,13 +62,23 @@ internal sealed class NativeSelectorDib : IDisposable
         {
             Dc = NativeSelectorInterop.CreateCompatibleDC(IntPtr.Zero);
             if (Dc == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
-            var info = new NativeSelectorInterop.BitmapInfo
+            if (section is not null)
             {
-                Size = 40, Width = Width, Height = -Height, Planes = 1, BitCount = 32,
-            };
-            Bitmap = NativeSelectorInterop.CreateDIBSection(Dc, ref info, 0, out IntPtr bits, IntPtr.Zero, 0);
-            Bits = bits;
-            if (Bitmap == IntPtr.Zero || Bits == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+                if (section.IsInvalid || section.IsClosed || section.Width != Width || section.Height != Height)
+                    throw new ArgumentException("The grab's memory does not hold this frame.", nameof(section));
+                Bitmap = section.DangerousGetHandle();
+                Bits = section.Bits;
+            }
+            else
+            {
+                var info = new NativeSelectorInterop.BitmapInfo
+                {
+                    Size = 40, Width = Width, Height = -Height, Planes = 1, BitCount = 32,
+                };
+                Bitmap = NativeSelectorInterop.CreateDIBSection(Dc, ref info, 0, out IntPtr bits, IntPtr.Zero, 0);
+                Bits = bits;
+                if (Bitmap == IntPtr.Zero || Bits == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
             _previous = NativeSelectorInterop.SelectObject(Dc, Bitmap);
             if (_previous == IntPtr.Zero || _previous == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
             if (!deferPixels) InitializePixels();
@@ -75,7 +92,13 @@ internal sealed class NativeSelectorDib : IDisposable
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
         if (_initialized) throw new InvalidOperationException("The DIB pixels are already initialized.");
-        Update(new Int32Rect(0, 0, Width, Height), initializing: true);
+        var whole = new Int32Rect(0, 0, Width, Height);
+        SelectorTimeline.Mark?.Invoke("native-dib-copy-start");
+        if (_section is null) _source!.CopyPixels(whole, Bits, ByteLength, Stride);
+        SelectorTimeline.Mark?.Invoke("native-dib-copy-complete");
+        _ = DimRows(whole);
+        SelectorTimeline.Mark?.Invoke("native-dib-dim-complete");
+        PixelsUpdated += (long)Width * Height;
         _initialized = true;
     }
 
@@ -140,14 +163,10 @@ internal sealed class NativeSelectorDib : IDisposable
         _initialized && !_freeform && _freeformWinding is null
         && Contains(previous, region) && !Intersects(next, region);
 
-    private unsafe void DimInPlace(Int32Rect region)
+    private void DimInPlace(Int32Rect region)
     {
         long pixels = (long)region.Width * region.Height;
-        if (pixels >= ParallelDimPixels && Environment.ProcessorCount > 2)
-            DimRowsInParallel(region);
-        else
-            for (int y = region.Y; y < region.Y + region.Height; y++)
-                _pixels.Dim(new Span<uint>((byte*)Bits + y * Stride + region.X * 4, region.Width));
+        if (DimRows(region)) PixelsDimmedInParallel += pixels;
         PixelsUpdated += pixels;
         PixelsDimmedInPlace += pixels;
         // Stamp pixels are not the source: refresh just their overlap from the frame and composite again.
@@ -156,16 +175,30 @@ internal sealed class NativeSelectorDib : IDisposable
     }
 
     /// <summary>
-    /// A drag that starts over a maximized window highlight dims three to five million pixels in its
-    /// first pointer sample: twenty megabytes read and written again, which one core cannot do inside a
-    /// frame however wide its vectors are, because it never reaches the memory bandwidth several cores
-    /// do. Bands of whole rows are independent, so above this many pixels they run on the pool. Every
-    /// ordinary pointer sample stays far below it (the moving border strips are a few thousand pixels),
-    /// keeping the frequent path on the calling thread with nothing allocated.
+    /// The first frame dims the whole desktop, and a drag that starts over a maximized window highlight
+    /// dims three to five million pixels in its first pointer sample: twenty megabytes read and written
+    /// again, which one core cannot do inside a frame however wide its vectors are, because it never
+    /// reaches the memory bandwidth several cores do. Bands of whole rows are independent, so above this
+    /// many pixels they run on the pool. Every ordinary pointer sample stays far below it (the moving
+    /// border strips are a few thousand pixels), keeping the frequent path on the calling thread with
+    /// nothing allocated.
     /// </summary>
     private const long ParallelDimPixels = 1 << 18;
 
+    /// <summary>Pixels a reveal change dimmed across the cores; the first frame is not counted.</summary>
     internal long PixelsDimmedInParallel { get; private set; }
+
+    /// <summary>Dims the pixels of <paramref name="region"/> where they are; true when several cores did it.</summary>
+    private bool DimRows(Int32Rect region)
+    {
+        if ((long)region.Width * region.Height >= ParallelDimPixels && Environment.ProcessorCount > 2)
+        {
+            DimRowsInParallel(region);
+            return true;
+        }
+        DimBand(Bits, Stride, region.X * 4, region.Width, _pixels, region.Y, region.Y + region.Height);
+        return false;
+    }
 
     private void DimRowsInParallel(Int32Rect region)
     {
@@ -179,7 +212,6 @@ internal sealed class NativeSelectorDib : IDisposable
         NativeSelectorPixels pixels = _pixels;
         _ = Parallel.For(0, bands, band =>
             DimBand(bits, stride, left, width, pixels, top + band * rows, Math.Min(bottom, top + band * rows + rows)));
-        PixelsDimmedInParallel += (long)region.Width * region.Height;
     }
 
     private static unsafe void DimBand(IntPtr bits, int stride, int left, int width,
@@ -421,12 +453,10 @@ internal sealed class NativeSelectorDib : IDisposable
             }
     }
 
-    private unsafe void Update(Int32Rect region, bool initializing = false)
+    private unsafe void Update(Int32Rect region)
     {
         int offset = checked(region.Y * Stride + region.X * 4);
-        if (initializing) SelectorTimeline.Mark?.Invoke("native-dib-copy-start");
         _source!.CopyPixels(region, Bits + offset, ByteLength - offset, Stride);
-        if (initializing) SelectorTimeline.Mark?.Invoke("native-dib-copy-complete");
         for (int y = region.Y; y < region.Y + region.Height; y++)
         {
             var row = new Span<uint>((byte*)Bits + y * Stride + region.X * 4, region.Width);
@@ -446,7 +476,6 @@ internal sealed class NativeSelectorDib : IDisposable
             NativeSelectorPixels.MakeOpaque(row[left..right]);
             _pixels.Dim(row[right..]);
         }
-        if (initializing) SelectorTimeline.Mark?.Invoke("native-dib-dim-complete");
         PixelsUpdated += (long)region.Width * region.Height;
     }
 
@@ -457,7 +486,8 @@ internal sealed class NativeSelectorDib : IDisposable
         _ = NativeSelectorInterop.GdiFlush();
         if (_previous != IntPtr.Zero && _previous != new IntPtr(-1) && Dc != IntPtr.Zero)
             _ = NativeSelectorInterop.SelectObject(Dc, _previous);
-        if (Bitmap != IntPtr.Zero) _ = NativeSelectorInterop.DeleteObject(Bitmap);
+        if (_section is { } section) section.Dispose();
+        else if (Bitmap != IntPtr.Zero) _ = NativeSelectorInterop.DeleteObject(Bitmap);
         if (Dc != IntPtr.Zero) _ = NativeSelectorInterop.DeleteDC(Dc);
         // GDI can batch object deletion too; close must finish releasing the large backing store.
         _ = NativeSelectorInterop.GdiFlush();
