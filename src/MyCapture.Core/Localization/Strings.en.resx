@@ -3192,10 +3192,13 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Gallery.RetentionExpired" xml:space="preserve"><value>Awaiting auto-delete</value></data>
   <data name="Gallery.RetentionNever" xml:space="preserve"><value>No time limit</value></data>
   <data name="Gallery.FloatFailed" xml:space="preserve"><value>Could not pin this image to the screen.</value></data>
-  <data name="GitHub.NeedImage" xml:space="preserve"><value>Copy an image first, then press F9.</value></data>
+  <data name="GitHub.NeedImage" xml:space="preserve"><value>Copy an image first, then try again.</value></data>
+  <data name="GitHub.NeedImageKey" xml:space="preserve"><value>Copy an image first, then press {0}.</value></data>
+  <data name="GitHub.Uploading" xml:space="preserve"><value>Uploading the image to GitHub…</value></data>
   <data name="GitHub.Opening" xml:space="preserve"><value>Opening the GitHub issue and pasting the image…</value></data>
   <data name="GitHub.Done" xml:space="preserve"><value>Copied the attachment URL to the clipboard.</value></data>
-  <data name="GitHub.Failed" xml:space="preserve"><value>Could not obtain the image URL. Sign in to GitHub and show the configured issue's comment or description field, then copy an image and press F9. Keep that tab and clipboard unchanged during upload.</value></data>
+  <data name="GitHub.Failed" xml:space="preserve"><value>Could not obtain the image URL. Sign in to GitHub and show the configured issue's comment or description field, then copy an image and try again. Keep that tab and clipboard unchanged during upload.</value></data>
+  <data name="GitHub.FailedKey" xml:space="preserve"><value>Could not obtain the image URL. Sign in to GitHub and show the configured issue's comment or description field, then copy an image and press {0}. Keep that tab and clipboard unchanged during upload.</value></data>
   <data name="GitHub.InvalidUrl" xml:space="preserve"><value>Settings need a valid GitHub issue URL.</value></data>
   <data name="GitHub.Busy" xml:space="preserve"><value>A GitHub upload is already running.</value></data>
   <data name="Video.MarkIn" xml:space="preserve"><value>Start</value></data>

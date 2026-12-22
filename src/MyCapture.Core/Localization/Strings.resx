@@ -3192,10 +3192,13 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Gallery.RetentionExpired" xml:space="preserve"><value>자동 삭제 대기 중</value></data>
   <data name="Gallery.RetentionNever" xml:space="preserve"><value>보관 기간 제한 없음</value></data>
   <data name="Gallery.FloatFailed" xml:space="preserve"><value>이 이미지를 핀으로 띄우지 못했습니다.</value></data>
-  <data name="GitHub.NeedImage" xml:space="preserve"><value>먼저 이미지를 복사한 뒤 F9를 누르십시오.</value></data>
+  <data name="GitHub.NeedImage" xml:space="preserve"><value>먼저 이미지를 복사한 뒤 다시 시도하십시오.</value></data>
+  <data name="GitHub.NeedImageKey" xml:space="preserve"><value>먼저 이미지를 복사한 뒤 {0} 키를 누르십시오.</value></data>
+  <data name="GitHub.Uploading" xml:space="preserve"><value>GitHub에 이미지 업로드 중…</value></data>
   <data name="GitHub.Opening" xml:space="preserve"><value>GitHub 이슈를 열고 이미지를 붙이는 중…</value></data>
   <data name="GitHub.Done" xml:space="preserve"><value>첨부 URL을 클립보드에 복사했습니다.</value></data>
-  <data name="GitHub.Failed" xml:space="preserve"><value>이미지 주소를 가져오지 못했습니다. GitHub에 로그인하고 설정한 이슈의 댓글·설명 입력란을 표시한 뒤, 이미지를 복사하고 F9를 누르십시오. 업로드 중에는 해당 탭과 클립보드를 유지하십시오.</value></data>
+  <data name="GitHub.Failed" xml:space="preserve"><value>이미지 주소를 가져오지 못했습니다. GitHub에 로그인하고 설정한 이슈의 댓글·설명 입력란을 표시한 뒤, 이미지를 복사하고 다시 시도하십시오. 업로드 중에는 해당 탭과 클립보드를 유지하십시오.</value></data>
+  <data name="GitHub.FailedKey" xml:space="preserve"><value>이미지 주소를 가져오지 못했습니다. GitHub에 로그인하고 설정한 이슈의 댓글·설명 입력란을 표시한 뒤, 이미지를 복사하고 {0} 키를 누르십시오. 업로드 중에는 해당 탭과 클립보드를 유지하십시오.</value></data>
   <data name="GitHub.InvalidUrl" xml:space="preserve"><value>설정에 올바른 GitHub 이슈 URL이 필요합니다.</value></data>
   <data name="GitHub.Busy" xml:space="preserve"><value>이미 GitHub 업로드가 진행 중입니다.</value></data>
   <data name="Video.MarkIn" xml:space="preserve"><value>시작</value></data>

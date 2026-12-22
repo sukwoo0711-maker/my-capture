@@ -167,6 +167,9 @@ internal sealed class ThemedShellPresenter(Func<bool> suppressNotification, Func
     /// <summary>Test hook: spends the newest progress's delay as its clock would.</summary>
     internal Action<TimeSpan>? AdvanceProgressForTest { get; private set; }
 
+    /// <summary>Whether a card shows that a command is still working.</summary>
+    internal bool HasProgress => _toast is { } card && ShowsProgress(card);
+
     private bool ShowsProgress(Window card) => ReferenceEquals(_toast, card) && _toastCard == CardKind.Progress;
 
     private Window? ShowProgress(string message, Action cancel)
