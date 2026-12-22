@@ -109,6 +109,7 @@ internal sealed partial class SettingsWindow
     private static IEnumerable<string> SearchText(FrameworkElement element)
     {
         // Only labels and help are indexed. Never index user text, tokens, paths or selected values.
+        if (element.Name == nameof(FileNamePreview)) yield break;
         yield return AutomationProperties.GetName(element);
         yield return AutomationProperties.GetHelpText(element);
         if (element is TextBlock label) yield return label.Text;

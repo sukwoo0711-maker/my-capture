@@ -162,7 +162,10 @@ public sealed class SettingsApplyService
         // 2) Hotkeys first, transactionally, so a collision can veto the chords before
         //    anything else changes. On rollback the app keeps its previous, working set.
         //    A partial apply keeps the chosen set in effect without the failed chords.
-        HotkeyReconfigureResult hotkeyResult = _hotkeys.Reconfigure(next.Hotkeys, keepAvailableHotkeys);
+        //    A set that is in effect already stays registered.
+        HotkeyReconfigureResult hotkeyResult = _hotkeys.IsInEffect(next.Hotkeys)
+            ? HotkeyReconfigureResult.Success()
+            : _hotkeys.Reconfigure(next.Hotkeys, keepAvailableHotkeys);
         if (!hotkeyResult.Applied)
         {
             // Keep the previously working chords in what we persist, so the saved file
@@ -224,23 +227,11 @@ public sealed class SettingsApplyService
         //    A failure here is non-fatal: the user's settings are already persisted, so it
         //    must NOT reverse them. Lowering MaxItems can evict older captures —
         //    that eviction is intentional and stays applied; only the *persistence* of the
-        //    trimmed index is what can fail, and that is what we report.
-        if (_queue is not null)
-        {
-            try
-            {
-                _queue.UpdateLimits(next.Queue);
-                _queue.Save();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _log.LogWarning(
-                    ex,
-                    "Queue limits applied but the index could not be saved; settings remain persisted");
-                messages.Add(
-                    UiText.Get("Text_6DDE7DF5BF97"));
-            }
-        }
+        //    trimmed index is what can fail, and that is what we report once it is known:
+        //    the whole index is written off this thread.
+        Task<string?> libraryNotice = _queue is null ? Task.FromResult<string?>(null)
+            : ApplyLibraryLimitsAsync(_queue, next.Queue,
+                shorterPeriod: CaptureRetention.TimeToLive(next.Queue) < CaptureRetention.TimeToLive(previous.Queue));
 
         MyCapture.App.Themes.ThemeService.ApplyFromSettings(next.General);
 
@@ -267,7 +258,26 @@ public sealed class SettingsApplyService
             HotkeysApplied: hotkeyResult.Applied,
             StartupApplied: startupResult?.Succeeded == true,
             RestartRequired: capturesRootChanged || languageChanged,
-            Messages: messages) { HotkeyFailures = hotkeyResult.Failures };
+            Messages: messages) { HotkeyFailures = hotkeyResult.Failures, LibraryNotice = libraryNotice };
+    }
+
+    private async Task<string?> ApplyLibraryLimitsAsync(CaptureQueue queue, QueueSettings limits, bool shorterPeriod)
+    {
+        try
+        {
+            Task saved = queue.ApplyLimitsAsync(limits);
+            // A shorter period starts now, as the settings window just said, not at the hourly cleanup.
+            if (shorterPeriod) queue.ExpireHistory(DateTimeOffset.Now);
+            await saved;
+            return null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _log.LogWarning(
+                ex,
+                "Queue limits applied but the index could not be saved; settings remain persisted");
+            return UiText.Get("Text_6DDE7DF5BF97");
+        }
     }
 
     /// <summary>
@@ -284,7 +294,9 @@ public sealed class SettingsApplyService
         // collision, but restoring a set the app already held should not collide.
         try
         {
-            HotkeyReconfigureResult restore = _hotkeys.Reconfigure(previousHotkeys);
+            HotkeyReconfigureResult restore = _hotkeys.IsInEffect(previousHotkeys)
+                ? HotkeyReconfigureResult.Success()
+                : _hotkeys.Reconfigure(previousHotkeys);
             if (!restore.Applied)
             {
                 _log.LogCritical(
@@ -353,6 +365,12 @@ public sealed record SettingsApplyResult(
     /// partial apply they are the chords left unregistered while the rest of the set is in effect.
     /// </summary>
     public IReadOnlyList<HotkeyRegistrationFailure> HotkeyFailures { get; init; } = [];
+
+    /// <summary>
+    /// Completes once the library index follows the saved limits: null, or what to tell the user when
+    /// it could not be written. Already complete when the change does not touch the library.
+    /// </summary>
+    public Task<string?> LibraryNotice { get; init; } = Task.FromResult<string?>(null);
 
     /// <summary>
     /// A persistence failure: settings were not saved, all OS-visible changes were rolled

@@ -218,6 +218,74 @@ public sealed class GlobalHotkeyReconfigureTests
     });
 
     [Fact]
+    public void PausingHandsBackEveryShortcutUntilItIsResumed() => RunSta(() =>
+    {
+        using var window = new NativeMessageWindow();
+        // The capture shortcut belongs to another program, so it is claimed through the hook.
+        var registrar = new FakeRegistrar([CoreShortcuts.Capture]);
+        var hook = new FakeOverride();
+        string program = "Other.exe";
+        Action? changed = null;
+        using var service = new GlobalHotkeyService(window, registrar, NullLogger<GlobalHotkeyService>.Instance, hook)
+        {
+            ReadForegroundProgram = () => program,
+            ObserveForeground = action => { changed = action; return new CancellationTokenSource(); },
+        };
+        HotkeySettings settings = OnlyCapture(CoreShortcuts.Capture, forceCoreShortcuts: true);
+        settings.OpenLibrary = CoreShortcuts.OpenLibrary;
+        service.Initialize(settings);
+        Assert.False(service.IsPaused);
+        Assert.Equal((1, 1), Held());
+
+        // Neither Windows nor the hook holds a key, so the other programs get every one of them.
+        service.SetPaused(true);
+        Assert.True(service.IsPaused);
+        Assert.Equal((0, 0), Held());
+        Assert.False(service.PostDiagnosticCommand(GlobalHotkeyCommand.OpenLibrary));
+        // What is assigned is still known, and is what Settings shows and compares with.
+        Assert.Equal(CoreShortcuts.OpenLibrary, service.GetAssigned(GlobalHotkeyCommand.OpenLibrary));
+        Assert.True(service.IsInEffect(settings));
+
+        // A shortcut changed in Settings meanwhile takes effect on resuming, not before.
+        settings.OpenLibrary = new Hotkey(HotkeyModifiers.Control, Hotkey.VkF9);
+        Assert.True(service.Reconfigure(settings).Applied);
+        Assert.Equal((0, 0), Held());
+        var taken = new Hotkey(HotkeyModifiers.Control, 0x31);
+        registrar.Block(taken);
+        Assert.False(service.Reconfigure(OnlyCapture(taken)).Applied);
+        Assert.Equal((0, 0), Held());
+
+        // Leaving a program on the exception list does not end the pause, and the pause does not end the exception.
+        settings.ExcludedPrograms = "Game.exe";
+        Assert.True(service.Reconfigure(settings).Applied);
+        program = "Game.exe";
+        changed!();
+        program = "Other.exe";
+        changed();
+        Assert.Equal((0, 0), Held());
+        program = "Game.exe";
+        service.SetPaused(false);
+        Assert.Equal((0, 0), Held());
+        program = "Other.exe";
+        changed();
+        Assert.Equal((1, 1), Held());
+
+        // Another program took a shortcut during the pause: resuming reports it.
+        service.SetPaused(true);
+        registrar.Block(settings.OpenLibrary);
+        service.SetPaused(false);
+        Assert.Equal(GlobalHotkeyCommand.OpenLibrary, Assert.Single(service.Failures).Command);
+        Assert.Equal((0, 1), Held());
+        registrar.Unblock(settings.OpenLibrary);
+        service.SetPaused(true);
+        service.SetPaused(false);
+        Assert.Empty(service.Failures);
+        Assert.Equal((1, 1), Held());
+
+        (int Registered, int Claimed) Held() => (registrar.Held.Count, hook.Held.Count);
+    });
+
+    [Fact]
     public void NewInstall_F3AlreadyTaken_IsClaimedBeforeTheOtherProgram()
     {
         RunSta(() =>

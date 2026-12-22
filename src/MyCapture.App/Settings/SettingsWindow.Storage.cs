@@ -12,8 +12,8 @@ using MyCapture.Core.Storage;
 namespace MyCapture.App.Settings;
 
 /// <summary>
-/// The storage page: the automatic-deletion choice, the capture folder's Open folder button and
-/// the note that the Store build's default folder is removed with the app.
+/// The storage page: the automatic-deletion choice, the capture folder's Open folder button, the name
+/// the filename pattern gives and the note that the Store build's default folder is removed with the app.
 /// </summary>
 internal sealed partial class SettingsWindow
 {
@@ -57,6 +57,19 @@ internal sealed partial class SettingsWindow
     {
         if (_syncingRetention || RetentionChoiceBox.SelectedItem is not RetentionChoice choice) return;
         _draft.ImageRetentionHours = choice.Hours;
+    }
+
+    // ---- Saved files ---------------------------------------------------------------------
+
+    /// <summary>The name an image of a window called "Window title" would be saved with now.</summary>
+    private void RefreshFileNamePreview()
+    {
+        // The line below the box says what is wrong with a pattern that gives no name.
+        bool usable = !_draft.GetErrors(nameof(MyCapture.Core.Settings.SettingsDraft.FileNamePattern)).Cast<string>().Any();
+        FileNamePreview.Visibility = usable ? Visibility.Visible : Visibility.Collapsed;
+        if (usable)
+            KoreanWordWrap.Show(FileNamePreview, UiText.Format("Settings_FileNamePreview", QuickSaveNaming.BuildStem(
+                _draft.FileNamePattern.Trim(), DateTimeOffset.Now, UiText.Get("Settings_FileNamePreviewTitle")) + ".png"));
     }
 
     // ---- Capture folder ------------------------------------------------------------------

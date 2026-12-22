@@ -174,12 +174,12 @@ public sealed partial class SettingsThemePreviewTests
         return ImageCodec.EncodePng(BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4));
     }
 
-    private static EvidenceLibrary CreateEvidenceLibrary(int count, string prefix)
+    private static EvidenceLibrary CreateEvidenceLibrary(int count, string prefix, AppSettings? settings = null)
     {
         string root = TestRecycleBin.CreateTempSubdirectory(prefix).FullName;
         var paths = AppPaths.CreateForRoot(root);
         paths.EnsureCreated();
-        var settings = new AppSettings();
+        settings ??= new AppSettings();
         settings.Queue.MaxItems = Math.Max(settings.Queue.MaxItems, count + 10);
         settings.Queue.MaxBytes = long.MaxValue / 4;
         var queue = new CaptureQueue(paths, settings.Queue, NullLogger<CaptureQueue>.Instance);

@@ -26,11 +26,12 @@ public sealed class SettingsGuideTrayEvidenceTests
         Action noOp = () => { };
         var commands = new TrayMenuCommands(noOp, noOp, noOp, noOp, noOp, noOp, noOp, noOp,
             noOp, noOp, noOp, noOp, noOp, PinClipboard: noOp, HideOrShowAllPins: noOp,
-            ClearClickThrough: noOp, ContactSupport: noOp, InstallUpdate: noOp, FirstUseGuide: noOp);
+            ClearClickThrough: noOp, ContactSupport: noOp, InstallUpdate: noOp, FirstUseGuide: noOp, PauseOrResumeHotkeys: noOp);
         foreach ((string name, TrayMenuState state) in new[]
         {
             ("empty", new TrayMenuState(ClipboardHasContent: false)),
             ("pins", new TrayMenuState(CanRestoreClosedPin: true, PinCount: 2, ClickThroughPinCount: 1, UpdateAvailable: true, UpdateVersion: "4.11.0")),
+            ("paused", new TrayMenuState(HotkeysPaused: true)),
             ("busy", new TrayMenuState(CanRestoreClosedPin: true, ScrollingActive: true, PinCount: 2, PinsHidden: true, UpdateAvailable: true, UpdateBusy: true)),
         })
         {

@@ -545,8 +545,8 @@ internal sealed partial class GalleryWindow
     /// </summary>
     private void ShowPendingRetentionNotice()
     {
-        if (!IsVisible || _controller.Recovery is not { } recovery || recovery.PendingRetentionNotice is null) return;
-        if (recovery.TakeRetentionNotice() is not int count) return;
+        if (!IsVisible || _controller.Recovery is not { } recovery) return;
+        if (recovery.TakeRetentionNotice() is not int count) { ShowPendingCapacityNotice(recovery); return; }
         ShowActionStatus(UiText.Format("Retention_Notice", count), UiText.Get("Retention_NoticeAction"),
             UiText.Get("Retention_NoticeActionName"), () =>
             {

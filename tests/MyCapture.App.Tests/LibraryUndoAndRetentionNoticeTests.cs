@@ -172,12 +172,57 @@ public sealed class LibraryUndoAndRetentionNoticeTests
     }
 
     [Fact]
+    public async Task FirstRemovalOverTheItemLimit_IsReportedOnceAndRemembered()
+    {
+        var fixture = new UndoFixture(4);
+        Dictionary<Guid, string> folders = fixture.Records.ToDictionary(record => record.Id, fixture.Queue.GetDirectory);
+        // Cleanup recycles through the Shell; taking the folder just before leaves it nothing to move.
+        fixture.Service.BeforePermanentDeleteForTest = id => fixture.Trash.RecycleDirectory(folders[id]);
+        fixture.Service.ConnectAutomaticMaintenance();
+        Assert.Null(fixture.Service.TakeCapacityNotice());
+
+        fixture.Queue.UpdateLimits(new QueueSettings { MaxItems = 2 });
+        await fixture.Service.MaintenanceCompletion.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(2, fixture.Queue.Count);
+        Assert.Null(fixture.Service.PendingRetentionNotice); // The period removed nothing.
+
+        // Survives a restart until shown; shown once, never again.
+        var restarted = new RecoverableLibraryService(fixture.Queue, fixture.Paths, fixture.Trash, NullLogger.Instance);
+        Assert.Equal(2, restarted.TakeCapacityNotice());
+        Assert.Null(restarted.TakeCapacityNotice());
+        string file = Path.Combine(fixture.Paths.DataRoot, "retention-notice.json");
+        for (int wait = 0; wait < 500 && !(await File.ReadAllTextAsync(file)).Contains("\"CapacityShown\":true", StringComparison.Ordinal); wait++)
+            await Task.Delay(10);
+        var again = new RecoverableLibraryService(fixture.Queue, fixture.Paths, fixture.Trash, NullLogger.Instance);
+        again.NoteCapacityRemoval(5);
+        Assert.Null(again.TakeCapacityNotice());
+        Assert.Equal(new Notice660(false, 0), JsonSerializer.Deserialize<Notice660>(await File.ReadAllTextAsync(file)));
+    }
+
+    [Fact]
+    public async Task ANoticeFileFromAnEarlierVersion_HasNotReportedTheItemLimitYet()
+    {
+        var fixture = new UndoFixture(0);
+        string file = Path.Combine(fixture.Paths.DataRoot, "retention-notice.json");
+        await File.WriteAllTextAsync(file, JsonSerializer.Serialize(new Notice660(true, 4)));
+        fixture.Service.NoteCapacityRemoval(3);
+        Assert.Null(fixture.Service.TakeRetentionNotice());
+        // The earlier version still reads its own answer from what this one writes.
+        Assert.Equal(new Notice660(true, 4), JsonSerializer.Deserialize<Notice660>(await File.ReadAllTextAsync(file)));
+        Assert.Equal(3, fixture.Service.TakeCapacityNotice());
+    }
+
+    /// <summary>The notice file as 6.6.0 reads and writes it.</summary>
+    private sealed record Notice660(bool Shown, int Pending);
+
+    [Fact]
     public void UserDeletes_DoNotCountAsRetention()
     {
         var fixture = new UndoFixture(2);
         fixture.Service.NoteRetentionDeletion(0);
         Assert.True(fixture.Queue.Remove(fixture.Records[0].Id));
         Assert.Null(fixture.Service.PendingRetentionNotice);
+        Assert.Null(fixture.Service.TakeCapacityNotice());
     }
 
     [Theory]

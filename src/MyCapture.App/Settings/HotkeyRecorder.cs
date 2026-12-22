@@ -5,6 +5,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
 using MyCapture.Core.Settings;
 
 namespace MyCapture.App.Settings;
@@ -24,8 +25,10 @@ public sealed class HotkeyRecorder : StackPanel
     public string DefaultText { get => (string)GetValue(DefaultTextProperty); set => SetValue(DefaultTextProperty, value); }
     internal static HotkeyRecorder? Active { get; private set; }
     internal static Func<Hotkey, bool>? CanRegister { get; set; }
-    private readonly Button _record = new() { MinWidth = 210, MinHeight = 38, HorizontalContentAlignment = HorizontalAlignment.Left };
-    private readonly Button? _reset;
+    private const double RecordWidth = 210, NarrowRecordWidth = 150, ButtonHeight = 38, ButtonGap = 6;
+    private readonly Button _record = new() { MinWidth = RecordWidth, MinHeight = ButtonHeight, HorizontalContentAlignment = HorizontalAlignment.Left };
+    private readonly Button _clear, _reset;
+    private double _namedResetWidth;
     // Collapsed while empty: an empty TextBlock still takes a line under every recorder. Normal
     // weight, not the row's: it must not read as the next shortcut's name.
     private readonly TextBlock _conflict = new() { TextWrapping = TextWrapping.Wrap, MaxWidth = 380, Margin = new Thickness(0, 4, 0, 0),
@@ -37,18 +40,16 @@ public sealed class HotkeyRecorder : StackPanel
         _record.SetResourceReference(FrameworkElement.StyleProperty, "Button.InputField");
         _record.ToolTip = UiText.Get("SettingsUx_RecordHotkeyTip");
         row.Children.Add(_record);
-        foreach ((string key, Action action) in new[]
+        Button Command(string key, Action action)
         {
-            ("Hotkey.Clear", (Action)(() => { Stop(); SetCurrentValue(TextProperty, string.Empty); })),
-            ("Hotkey.Reset", (Action)(() => { Stop(); SetCurrentValue(TextProperty, DefaultText); CheckConflict(); })),
-        })
-        {
-            var button = new Button { Content = UiText.Get(key), MinHeight = 38, Margin = new Thickness(6, 0, 0, 0) };
+            var button = new Button { Content = UiText.Get(key), MinHeight = ButtonHeight, Margin = new Thickness(ButtonGap, 0, 0, 0) };
             button.Click += (_, _) => action();
             AutomationProperties.SetName(button, UiText.Get(key));
             row.Children.Add(button);
-            if (key == "Hotkey.Reset") _reset = button;
+            return button;
         }
+        _clear = Command("Hotkey.Clear", () => { Stop(); SetCurrentValue(TextProperty, string.Empty); });
+        _reset = Command("Hotkey.Reset", () => { Stop(); SetCurrentValue(TextProperty, DefaultText); CheckConflict(); });
         Children.Add(row);
         RefreshResetButton();
         _conflict.SetResourceReference(TextBlock.ForegroundProperty, "State.Danger");
@@ -71,6 +72,55 @@ public sealed class HotkeyRecorder : StackPanel
             CheckConflict();
         };
         Refresh();
+    }
+
+    /// <summary>
+    /// Keeps the box and its commands on one row in a narrow window: "Default" becomes an icon first, then
+    /// the box gives up width. A row without a default gives up as much, so the boxes keep one right edge.
+    /// </summary>
+    protected override Size MeasureOverride(Size constraint)
+    {
+        double Wanted(Button button)
+        {
+            button.Measure(new Size(constraint.Width, double.PositiveInfinity));
+            return button.DesiredSize.Width;
+        }
+
+        double clear = Wanted(_clear);
+        // The icon is as wide as it is high; the last 2 allow for rounding to whole pixels.
+        _record.MinWidth = Math.Clamp(Math.Floor(constraint.Width - clear - ButtonGap - ButtonHeight - 2), NarrowRecordWidth, RecordWidth);
+        double others = Wanted(_record) + clear;
+        // The width of the name is known only while it is shown.
+        if (others + _namedResetWidth <= constraint.Width)
+        {
+            ShowResetName(true);
+            _namedResetWidth = Wanted(_reset);
+        }
+
+        if (others + _namedResetWidth > constraint.Width) ShowResetName(false);
+        return base.MeasureOverride(constraint);
+    }
+
+    private void ShowResetName(bool shown)
+    {
+        if (shown == _reset.Content is string) return;
+        string name = UiText.Get("Hotkey.Reset");
+        if (shown)
+        {
+            _reset.Content = name;
+            _reset.ToolTip = null;
+            _reset.ClearValue(WidthProperty);
+            _reset.ClearValue(MinWidthProperty);
+            _reset.ClearValue(Control.PaddingProperty);
+            return;
+        }
+
+        var icon = new SymbolIcon { Size = SymbolIcon.InlineSize, Fill = Brushes.Transparent };
+        icon.SetResourceReference(SymbolIcon.DataProperty, "Icon.Undo");
+        _reset.Content = icon;
+        _reset.ToolTip = name;
+        _reset.Width = _reset.MinWidth = ButtonHeight;
+        _reset.Padding = default;
     }
 
     internal static Hotkey? FromKey(Key key, ModifierKeys modifiers)
@@ -121,10 +171,8 @@ public sealed class HotkeyRecorder : StackPanel
         CheckConflict();
     }
 
-    private void RefreshResetButton()
-    {
-        if (_reset is not null) _reset.Visibility = string.IsNullOrEmpty(DefaultText) ? Visibility.Collapsed : Visibility.Visible;
-    }
+    private void RefreshResetButton() =>
+        _reset.Visibility = string.IsNullOrEmpty(DefaultText) ? Visibility.Collapsed : Visibility.Visible;
 
     private void Stop() { if (Active == this) Active = null; Refresh(); CheckConflict(); }
 

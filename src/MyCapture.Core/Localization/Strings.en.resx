@@ -505,7 +505,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Recording\VideoLayerResourceBudget.cs</comment>
   </data>
   <data name="Text_2D7399F90B4F" xml:space="preserve">
-    <value>Enter comma-separated languages in priority order, for example ko-KR, en-US.</value>
+    <value>The first language has priority, and the second fills in what it misses. A language you add in the Windows language settings appears here after you restart MyCapture.</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_2D8B0244F4F4" xml:space="preserve">
@@ -1205,6 +1205,15 @@ This cannot be undone.</value>
     <value>Save recognized text with captures</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
+  <data name="Settings_StoredTextHint" xml:space="preserve"><value>When this is off, the text in captures isn't saved, so the library can't find them by their text.</value></data>
+  <data name="Settings_StoredText" xml:space="preserve"><value>Saved text</value></data>
+  <data name="Settings_StoredTextCount" xml:space="preserve"><value>{0:N0} {0:plural:capture|captures}</value></data>
+  <data name="Settings_StoredTextDelete" xml:space="preserve"><value>Delete text</value></data>
+  <data name="Settings_StoredTextDeleteConfirm" xml:space="preserve"><value>Delete the text saved with {0:N0} {0:plural:capture|captures}? The library will no longer find {0:plural:it|them} by text.</value></data>
+  <data name="Settings_StoredTextKeep" xml:space="preserve"><value>Keep</value></data>
+  <data name="Settings_StoredTextDeleting" xml:space="preserve"><value>Deleting</value></data>
+  <data name="Settings_StoredTextDeleted" xml:space="preserve"><value>Saved text deleted</value></data>
+  <data name="Settings_StoredTextDeleteFailed" xml:space="preserve"><value>Couldn't delete the text of some captures.</value></data>
   <data name="Text_69D1C5307298" xml:space="preserve">
     <value>Zoom out</value>
     <comment>src\MyCapture.App\Recording\VideoEditorWindow.cs</comment>
@@ -1332,6 +1341,8 @@ This cannot be undone.</value>
     <value>Filename pattern</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
+  <data name="Settings_FileNamePreview" xml:space="preserve"><value>Result: {0}</value></data>
+  <data name="Settings_FileNamePreviewTitle" xml:space="preserve"><value>Window title</value></data>
   <data name="Text_7245B7D87A08" xml:space="preserve">
     <value>Recognize again</value>
     <comment>src\MyCapture.App\Ocr\OcrResultWindow.cs</comment>
@@ -2016,7 +2027,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Gallery\GalleryWindow.xaml.cs</comment>
   </data>
   <data name="Text_AE6C1447BA99" xml:space="preserve">
-    <value>Supported values: 10, 15, 24, 30, 60. The default is 30 fps.</value>
+    <value>The default is 30 fps.</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_AE94EC51B2C2" xml:space="preserve">
@@ -2980,7 +2991,7 @@ This cannot be undone.</value>
   <data name="SettingsRange_Mosaic" xml:space="preserve"><value>2–128 px</value></data>
   <data name="SettingsRange_Percent" xml:space="preserve"><value>0–100%</value></data>
   <data name="SettingsRange_Blur" xml:space="preserve"><value>2–64 px</value></data>
-  <data name="SettingsRange_InitialOpacity" xml:space="preserve"><value>0.2–1.0 (1 is opaque)</value></data>
+  <data name="SettingsRange_InitialOpacity" xml:space="preserve"><value>20–100%</value></data>
   <data name="SettingsRange_ClosedPins" xml:space="preserve"><value>0–100</value></data>
   <data name="SettingsRange_ZoomStep" xml:space="preserve"><value>0.02–0.5</value></data>
   <data name="Settings_ZoomStepNote" xml:space="preserve"><value>How much one mouse wheel step changes the zoom.</value></data>
@@ -3281,6 +3292,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Settings_Export" xml:space="preserve"><value>Export settings</value></data>
   <data name="Settings_Import" xml:space="preserve"><value>Import settings</value></data>
   <data name="Settings_ImportDone" xml:space="preserve"><value>Settings imported</value></data>
+  <data name="Settings_ImportConfirm" xml:space="preserve"><value>Replace all settings with the ones in this file?</value></data>
   <data name="Settings_Saved" xml:space="preserve"><value>Saved</value></data>
   <data name="Settings_Search" xml:space="preserve"><value>Search settings</value></data>
   <data name="Settings_SearchHint" xml:space="preserve"><value>Search names and help · Esc: clear search</value></data>
@@ -3288,6 +3300,11 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Settings_SearchNoMatch" xml:space="preserve"><value>No settings match your search.</value></data>
   <data name="Settings_SearchNoMatchQuery" xml:space="preserve"><value>Search term: {0}</value></data>
   <data name="Settings_ResetConfirm" xml:space="preserve"><value>Reset all settings to their defaults?</value></data>
+  <data name="Settings_CaptureFolderKept" xml:space="preserve"><value>The capture folder stays where it is. To change it, set it separately.</value></data>
+  <data name="Settings_LibraryRemovalTitle" xml:space="preserve"><value>Library cleanup</value></data>
+  <data name="Settings_LibraryRemovalItems" xml:space="preserve"><value>Lowering the limit to {0:N0} items moves {1:N0} {1:plural:capture|captures} to the Recycle Bin. Apply this change?</value></data>
+  <data name="Settings_LibraryRemovalRetention" xml:space="preserve"><value>{1:N0} {1:plural:image|images} older than {0} will move to the Recycle Bin. Apply this change?</value></data>
+  <data name="Settings_LibraryRemovalBoth" xml:space="preserve"><value>{2:N0} {2:plural:capture|captures} over the {0:N0}-item limit or older than {1} will move to the Recycle Bin. Apply this change?</value></data>
   <data name="Settings_ImportFailed" xml:space="preserve"><value>Could not read the settings file.</value></data>
   <data name="Settings_ExportDone" xml:space="preserve"><value>Settings exported</value></data>
   <data name="GitHub_TokenMode" xml:space="preserve"><value>Upload with token (experimental)</value></data>
@@ -4304,6 +4321,9 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="Retention_Notice" xml:space="preserve"><value>Deleted {0} images past the retention period</value></data>
   <data name="Retention_NoticeAction" xml:space="preserve"><value>Change</value></data>
   <data name="Retention_NoticeActionName" xml:space="preserve"><value>Change when images are deleted automatically</value></data>
+  <data name="Capacity_Notice" xml:space="preserve"><value>Moved {0:N0} {0:plural:capture|captures} over the item limit to the Recycle Bin</value></data>
+  <data name="Capacity_NoticeAction" xml:space="preserve"><value>Open settings</value></data>
+  <data name="Capacity_NoticeActionName" xml:space="preserve"><value>Open the item limit setting</value></data>
   <data name="SettingsUx_RetentionSummary" xml:space="preserve"><value>Library images are deleted automatically, oldest first, {0} after they are created. Kept images, images being edited, videos, and files you saved or exported separately are never deleted.</value></data>
   <data name="SettingsUx_RetentionRange" xml:space="preserve"><value>Enter 1–8760 hours (365 days).</value></data>
   <data name="SettingsUx_DurationDay" xml:space="preserve"><value>{0} day</value></data>
@@ -4320,6 +4340,9 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="SettingsUx_PinCopyHint" xml:space="preserve"><value>Ctrl+C copies the original text together with the image on a pin that keeps its source (text, table or code), and only the image on an image pin. Ctrl+double-click copies only the original text; on an image without one, it copies text recognized on this PC.</value></data>
   <data name="SettingsUx_OcrHeading" xml:space="preserve"><value>Text recognition</value></data>
   <data name="SettingsUx_OcrLanguages" xml:space="preserve"><value>Recognition languages</value></data>
+  <data name="Settings_SecondLanguage" xml:space="preserve"><value>Second recognition language</value></data>
+  <data name="Settings_SecondLanguageNone" xml:space="preserve"><value>None</value></data>
+  <data name="Settings_LanguageNotInstalled" xml:space="preserve"><value>{0} (not installed)</value></data>
   <data name="SettingsUx_OcrQualityHint" xml:space="preserve"><value>Fast and Normal use the recognition built into Windows. Accurate reads small, low-contrast text and code better. It compares results with Windows recognition line by line. It downloads about {0} MB the first time.</value></data>
   <data name="SettingsUx_OcrFast" xml:space="preserve"><value>Fast</value></data>
   <data name="SettingsUx_OcrBalanced" xml:space="preserve"><value>Normal</value></data>
@@ -4832,6 +4855,8 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="Tray_HideAllPins" xml:space="preserve"><value>Hide all pins</value></data>
   <data name="Tray_ShowAllPins" xml:space="preserve"><value>Show all pins</value></data>
   <data name="Tray_ClearClickThrough" xml:space="preserve"><value>Turn off click through on all pins</value></data>
+  <data name="Tray_PauseHotkeys" xml:space="preserve"><value>Pause shortcuts</value></data>
+  <data name="Tray_HotkeysPaused" xml:space="preserve"><value>Shortcuts paused</value></data>
   <data name="Tray_Help" xml:space="preserve"><value>Help</value></data>
 <data name="Tray_OpenPins" xml:space="preserve"><value>Open pins</value></data>
   <data name="Tray_PinHidden" xml:space="preserve"><value>Hidden</value></data>

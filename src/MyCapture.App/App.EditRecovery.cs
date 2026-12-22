@@ -130,6 +130,8 @@ public partial class App
                 settingsStates.Add((settings, settings.IsEnabled));
                 settings.IsEnabled = false;
             }
+            // Asked for in the settings, perhaps just now: the text goes before the app does.
+            await _storedTextDeletion;
             foreach (Window window in Windows.Cast<Window>().ToArray())
             {
                 if (window is AnnotationEditorWindow image && !await image.PrepareForAppExitAsync()) return false;

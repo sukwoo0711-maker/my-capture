@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using MyCapture.App.Pinning;
+using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
 using MyCapture.Core.Settings;
 using MyCapture.Platform.Shell;
@@ -118,6 +119,27 @@ public sealed class TrayMenuTests
         static ThemedShellPresenter.MenuEntry PinClipboardEntry(IReadOnlyList<ThemedShellPresenter.MenuEntry> menu) =>
             menu.Single(entry => entry.Label == "클립보드를 핀으로 띄우기");
     }
+
+    [Theory]
+    [InlineData("ko-KR", "단축키 잠시 끄기", "설정")]
+    [InlineData("en-US", "Pause shortcuts", "Settings")]
+    public void PausingTheShortcutsIsACheckedCommandNextToSettings(string culture, string label, string settings) => StaTestHost.Run(() =>
+    {
+        using var language = UiText.UseLanguage(culture);
+        var calls = new List<string>();
+        TrayMenuCommands commands = Commands(calls) with { PauseOrResumeHotkeys = () => calls.Add("Pause") };
+        using var presenter = new ThemedShellPresenter(() => false);
+        foreach (bool paused in new[] { false, true })
+        {
+            ContextMenu menu = presenter.CreateMenu(TrayMenuLayout.Build(commands, new HotkeySettings(), new TrayMenuState(HotkeysPaused: paused)));
+            MenuItem item = menu.Items.OfType<MenuItem>().Single(entry => (string)entry.Header == label);
+            Assert.Equal(settings, ((MenuItem)menu.Items[menu.Items.IndexOf(item) - 1]).Header);
+            Assert.Equal((true, paused, paused), (item.IsCheckable, item.IsChecked, item.Icon is SymbolIcon));
+            Assert.All(menu.Items.OfType<MenuItem>().Where(entry => entry != item), entry => Assert.False(entry.IsCheckable));
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        }
+        Assert.Equal(["Pause", "Pause"], calls);
+    });
 
     [Fact]
     public void HideAllPinsAppearsWhilePinsExistAndOffersShowingThemAgain()
@@ -295,6 +317,8 @@ public sealed class TrayMenuTests
         {
             string tip = TrayIconService.ComposeTooltip("MyCapture", "준비됨", 1234);
             Assert.Equal("MyCapture\nMyCapture — 준비됨 · 캡처 1,234개\n클릭: 라이브러리 · 오른쪽 클릭: 메뉴", tip);
+            Assert.Equal("MyCapture\nMyCapture — 준비됨 · 캡처 1,234개\n단축키 꺼짐\n클릭: 라이브러리 · 오른쪽 클릭: 메뉴",
+                TrayIconService.ComposeTooltip("MyCapture", "준비됨", 1234, hotkeysPaused: true));
         }
 
         using (UiText.UseLanguage("en-US"))
@@ -302,6 +326,10 @@ public sealed class TrayMenuTests
             string tip = TrayIconService.ComposeTooltip("MyCapture Preview", "Ready", 120000);
             Assert.EndsWith("Click: library · Right-click: menu", tip, StringComparison.Ordinal);
             Assert.True(tip.Length <= 127);
+            // The longest state and count still leave room for every line of the native tooltip.
+            string paused = TrayIconService.ComposeTooltip("MyCapture Preview", "Attention needed", 120000, hotkeysPaused: true);
+            Assert.EndsWith("\nShortcuts paused\nClick: library · Right-click: menu", paused, StringComparison.Ordinal);
+            Assert.True(paused.Length <= 127);
         }
     }
 

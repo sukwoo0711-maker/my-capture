@@ -53,6 +53,8 @@ internal sealed partial class SettingsWindow : Window
         MonitorWindowPlacement.KeepOnPointerMonitor(this, marginDip: 0);
         InitializeAbout();
         InitializeTranslationModel();
+        ConfirmDeleteStoredText = AskToDeleteStoredText;
+        InitializeStoredText();
         InitializeUpdates();
         InitializeStoreRating();
         InitializePrintScreenGuide();
@@ -64,6 +66,7 @@ internal sealed partial class SettingsWindow : Window
         DataContext = _draft;
 
         InitializeInstantSave();
+        InitializeLibraryLimits();
         InitializeSearch();
         InitializeSettingsGuides();
         InitializeSettingsMotion();
@@ -78,13 +81,22 @@ internal sealed partial class SettingsWindow : Window
         ConfirmResetDefaults = () => ThemedDialog.Show(this, UiText.Get("Settings_ResetConfirm"),
             UiText.Get("Text_205C50A145BA"), MessageBoxButton.OKCancel, MessageBoxImage.Warning,
             MessageBoxResult.Cancel) == MessageBoxResult.OK;
+        ConfirmImportSettings = () => ThemedDialog.Show(this, UiText.Get("Settings_ImportConfirm"),
+            UiText.Get("Settings_Import"), MessageBoxButton.OKCancel, MessageBoxImage.Warning,
+            MessageBoxResult.Cancel) == MessageBoxResult.OK;
+        ChooseSettingsFile = PickSettingsFile;
+        ConfirmLibraryRemoval = AskLibraryRemoval;
+        IsInFront = () => IsActive;
 
         _loadedRetentionHours = _draft.ImageRetentionHours;
+        _loadedLanguages = _draft.PreferredLanguages;
         RefreshErrorSummary();
         SyncGitHubTokenBox();
         RefreshRetention();
+        RefreshRecognitionLanguages();
         SyncFontFamilyBox();
         RefreshCaptureFolderNote();
+        RefreshFileNamePreview();
         RefreshCommandState();
     }
 
@@ -192,11 +204,14 @@ internal sealed partial class SettingsWindow : Window
         ThemeService.ApplyFromSettings(_draft.Theme, _draft.CaptureGuideColorSetting, _draft.AccentColor);
         SetStatusMessage(string.Empty);
         _loadedRetentionHours = _draft.ImageRetentionHours;
+        _loadedLanguages = _draft.PreferredLanguages;
         RefreshErrorSummary();
         SyncGitHubTokenBox();
         RefreshRetention();
+        RefreshRecognitionLanguages();
         SyncFontFamilyBox();
         RefreshCaptureFolderNote();
+        RefreshFileNamePreview();
         RefreshCommandState();
     }
 
@@ -215,6 +230,7 @@ internal sealed partial class SettingsWindow : Window
     private void OnDraftErrorsChanged(object? sender, DataErrorsChangedEventArgs e)
     {
         RefreshErrorSummary();
+        if (e.PropertyName == nameof(SettingsDraft.FileNamePattern)) RefreshFileNamePreview();
         RevealSettingError(e.PropertyName);
     }
 
@@ -227,8 +243,10 @@ internal sealed partial class SettingsWindow : Window
             ThemeService.ApplyFromSettings(_draft.Theme, _draft.CaptureGuideColorSetting, _draft.AccentColor);
         if (all || e.PropertyName == nameof(SettingsDraft.GitHubToken)) SyncGitHubTokenBox();
         if (all || e.PropertyName == nameof(SettingsDraft.ImageRetentionHours)) RefreshRetention();
+        if (all || e.PropertyName is nameof(SettingsDraft.PreferredLanguages) or nameof(SettingsDraft.OcrQuality)) RefreshRecognitionLanguages();
         if (all || e.PropertyName == nameof(SettingsDraft.FontFamily)) SyncFontFamilyBox();
         if (all || e.PropertyName == nameof(SettingsDraft.CapturesDirectoryOverride)) RefreshCaptureFolderNote();
+        if (all || e.PropertyName == nameof(SettingsDraft.FileNamePattern)) RefreshFileNamePreview();
         RefreshCommandState();
         ScheduleSave(e.PropertyName);
     }
@@ -256,13 +274,32 @@ internal sealed partial class SettingsWindow : Window
 
     internal Func<bool> ConfirmResetDefaults { get; set; }
 
+    internal Func<bool> ConfirmImportSettings { get; set; }
+
+    /// <summary>Picks the file to import; null when the user cancels. Tests name one themselves.</summary>
+    internal Func<string?> ChooseSettingsFile { get; set; }
+
     private void OnResetDefaults(object sender, RoutedEventArgs e)
     {
         if (!ConfirmResetDefaults()) return;
         _legacySettingsDraft = null;
         _legacyProtectedBaseline = null;
+        bool keptFolder = !SameCaptureFolder(NewInstallDefaults.Create(), _currentSettings());
         _draft.ResetToDefaults();
         FlushPendingSettings();
+        if (keptFolder) ShowCaptureFolderKept();
+    }
+
+    private static bool SameCaptureFolder(AppSettings first, AppSettings second) => string.Equals(
+        first.Queue.CapturesDirectoryOverride, second.Queue.CapturesDirectoryOverride, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Adds to the result of a reset or an import that the library stayed in its folder.</summary>
+    private void ShowCaptureFolderKept()
+    {
+        if (_saveFailed) return;
+        string result = KoreanWordWrap.Strip(SettingsStatus.Text);
+        string kept = UiText.Get("Settings_CaptureFolderKept");
+        SetStatusMessage(result.Length == 0 ? kept : result + Environment.NewLine + kept);
     }
 
     private void OnExportSettings(object sender, RoutedEventArgs e)
@@ -301,36 +338,36 @@ internal sealed partial class SettingsWindow : Window
 
     private void OnImportSettings(object sender, RoutedEventArgs e)
     {
-        if (_settingsStore is null)
-        {
-            return;
-        }
+        if (_settingsStore is not null && ChooseSettingsFile() is { } path) ImportSettingsFrom(path, ConfirmImportSettings);
+    }
 
+    private string? PickSettingsFile()
+    {
         var dialog = new OpenFileDialog
         {
             Title = UiText.Get("Settings_Import"),
             Filter = "MyCapture settings (*.json)|*.json",
             CheckFileExists = true,
         };
-        if (dialog.ShowDialog(this) != true)
-        {
-            return;
-        }
-
-        ImportSettingsFrom(dialog.FileName);
+        return dialog.ShowDialog(this) == true ? dialog.FileName : null;
     }
 
-    internal void ImportSettingsFrom(string path)
+    /// <summary>Replaces every setting with the file's once <paramref name="confirm"/> agrees; a file that cannot be read asks nothing.</summary>
+    internal void ImportSettingsFrom(string path, Func<bool>? confirm = null)
     {
         if (_settingsStore is null) return;
+        bool keptFolder;
         try
         {
             AppSettings imported = _settingsStore().ImportFrom(path);
+            if (confirm?.Invoke() == false) return;
             AppSettings current = _currentSettings();
             PreserveUploadTarget(imported, current);
             imported.Hotkeys.CoreShortcutsAsked = current.Hotkeys.CoreShortcutsAsked;
             imported.General.PracticeRevisionOffered = current.General.PracticeRevisionOffered;
-            // The whole-draft notification schedules validation and saving after replacement completes.
+            // Another PC's folder may not exist here, and the library is in this one.
+            keptFolder = !SameCaptureFolder(imported, current);
+            imported.Queue.CapturesDirectoryOverride = current.Queue.CapturesDirectoryOverride;
             _legacySettingsDraft = null;
             _legacyProtectedBaseline = null;
             _draft.ReplaceValues(imported);
@@ -343,7 +380,10 @@ internal sealed partial class SettingsWindow : Window
             _log.LogWarning(ex, "Could not import settings");
             SetStatusMessage(ex is System.IO.InvalidDataException ? failure
                 : $"{failure} {System.IO.Path.GetFileName(path)} · {ThemedDialog.RecoveryMessage(ex)}");
+            return;
         }
+        FlushPendingSettings();
+        if (keptFolder) ShowCaptureFolderKept();
     }
 
     private void Apply()
@@ -361,7 +401,13 @@ internal sealed partial class SettingsWindow : Window
         Hide();
     }
 
-    internal bool PrepareForAppExit(bool keepVisible) => PrepareToClose();
+    internal bool PrepareForAppExit(bool keepVisible)
+    {
+        // The exit waits for this window, so the user can still answer its question.
+        _exitAsked = true;
+        try { return PrepareToClose(); }
+        finally { _exitAsked = false; }
+    }
 
     private bool PrepareToClose()
     {

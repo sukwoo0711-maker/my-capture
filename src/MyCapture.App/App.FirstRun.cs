@@ -132,7 +132,8 @@ public partial class App
             if (_launchedFirstRun)
             {
                 bool acceptedChoices = welcome.Outcome == WelcomeOutcome.Completed;
-                StartAtSignInOutcome? startup = acceptedChoices ? ApplyWelcomeStartAtSignIn(welcome.StartAtSignIn) : null;
+                StartAtSignInOutcome? startup = acceptedChoices || welcome.StartAtSignInShown
+                    ? ApplyWelcomeStartAtSignIn(welcome.StartAtSignIn) : null;
                 try
                 {
                     if (acceptedChoices) CompleteWelcomeOcrChoice(welcome.UseAccurateOcr);

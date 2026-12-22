@@ -505,7 +505,7 @@
     <comment>src\MyCapture.App\Recording\VideoLayerResourceBudget.cs</comment>
   </data>
   <data name="Text_2D7399F90B4F" xml:space="preserve">
-    <value>쉼표로 구분해 우선순위대로 입력합니다. 예: ko-KR, en-US.</value>
+    <value>첫 번째 언어를 우선하고 두 번째 언어로 보완합니다. Windows 언어 설정에서 언어를 추가한 뒤 MyCapture를 다시 시작하면 목록에 표시됩니다.</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_2D8B0244F4F4" xml:space="preserve">
@@ -1205,6 +1205,15 @@
     <value>인식 결과를 캡처에 저장</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
+  <data name="Settings_StoredTextHint" xml:space="preserve"><value>끄면 캡처의 글자를 저장하지 않으므로 라이브러리에서 글자로 찾을 수 없습니다.</value></data>
+  <data name="Settings_StoredText" xml:space="preserve"><value>저장된 글자</value></data>
+  <data name="Settings_StoredTextCount" xml:space="preserve"><value>캡처 {0:N0}개</value></data>
+  <data name="Settings_StoredTextDelete" xml:space="preserve"><value>글자 삭제</value></data>
+  <data name="Settings_StoredTextDeleteConfirm" xml:space="preserve"><value>캡처 {0:N0}개에 저장된 글자를 삭제하시겠습니까? 삭제하면 이 캡처를 글자로 찾을 수 없습니다.</value></data>
+  <data name="Settings_StoredTextKeep" xml:space="preserve"><value>유지</value></data>
+  <data name="Settings_StoredTextDeleting" xml:space="preserve"><value>삭제하는 중</value></data>
+  <data name="Settings_StoredTextDeleted" xml:space="preserve"><value>저장된 글자 삭제됨</value></data>
+  <data name="Settings_StoredTextDeleteFailed" xml:space="preserve"><value>일부 캡처의 글자를 삭제하지 못했습니다.</value></data>
   <data name="Text_69D1C5307298" xml:space="preserve">
     <value>축소</value>
     <comment>src\MyCapture.App\Recording\VideoEditorWindow.cs</comment>
@@ -1332,6 +1341,8 @@
     <value>파일명 패턴</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
+  <data name="Settings_FileNamePreview" xml:space="preserve"><value>결과: {0}</value></data>
+  <data name="Settings_FileNamePreviewTitle" xml:space="preserve"><value>창 제목</value></data>
   <data name="Text_7245B7D87A08" xml:space="preserve">
     <value>다시 인식</value>
     <comment>src\MyCapture.App\Ocr\OcrResultWindow.cs</comment>
@@ -2016,7 +2027,7 @@
     <comment>src\MyCapture.App\Gallery\GalleryWindow.xaml.cs</comment>
   </data>
   <data name="Text_AE6C1447BA99" xml:space="preserve">
-    <value>지원 값: 10, 15, 24, 30, 60. 기본값은 30fps입니다.</value>
+    <value>기본값은 30fps입니다.</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_AE94EC51B2C2" xml:space="preserve">
@@ -2980,7 +2991,7 @@
   <data name="SettingsRange_Mosaic" xml:space="preserve"><value>2–128 px</value></data>
   <data name="SettingsRange_Percent" xml:space="preserve"><value>0–100%</value></data>
   <data name="SettingsRange_Blur" xml:space="preserve"><value>2–64 px</value></data>
-  <data name="SettingsRange_InitialOpacity" xml:space="preserve"><value>0.2–1.0 (1은 불투명)</value></data>
+  <data name="SettingsRange_InitialOpacity" xml:space="preserve"><value>20–100%</value></data>
   <data name="SettingsRange_ClosedPins" xml:space="preserve"><value>0–100개</value></data>
   <data name="SettingsRange_ZoomStep" xml:space="preserve"><value>0.02–0.5</value></data>
   <data name="Settings_ZoomStepNote" xml:space="preserve"><value>마우스 휠 한 칸에 바뀌는 배율입니다.</value></data>
@@ -3281,6 +3292,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Settings_Export" xml:space="preserve"><value>설정 내보내기</value></data>
   <data name="Settings_Import" xml:space="preserve"><value>설정 가져오기</value></data>
   <data name="Settings_ImportDone" xml:space="preserve"><value>설정 불러옴</value></data>
+  <data name="Settings_ImportConfirm" xml:space="preserve"><value>모든 설정을 선택한 파일의 값으로 바꾸시겠습니까?</value></data>
   <data name="Settings_Saved" xml:space="preserve"><value>저장됨</value></data>
   <data name="Settings_Search" xml:space="preserve"><value>설정 검색</value></data>
   <data name="Settings_SearchHint" xml:space="preserve"><value>설정 이름과 설명 검색 · Esc: 검색 지우기</value></data>
@@ -3288,6 +3300,11 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Settings_SearchNoMatch" xml:space="preserve"><value>일치하는 설정이 없습니다.</value></data>
   <data name="Settings_SearchNoMatchQuery" xml:space="preserve"><value>검색어: {0}</value></data>
   <data name="Settings_ResetConfirm" xml:space="preserve"><value>모든 설정을 기본값으로 재설정하시겠습니까?</value></data>
+  <data name="Settings_CaptureFolderKept" xml:space="preserve"><value>캡처 저장 폴더는 지금 위치를 유지합니다. 바꾸려면 따로 지정하십시오.</value></data>
+  <data name="Settings_LibraryRemovalTitle" xml:space="preserve"><value>라이브러리 정리</value></data>
+  <data name="Settings_LibraryRemovalItems" xml:space="preserve"><value>최대 항목 수를 {0:N0}개로 낮추면 캡처 {1:N0}개가 휴지통으로 이동합니다. 적용하시겠습니까?</value></data>
+  <data name="Settings_LibraryRemovalRetention" xml:space="preserve"><value>보관 기간 {0}이 지난 이미지 {1:N0}개가 휴지통으로 이동합니다. 적용하시겠습니까?</value></data>
+  <data name="Settings_LibraryRemovalBoth" xml:space="preserve"><value>최대 항목 수 {0:N0}개를 넘거나 보관 기간 {1}이 지난 캡처 {2:N0}개가 휴지통으로 이동합니다. 적용하시겠습니까?</value></data>
   <data name="Settings_ImportFailed" xml:space="preserve"><value>설정 파일을 읽을 수 없습니다.</value></data>
   <data name="Settings_ExportDone" xml:space="preserve"><value>설정 내보내기 완료</value></data>
   <data name="GitHub_TokenMode" xml:space="preserve"><value>토큰으로 업로드(실험)</value></data>
@@ -4304,6 +4321,9 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Retention_Notice" xml:space="preserve"><value>보관 기간이 지난 이미지 {0}개를 삭제했습니다</value></data>
   <data name="Retention_NoticeAction" xml:space="preserve"><value>기간 변경</value></data>
   <data name="Retention_NoticeActionName" xml:space="preserve"><value>이미지 자동 삭제 기간 변경</value></data>
+  <data name="Capacity_Notice" xml:space="preserve"><value>최대 항목 수를 넘은 캡처 {0:N0}개를 휴지통으로 이동했습니다</value></data>
+  <data name="Capacity_NoticeAction" xml:space="preserve"><value>설정 열기</value></data>
+  <data name="Capacity_NoticeActionName" xml:space="preserve"><value>최대 항목 수 설정 열기</value></data>
   <data name="SettingsUx_RetentionSummary" xml:space="preserve"><value>만든 지 {0}이 지난 라이브러리 이미지를 오래된 것부터 자동으로 지웁니다. 보관한 이미지, 편집 중인 이미지, 동영상, 따로 저장하거나 내보낸 파일은 지우지 않습니다.</value></data>
   <data name="SettingsUx_RetentionRange" xml:space="preserve"><value>1 ~ 8760시간(365일) 사이로 입력하십시오.</value></data>
   <data name="SettingsUx_DurationDay" xml:space="preserve"><value>{0}일</value></data>
@@ -4320,6 +4340,9 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="SettingsUx_PinCopyHint" xml:space="preserve"><value>Ctrl+C는 원문이 있는 핀(텍스트·표·코드)에서는 원문 텍스트와 이미지를 함께, 이미지 핀에서는 이미지만 복사합니다. Ctrl+더블클릭은 원문 텍스트만 복사하고, 원문이 없는 이미지는 이 PC에서 인식한 텍스트를 복사합니다.</value></data>
   <data name="SettingsUx_OcrHeading" xml:space="preserve"><value>텍스트 인식</value></data>
   <data name="SettingsUx_OcrLanguages" xml:space="preserve"><value>인식 언어</value></data>
+  <data name="Settings_SecondLanguage" xml:space="preserve"><value>두 번째 인식 언어</value></data>
+  <data name="Settings_SecondLanguageNone" xml:space="preserve"><value>없음</value></data>
+  <data name="Settings_LanguageNotInstalled" xml:space="preserve"><value>{0}(설치 안 됨)</value></data>
   <data name="SettingsUx_OcrQualityHint" xml:space="preserve"><value>빠름과 보통은 Windows 기본 인식 기능을 사용합니다. 정확은 작고 흐린 글자와 코드를 더 잘 읽습니다. Windows 인식 결과와 줄별로 비교합니다. 처음 사용할 때 약 {0} MB를 내려받습니다.</value></data>
   <data name="SettingsUx_OcrFast" xml:space="preserve"><value>빠름</value></data>
   <data name="SettingsUx_OcrBalanced" xml:space="preserve"><value>보통</value></data>
@@ -4832,6 +4855,8 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Tray_HideAllPins" xml:space="preserve"><value>핀 모두 숨기기</value></data>
   <data name="Tray_ShowAllPins" xml:space="preserve"><value>핀 모두 보이기</value></data>
   <data name="Tray_ClearClickThrough" xml:space="preserve"><value>모든 핀 클릭 허용 해제</value></data>
+  <data name="Tray_PauseHotkeys" xml:space="preserve"><value>단축키 잠시 끄기</value></data>
+  <data name="Tray_HotkeysPaused" xml:space="preserve"><value>단축키 꺼짐</value></data>
   <data name="Tray_Help" xml:space="preserve"><value>도움말</value></data>
 <data name="Tray_OpenPins" xml:space="preserve"><value>열린 핀</value></data>
   <data name="Tray_PinHidden" xml:space="preserve"><value>숨김</value></data>

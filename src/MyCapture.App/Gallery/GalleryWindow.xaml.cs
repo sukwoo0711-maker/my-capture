@@ -482,6 +482,13 @@ internal sealed partial class GalleryWindow : Window
             return; // The running pass owns the banner text until it finishes.
         }
 
+        if (!_ocrIndexing.StoresText)
+        {
+            // The user keeps no text with captures, so none of them is missing it.
+            OcrCoverageBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         if (!_ocrIndexing.IsAvailable)
         {
             // No OS OCR language pack: show explicit guidance instead of a silent no-op,
@@ -1222,7 +1229,6 @@ internal sealed partial class GalleryWindow : Window
             return;
         }
 
-        OcrSettings settings = _ocrSettings();
         string renderedPath = _queue.GetFilePath(record, CaptureFileNames.Rendered);
         long requestedContentRevision = record.ContentRevision;
         string context = tile.ContextLabel;
@@ -1232,7 +1238,7 @@ internal sealed partial class GalleryWindow : Window
         void OnFresh(OcrResult result)
         {
             // Cache and re-filter only when the setting allows and there is text to store.
-            if (settings.CacheResults && result.Status == OcrStatus.Success)
+            if (_ocrSettings().CacheResults && result.Status == OcrStatus.Success)
             {
                 _ = CacheRecognizedTextAsync(tile, requestedContentRevision, result);
             }

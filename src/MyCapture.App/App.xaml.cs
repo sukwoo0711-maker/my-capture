@@ -473,13 +473,15 @@ public partial class App : Application
             PinClipboard: HandlePasteToScreen, HideOrShowAllPins: () => _pins?.HideOrShowAll(),
             ClearClickThrough: () => _pins?.ClearClickThroughAll(), ContactSupport: SupportWindow.ShowSupport,
             ActivateOpenPin: pin => _pins?.ActivateOpenPin(pin), InstallUpdate: () => _ = InstallKnownUpdateAsync(),
-            FirstUseGuide: ShowOnboardingAgain, LastCaptureCard: () => _ = ShowLastCaptureCardAsync());
+            FirstUseGuide: ShowOnboardingAgain, LastCaptureCard: () => _ = ShowLastCaptureCardAsync(),
+            PauseOrResumeHotkeys: PauseOrResumeHotkeys);
         _tray.MenuPresenter = () => _shellPresenter.ShowMenu(TrayMenuLayout.Build(trayCommands, _settings!.Hotkeys,
             new TrayMenuState(_pins?.CanRestoreClosed == true, _scrollCancellation is not null,
                 ClipboardAvailability.HasPinnableContent(), _pins?.Count ?? 0, _pins?.AnyHidden == true,
                 _pins?.ClickThroughCount ?? 0, _pins?.SnapshotOpenPinWindows(),
                 UpdateAvailable: _updates?.HasAvailableUpdate == true, UpdateVersion: _updates?.AvailableVersion,
-                UpdateBusy: _updates?.IsBusy == true, HasLastCapture: FindLastCapture() is not null)));
+                UpdateBusy: _updates?.IsBusy == true, HasLastCapture: FindLastCapture() is not null,
+                HotkeysPaused: _hotkeys?.IsPaused == true)));
         // A capture started from the tray menu races the menu's dismissal; the coordinator
         // uses this to decide whether the frozen frame must wait it out.
         _shellPresenter.CaptureSurfaceDismissed += excluded => _overlay?.NoteForegroundDismissal(excluded);
@@ -2023,6 +2025,8 @@ public partial class App : Application
         {
             return;
         }
+        // Text is not kept with captures: turning that on again asks for a new pass.
+        if (!_automaticIndexer.StoresText) return;
         _indexingRunning = true;
         CancelIdleMemoryReclamation();
         try
@@ -2078,6 +2082,21 @@ public partial class App : Application
     {
         if (_overlay?.IsActive == true) _tray?.SetState(TrayIconState.Capturing);
     }));
+
+    /// <summary>
+    /// Hands every shortcut to the other programs, or takes them back. Nothing is saved, so the next start
+    /// has them on; the tray's menu and tooltip say that they are off.
+    /// </summary>
+    private void PauseOrResumeHotkeys()
+    {
+        if (_hotkeys is null || _tray is null) return;
+        _hotkeys.SetPaused(!_hotkeys.IsPaused);
+        _tray.SetHotkeysPaused(_hotkeys.IsPaused);
+        if (_hotkeys.IsPaused) return;
+        // Another program may have taken a shortcut in the meantime, or given one back.
+        if (_hotkeys.Failures.Count > 0) ShowStartupHotkeyNotification();
+        else RestoreTrayAfterCapture();
+    }
 
     private void RestoreTrayAfterCapture()
     {
@@ -2312,6 +2331,8 @@ public partial class App : Application
         window.WatermarkImageFolder = Path.Combine(
             (_capturePaths ?? _services.GetRequiredService<AppPaths>()).DataRoot, StampStore.FolderName);
         window.RecordingWatermarkLocked = () => _recorder?.IsWatermarkLocked == true;
+        window.PreviewLibraryRemoval = limits => _queue?.PreviewAutomaticRemoval(limits, DateTimeOffset.Now) ?? default;
+        window.CanAskQuestions = () => !_preparingExit && !_shutdownRequested;
 
         ConfigureEngagementWindow(window);
         ConfigureLegacyImportWindow(window);
@@ -2321,6 +2342,9 @@ public partial class App : Application
         TextTranslationService translation = _services.GetRequiredService<TextTranslationService>();
         window.DeleteTranslationModel = translation.DeleteModelAsync;
         window.TranslationModelBytes = () => _services.GetRequiredService<TranslationModelStore>().InstalledBytes;
+
+        ConfigureStoredText(window);
+        window.ReadableLanguages = () => _ocrService?.SupportedLanguages;
 
         // Keep the tray state in sync after an apply (a hotkey collision flips it to Error).
         window.Applied += (_, _) => RestoreTrayAfterCapture();

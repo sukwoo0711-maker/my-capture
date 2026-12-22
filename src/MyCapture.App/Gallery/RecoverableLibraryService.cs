@@ -60,7 +60,8 @@ public sealed class RecoverableLibraryService
     private const string RetiredFolderPrefix = "retired-";
     private readonly HashSet<string> _retiringFolders = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _retentionNoticeFile;
-    private RetentionNoticeState? _retentionNotice;
+    private readonly object _noticeFileGate = new();
+    private volatile RetentionNoticeState? _retentionNotice;
     public Task MaintenanceCompletion { get; private set; } = Task.CompletedTask;
     internal Action<string>? BeforeJournalWriteForTest { get; set; }
     internal Action<Guid>? BeforePermanentDeleteForTest { get; set; }
@@ -477,7 +478,9 @@ public sealed class RecoverableLibraryService
 
     // ---- First automatic deletion notice ---------------------------------------------------
 
-    private sealed record RetentionNoticeState(bool Shown, int Pending);
+    // The capacity counts came later: a file without them has not shown that notice yet, and an
+    // earlier version reads this file and ignores them.
+    private sealed record RetentionNoticeState(bool Shown, int Pending, bool CapacityShown = false, int CapacityPending = 0);
 
     /// <summary>
     /// Counts images the retention period deleted until the library has told the user once.
@@ -519,6 +522,35 @@ public sealed class RecoverableLibraryService
         }
     }
 
+    /// <summary>
+    /// Counts captures the item limit moved to the Recycle Bin until the library has told the user
+    /// once. Writes the file; call it off the UI thread.
+    /// </summary>
+    internal void NoteCapacityRemoval(int count)
+    {
+        if (count <= 0) return;
+        lock (_gate)
+        {
+            RetentionNoticeState state = ReadRetentionNotice();
+            if (state.CapacityShown) return;
+            _retentionNotice = state with { CapacityPending = state.CapacityPending + count };
+        }
+        SaveRetentionNotice();
+    }
+
+    /// <summary>Returns the captures the item limit moved before the first notice and records it as shown, or null.</summary>
+    internal int? TakeCapacityNotice()
+    {
+        lock (_gate)
+        {
+            RetentionNoticeState state = ReadRetentionNotice();
+            if (state.CapacityShown || state.CapacityPending <= 0) return null;
+            _retentionNotice = state with { CapacityShown = true };
+            _ = Task.Run(SaveRetentionNotice);
+            return state.CapacityPending;
+        }
+    }
+
     private RetentionNoticeState ReadRetentionNotice()
     {
         if (_retentionNotice is { } cached) return cached;
@@ -527,7 +559,7 @@ public sealed class RecoverableLibraryService
         {
             if (File.Exists(_retentionNoticeFile)
                 && JsonSerializer.Deserialize<RetentionNoticeState>(File.ReadAllText(_retentionNoticeFile)) is { } stored)
-                state = stored with { Pending = Math.Max(0, stored.Pending) };
+                state = stored with { Pending = Math.Max(0, stored.Pending), CapacityPending = Math.Max(0, stored.CapacityPending) };
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
@@ -539,9 +571,18 @@ public sealed class RecoverableLibraryService
     private void WriteRetentionNotice(RetentionNoticeState state)
     {
         _retentionNotice = state;
-        try { AtomicFile.WriteExportBytes(_retentionNoticeFile, JsonSerializer.SerializeToUtf8Bytes(state)); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        { _log.LogWarning(ex, "Could not save the retention notice state"); }
+        SaveRetentionNotice();
+    }
+
+    /// <summary>Saves the newest state, so of two writers that meet here the last one is complete.</summary>
+    private void SaveRetentionNotice()
+    {
+        lock (_noticeFileGate)
+        {
+            try { AtomicFile.WriteExportBytes(_retentionNoticeFile, JsonSerializer.SerializeToUtf8Bytes(_retentionNotice)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { _log.LogWarning(ex, "Could not save the retention notice state"); }
+        }
     }
 
     /// <summary>Connect on the queue owner (the UI dispatcher in production). Capacity and
@@ -588,6 +629,7 @@ public sealed class RecoverableLibraryService
                 _attemptedMaintenance.Clear();
                 CaptureBatchRemovalResult result = await _queue.RemoveAutomaticallyAsync(ids, reason, canRemove);
                 if (reason == "retention-age") NoteRetentionDeletion(result.RemovedCount);
+                else if (result.RemovedCount > 0) await Task.Run(() => NoteCapacityRemoval(result.RemovedCount));
                 completed?.Invoke(result);
                 // Failed/attempted IDs are not retried because a trigger overlapped this
                 // same transaction. Distinct new work is drained against current state.

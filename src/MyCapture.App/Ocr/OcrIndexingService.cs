@@ -118,15 +118,29 @@ public sealed class OcrIndexingService
         }
         try
         {
+            if (!StoresText) return OcrIndexingOutcome.NothingToDo;
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             using var activity = _gallery.Queue.Activities.Start(LibraryActivityKind.Ocr, cancellation.Cancel);
-            return await IndexMissingCoreAsync(new ActivityProgress(activity, progress), cancellation.Token, automatic);
+            _pass = cancellation;
+            try { return await IndexMissingCoreAsync(new ActivityProgress(activity, progress), cancellation.Token, automatic); }
+            finally { _pass = null; }
         }
         finally
         {
             _indexingGate.Release();
         }
     }
+
+    /// <summary>
+    /// Whether recognised text may be kept with the captures. While it may not, no pass recognises
+    /// anything: neither the automatic one, nor the one after an import, nor one the user asks for.
+    /// </summary>
+    internal bool StoresText => _settings().CacheResults;
+
+    private CancellationTokenSource? _pass;
+
+    /// <summary>Ends the running pass, if any, without storing what it recognised since its last write.</summary>
+    internal void StopPass() => _pass?.Cancel();
 
     private sealed class ActivityProgress(LibraryActivityScope activity, IProgress<OcrIndexingProgress>? downstream)
         : IProgress<OcrIndexingProgress>

@@ -98,6 +98,8 @@ internal sealed partial class WelcomeWindow
         _keyDisplay.Visibility = ready && _pinAvailable ? Visibility.Visible : Visibility.Collapsed;
         _changeKeyRow.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
         _conflict.Visibility = ready && _keys.PasteToScreen.IsAssigned && !_pinAvailable ? Visibility.Visible : Visibility.Collapsed;
+        // Most people stop here, so the choice the app depends on after a restart is on this page as well.
+        if (!ready) ShowPreferences(startAtSignInOnly: true);
         FullPracticeButton.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
         SkipButton.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
         SkipButton.Content = UiText.Get("FirstRun.Skip");
@@ -116,6 +118,17 @@ internal sealed partial class WelcomeWindow
         ApplyPrimarySlot();
         UpdateContentSizing();
         _scroll.ScrollToTop();
+    }
+
+    /// <summary>The start-at-sign-in choice has been on screen, so closing the window decides it.</summary>
+    internal bool StartAtSignInShown { get; private set; }
+
+    private void ShowPreferences(bool startAtSignInOnly)
+    {
+        foreach (UIElement preference in _preferences.Children)
+            preference.Visibility = !startAtSignInOnly || preference == StartAtSignInCheck ? Visibility.Visible : Visibility.Collapsed;
+        _preferences.Visibility = Visibility.Visible;
+        StartAtSignInShown = true;
     }
 
     private void UpdateContentSizing()
