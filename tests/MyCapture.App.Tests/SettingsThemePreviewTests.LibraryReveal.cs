@@ -1,5 +1,6 @@
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 using MyCapture.App.Gallery;
 using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
@@ -16,6 +17,7 @@ public sealed partial class SettingsThemePreviewTests
         RunIsolated(nameof(OpenCapture_ShowsAndEditsACaptureTheCurrentSearchOrViewHides), () =>
         {
             var application = CreateLibraryMotionApplication();
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             using var language = UiText.UseLanguage("ko-KR");
             ThemeService.Apply(AppTheme.GlassLight);
             EvidenceLibrary library = CreateEvidenceLibrary(3, "mc-library-reveal-");
@@ -25,7 +27,7 @@ public sealed partial class SettingsThemePreviewTests
             {
                 var search = (TextBox)window.FindName("SearchBox");
                 var status = (TextBlock)window.FindName("LibraryActionStatus");
-                CaptureFolder folder = library.Queue.CreateFolderAsync("Folder").GetAwaiter().GetResult();
+                CaptureFolder folder = PumpUiTask(window, () => library.Queue.CreateFolderAsync("Folder"));
                 // No files: asking for the editor ends in the missing-original message instead of a dialog.
                 CaptureRecord Add(string title, Guid? folderId = null)
                 {
