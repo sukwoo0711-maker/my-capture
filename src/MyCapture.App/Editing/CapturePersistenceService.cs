@@ -55,6 +55,8 @@ internal sealed class CapturePersistenceService
     private readonly Dictionary<Guid, IDisposable> _blockedEvictionLeases = [];
     private readonly ConcurrentDictionary<Guid, int> _activeEditSessions = new();
     private readonly ConcurrentDictionary<Guid, Task> _sourceBackfills = new();
+    // Captures whose page the library has and their image files do not have yet (LinkImagesAsync).
+    private readonly ConcurrentDictionary<Guid, CaptureRecord> _unlinkedImages = new();
     private int _preparingThumbnail;
 
     /// <summary>How long a late source waits for a write of its capture (an original, an editor save).</summary>
@@ -153,8 +155,12 @@ internal sealed class CapturePersistenceService
         return record;
     }
 
+    /// <param name="lateSource">
+    /// The page and application still being read when the capture was taken. Read by the time the files are
+    /// written, they go out with the first publication; the save never waits for them.
+    /// </param>
     internal async Task<CaptureRecord> PersistPendingOriginalAsync(CaptureRecord record, BitmapSource original,
-        BitmapSource? initialRendered = null, CapturePng? png = null)
+        BitmapSource? initialRendered = null, CapturePng? png = null, Task<Capture.CaptureSelectionSource>? lateSource = null)
     {
         _queue.PrepareNewCaptureFolder(record);
         using IDisposable evictionLease = _queue.AcquireEvictionLease(record.Id);
@@ -180,6 +186,7 @@ internal sealed class CapturePersistenceService
                 "MyCapture original persistence");
             using CaptureWriteReservation reservation = await _queue.ReservePublicationAsync();
             OriginalStage(record.Id, "admitted");
+            bool readDuringSave = ApplySourceReadDuringSave(record, lateSource);
             PrepareOriginalPublication(record, bytes);
             BeforeRecordMetadataCommit?.Invoke(record.Id);
             if (existing)
@@ -200,6 +207,11 @@ internal sealed class CapturePersistenceService
                 await _queue.PublishPendingOriginalAsync(record, reservation);
             }
             OriginalStage(record.Id, "published");
+            if (readDuringSave)
+            {
+                _log.LogInformation("The source of capture {Id} was read during its save", record.Id);
+                if (record.SourcePageUrl.Length > 0) _unlinkedImages[record.Id] = record;
+            }
             NotifyOriginalPublished(record, bytes);
             ClearBlocked(record.Id, BlockReason.PendingOriginal);
         }
@@ -228,8 +240,13 @@ internal sealed class CapturePersistenceService
     /// The capture never reached the library (its original could not be saved). Its fields are then
     /// set in memory only, so a later save of the same capture writes them; nothing is written now.
     /// </param>
+    /// <param name="imagesLater">
+    /// Leaves the page out of the image files until <see cref="LinkImagesAsync"/>. Rewriting them takes one
+    /// more publication and two whole PNGs, which the next captures of a quick series would queue behind.
+    /// </param>
     internal async Task<bool> BackfillSourceAsync(CaptureRecord record, string sourcePageUrl,
-        MyCapture.Core.Capture.CaptureSourceDetails? sourceDetails, string webpageTag, bool unpublished = false)
+        MyCapture.Core.Capture.CaptureSourceDetails? sourceDetails, string webpageTag, bool unpublished = false,
+        bool imagesLater = false)
     {
         ArgumentNullException.ThrowIfNull(record);
         string url = MyCapture.Core.Capture.SourcePageUrl.Normalize(sourcePageUrl);
@@ -257,7 +274,43 @@ internal sealed class CapturePersistenceService
             return true;
         }
         if (IsBlocked(record.Id) || !ReferenceEquals(_queue.Find(record.Id), record)) return false;
+        _log.LogInformation("The source of capture {Id} was read after its save", record.Id);
+        return await WriteSourceAsync(record, url, images: url.Length > 0 && !imagesLater, () =>
+        {
+            ApplySourceFields(record, url, details, webpageTag);
+            if (url.Length > 0 && imagesLater) _unlinkedImages[record.Id] = record;
+        });
+    }
 
+    /// <summary>True while the page of a capture is in the library but not in its image files yet.</summary>
+    internal bool HasUnlinkedImages => !_unlinkedImages.IsEmpty;
+
+    /// <summary>
+    /// Embeds the pages that were read too late for the save in original.png and rendered.png, one capture
+    /// at a time while <paramref name="quiet"/> holds; the others keep waiting. Until then the record has the
+    /// page, and a file copied out of the library gets it from there (GalleryExportFiles.Copy). Returns whether
+    /// any image files were read and written.
+    /// </summary>
+    internal async Task<bool> LinkImagesAsync(Func<bool> quiet)
+    {
+        bool linked = false;
+        foreach (CaptureRecord record in _unlinkedImages.Values)
+        {
+            if (!quiet()) break;
+            if (_busyRecords.ContainsKey(record.Id) || !_unlinkedImages.TryRemove(record.Id, out _)) continue;
+            // Deleted meanwhile, or waiting for a save that writes the page itself.
+            if (IsBlocked(record.Id) || !ReferenceEquals(_queue.Find(record.Id), record)) continue;
+            if (record.SourcePageUrl is { Length: > 0 } url) linked |= await WriteSourceAsync(record, url, images: true);
+        }
+        return linked;
+    }
+
+    /// <summary>
+    /// Publishes late source details as the capture's only writer: <paramref name="images"/> embeds the page
+    /// in both image files first, <paramref name="applyFields"/> sets the record's fields.
+    /// </summary>
+    private async Task<bool> WriteSourceAsync(CaptureRecord record, string url, bool images, Action? applyFields = null)
+    {
         IDisposable lease;
         try
         {
@@ -282,7 +335,7 @@ internal sealed class CapturePersistenceService
         try
         {
             long addedBytes = 0;
-            if (url.Length > 0)
+            if (images)
             {
                 originalChange = await _queue.BeginOriginalChangeAsync(record);
                 if (BeforeOriginalRewriteForTest is not null) await BeforeOriginalRewriteForTest(record);
@@ -292,7 +345,7 @@ internal sealed class CapturePersistenceService
 
             using CaptureWriteReservation reservation = await _queue.ReservePublicationAsync();
             if (!ReferenceEquals(_queue.Find(record.Id), record)) return false;
-            ApplySourceFields(record, url, details, webpageTag);
+            applyFields?.Invoke();
             if (addedBytes != 0) _queue.UpdateByteCount(record.Id, record.TotalBytes + addedBytes);
             applied = true;
             await _queue.PublishRecordAsync(record, reservation);
@@ -313,12 +366,23 @@ internal sealed class CapturePersistenceService
             completion.TrySetResult();
         }
 
-        if (applied) ImagePersisted?.Invoke(this, record);
+        // The page inside the files changes nothing the library shows.
+        if (applied && applyFields is not null) ImagePersisted?.Invoke(this, record);
         return applied;
     }
 
     private static bool HasNoSource(CaptureRecord record) =>
         string.IsNullOrEmpty(record.SourcePageUrl) && record.SourceDetails.IsEmpty;
+
+    /// <summary>Gives the record a source that was read while its files were written, as a capture that knew it at once.</summary>
+    private static bool ApplySourceReadDuringSave(CaptureRecord record, Task<Capture.CaptureSelectionSource>? lateSource)
+    {
+        if (lateSource is not { IsCompletedSuccessfully: true } || !HasNoSource(record)
+            || lateSource.Result is not { HasNoDetails: false } source) return false;
+        ApplySourceFields(record, MyCapture.Core.Capture.SourcePageUrl.Normalize(source.PageUrl), source.Details,
+            UiText.Get("Capture.WebpageTag"));
+        return true;
+    }
 
     private static void ApplySourceFields(CaptureRecord record, string url,
         MyCapture.Core.Capture.CaptureSourceDetails details, string webpageTag)

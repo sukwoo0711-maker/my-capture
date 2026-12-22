@@ -1331,7 +1331,7 @@ public partial class App : Application
         await _capturePersistenceTask;
         await _combinedSaves;
         // Late page/application details normally land within the readers' deadlines; never hold exit longer.
-        await Task.WhenAny(_sourceBackfillTask, Task.Delay(3000));
+        await Task.WhenAny(FinishLateSourcesAsync(), Task.Delay(3000));
         if (_libraryRecovery is not null) await _libraryRecovery.WaitForPendingOperationsAsync();
         // Let the coordinator finish its awaited selection transition before enumerating editors.
         await Dispatcher.Yield(DispatcherPriority.Background);
@@ -1437,7 +1437,8 @@ public partial class App : Application
             // are pinned or this image alone exceeds the configured capacity.
             write.Lease = _commit.BeginEditSession(write.Pending);
             ReceiptTimeline.Mark?.Invoke("save-start");
-            write.Saved = await _persistence.PersistPendingOriginalAsync(write.Pending, e.SelectedBitmap, png: delivery.Png);
+            write.Saved = await _persistence.PersistPendingOriginalAsync(write.Pending, e.SelectedBitmap, png: delivery.Png,
+                lateSource: lateSource);
             ReceiptTimeline.Mark?.Invoke("save-resumed");
         }
         catch (Exception ex)
@@ -1591,7 +1592,8 @@ public partial class App : Application
 
     /// <summary>
     /// Adds the page and application details that were still being read when the capture was saved.
-    /// The read ends within its own deadlines; deleted captures are never written again.
+    /// The read ends within its own deadlines; deleted captures are never written again. The library gets
+    /// them at once and the image files once the app is quiet (<see cref="ScheduleImageLinks"/>).
     /// </summary>
     private async Task BackfillLateSourceAsync(CaptureRecord record, bool published, Task<CaptureSelectionSource> lateSource)
     {
@@ -1601,7 +1603,7 @@ public partial class App : Application
             if (source.HasNoDetails) return;
             await Dispatcher.InvokeAsync(() => _persistence is { } persistence
                 ? persistence.BackfillSourceAsync(record, source.PageUrl, source.Details,
-                    UiText.Get("Capture.WebpageTag"), unpublished: !published)
+                    UiText.Get("Capture.WebpageTag"), unpublished: !published, imagesLater: !_preparingExit)
                 : Task.FromResult(false)).Task.Unwrap().ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -1611,7 +1613,11 @@ public partial class App : Application
         finally
         {
             if (!Dispatcher.HasShutdownStarted)
-                _ = Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(ScheduleIdleMemoryReclamation));
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
+                {
+                    ScheduleIdleMemoryReclamation();
+                    ScheduleImageLinks();
+                }));
         }
     }
 

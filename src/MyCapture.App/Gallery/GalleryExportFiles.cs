@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using MyCapture.Platform.Imaging;
 
 namespace MyCapture.App.Gallery;
 
@@ -36,7 +37,9 @@ internal static partial class GalleryExportFiles
     }
 
     /// <param name="durable">False for a temporary copy: after a power failure it is simply made again.</param>
-    internal static void Copy(string sourcePath, string destination, CancellationToken cancellationToken, bool durable = true)
+    /// <param name="pageUrl">The capture's page, which its PNG may not carry yet (<see cref="StartWithPage"/>).</param>
+    internal static void Copy(string sourcePath, string destination, CancellationToken cancellationToken, bool durable = true,
+        string? pageUrl = null)
     {
         // Pin every existing directory without sharing writes or deletes. This blocks both
         // parent replacement and an in-place reparse change while the copy is in progress.
@@ -50,6 +53,7 @@ internal static partial class GalleryExportFiles
             using SafeFileHandle destinationHandle = OpenRegularFile(destination, 0x40000000, CreateNew);
             created = true;
             using var target = new FileStream(destinationHandle, FileAccess.Write);
+            if (!string.IsNullOrEmpty(pageUrl)) StartWithPage(source, target, pageUrl);
             byte[] buffer = new byte[81920];
             int count;
             while ((count = source.Read(buffer)) > 0)
@@ -65,6 +69,21 @@ internal static partial class GalleryExportFiles
             if (created) DeleteBestEffort(destination);
             throw;
         }
+    }
+
+    /// <summary>
+    /// A page read after its capture was saved reaches the library's PNG only once the app is quiet
+    /// (CapturePersistenceService.LinkImagesAsync). A copy made before that starts with the PNG header and the
+    /// page, so it is the file the library will hold. A PNG that has a page, and any other file, is copied as it is.
+    /// </summary>
+    private static void StartWithPage(FileStream source, FileStream target, string pageUrl)
+    {
+        bool linked = PngSourceUrlMetadata.ReadSourceUrl(source).Length > 0;
+        source.Position = 0;
+        if (linked) return;
+        byte[] header = new byte[PngSourceUrlMetadata.HeaderLength];
+        int length = source.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+        target.Write(PngSourceUrlMetadata.WithSourceUrl(header[..length], pageUrl));
     }
 
     internal static void Write(string destination, byte[] bytes)

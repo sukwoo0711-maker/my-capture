@@ -79,12 +79,15 @@ internal sealed partial class GalleryDragExportService
         if (record.FolderId is not null || !string.IsNullOrWhiteSpace(record.Title))
             return await new GalleryFolderExportService(Queue, _stagingRoot, _clock).PreparePersistentSingleAsync(record);
         using IDisposable lease = Queue.AcquireEvictionLease(record.Id);
-        string source = ResolveSource(record);
+        ExportSource source = ResolveSource(record);
         DateTimeOffset timestamp = _clock();
         return await Task.Run(() => StageSource(source, record.IsVideo, timestamp, CancellationToken.None, stageVideo: true));
     }
 
-    private string ResolveSource(CaptureRecord record)
+    /// <summary>A capture's file, and the page a copy of its PNG has to carry.</summary>
+    private readonly record struct ExportSource(string Path, string PageUrl);
+
+    private ExportSource ResolveSource(CaptureRecord record)
     {
         string sourcePath;
         if (record.IsVideo)
@@ -98,12 +101,13 @@ internal sealed partial class GalleryDragExportService
         {
             sourcePath = Queue.GetFilePath(record, CaptureFileNames.Rendered);
         }
-        return sourcePath;
+        return new ExportSource(sourcePath, record.SourcePageUrl);
     }
 
-    private string StageSource(string sourcePath, bool isVideo, DateTimeOffset timestamp, CancellationToken cancellationToken,
+    private string StageSource(ExportSource source, bool isVideo, DateTimeOffset timestamp, CancellationToken cancellationToken,
         bool stageVideo = false, string? uniqueSuffix = null)
     {
+        string sourcePath = source.Path;
         cancellationToken.ThrowIfCancellationRequested();
         if (!File.Exists(sourcePath))
         {
@@ -117,7 +121,7 @@ internal sealed partial class GalleryDragExportService
         }
 
         return Stage(timestamp, isVideo, uniqueSuffix,
-            path => GalleryExportFiles.Copy(sourcePath, path, cancellationToken, durable: false));
+            path => GalleryExportFiles.Copy(sourcePath, path, cancellationToken, durable: false, pageUrl: source.PageUrl));
     }
 
     private string Stage(DateTimeOffset timestamp, bool isVideo, string? uniqueSuffix, Action<string> write)
