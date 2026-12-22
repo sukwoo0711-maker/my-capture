@@ -631,6 +631,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             SelectorTimeline.Mark?.Invoke("frame-acquire-await-complete");
             frame = capturedFrame;
             confirmedWindows = sourceWindows;
+            _regionDetails = sourceWindows;
             LastSourceDetailsForTest = sourceWindows;
             _log.LogInformation("Capture frame acquired after {Elapsed:0.0}ms (acquisition {Acquisition:0.0}ms)",
                 preparation.Elapsed.Elapsed.TotalMilliseconds, frame.ElapsedMilliseconds);
@@ -1431,18 +1432,24 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             selection.BitmapRegion.Width, selection.BitmapRegion.Height);
     }
 
-    /// <summary>The same region from a new picture of the desktop, taken off the dispatcher.</summary>
+    /// <summary>
+    /// The same region from a new picture of the desktop, taken off the dispatcher. Another window or page can
+    /// have come forward during the countdown, so the source is read again with the pixels.
+    /// </summary>
     private async Task<CaptureSelectionCompletedEventArgs> RetakeAsync(CaptureSelectionCompletedEventArgs selection)
     {
         // The selector may have put the pointer into this capture or taken it out.
         bool includeCursor = selection.Frame.Cursor is null ? _includeCursor : selection.Frame.ShowsCursor;
-        FrozenFrame fresh = await Task.Run(() => _acquireFrame(includeCursor)).ConfigureAwait(true);
+        RectD region = ScreenRegion(selection);
+        (FrozenFrame fresh, IReadOnlyList<WindowCandidate> windows, Task<IReadOnlyList<WindowCandidate>> confirmed) =
+            await CaptureWithWindowsAsync(region, () => _acquireFrame(includeCursor)).ConfigureAwait(true);
         if (fresh.ScreenBounds.ToPixelBounds() != selection.Frame.ScreenBounds.ToPixelBounds())
-            throw new InvalidOperationException(UiText.Get("Capture.DisplayChanged"));
+            throw UserFacingError.Mark(new InvalidOperationException(UiText.Get("Capture.DisplayChanged")));
         System.Windows.Media.Imaging.BitmapSource crop = selection.Freeform is { } outline
             ? FreeformCapture.Crop(fresh, outline) : ScreenCaptureEngine.Crop(fresh, selection.BitmapRegion);
         _log.LogInformation("Delayed capture retook the region after {Seconds}s", selection.DelaySeconds);
-        return selection.Retaken(fresh, crop);
+        return selection.Retaken(fresh, crop, CaptureRegionSource.Resolve(windows, confirmed, region,
+            selection.Clicked?.StillShown(windows, region), selection.Clicked?.WholeMonitor == true));
     }
 
     /// <summary>
@@ -1551,7 +1558,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
 
     private Func<RectD, bool, System.Windows.Media.Imaging.BitmapSource>? _readRegion;
 
-    /// <summary>The windows of the latest region, with their details once those are known.</summary>
+    /// <summary>The windows of the latest picture, with their details once those are known.</summary>
     private Task<IReadOnlyList<WindowCandidate>> _regionDetails = Task.FromResult<IReadOnlyList<WindowCandidate>>([]);
 
     /// <summary>
@@ -1559,13 +1566,17 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
     /// The pictures of a series follow each other without a selector, and the page or window may change
     /// between them, so each reads its own. The reading never runs on the dispatcher.
     /// </summary>
-    internal async Task<(FrozenFrame Frame, IReadOnlyList<WindowCandidate> Windows, Task<IReadOnlyList<WindowCandidate>> Confirmed)>
-        CaptureRegionAsync(RectD region, bool includeCursor)
+    internal Task<(FrozenFrame Frame, IReadOnlyList<WindowCandidate> Windows, Task<IReadOnlyList<WindowCandidate>> Confirmed)>
+        CaptureRegionAsync(RectD region, bool includeCursor) =>
+        CaptureWithWindowsAsync(region, () => new FrozenFrame(ReadRegion(region, includeCursor), region, null, 0));
+
+    private async Task<(FrozenFrame Frame, IReadOnlyList<WindowCandidate> Windows, Task<IReadOnlyList<WindowCandidate>> Confirmed)>
+        CaptureWithWindowsAsync(RectD region, Func<FrozenFrame> grab)
     {
         VerifyDispatcherAccess();
         Task<IReadOnlyList<WindowCandidate>> earlier = _regionDetails;
         bool readersFree = earlier.IsCompleted;
-        var capture = AcquireRegionAsync(region, _desktopBounds(), includeCursor);
+        var capture = AcquireRegionAsync(region, _desktopBounds(), grab);
         Task<IReadOnlyList<WindowCandidate>> details = _regionDetails = DetailsAsync();
         (FrozenFrame frame, IReadOnlyList<WindowCandidate> windows, _) = await capture.ConfigureAwait(false);
         return (frame, windows, details);
@@ -1585,7 +1596,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
     }
 
     private async Task<(FrozenFrame Frame, IReadOnlyList<WindowCandidate> Windows, Task<IReadOnlyList<WindowCandidate>> Confirmed)>
-        AcquireRegionAsync(RectD region, RectD desktop, bool includeCursor)
+        AcquireRegionAsync(RectD region, RectD desktop, Func<FrozenFrame> grab)
     {
         // Only a window the region shows can be its source or change what it shows.
         IReadOnlyList<WindowCandidate> Read() => _readWindowCandidates(desktop)
@@ -1609,8 +1620,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             return windows;
         }
         (FrozenFrame frame, Task<IReadOnlyList<WindowCandidate>> confirmed) = await CapturePageContext.AcquireFrameAsync(windows,
-            () => new FrozenFrame(ReadRegion(region, includeCursor), region, null, 0), ReadPageUrls, Refresh,
-            ReadWindowSources, pixelsNotBefore: null, ReadEditorDocuments).ConfigureAwait(false);
+            grab, ReadPageUrls, Refresh, ReadWindowSources, pixelsNotBefore: null, ReadEditorDocuments).ConfigureAwait(false);
         return (frame, windows, confirmed);
     }
 

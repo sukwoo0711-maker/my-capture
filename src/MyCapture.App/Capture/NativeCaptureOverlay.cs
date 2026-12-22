@@ -549,7 +549,8 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             SelectionCompleted?.Invoke(this, new CaptureSelectionCompletedEventArgs(frame, region, crop, source.Title,
                 recordForRepeat: freeform is null, sourcePageUrl: source.PageUrl) { SourceDetails = source.Details, PendingSource = pending, TextCapture = TextCaptureMode,
                     PinRequested = pinRequested, Freeform = freeform,
-                    DelaySeconds = TextCaptureMode || pinRequested ? 0 : DelaySeconds });
+                    DelaySeconds = TextCaptureMode || pinRequested ? 0 : DelaySeconds,
+                    Clicked = CaptureClickTarget.From(SourceWindows, screen, _selectedWindow, wholeMonitor) });
         }
         finally { Close(); }
     }
