@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -45,8 +47,12 @@ internal sealed class BatchSelectionWindow : Window
     private readonly TextBlock _count = new() { Margin = new Thickness(7, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _accept;
     private readonly Button? _combine;
+    private readonly TextBlock _hint = new()
+        { Margin = new Thickness(7, 6, 5, 2), FontSize = TypeScale.Caption, TextWrapping = TextWrapping.Wrap };
+    private readonly string _guide;
     private readonly RectD _monitor;
     private bool _bottom;
+    private bool _leaving;
     internal IReadOnlyList<RectD> Areas => _regions.Areas;
     internal bool Combine { get; private set; }
     internal BatchRegions Regions => _regions;
@@ -92,13 +98,13 @@ internal sealed class BatchSelectionWindow : Window
         if (!single) _combine = BatchControls.Add(info, UiText.Get("Batch.Combine"), () => Confirm(true));
         _accept = BatchControls.Add(info, single ? UiText.Get("Batch.Start") : UiText.Get("Batch.Separate"), () => Confirm(false), true);
         BatchControls.Add(info, UiText.Get("Batch.Cancel"), Close);
-        var hint = new TextBlock {
-            Margin = new Thickness(7, 6, 5, 2), FontSize = TypeScale.Caption, TextWrapping = TextWrapping.Wrap };
-        KoreanWordWrap.Show(hint, UiText.Get(single ? "Batch.SingleHint" : "Batch.Hint"));
-        hint.SetResourceReference(TextBlock.ForegroundProperty, "Text.Secondary");
+        _guide = UiText.Get(single ? "Batch.SingleHint" : "Batch.Hint");
+        KoreanWordWrap.Show(_hint, _guide);
+        _hint.SetResourceReference(TextBlock.ForegroundProperty, "Text.Secondary");
+        AutomationProperties.SetLiveSetting(_hint, AutomationLiveSetting.Polite);
         var stack = new StackPanel();
         stack.Children.Add(info);
-        stack.Children.Add(hint);
+        stack.Children.Add(_hint);
         _bar = BatchControls.Bar(stack);
         var box = new Viewbox { Child = _bar, StretchDirection = StretchDirection.DownOnly,
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -133,7 +139,7 @@ internal sealed class BatchSelectionWindow : Window
         };
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape) Close();
+            if (e.Key == Key.Escape) { if (!e.IsRepeat) Leave(); }
             else if (e.Key == Key.F6 && Keyboard.Modifiers == ModifierKeys.None)
             {
                 if (!e.IsRepeat) { _bottom = !_bottom; PositionBar(); }
@@ -150,6 +156,25 @@ internal sealed class BatchSelectionWindow : Window
             e.Handled = true;
         };
         Redraw();
+    }
+
+    /// <summary>
+    /// Placing several regions is work that closing cannot bring back. The first Esc therefore only lets go
+    /// of the selected one, and the guide says that the next Esc leaves.
+    /// </summary>
+    private void Leave()
+    {
+        if (_leaving || Areas.Count < 2) { Close(); return; }
+        if (_ink.IsMouseCaptured) _ink.ReleaseMouseCapture();
+        _regions.Deselect();
+        Redraw();
+        _leaving = true;
+        // The shorter text must not move or shrink the bar under the pointer.
+        _hint.MinWidth = _hint.ActualWidth;
+        _hint.MinHeight = _hint.ActualHeight;
+        KoreanWordWrap.Show(_hint, UiText.Get("Batch.EscapeHint"));
+        (UIElementAutomationPeer.FromElement(_hint) ?? UIElementAutomationPeer.CreatePeerForElement(_hint))
+            ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     internal void Confirm(bool combine)
@@ -188,6 +213,12 @@ internal sealed class BatchSelectionWindow : Window
 
     internal void Redraw()
     {
+        if (_leaving)
+        {
+            // Going on with the regions takes the pending cancel back.
+            _leaving = false;
+            KoreanWordWrap.Show(_hint, _guide);
+        }
         _ink.Children.Clear();
         _visuals.Clear();
         _accept.IsEnabled = Areas.Count > 0;

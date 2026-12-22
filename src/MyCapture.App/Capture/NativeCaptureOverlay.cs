@@ -58,13 +58,15 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 IntPtr.Zero, IntPtr.Zero, NativeSelectorInterop.GetModuleHandle(null), IntPtr.Zero);
             if (Handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
             Owners[Handle] = this;
+            // The selector takes keys, never text. With an input method attached, a letter pressed in Hangul
+            // mode would start a composition instead of reaching the window.
+            ShortcutInput.DetachInputMethod(Handle);
             _frameStroke = NativeSelectorFrame.ColorRef(_palette["CaptureGuide.SelectionBorder"], Colors.White);
             _frameKeyline = NativeSelectorFrame.ColorRef(_palette["CaptureGuide.CrosshairShadow"], Colors.Black);
             _borderPen = NativeSelectorInterop.CreatePen(0, 2, _frameStroke);
             if (_borderPen == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
             int disabled = 1;
             _ = NativeSelectorInterop.DwmSetWindowAttribute(Handle, 3, ref disabled, sizeof(int));
-            ShortcutInput.DetachInputMethod(Handle);
             SelectorTimeline.Mark?.Invoke("native-window-ready");
         }
         catch { Close(); throw; }
@@ -80,7 +82,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
     internal NativeSelectorChrome? Chrome => _chrome;
     internal RectD ScreenBounds => _bounds;
     internal Int32Rect SelectionRectangle => _selection;
-    internal PointD? SelectionAnchor => _dragging && !_closed ? _anchor : null;
+    internal PointD? SelectionAnchor => _dragging && _moveGrip is null && !_closed ? _anchor : null;
     internal CaptureGuideArea ChromeArea
     {
         get
@@ -143,7 +145,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         if (_palette["CaptureGuide.Dimmer"] is not SolidColorBrush dimmer)
             throw new InvalidOperationException("The diagnostic DIB renderer requires a solid dimmer brush.");
         bool parallel = ChromeStrategy == NativeSelectorChromeStrategy.Parallel;
-        _dib = new NativeSelectorDib(frame.Bitmap, dimmer, deferPixels: parallel);
+        _dib = new NativeSelectorDib(frame.Bitmap, dimmer, deferPixels: parallel, frame.TakeSection());
         DibAllocations++;
         Frame = frame;
         if (parallel)
@@ -320,6 +322,8 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             _dragBeyondClick = false;
             return;
         }
+        if (PickUpPlaced(Clamp(bitmapPoint))) return;
+        _placed = false;
         ResetRefitCycle();
         _lastDragChrome = null;
         _anchor = Clamp(bitmapPoint);
@@ -346,6 +350,12 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 _dragBeyondClick = true;
                 SetSelection(ScrollCaptureTarget.DragRegion(client, _anchor, end));
             }
+            return;
+        }
+        if (_moveGrip is { } grip && Selection is { } moved)
+        {
+            PointD point = Clamp(bitmapPoint);
+            SetSelection(new RectD(point.X - grip.X, point.Y - grip.Y, moved.Width, moved.Height));
             return;
         }
         if (_hoverRegion.HasValue && !_dragBeyondClick)
@@ -382,6 +392,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             return;
         }
         MoveSelection(bitmapPoint);
+        if (_moveGrip is not null) { PutDownPlaced(); return; }
         _dragging = false;
         StopDragChromeTimer();
         _lastDragChrome = null;
@@ -496,25 +507,14 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             RequestScroll(Clamp(EffectivePointer.Offset(-_bounds.Left, -_bounds.Top)));
             return;
         }
-        if (Selection is null && !_dragging)
-        {
-            RefreshHover();
-            if (_hoverRegion is { } hover)
-            {
-                _elements?.Stop(); _selectedWindow = _hoverWindow;
-                CompleteSelection(hover, _hoverWholeMonitor); return;
-            }
-        }
-        if (_selection.Width >= 2 && _selection.Height >= 2)
-            CompleteSelection(new RectD(_selection.X, _selection.Y, _selection.Width, _selection.Height));
+        ConfirmTarget(pinRequested: false);
     }
 
     internal void ConfirmSelectionAsPin()
     {
         if (TextCaptureMode || RecordingSelection || Mode == CaptureSelectorMode.Scroll) return;
         if (Mode == CaptureSelectorMode.Freeform) { CompleteFreeform(pinRequested: true); return; }
-        if (_selection.Width >= 2 && _selection.Height >= 2)
-            CompleteSelection(new RectD(_selection.X, _selection.Y, _selection.Width, _selection.Height), pinRequested: true);
+        ConfirmTarget(pinRequested: true);
     }
 
     internal void CompleteMonitor()
@@ -549,7 +549,8 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             SelectionCompleted?.Invoke(this, new CaptureSelectionCompletedEventArgs(frame, region, crop, source.Title,
                 recordForRepeat: freeform is null, sourcePageUrl: source.PageUrl) { SourceDetails = source.Details, PendingSource = pending, TextCapture = TextCaptureMode,
                     PinRequested = pinRequested, Freeform = freeform,
-                    DelaySeconds = TextCaptureMode || pinRequested ? 0 : DelaySeconds });
+                    DelaySeconds = TextCaptureMode || pinRequested ? 0 : DelaySeconds,
+                    Clicked = CaptureClickTarget.From(SourceWindows, screen, _selectedWindow, wholeMonitor) });
         }
         finally { Close(); }
     }
@@ -639,7 +640,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                     if (_freeformClosingPen != IntPtr.Zero) _ = NativeSelectorInterop.DeleteObject(_freeformClosingPen);
                     _ = NativeSelectorInterop.GdiFlush();
                     _borderPen = _freeformClosingPen = IntPtr.Zero;
-                    Frame = null;
+                    Frame = _otherFrame = null;
                     SourceWindows = [];
                     _sourceDetails = null;
                     _selectedWindow = null;
@@ -703,7 +704,8 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             case 0x000F:
                 Paint(hwnd);
                 return IntPtr.Zero;
-            case 0x0020 when (lParam.ToInt64() & 0xffff) == 1 && Mode is CaptureSelectorMode.Scroll or CaptureSelectorMode.Color:
+            case 0x0020 when (lParam.ToInt64() & 0xffff) == 1
+                && (Mode is CaptureSelectorMode.Scroll or CaptureSelectorMode.Color || (_placed && OverPlaced(ReadCursor()))):
                 // Windows tracks the eyedropper even while the preview is still drawing.
                 // The message already names this window, so no lookup runs on the move path.
                 _ = NativeSelectorInterop.SetCursor(ModeCursor());
@@ -729,6 +731,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 return IntPtr.Zero;
             case 0x0215: // WM_CAPTURECHANGED: an interrupted drag must not complete later.
                 if (_dragging && DiscardFreeformStroke()) return IntPtr.Zero;
+                if (_moveGrip is not null) { PutDownPlaced(); return IntPtr.Zero; }
                 if (_dragging)
                 {
                     _dragging = false;
@@ -778,7 +781,8 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         // The Windows vertical scroll (pan) cursor, else the vertical resize arrows.
         CaptureSelectorMode.Scroll => _scrollCursor != IntPtr.Zero ? _scrollCursor : _scrollCursor = LoadScrollCursor(),
         CaptureSelectorMode.Color when _visualFeedback is not null => _visualFeedback.ColorCursor(ReadCursor()),
-        _ => NativeSelectorInterop.LoadCursor(IntPtr.Zero, new IntPtr(32515)),
+        // The four-way move cursor over a placed region, else the crosshair.
+        _ => NativeSelectorInterop.LoadCursor(IntPtr.Zero, new IntPtr(OverPlaced(ReadCursor()) ? 32646 : 32515)),
     };
 
     /// <summary>Applies <see cref="ModeCursor"/> at once after a mode change, when the pointer is over the selector.</summary>

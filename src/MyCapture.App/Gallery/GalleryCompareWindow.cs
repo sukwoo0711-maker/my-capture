@@ -104,7 +104,11 @@ internal sealed class GalleryCompareWindow : Window
         root.Children.Add(viewer);
         Content = root;
         Loaded += (_, _) => viewer.Focus();
-        InputBindings.Add(new KeyBinding(SwapSidesCommand, Key.S, ModifierKeys.Control | ModifierKeys.Shift));
+        // A key of its own: Ctrl+Shift+S saves a file everywhere else. Nothing is typed in this window, and an
+        // input method would take the letter in Hangul mode; WPF asks the focused element only.
+        foreach (UIElement target in toolbar.Children.Cast<UIElement>().Append(viewer))
+            InputMethod.SetIsInputMethodEnabled(target, false);
+        InputBindings.Add(new KeyBinding { Command = SwapSidesCommand, Key = Key.X });
         CommandBindings.Add(new CommandBinding(SwapSidesCommand, (_, e) =>
         {
             viewer.Swap();

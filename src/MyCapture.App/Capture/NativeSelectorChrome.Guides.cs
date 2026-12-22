@@ -161,7 +161,8 @@ internal sealed partial class NativeSelectorChrome
             Owner.TextCaptureAvailable, Owner.TextCaptureMode, Owner.PinSelectionAvailable, Owner.PasteToScreenHotkey,
             Owner.FreeformAvailable, Owner.Mode == CaptureSelectorMode.Freeform, Owner.ScrollAvailable,
             Owner.Mode == CaptureSelectorMode.Scroll, Owner.ScrollAvailable && CaptureModeBar.DelayApplies(Owner.Mode),
-            Owner.Mode == CaptureSelectorMode.Color);
+            Owner.Mode == CaptureSelectorMode.Color, Owner.RecentRegionsAvailable && Owner.CanRepeatLastRegion(),
+            Owner.PointerChoiceAvailable);
         public FontFamily UiFont => ThemeFonts.Ui;
         public FontFamily MonoFont { get; } = new("Consolas");
         public IReadOnlyDictionary<string, Brush> Palette => CaptureGuidePalette.Resolve();

@@ -29,6 +29,23 @@ public sealed record FrozenFrame(
     MonitorInfo? Monitor,
     double ElapsedMilliseconds)
 {
+    /// <summary>The mouse pointer when the frame was taken; null when none was visible or it was not kept.</summary>
+    public CapturedCursor? Cursor { get; init; }
+
+    /// <summary>Whether the bitmap shows <see cref="Cursor"/>.</summary>
+    public bool ShowsCursor { get; init; }
+
+    /// <summary>The memory the screen was drawn into, kept only by a grab that is about to be shown.</summary>
+    public FrameSection? Section { private get; init; }
+
+    /// <summary>Hands that memory over once; null when it was not kept or somebody has it already.</summary>
+    public FrameSection? TakeSection() => Section is { } kept && kept.TryTake() ? kept : null;
+
+    /// <summary>The same moment with the pointer in the picture if it was out of it, and the other way round.</summary>
+    public FrozenFrame WithCursorToggled() => Cursor is { } cursor
+        ? this with { Bitmap = cursor.Apply(Bitmap, !ShowsCursor), ShowsCursor = !ShowsCursor, Section = null }
+        : throw new InvalidOperationException("The frame holds no pointer.");
+
     public int PixelWidth => Bitmap.PixelWidth;
 
     public int PixelHeight => Bitmap.PixelHeight;
@@ -206,16 +223,31 @@ public sealed class ScreenCaptureEngine
     /// <remarks>
     /// Used by free-region selection, recording, pin and scrolling features. The bitmap is a
     /// physical-pixel plane, so mixed-DPI monitors remain unscaled and a selection can cross
-    /// their boundary without being split or clipped.
+    /// their boundary without being split or clipped. The pointer is kept with the frame either
+    /// way: the selector can put it into the picture or take it out.
     /// </remarks>
-    public FrozenFrame CaptureVirtualDesktop(bool includeCursor)
+    public FrozenFrame CaptureVirtualDesktop(bool includeCursor) => CaptureVirtualDesktop(includeCursor, forDisplay: false);
+
+    /// <summary>
+    /// The same grab for a selector that shows it: the frame also keeps the memory it was drawn into
+    /// (<see cref="FrozenFrame.TakeSection"/>), and whoever asked for it frees that memory.
+    /// </summary>
+    public FrozenFrame CaptureVirtualDesktopForDisplay(bool includeCursor) =>
+        CaptureVirtualDesktop(includeCursor, forDisplay: true);
+
+    private FrozenFrame CaptureVirtualDesktop(bool includeCursor, bool forDisplay)
     {
         var stopwatch = Stopwatch.StartNew();
         RectD bounds = MonitorEnumerator.GetVirtualDesktopBounds();
-        BitmapSource bitmap = CaptureRegion(bounds, includeCursor);
+        BitmapSource bitmap = CaptureRegionToDibSection(bounds, includeCursor, keepCursor: true, out CapturedCursor? cursor,
+                forDisplay, out FrameSection? section, out _)
+            ?? CaptureRegionCore(bounds, includeCursor, ToBitmapSource);
         stopwatch.Stop();
 
-        return new FrozenFrame(bitmap, bounds, null, stopwatch.Elapsed.TotalMilliseconds);
+        return new FrozenFrame(bitmap, bounds, null, stopwatch.Elapsed.TotalMilliseconds)
+        {
+            Cursor = cursor, ShowsCursor = includeCursor, Section = section,
+        };
     }
 
     /// <summary>
@@ -235,7 +267,7 @@ public sealed class ScreenCaptureEngine
     {
         // BitBlt straight into a DIB section: its memory already holds top-down BGRX rows, so the
         // frame is copied once into the frozen bitmap instead of read back with GetDIBits first.
-        return CaptureRegionToDibSection(screenBounds, includeCursor, out hdr)
+        return CaptureRegionToDibSection(screenBounds, includeCursor, keepCursor: false, out _, keepSection: false, out _, out hdr)
             ?? CaptureRegionCore(screenBounds, includeCursor, ToBitmapSource);
     }
 
@@ -243,8 +275,11 @@ public sealed class ScreenCaptureEngine
     /// The still-capture path. Returns null only when GDI cannot create the DIB section, and the
     /// caller then uses the compatible-bitmap readback.
     /// </summary>
-    private BitmapSource? CaptureRegionToDibSection(RectD screenBounds, bool includeCursor, out HdrCaptureReport? hdr)
+    private BitmapSource? CaptureRegionToDibSection(RectD screenBounds, bool includeCursor, bool keepCursor,
+        out CapturedCursor? cursor, bool keepSection, out FrameSection? kept, out HdrCaptureReport? hdr)
     {
+        cursor = null;
+        kept = null;
         hdr = null;
         RectD pixels = screenBounds.ToPixelBounds();
         int width = Math.Max(1, (int)pixels.Width);
@@ -297,14 +332,25 @@ public sealed class ScreenCaptureEngine
             // Before the cursor, which is drawn over the corrected pixels as it is over the others.
             hdr = CorrectHdrDisplays(bits, width, height, originX, originY);
 
-            if (includeCursor)
+            if (keepCursor)
+            {
+                cursor = DrawAndKeepCursor(memoryDc, bits, stride, originX, originY, width, height, includeCursor);
+            }
+            else if (includeCursor)
             {
                 DrawCursor(memoryDc, originX, originY, width, height);
             }
 
             // GDI batches per thread; the section memory is complete only after a flush.
             _ = NativeMethods.GdiFlush();
-            return FromTopDownBgrx(bits, width, height);
+            BitmapSource bitmap = FromTopDownBgrx(bits, width, height);
+            if (keepSection)
+            {
+                kept = new FrameSection(section, bits, width, height);
+                section = IntPtr.Zero;
+            }
+
+            return bitmap;
         }
         finally
         {
@@ -698,7 +744,34 @@ public sealed class ScreenCaptureEngine
         return detached;
     }
 
-    private void DrawCursor(IntPtr targetDc, int originX, int originY, int width, int height)
+    /// <summary>
+    /// Draws the pointer into the section and keeps its spot with and without it. A picture that must not
+    /// show it gets its own pixels back.
+    /// </summary>
+    private CapturedCursor? DrawAndKeepCursor(IntPtr sectionDc, IntPtr bits, int stride, int originX, int originY,
+        int width, int height, bool include)
+    {
+        Int32Rect spot = default;
+        byte[]? hidden = null;
+        DrawCursor(sectionDc, originX, originY, width, height, drawing: area =>
+        {
+            int left = Math.Max(0, area.X), top = Math.Max(0, area.Y);
+            int right = Math.Min(width, area.X + area.Width), bottom = Math.Min(height, area.Y + area.Height);
+            if (right <= left || bottom <= top) return;
+            spot = new Int32Rect(left, top, right - left, bottom - top);
+            _ = NativeMethods.GdiFlush();
+            hidden = CapturedCursor.Read(bits, stride, spot);
+        });
+        if (hidden is null) return null;
+        _ = NativeMethods.GdiFlush();
+        byte[] shown = CapturedCursor.Read(bits, stride, spot);
+        if (!include) CapturedCursor.Write(bits, stride, spot, hidden);
+        return new CapturedCursor(spot, shown, hidden);
+    }
+
+    /// <param name="drawing">Told where the pointer is about to be drawn, in target pixels.</param>
+    private void DrawCursor(IntPtr targetDc, int originX, int originY, int width, int height,
+        Action<Int32Rect>? drawing = null)
     {
         var info = new NativeMethods.CURSORINFO
         {
@@ -725,6 +798,7 @@ public sealed class ScreenCaptureEngine
                 return;
             }
 
+            Size size = drawing is null ? default : ReadCursorSize(iconInfo);
             // Bitmaps returned by GetIconInfo are caller-owned.
             if (iconInfo.hbmMask != IntPtr.Zero)
             {
@@ -746,6 +820,7 @@ public sealed class ScreenCaptureEngine
                 return;
             }
 
+            drawing?.Invoke(new Int32Rect(drawX, drawY, (int)size.Width, (int)size.Height));
             NativeMethods.DrawIconEx(
                 targetDc, drawX, drawY, cursor, 0, 0, 0, IntPtr.Zero, NativeMethods.DI_NORMAL);
         }
@@ -758,6 +833,17 @@ public sealed class ScreenCaptureEngine
         {
             NativeMethods.DestroyIcon(cursor);
         }
+    }
+
+    /// <summary>The pixels <c>DrawIconEx</c> covers for a cursor at its own size.</summary>
+    private static Size ReadCursorSize(NativeMethods.ICONINFO icon)
+    {
+        bool color = icon.hbmColor != IntPtr.Zero;
+        // A cursor without a colour bitmap stacks its two masks in one of twice the height.
+        return NativeMethods.GetObject(color ? icon.hbmColor : icon.hbmMask, Marshal.SizeOf<NativeMethods.BITMAP>(),
+            out NativeMethods.BITMAP bitmap) == 0
+            ? default
+            : new Size(bitmap.bmWidth, color ? bitmap.bmHeight : bitmap.bmHeight / 2);
     }
 
     /// <summary>

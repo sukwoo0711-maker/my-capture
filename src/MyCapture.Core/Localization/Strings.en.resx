@@ -4079,6 +4079,11 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="CaptureKeyPanel.Window" xml:space="preserve"><value>Select a window</value></data>
   <data name="CaptureKeyPanel.Move" xml:space="preserve"><value>Move 1 pixel · Ctrl for 10 pixels</value></data>
   <data name="CaptureKeyPanel.Resize" xml:space="preserve"><value>Resize 1 pixel · Ctrl for 10 pixels</value></data>
+  <data name="CaptureKeyPanel.Inflate" xml:space="preserve"><value>Shrink · Grow every side 1 pixel</value></data>
+  <data name="CaptureKeyPanel.ArrowKeys" xml:space="preserve"><value>Arrow keys</value></data>
+  <data name="CaptureKeyPanel.PointerMove" xml:space="preserve"><value>Move the pointer · Shift to start a region</value></data>
+  <data name="CaptureKeyPanel.Recent" xml:space="preserve"><value>Previous · Next recent region</value></data>
+  <data name="CaptureKeyPanel.Pointer" xml:space="preserve"><value>Include · Leave out the mouse pointer</value></data>
   <data name="CaptureKeyPanel.All" xml:space="preserve"><value>Select the entire screen</value></data>
   <data name="CaptureKeyPanel.Ratio" xml:space="preserve"><value>Change aspect ratio</value></data>
   <data name="CaptureKeyPanel.Delay" xml:space="preserve"><value>Change delay</value></data>
@@ -4086,10 +4091,12 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="CaptureKeyPanel.Color" xml:space="preserve"><value>Switch to color copy</value></data>
   <data name="CaptureKeyPanel.ColorCopy" xml:space="preserve"><value>Copy color</value></data>
   <data name="CaptureKeyPanel.Text" xml:space="preserve"><value>Switch to text copy</value></data>
+  <data name="CaptureKeyPanel.ColorText" xml:space="preserve"><value>Switch to color copy · text copy</value></data>
   <data name="CaptureKeyPanel.Scroll" xml:space="preserve"><value>Switch to scrolling capture</value></data>
   <data name="CaptureKeyPanel.ScrollWindow" xml:space="preserve"><value>Scroll-capture this window</value></data>
   <data name="CaptureKeyPanel.Image" xml:space="preserve"><value>Switch to image capture</value></data>
   <data name="CaptureKeyPanel.Pin" xml:space="preserve"><value>Pin selected region</value></data>
+  <data name="CaptureKeyPanel.PinWindow" xml:space="preserve"><value>Pin this window</value></data>
   <data name="CaptureKeyPanel.ConfirmCancel" xml:space="preserve"><value>Confirm · Cancel</value></data>
   <data name="CaptureKeyPanel.Cancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="CaptureKeyPanel.Hide" xml:space="preserve"><value>Hide key panel</value></data>
@@ -5314,7 +5321,7 @@ Turn off: {0}</value></data>
   <data name="Gallery.Compare.Sync" xml:space="preserve"><value>Sync zoom and pan</value></data>
   <data name="Gallery.Compare.Mode" xml:space="preserve"><value>Compare mode</value></data>
   <data name="Gallery.Compare.View" xml:space="preserve"><value>Capture comparison</value></data>
-  <data name="Gallery.Compare.Controls" xml:space="preserve"><value>Mouse wheel: zoom · Drag: pan · Ctrl+Shift+S: swap sides · Esc: close · Arrow keys in overlay: move divider</value></data>
+  <data name="Gallery.Compare.Controls" xml:space="preserve"><value>Mouse wheel: zoom · Drag: pan · X: swap sides · Esc: close · Arrow keys in overlay: move divider</value></data>
   <data name="Gallery.Compare.LoadFailed" xml:space="preserve"><value>The images could not be loaded for comparison.</value></data>
   <data name="VideoMulticut_Split" xml:space="preserve">
     <value>Split</value>
@@ -5699,7 +5706,12 @@ Install the model?</value></data>
   <data name="CaptureRatio_Help" xml:space="preserve"><value>Lock the region's aspect ratio or place a fixed size.</value></data>
   <data name="CaptureRatio_Changed" xml:space="preserve"><value>Ratio: {0}</value></data>
   <data name="CaptureRatio_FixedSize" xml:space="preserve"><value>Fixed size {0}</value></data>
-  <data name="CaptureRatio_FixedHint" xml:space="preserve"><value>Move with the arrow keys and press Enter to confirm.</value></data>
+  <data name="CaptureRatio_FixedHint" xml:space="preserve"><value>Move by dragging or with the arrow keys, then press Enter.</value></data>
+  <data name="CaptureRecent_Position" xml:space="preserve"><value>Recent region {0}/{1}</value></data>
+  <data name="CaptureRecent_None" xml:space="preserve"><value>There are no recent regions.</value></data>
+  <data name="CapturePointer_Shown" xml:space="preserve"><value>Mouse pointer included</value></data>
+  <data name="CapturePointer_Hidden" xml:space="preserve"><value>Mouse pointer left out</value></data>
+  <data name="CapturePointer_None" xml:space="preserve"><value>There is no mouse pointer on the screen.</value></data>
   <data name="CaptureRatio_HelpLabel" xml:space="preserve"><value>Switch aspect ratio lock while selecting</value></data>
   <data name="Stamp_Name" xml:space="preserve"><value>Watermark</value></data>
   <data name="Stamp_SearchAliases" xml:space="preserve"><value>stamp logo signature watermark</value></data>
@@ -5788,16 +5800,28 @@ Install the model?</value></data>
     <value>Select entire screen</value>
   </data>
   <data name="Shortcuts.SelectionMove1" xml:space="preserve">
-    <value>Move capture area by 1 px</value>
+    <value>Move capture area by 1 px (or the pointer, without an area)</value>
   </data>
   <data name="Shortcuts.SelectionMove10" xml:space="preserve">
-    <value>Move capture area by 10 px</value>
+    <value>Move capture area by 10 px (or the pointer, without an area)</value>
   </data>
   <data name="Shortcuts.SelectionResize1" xml:space="preserve">
-    <value>Resize capture area by 1 px</value>
+    <value>Resize capture area by 1 px (or start one at the pointer)</value>
   </data>
   <data name="Shortcuts.SelectionResize10" xml:space="preserve">
-    <value>Resize capture area by 10 px</value>
+    <value>Resize capture area by 10 px (or start one at the pointer)</value>
+  </data>
+  <data name="Shortcuts.SelectionInflate1" xml:space="preserve">
+    <value>Shrink · Grow capture area by 1 px on every side</value>
+  </data>
+  <data name="Shortcuts.SelectionInflate10" xml:space="preserve">
+    <value>Shrink · Grow capture area by 10 px on every side</value>
+  </data>
+  <data name="Shortcuts.SelectionRecent" xml:space="preserve">
+    <value>Previous · Next recent capture area</value>
+  </data>
+  <data name="Shortcuts.SelectionPointer" xml:space="preserve">
+    <value>Include · Leave out the mouse pointer in this capture</value>
   </data>
   <data name="Shortcuts.LibraryCopy" xml:space="preserve">
     <value>Copy image</value>
@@ -6112,8 +6136,10 @@ Keep this in view while working in another window.</value></data>
   <data name="Batch.Count" xml:space="preserve"><value>{0}  ·  {1}</value></data>
   <data name="Batch.Cancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="Batch.Undo" xml:space="preserve"><value>Undo</value></data>
-  <data name="Batch.Hint" xml:space="preserve"><value>Drag to add or move  ·  Resize at bottom right  ·  Ctrl-drag to overlap  ·  Delete to remove  ·  F6 to move toolbar</value></data>
-  <data name="Batch.SingleHint" xml:space="preserve"><value>Drag to select  ·  Resize at bottom right  ·  F6 to move toolbar</value></data>
+  <data name="Batch.Hint" xml:space="preserve"><value>Drag to add or move  ·  Resize at bottom right  ·  Ctrl-drag to overlap
+Delete to remove  ·  Enter to save separately  ·  Ctrl+Enter to combine  ·  F6 to move toolbar</value></data>
+  <data name="Batch.SingleHint" xml:space="preserve"><value>Drag to select  ·  Resize at bottom right  ·  Enter to save first  ·  F6 to move toolbar</value></data>
+  <data name="Batch.EscapeHint" xml:space="preserve"><value>Esc again: cancel</value></data>
   <data name="Batch.Next" xml:space="preserve"><value>Capture next</value></data>
   <data name="Batch.Reset" xml:space="preserve"><value>Change area</value></data>
   <data name="Batch.Done" xml:space="preserve"><value>Done</value></data>

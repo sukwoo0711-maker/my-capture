@@ -115,7 +115,8 @@ internal sealed partial class NativeCaptureOverlay
     /// The guide names the window click as well as the drag: window selection in the capture mode. It
     /// stays through a drag, so the chip is not rebuilt under the first drag sample.
     /// </summary>
-    internal bool GuidesWindowClick => Mode == CaptureSelectorMode.Capture && UsesWindowDetection && (Selection is null || _dragging);
+    internal bool GuidesWindowClick => Mode == CaptureSelectorMode.Capture && UsesWindowDetection
+        && (Selection is null || (_dragging && _moveGrip is null));
     internal System.Drawing.Size? PresetSize
     {
         get => _presetSize;
@@ -240,6 +241,7 @@ internal sealed partial class NativeCaptureOverlay
         // End the old gesture before releasing the mouse. WM_CAPTURECHANGED and the pending
         // button-up must neither discard the parked stroke nor finish another tool's selection.
         _dragging = false;
+        _moveGrip = null;
         StopDragChromeTimer();
         SetAnchorChromeStamp(null);
         if (Handle != IntPtr.Zero && NativeSelectorInterop.GetCapture() == Handle)
@@ -280,7 +282,8 @@ internal sealed partial class NativeCaptureOverlay
         _selectedWindow = null;
         if (Selection is { } current)
         {
-            if (_dragging) SetSelection(SelectionRatios.FitDrag(_anchor, Clamp(Pointer()), FrameBounds, ratio, RecordingSelection));
+            if (_dragging && _moveGrip is null)
+                SetSelection(SelectionRatios.FitDrag(_anchor, Clamp(Pointer()), FrameBounds, ratio, RecordingSelection));
             else
             {
                 RectD source = _refitBase is { } origin && _refitResult == current ? origin : current;
@@ -288,6 +291,7 @@ internal sealed partial class NativeCaptureOverlay
                 _refitBase = source;
                 _refitResult = refit;
                 SetSelection(refit);
+                if (_moveGrip is not null) Grip(Pointer(), refit);
             }
         }
         RefreshModeBar();
@@ -301,10 +305,7 @@ internal sealed partial class NativeCaptureOverlay
         if (_closed || _copyingColor || !RatioAvailable) return false;
         CaptureGuideArea monitor = CaptureModeBarLayout.ChooseArea(ReadMonitors(), ReadCursor(), _bounds);
         if (SelectionRatios.PlaceFixed(size, monitor.Bounds, FrameBounds, RecordingSelection) is not { } placed) return false;
-        ResetRefitCycle();
-        _selectedWindow = null;
-        ClearHover();
-        SetSelection(placed);
+        Place(placed);
         ShowToast(UiText.Get("CaptureRatio_FixedHint"), FeedbackKind.Result, RatioActivity);
         return true;
     }
@@ -340,7 +341,7 @@ internal sealed partial class NativeCaptureOverlay
             case Key.PageDown when modifiers == ModifierKeys.None: return StepElement(1);
             case Key.PageUp when modifiers == ModifierKeys.None: return StepElement(-1);
             case Key.A when Mode is not (CaptureSelectorMode.Freeform or CaptureSelectorMode.Scroll) && modifiers.HasFlag(ModifierKeys.Control):
-                ResetRefitCycle(); _selectedWindow = null; ClearHover(); SetSelection(FrameBounds); return true;
+                ResetRefitCycle(); _selectedWindow = null; ClearHover(); _placed = false; SetSelection(FrameBounds); return true;
             case Key.R when RatioAvailable && modifiers is ModifierKeys.None or ModifierKeys.Shift:
                 SelectRatio(SelectionRatios.Next(Ratio)); return true;
             case Key.T when TextCaptureAvailable && modifiers is ModifierKeys.None or ModifierKeys.Shift:
@@ -351,10 +352,15 @@ internal sealed partial class NativeCaptureOverlay
                 SelectMode(Mode == CaptureSelectorMode.Scroll ? CaptureSelectorMode.Capture : CaptureSelectorMode.Scroll); return true;
             case Key.D when ScrollAvailable && CaptureModeBar.DelayApplies(Mode) && modifiers is ModifierKeys.None or ModifierKeys.Shift:
                 SelectDelay(NextDelay(_armedDelaySeconds)); return true;
-            case Key.Left or Key.Right or Key.Up or Key.Down when Mode == CaptureSelectorMode.Color:
-                NudgePointer(key, modifiers); return true;
+            case Key.M when PointerChoiceAvailable && modifiers is ModifierKeys.None or ModifierKeys.Shift:
+                TogglePointerInCapture(); return true;
+            case Key.OemComma or Key.OemPeriod when RecentRegionsAvailable && modifiers is ModifierKeys.None or ModifierKeys.Shift:
+                SelectRecentRegion(older: key == Key.OemComma); return true;
+            case Key.OemOpenBrackets or Key.OemCloseBrackets when !modifiers.HasFlag(ModifierKeys.Alt)
+                && Mode is CaptureSelectorMode.Capture or CaptureSelectorMode.Text:
+                InflateSelection(grow: key == Key.OemCloseBrackets, modifiers); return true;
             case Key.Left or Key.Right or Key.Up or Key.Down:
-                NudgeSelection(key, modifiers); return true;
+                PressArrow(key, modifiers); return true;
             default: return false;
         }
     }
@@ -368,18 +374,22 @@ internal sealed partial class NativeCaptureOverlay
         return choices[0];
     }
 
-    /// <summary>The eyedropper moves one pixel per arrow (ten with Ctrl), like a selection.</summary>
+    /// <summary>The pointer moves one pixel per arrow (ten with Ctrl), like a selection, and carries a drag along.</summary>
     internal void NudgePointer(Key key, ModifierKeys modifiers)
     {
         if (_closed) return;
-        double step = modifiers.HasFlag(ModifierKeys.Control) ? 10 : 1;
+        double step = Step(modifiers);
+        _ = Pointer();
         PointD pointer = EffectivePointer;
         double dx = key switch { Key.Left => -step, Key.Right => step, _ => 0 };
         double dy = key switch { Key.Up => -step, Key.Down => step, _ => 0 };
         var target = new PointD(Math.Clamp(pointer.X + dx, _bounds.Left, _bounds.Right - 1),
             Math.Clamp(pointer.Y + dy, _bounds.Top, _bounds.Bottom - 1));
         if (!PlaceCursor(target)) return;
-        _ = Pointer();
+        // Shift slows the mouse down; it must not scale this step or take it back.
+        _precisionPointer?.Reset();
+        PointD moved = Pointer();
+        if (_dragging) { MoveSelection(moved); return; }
         RefreshHover();
         _chrome?.Update(EffectivePointer, _selection);
     }
@@ -387,7 +397,7 @@ internal sealed partial class NativeCaptureOverlay
     internal void NudgeSelection(Key key, ModifierKeys modifiers)
     {
         if (_closed || Mode == CaptureSelectorMode.Freeform || Selection is not { } selection) return;
-        double step = modifiers.HasFlag(ModifierKeys.Control) ? 10 : 1;
+        double step = Step(modifiers);
         bool resize = modifiers.HasFlag(ModifierKeys.Shift);
         ResetRefitCycle();
         _selectedWindow = null;
@@ -413,6 +423,34 @@ internal sealed partial class NativeCaptureOverlay
             SetSelection(new RectD(selection.Left + dx, selection.Top + dy, selection.Width, selection.Height));
         }
     }
+
+    // The same screen with the pointer the other way round, once the key has asked for it.
+    private FrozenFrame? _otherFrame;
+
+    /// <summary>A recording, a scrolling capture and a colour have no pointer to choose.</summary>
+    internal bool PointerChoiceAvailable => !RecordingSelection
+        && Mode is CaptureSelectorMode.Capture or CaptureSelectorMode.Text or CaptureSelectorMode.Freeform;
+
+    /// <summary>Puts the mouse pointer into this capture or takes it out. The setting keeps its value.</summary>
+    internal void TogglePointerInCapture()
+    {
+        if (_closed || _completing || _copyingColor || _dib is not { } dib || Frame is not { } frame) return;
+        if (frame.Cursor is not { } cursor)
+        {
+            ShowToast(UiText.Get("CapturePointer_None"), FeedbackKind.Result, PointerActivity);
+            return;
+        }
+        FrozenFrame shown = _otherFrame ?? frame.WithCursorToggled();
+        _otherFrame = frame;
+        Frame = shown;
+        Int32Rect dirty = dib.ReplaceSource(shown.Bitmap, cursor.Bounds);
+        var rectangle = new NativeSelectorInterop.Rect(dirty.X, dirty.Y, dirty.Width, dirty.Height);
+        if (Handle != IntPtr.Zero) _ = NativeSelectorInterop.InvalidateRect(Handle, ref rectangle, false);
+        _chrome?.MagnifyFrame(shown);
+        ShowToast(UiText.Get(shown.ShowsCursor ? "CapturePointer_Shown" : "CapturePointer_Hidden"), FeedbackKind.Echo, PointerActivity);
+    }
+
+    private const string PointerActivity = "MyCapture.Capture.Pointer";
 
     internal async Task<string?> CopyColorAtPointerAsync(PointD? clickedPixel = null)
     {
