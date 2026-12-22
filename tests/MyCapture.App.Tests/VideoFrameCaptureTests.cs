@@ -111,6 +111,26 @@ public sealed class VideoFrameCaptureTests
     });
 
     [Fact]
+    public Task ThePlayerSavesAFrameInHangulMode() => Run(nameof(ThePlayerSavesAFrameInHangulMode), () =>
+    {
+        using var fixture = new Fixture();
+        GalleryVideoPlayerWindow player = fixture.Player();
+        try
+        {
+            player.Show();
+            player.UpdateLayout();
+            player.KeyModifiersForTest = ModifierKeys.Shift;
+            KeyEventArgs key = EditorKeysTests.KeyArgs(player, Key.S, ime: true, Keyboard.PreviewKeyDownEvent);
+            player.RaiseEvent(key);
+            Assert.True(key.Handled);
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            while (fixture.Saved.Count == 0 && DateTime.UtcNow < deadline) Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+            Assert.Single(fixture.Saved);
+        }
+        finally { player.Close(); }
+    });
+
+    [Fact]
     public Task BothShortcutsIgnoreTypingRepeatAndUnavailableMedia() => Run(nameof(BothShortcutsIgnoreTypingRepeatAndUnavailableMedia), () =>
     {
         using var fixture = new Fixture();

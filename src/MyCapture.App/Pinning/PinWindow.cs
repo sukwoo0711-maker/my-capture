@@ -1723,8 +1723,9 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         }
 
         RefreshDragShift(e.Key);
-        // Text controls consume Copy and navigation before the bubbling window handler.
-        if (IsTextSelectionMode) HandleKeyDown(e, Keyboard.Modifiers);
+        // Text controls consume Copy and navigation before the bubbling window handler, and WPF passes a
+        // letter typed in Hangul mode on to the input method after this stage.
+        if (IsTextSelectionMode || e.Key == Key.ImeProcessed) HandleKeyDown(e, Keyboard.Modifiers);
     }
 
     protected override void OnPreviewKeyUp(KeyEventArgs e)
@@ -1744,7 +1745,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     {
         // Holding Escape must not turn a cancellation into a second press that closes the pin.
         if (e.Key is Key.Escape or Key.F5 && e.IsRepeat) { e.Handled = true; return; }
-        if (HandleKey(e.Key, modifiers)) e.Handled = true;
+        if (HandleKey(ShortcutInput.Resolve(e.Key, e.ImeProcessedKey, textInputFocused: false), modifiers)) e.Handled = true;
     }
 
     /// <summary>The pin's keys, for either host; true when the key was a pin command.</summary>

@@ -45,6 +45,21 @@ public sealed class NativeSelectorInputTests
     });
 
     [Fact]
+    public void LettersPressedInHangulModeStayCommands() => StaTestHost.Run(() =>
+    {
+        using var overlay = Create();
+        // The window takes no text, so it is out of the input method and a letter starts no composition.
+        Assert.Equal(IntPtr.Zero, ImmGetContext(overlay.Handle));
+        // An input method that takes the key all the same leaves only its scan code.
+        _ = SendMessage(overlay.Handle, 0x0100, new IntPtr(0xE5), new IntPtr(0x0021_0001)); // F
+        Assert.Equal(CaptureSelectorMode.Freeform, overlay.Mode);
+        _ = SendMessage(overlay.Handle, 0x0100, new IntPtr(0xE5), new IntPtr(0x0021_0001));
+        Assert.Equal(CaptureSelectorMode.Capture, overlay.Mode);
+        _ = SendMessage(overlay.Handle, 0x0100, new IntPtr(0xE5), new IntPtr(0x0001_0001)); // Esc
+        Assert.True(overlay.IsClosed);
+    });
+
+    [Fact]
     public void RatioKeysLeaveControlAndAltChordsAloneAndShiftRCycles() => StaTestHost.Run(() =>
     {
         using var overlay = Create();
@@ -391,4 +406,7 @@ public sealed class NativeSelectorInputTests
 
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("imm32.dll")]
+    private static extern IntPtr ImmGetContext(IntPtr hwnd);
 }
