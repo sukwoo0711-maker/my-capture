@@ -1743,6 +1743,10 @@ This cannot be undone.</value>
   <data name="Pin_CopyColumnsDone" xml:space="preserve">
     <value>{0} columns copied</value>
   </data>
+  <data name="Pin_SelectTextCell" xml:space="preserve"><value>Select text: copy cell</value></data>
+  <data name="Pin_SelectTextRows" xml:space="preserve"><value>Select text: select rows</value></data>
+  <data name="Pin_SelectTextColumns" xml:space="preserve"><value>Select text: select columns</value></data>
+  <data name="Pin_SelectTextAll" xml:space="preserve"><value>Select text: select all</value></data>
   <data name="Pin_SelectTextTableLimit" xml:space="preserve">
     <value>Showing the first {0} rows and {1} columns. Long cells are shortened for display but copied in full. Press Ctrl+A, then Ctrl+C to copy the whole original text exactly.</value>
   </data>
@@ -5738,6 +5742,32 @@ Install the model?</value></data>
   <data name="Shortcuts.Drag" xml:space="preserve">
     <value>Mouse drag</value>
   </data>
+  <data name="Shortcuts.PreviewBrowse" xml:space="preserve"><value>Preview: previous or next image</value></data>
+  <data name="Shortcuts.PreviewEdit" xml:space="preserve"><value>Preview: edit</value></data>
+  <data name="Shortcuts.PreviewPin" xml:space="preserve"><value>Preview: pin to screen</value></data>
+  <data name="Shortcuts.PreviewCopy" xml:space="preserve"><value>Preview: copy image</value></data>
+  <data name="Shortcuts.PreviewZoom" xml:space="preserve"><value>Preview: zoom in or out</value></data>
+  <data name="Shortcuts.PreviewFit" xml:space="preserve"><value>Preview: fit to window</value></data>
+  <data name="Shortcuts.PreviewActual" xml:space="preserve"><value>Preview: original size</value></data>
+  <data name="Shortcuts.PreviewClose" xml:space="preserve"><value>Preview: close</value></data>
+  <data name="Shortcuts.CompareSwap" xml:space="preserve"><value>Compare: swap sides</value></data>
+  <data name="Shortcuts.CompareDivider" xml:space="preserve"><value>Compare: move divider in overlay</value></data>
+  <data name="Shortcuts.CompareClose" xml:space="preserve"><value>Compare: close</value></data>
+  <data name="Shortcuts.OcrCopy" xml:space="preserve"><value>Text recognition: copy</value></data>
+  <data name="Shortcuts.OcrExport" xml:space="preserve"><value>Text recognition: export text</value></data>
+  <data name="Shortcuts.OcrClose" xml:space="preserve"><value>Text recognition: close</value></data>
+  <data name="Shortcuts.BatchSave" xml:space="preserve"><value>Multiple regions: save separately</value></data>
+  <data name="Shortcuts.BatchCombine" xml:space="preserve"><value>Multiple regions: combine</value></data>
+  <data name="Shortcuts.BatchDelete" xml:space="preserve"><value>Multiple regions: delete selected region</value></data>
+  <data name="Shortcuts.BatchUndo" xml:space="preserve"><value>Multiple regions: undo</value></data>
+  <data name="Shortcuts.BatchToolbar" xml:space="preserve"><value>Multiple regions: move toolbar</value></data>
+  <data name="Shortcuts.BatchCancel" xml:space="preserve"><value>Multiple regions: cancel</value></data>
+  <data name="Shortcuts.VideoEnds" xml:space="preserve"><value>Go to the start or end of the retained video</value></data>
+  <data name="Shortcuts.VideoJump" xml:space="preserve"><value>Jump backward or forward</value></data>
+  <data name="Shortcuts.VideoEditLayer" xml:space="preserve"><value>Edit selected layer</value></data>
+  <data name="Shortcuts.VideoDelete" xml:space="preserve"><value>Delete selected segment or layer</value></data>
+  <data name="Shortcuts.VideoTimelineZoom" xml:space="preserve"><value>Zoom detailed timeline in or out</value></data>
+  <data name="Shortcuts.VideoCancel" xml:space="preserve"><value>Cancel saving or exporting</value></data>
   <data name="CaptureEntry.NewCapture" xml:space="preserve"><value>New capture</value></data>
   <data name="CaptureEntry.MoreOptions" xml:space="preserve"><value>More capture options</value></data>
   <data name="CaptureEntry.Region" xml:space="preserve"><value>Region capture</value></data>
@@ -5814,7 +5844,14 @@ Install the model?</value></data>
   <data name="Pin_ShiftDragGesture" xml:space="preserve"><value>Shift+Drag</value></data>
   <data name="Pin_ZoomStopHelp" xml:space="preserve"><value>Zoom · stop at 100%</value></data>
   <data name="Pin_ZoomGesture" xml:space="preserve"><value>Wheel / + / -</value></data>
-  <data name="Pin_OrganizeHelp" xml:space="preserve"><value>Shift+double-click collapses or expands the pin. Hold Shift while dragging to bypass snapping. Wheel and + or - zoom steps stop once at 100%.</value></data>
+  <data name="Pin_ZoomActual" xml:space="preserve"><value>100% zoom</value></data>
+  <data name="Pin_OpacityGesture" xml:space="preserve"><value>Ctrl+Wheel</value></data>
+  <data name="Pin_OpacitySearchAliases" xml:space="preserve"><value>transparency transparent translucent see-through</value></data>
+  <data name="Pin_ResetView" xml:space="preserve"><value>Reset zoom and opacity</value></data>
+  <data name="Pin_MiddleClickGesture" xml:space="preserve"><value>Middle-click</value></data>
+  <data name="Pin_Move1" xml:space="preserve"><value>Move pin by 1 px</value></data>
+  <data name="Pin_Move10" xml:space="preserve"><value>Move pin by 10 px</value></data>
+  <data name="Pin_OrganizeHelp" xml:space="preserve"><value>Shift+double-click collapses or expands the pin. Hold Shift while dragging to bypass snapping. Wheel and + or - zoom steps stop once at 100%. Middle-click resets zoom and opacity.</value></data>
   <data name="CaptureKeyPanel.ElementKeys" xml:space="preserve"><value>Wheel</value></data>
   <data name="CaptureKeyPanel.ElementDepth" xml:space="preserve"><value>Select an element in the window (PgDn · PgUp)</value></data>
   <data name="CaptureGuide2_ClickElement" xml:space="preserve"><value>Click: Capture element · Wheel: Widen or narrow</value></data>

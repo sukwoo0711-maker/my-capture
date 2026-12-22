@@ -1743,6 +1743,10 @@
   <data name="Pin_CopyColumnsDone" xml:space="preserve">
     <value>열 {0}개 복사됨</value>
   </data>
+  <data name="Pin_SelectTextCell" xml:space="preserve"><value>글자 선택: 칸 복사</value></data>
+  <data name="Pin_SelectTextRows" xml:space="preserve"><value>글자 선택: 행 선택</value></data>
+  <data name="Pin_SelectTextColumns" xml:space="preserve"><value>글자 선택: 열 선택</value></data>
+  <data name="Pin_SelectTextAll" xml:space="preserve"><value>글자 선택: 모두 선택</value></data>
   <data name="Pin_SelectTextTableLimit" xml:space="preserve">
     <value>처음 {0}개 행과 {1}개 열까지 표시합니다. 긴 셀은 줄여 표시하지만 복사하면 전체 값이 복사됩니다. Ctrl+A를 누른 뒤 Ctrl+C를 누르면 전체 원문을 그대로 복사합니다.</value>
   </data>
@@ -5738,6 +5742,32 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Shortcuts.Drag" xml:space="preserve">
     <value>마우스로 끌기</value>
   </data>
+  <data name="Shortcuts.PreviewBrowse" xml:space="preserve"><value>미리보기: 이전·다음 이미지</value></data>
+  <data name="Shortcuts.PreviewEdit" xml:space="preserve"><value>미리보기: 편집</value></data>
+  <data name="Shortcuts.PreviewPin" xml:space="preserve"><value>미리보기: 핀으로 띄우기</value></data>
+  <data name="Shortcuts.PreviewCopy" xml:space="preserve"><value>미리보기: 이미지 복사</value></data>
+  <data name="Shortcuts.PreviewZoom" xml:space="preserve"><value>미리보기: 확대·축소</value></data>
+  <data name="Shortcuts.PreviewFit" xml:space="preserve"><value>미리보기: 화면에 맞춤</value></data>
+  <data name="Shortcuts.PreviewActual" xml:space="preserve"><value>미리보기: 원본 크기</value></data>
+  <data name="Shortcuts.PreviewClose" xml:space="preserve"><value>미리보기: 닫기</value></data>
+  <data name="Shortcuts.CompareSwap" xml:space="preserve"><value>비교: 좌우 교환</value></data>
+  <data name="Shortcuts.CompareDivider" xml:space="preserve"><value>비교: 겹쳐 보기 구분선 이동</value></data>
+  <data name="Shortcuts.CompareClose" xml:space="preserve"><value>비교: 닫기</value></data>
+  <data name="Shortcuts.OcrCopy" xml:space="preserve"><value>텍스트 인식: 복사</value></data>
+  <data name="Shortcuts.OcrExport" xml:space="preserve"><value>텍스트 인식: 텍스트 내보내기</value></data>
+  <data name="Shortcuts.OcrClose" xml:space="preserve"><value>텍스트 인식: 닫기</value></data>
+  <data name="Shortcuts.BatchSave" xml:space="preserve"><value>다중 영역: 각각 저장</value></data>
+  <data name="Shortcuts.BatchCombine" xml:space="preserve"><value>다중 영역: 합치기</value></data>
+  <data name="Shortcuts.BatchDelete" xml:space="preserve"><value>다중 영역: 선택한 영역 삭제</value></data>
+  <data name="Shortcuts.BatchUndo" xml:space="preserve"><value>다중 영역: 실행 취소</value></data>
+  <data name="Shortcuts.BatchToolbar" xml:space="preserve"><value>다중 영역: 도구 이동</value></data>
+  <data name="Shortcuts.BatchCancel" xml:space="preserve"><value>다중 영역: 취소</value></data>
+  <data name="Shortcuts.VideoEnds" xml:space="preserve"><value>유지할 동영상의 시작·끝으로 이동</value></data>
+  <data name="Shortcuts.VideoJump" xml:space="preserve"><value>앞뒤로 크게 이동</value></data>
+  <data name="Shortcuts.VideoEditLayer" xml:space="preserve"><value>선택한 레이어 편집</value></data>
+  <data name="Shortcuts.VideoDelete" xml:space="preserve"><value>선택한 구간·레이어 삭제</value></data>
+  <data name="Shortcuts.VideoTimelineZoom" xml:space="preserve"><value>세부 타임라인 확대·축소</value></data>
+  <data name="Shortcuts.VideoCancel" xml:space="preserve"><value>저장·내보내기 취소</value></data>
   <data name="CaptureEntry.NewCapture" xml:space="preserve"><value>새 캡처</value></data>
   <data name="CaptureEntry.MoreOptions" xml:space="preserve"><value>캡처 방법 더 보기</value></data>
   <data name="CaptureEntry.Region" xml:space="preserve"><value>영역 캡처</value></data>
@@ -5814,7 +5844,14 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Pin_ShiftDragGesture" xml:space="preserve"><value>Shift+드래그</value></data>
   <data name="Pin_ZoomStopHelp" xml:space="preserve"><value>확대·축소 · 100%에서 정지</value></data>
   <data name="Pin_ZoomGesture" xml:space="preserve"><value>휠 / + / -</value></data>
-  <data name="Pin_OrganizeHelp" xml:space="preserve"><value>Shift+더블클릭으로 핀을 접거나 펼칩니다. 끌 때 Shift를 누르면 붙이기를 잠시 끕니다. 휠과 +·- 키의 확대·축소는 100%에서 한 번 멈춥니다.</value></data>
+  <data name="Pin_ZoomActual" xml:space="preserve"><value>배율 100%</value></data>
+  <data name="Pin_OpacityGesture" xml:space="preserve"><value>Ctrl+휠</value></data>
+  <data name="Pin_OpacitySearchAliases" xml:space="preserve"><value>투명도 투명하게 반투명 비치게</value></data>
+  <data name="Pin_ResetView" xml:space="preserve"><value>배율과 불투명도 되돌리기</value></data>
+  <data name="Pin_MiddleClickGesture" xml:space="preserve"><value>가운데 클릭</value></data>
+  <data name="Pin_Move1" xml:space="preserve"><value>핀 1px 이동</value></data>
+  <data name="Pin_Move10" xml:space="preserve"><value>핀 10px 이동</value></data>
+  <data name="Pin_OrganizeHelp" xml:space="preserve"><value>Shift+더블클릭으로 핀을 접거나 펼칩니다. 끌 때 Shift를 누르면 붙이기를 잠시 끕니다. 휠과 +·- 키의 확대·축소는 100%에서 한 번 멈춥니다. 가운데 클릭은 배율과 불투명도를 되돌립니다.</value></data>
   <data name="CaptureKeyPanel.ElementKeys" xml:space="preserve"><value>휠</value></data>
   <data name="CaptureKeyPanel.ElementDepth" xml:space="preserve"><value>창 안 요소 선택 (PgDn · PgUp)</value></data>
   <data name="CaptureGuide2_ClickElement" xml:space="preserve"><value>클릭: 요소 캡처 · 휠: 범위 조절</value></data>

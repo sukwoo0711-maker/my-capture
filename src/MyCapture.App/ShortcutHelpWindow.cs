@@ -9,6 +9,7 @@ using MyCapture.App.Settings;
 using MyCapture.App.Themes;
 using MyCapture.App.Capture;
 using MyCapture.Core.Settings;
+using MyCapture.Platform.Display;
 
 namespace MyCapture.App;
 
@@ -95,20 +96,37 @@ internal sealed class ShortcutHelpWindow : Window
                     ("Text_66BA5DCDA810", Display(keys.OpenLibrary)), ("Text_36458FABBDBB", Display(keys.CaptureWindow)),
                     ("Text_254C836B9ED2", Display(keys.CaptureFullScreen)), ("Hotkey.Scroll", Display(keys.ScrollingCapture)), ("Hotkey.Delay", Display(keys.DelayedCapture)),
                     ("QuickAccess.Title", ShortcutCatalog.Hints(ShortcutScope.QuickAccess, "Activate")), ("TextCapture_Title", Display(keys.CaptureText)),
-                    .. CatalogRows(ShortcutScope.Selector)]),
+                    .. CatalogRows(ShortcutScope.Selector), .. CatalogRows(ShortcutScope.Batch)]),
                 ("Help.Annotation", [.. CatalogRows(ShortcutScope.Annotation), ("EditorFlow_PinHint", Display(keys.PasteToScreen)), .. CatalogRows(ShortcutScope.Crop)]),
-                ("Workspace.Library", CatalogRows(ShortcutScope.Library)),
+                ("Workspace.Library", [.. CatalogRows(ShortcutScope.Library), .. CatalogRows(ShortcutScope.Preview),
+                    .. CatalogRows(ShortcutScope.Compare), .. CatalogRows(ShortcutScope.Ocr)]),
                 ("Help.Video", [("Help.Play", ShortcutCatalog.Hints(ShortcutScope.Video, "Play")), ("Help.Frame", FrameStepKeys),
+                    ("Shortcuts.VideoJump", ShortcutCatalog.Hints(ShortcutScope.Video, "Previous", "Next")),
+                    ("Shortcuts.VideoEnds", ShortcutCatalog.Hints(ShortcutScope.Video, "First", "Last")),
+                    ("VideoEditorUx_Trim", ShortcutCatalog.Hints(ShortcutScope.Video, "Trim")),
                     ("Video.TrimIn", ShortcutCatalog.Hints(ShortcutScope.Video, "In")), ("Video.TrimOut", ShortcutCatalog.Hints(ShortcutScope.Video, "Out")),
+                    ("VideoMulticut_Split", ShortcutCatalog.Hints(ShortcutScope.Video, "Split")),
+                    ("VideoEditorUx_AddText", ShortcutCatalog.Hints(ShortcutScope.Video, "AddText")),
+                    ("VideoEditorUx_FrameImageEdit", ShortcutCatalog.Hints(ShortcutScope.Video, "FrameEdit")),
+                    ("Shortcuts.VideoEditLayer", ShortcutCatalog.Hints(ShortcutScope.Video, "EditLayer")),
+                    ("Shortcuts.VideoDelete", ShortcutCatalog.Hints(ShortcutScope.Video, "DeleteLayer")),
+                    ("Shortcuts.Undo", ShortcutCatalog.Hints(ShortcutScope.Video, "Undo")), ("Shortcuts.Redo", ShortcutCatalog.Hints(ShortcutScope.Video, "Redo")),
+                    ("Shortcuts.VideoTimelineZoom", ShortcutCatalog.Hints(ShortcutScope.Video, "ZoomIn", "ZoomOut")),
                     ("Help.Gif", ShortcutCatalog.Hints(ShortcutScope.Video, "Gif")),
                     ("VideoFrame_Save", ShortcutCatalog.Hints(ShortcutScope.Video, "SaveFrame")),
                     ("MediaExport_SaveEdits", ShortcutCatalog.Hints(ShortcutScope.Video, "Save")),
-                    ("MediaExport_ExportFormats", ShortcutCatalog.Hints(ShortcutScope.Video, "Export"))]),
+                    ("MediaExport_ExportFormats", ShortcutCatalog.Hints(ShortcutScope.Video, "Export")),
+                    ("Shortcuts.VideoCancel", ShortcutCatalog.Hints(ShortcutScope.Video, "Cancel"))]),
                 ("Text_33EFD44366A7", [("Text_1FBCF51E2FF5", Display(keys.PasteToScreen)), ("Text_4FED89116C1F", Display(keys.HideAllPins)),
                     ("Onboard_PinAllowClickThrough", Display(keys.ToggleClickThrough)), ("Onboard_TrayReopenPin", Display(keys.RestoreClosedPin)),
                     ("QuickAccess.Copy", ShortcutCatalog.Hints(ShortcutScope.Pin, "Copy")),
                     ("Text_976A6C92B870", UiText.Get("Text_C7011B8D345C")),
                     ("Pin_SelectText", ShortcutCatalog.Hints(ShortcutScope.Pin, "SelectText")),
+                    ("Pin_SelectTextCell", UiText.Get("Text_C7011B8D345C")),
+                    ("Pin_SelectTextRows", ShortcutCatalog.Hints(ShortcutScope.Pin, "SelectRows")),
+                    ("Pin_SelectTextColumns", ShortcutCatalog.Hints(ShortcutScope.Pin, "SelectColumns")),
+                    ("Pin_SelectTextAll", ShortcutCatalog.Hints(ShortcutScope.Pin, "SelectAll")),
+                    ("Onboard_PinOpacity", $"{UiText.Get("Pin_OpacityGesture")} / {ShortcutCatalog.Hints(ShortcutScope.Pin, "Opacity")}"),
                     ("QuickAccess.Edit", ShortcutCatalog.Hints(ShortcutScope.Pin, "Edit")),
                     ("Pin_CollapseToggle", UiText.Get("Pin_CollapseGesture")),
                     ("Pin_ExpandCollapsed", UiText.Get("Pin_DoubleClickGesture")),
@@ -117,7 +135,11 @@ internal sealed class ShortcutHelpWindow : Window
                     ("Pin_UndoRefresh", ShortcutCatalog.Hints(ShortcutScope.Pin, "UndoRecapture")),
                     ("Pin_SnapBypass", UiText.Get("Pin_ShiftDragGesture")),
                     ("Pin_ZoomStopHelp", UiText.Get("Pin_ZoomGesture")),
-                    ("QuickAccess.Save", ShortcutCatalog.Hints(ShortcutScope.Pin, "Save")), ("Dialog.Close", ShortcutCatalog.Hints(ShortcutScope.Pin, "Close"))]),
+                    ("Pin_ZoomActual", ShortcutCatalog.Hints(ShortcutScope.Pin, "ZoomActual")),
+                    ("Pin_ResetView", UiText.Get("Pin_MiddleClickGesture")),
+                    ("Pin_Move1", ShortcutCatalog.Hints(ShortcutScope.Pin, "Move")), ("Pin_Move10", ShortcutCatalog.Hints(ShortcutScope.Pin, "MoveFast")),
+                    ("QuickAccess.Save", ShortcutCatalog.Hints(ShortcutScope.Pin, "Save")), ("Text_57950AFF46BC", ShortcutCatalog.Hints(ShortcutScope.Pin, "SaveAs")),
+                    ("Dialog.Close", ShortcutCatalog.Hints(ShortcutScope.Pin, "Close"))]),
                 ("Help.QuickAccess", CatalogRows(ShortcutScope.QuickAccess)),
             ];
             var matches = new List<(string Search, FrameworkElement Row)>();
@@ -226,8 +248,23 @@ internal sealed class ShortcutHelpWindow : Window
         if (!CanShowHelp()) return;
         if (_open is not null) { _open.Activate(); return; }
         _open = new ShortcutHelpWindow();
+        // CenterScreen opens on the screen with the pointer.
+        MonitorInfo monitor = MonitorEnumerator.GetFromCursor();
+        _open.FitToWorkArea(new Size(monitor.WorkArea.Width / monitor.ScaleFactor, monitor.WorkArea.Height / monitor.ScaleFactor));
         _open.Closed += (_, _) => _open = null;
         _open.Show();
+    }
+
+    /// <summary>
+    /// Shrinks the window to a work area it does not fit in, so its title bar and its last rows stay on the screen: it
+    /// cannot be resized. The rows scroll.
+    /// </summary>
+    internal void FitToWorkArea(Size workArea)
+    {
+        MinWidth = Math.Min(MinWidth, workArea.Width);
+        MinHeight = Math.Min(MinHeight, workArea.Height);
+        Width = Math.Min(Width, workArea.Width);
+        Height = Math.Min(Height, workArea.Height);
     }
 
     internal static void OnWindowKey(object sender, KeyEventArgs e)
