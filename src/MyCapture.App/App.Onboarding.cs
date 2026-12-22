@@ -39,6 +39,7 @@ public partial class App
                 MonitorProvider = PracticeMonitorProviderForTest,
                 StartAtSignIn = replay ? settings.General.LaunchAtLogin : null,
                 UseAccurateOcr = replay ? OcrQualityProfile.UseNeuralModel(settings.Ocr.Quality) : null,
+                TextScale = Themes.TextScale.Current,
             });
         _onboardingWindow = welcome;
         void RefreshShortcuts()

@@ -121,6 +121,8 @@ internal static class ThemeService
         }
 
         _pendingSystemRefresh = ScheduleSystemThemeRefresh(app.Dispatcher, app.Resources, () => IsSystemHighContrast);
+        // Windows announces its text size the same way. It is read on its own, whatever the palette pass finds.
+        _ = app.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(TextScale.Refresh));
     }
 
     // Read the system palette after WPF has processed its system-color notifications.

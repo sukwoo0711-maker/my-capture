@@ -137,7 +137,7 @@ internal sealed partial class GalleryWindow
             if (density == ToolbarDensity.Compact) button.Margin = new Thickness(1, 0, 1, 0);
             else button.ClearValue(MarginProperty);
         }
-        SelectionCountLabel.Width = density == ToolbarDensity.Compact ? CompactCountWidth() : 96;
+        SelectionCountLabel.Width = density == ToolbarDensity.Compact ? CompactCountWidth() : 96 * TextScale.Current;
         SelectionCountLabel.ToolTip = density == ToolbarDensity.Compact ? _viewModel.SelectionText : null;
         // No narrower than the longest choice (at 112 DIP English showed "Newest firs") unless the compact bar
         // still does not fit; see FitContentToolbar.

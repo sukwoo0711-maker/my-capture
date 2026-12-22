@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Pinning;
 using MyCapture.App.Settings;
+using MyCapture.App.Themes;
 using MyCapture.Core.Settings;
 using MyCapture.Core.Storage;
 using MyCapture.Platform.Shell;
@@ -188,6 +189,25 @@ public sealed class PracticeShellTests
             Assert.Equal(PracticeStep.A3, guide.Session.Step);
         }
         finally { guide.Close(); }
+    });
+
+    [Theory]
+    [InlineData(100, 1)]
+    [InlineData(150, 1.5)]
+    [InlineData(225, 1.5)]
+    public void TheGuideOpensAtTheWindowsTextSize(int percentage, double scale) => StaTestHost.Run(() =>
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var app = (App)RuntimeHelpers.GetUninitializedObject(typeof(App));
+        typeof(App).GetField("_settings", flags)!.SetValue(app, new AppSettings());
+        TextScale.ReaderForTest = () => percentage;
+        try
+        {
+            var guide = (WelcomeWindow)typeof(App).GetMethod("CreatePracticeWindow", flags)!.Invoke(app, [false, false, false, false, true])!;
+            try { Assert.Equal(TypeScale.Body * scale, guide.SkipButton.FontSize); }
+            finally { guide.Close(); }
+        }
+        finally { TextScale.ReaderForTest = null; }
     });
 
     [Theory]
