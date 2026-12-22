@@ -13,6 +13,29 @@ using MyCapture.Platform.Imaging;
 
 namespace MyCapture.App.Editing;
 
+/// <summary>How the automatic copy of a capture ended.</summary>
+internal enum CaptureCopyResult
+{
+    /// <summary>The clipboard did not take the capture.</summary>
+    Failed,
+
+    Copied,
+
+    /// <summary>Something copied after the capture is on the clipboard and stays there. Nothing failed.</summary>
+    KeptNewer,
+}
+
+internal static class CaptureCopyResultText
+{
+    /// <summary>What a saved capture's receipt says of the clipboard; a copy that failed has its own notice.</summary>
+    internal static string ReceiptText(this CaptureCopyResult copied) => UiText.Get(copied switch
+    {
+        CaptureCopyResult.Copied => "Capture.CopiedAndSaved",
+        CaptureCopyResult.KeptNewer => "Capture.SavedCopyKept",
+        _ => "Capture.Saved",
+    });
+}
+
 /// <summary>
 /// Executes an editor commit: flatten, persist into the queue, and perform whatever
 /// clipboard/export the chosen <see cref="EditorCommitAction"/> requires.
@@ -111,6 +134,10 @@ internal sealed class CaptureCommitService
 
     internal bool IsRecordBeingWritten(Guid recordId) => _persistence.IsWriteInProgress(recordId);
 
+    internal bool IsRecordSaving(Guid recordId) => _persistence.IsSaving(recordId);
+
+    internal bool IsRecordInEditor(Guid recordId) => _persistence.HasEditSession(recordId);
+
     internal CaptureEditSession BeginEditSession(CaptureRecord record) =>
         new(record, _persistence.AcquireEditLease(record.Id));
 
@@ -120,24 +147,36 @@ internal sealed class CaptureCommitService
     /// persistence in every after-capture mode, independently of quick-save preferences
     /// and later editor actions.
     /// </summary>
-    internal async Task<bool> CopyCapturedRegionAsync(BitmapSource capturedBitmap, string? sourceWindowTitle = null,
+    /// <param name="requestedAt">
+    /// The clipboard version the copy may replace; a newer copy by the user or another app is kept.
+    /// Null takes the version at the call.
+    /// </param>
+    internal async Task<CaptureCopyResult> CopyCapturedRegionAsync(BitmapSource capturedBitmap, string? sourceWindowTitle = null,
         bool? showSourceWindowTitle = null, string? sourcePageUrl = null, CaptureProvenance? provenance = null,
-        Task<CaptureProvenance>? pendingProvenance = null, CapturePng? png = null, Action<uint>? copiedToClipboard = null)
+        Task<CaptureProvenance>? pendingProvenance = null, CapturePng? png = null, Action<uint>? copiedToClipboard = null,
+        uint? requestedAt = null)
     {
         ArgumentNullException.ThrowIfNull(capturedBitmap);
 
         try
         {
             Task<BitmapSource> rendering = RenderCapturedImageAsync(capturedBitmap, sourceWindowTitle, showSourceWindowTitle, png);
+            bool keptNewer = false;
             bool copied = _copyOverride is null
-                ? await ClipboardImageService.CopyCaptureAsync(rendering, sourcePageUrl, provenance, pendingProvenance, png, copiedToClipboard)
+                ? await ClipboardImageService.CopyCaptureAsync(rendering, sourcePageUrl, provenance, pendingProvenance, png,
+                    copiedToClipboard, requestedAt, keptNewer: () => keptNewer = true)
                 : await _copyOverride(await rendering, sourcePageUrl);
+            if (keptNewer)
+            {
+                _log.LogInformation("Automatic captured-region copy left a newer copy on the clipboard");
+                return CaptureCopyResult.KeptNewer;
+            }
             if (!copied)
             {
                 _log.LogWarning("Automatic captured-region clipboard copy failed");
             }
 
-            return copied;
+            return copied ? CaptureCopyResult.Copied : CaptureCopyResult.Failed;
         }
         catch (Exception ex) when (ex is IOException
                                    or COMException
@@ -149,7 +188,7 @@ internal sealed class CaptureCommitService
             // Persistence and clipboard integration are deliberately separate at the caller.
             // A clipboard fault must never turn a successful capture into a failed or missing one.
             _log.LogWarning(ex, "Automatic captured-region clipboard copy threw");
-            return false;
+            return CaptureCopyResult.Failed;
         }
     }
 
@@ -186,6 +225,7 @@ internal sealed class CaptureCommitService
             throw new ArgumentException("The edit session belongs to a different capture.", nameof(editSession));
         }
         editSession?.ThrowIfDisposed();
+        result.CommitFailure = null;
         result.SaveCompleted = false;
         result.SavedImage = null;
         result.ClipboardCopyFailed = false;
@@ -194,15 +234,36 @@ internal sealed class CaptureCommitService
         // export naming; it must not bypass the create/persist callback below.
         CaptureRecord? exportRecord = record ?? namingRecord;
 
+        string? sourceWindowTitle = (result.ShowSourceWindowTitle ?? _settings().Export.ShowSourceWindowTitle)
+            ? result.SourceWindowTitle ?? exportRecord?.SourceWindowTitle
+            : null;
+        bool titleVisible = !string.IsNullOrWhiteSpace(sourceWindowTitle);
+        if (result.Action == EditorCommitAction.Done && !replaceOriginal && record is not null
+            && result.UnchangedSavedCapture is { } priorSave && priorSave.Id == record.Id
+            && priorSave.Revision == record.ContentRevision && editSession?.ExpectedContentRevision == priorSave.Revision
+            && TitleMatches(record, result.Document, sourceWindowTitle))
+        {
+            // No save receipt or indexing event: this generation is already in the library.
+            var stored = await _persistence.ReadCurrentRenderAsync(record, priorSave.Revision,
+                result.Document.IsEmpty && !titleVisible ? result.SelectedBitmap : null);
+            if (stored is not null)
+            {
+                result.SaveCompleted = true;
+                result.SavedImage = new SavedCaptureImage(stored, record.Id, priorSave.Revision);
+                bool copied = await CopyEditedImageAsync(stored, "Done", result, record,
+                    new CapturePng(stored, record.SourcePageUrl));
+                if (copied) result.CopiedToClipboard?.Invoke();
+                return copied;
+            }
+        }
+
         AnnotationDocument snapshot = CreatePersistenceSnapshot(result.Document);
+        snapshot.RenderedSourceTitle = titleVisible;
         // A replaced original already contains the transform. Ordinary edits keep original.png intact.
         snapshot.SourceQuarterTurns = replaceOriginal ? 0 : result.RotationTurns;
         snapshot.SourceCropOrigin = replaceOriginal ? default : result.CropOrigin;
         // An open editor keeps the option it previews; re-opening a library capture reads
         // the current preference again. Always draw over original pixels, never a prior result.
-        string? sourceWindowTitle = (result.ShowSourceWindowTitle ?? _settings().Export.ShowSourceWindowTitle)
-            ? result.SourceWindowTitle ?? exportRecord?.SourceWindowTitle
-            : null;
         BitmapSource flattened = await StaThreadTask.RunAsync(
             () => Flatten(result.SelectedBitmap, snapshot, result.ImageAssetBitmaps, sourceWindowTitle),
             "MyCapture annotation renderer");
@@ -353,6 +414,14 @@ internal sealed class CaptureCommitService
         }
     }
 
+    private static bool TitleMatches(CaptureRecord record, AnnotationDocument document, string? title)
+    {
+        if (string.IsNullOrWhiteSpace(record.SourceWindowTitle) && string.IsNullOrWhiteSpace(title)) return true;
+        bool? saved = record.ContentRevision == 0 ? record.InitialRenderShowsSourceWindowTitle : document.RenderedSourceTitle;
+        return saved == !string.IsNullOrWhiteSpace(title)
+            && (saved != true || string.Equals(title, record.SourceWindowTitle, StringComparison.Ordinal));
+    }
+
     private bool CompleteCommit(CaptureRecord? savedRecord, EditorCommitAction action, bool succeeded)
     {
         if (succeeded && savedRecord is not null && IsFinishingCommit(action))
@@ -445,6 +514,7 @@ internal sealed class CaptureCommitService
             admitted,
             png);
         editSession?.AdvanceTo(record.ContentRevision);
+        result.Document.RenderedSourceTitle = snapshot.RenderedSourceTitle;
         result.SavedImage = new SavedCaptureImage(flattened, record.Id, record.ContentRevision);
         return record;
     }
@@ -497,12 +567,13 @@ internal sealed class CaptureCommitService
     {
         try
         {
-            long bytes = await Task.Run(() =>
+            // A smaller copy is drawn with WPF, which the thread that drew it never gives back.
+            long bytes = await StaThreadTask.RunAsync(() =>
             {
                 byte[] bytes = ImageExportEncoder.EncodePngCopy(flattened, options, sourcePageUrl);
                 AtomicFile.WriteExportBytes(path, bytes);
                 return bytes.LongLength;
-            });
+            }, "MyCapture image export");
             _log.LogInformation("Saved {Bytes} bytes to {Path}", bytes, path);
             return true;
         }

@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Capture;
 using MyCapture.App.Diagnostics;
+using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
 using MyCapture.Platform.Capture;
 using MyCapture.Platform.Display;
@@ -255,6 +256,42 @@ public sealed class CaptureSelectorFallbackTests
         Assert.Equal(1, test.Ended);
         Assert.False(test.Coordinator.OwnsPracticeCapture(test.Target));
         test.AssertNativeReleased();
+    });
+
+    /// <summary>The region is cut after the selector has left the screen, so a cut that fails must still be told.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheSelectorLeavesBeforeTheRegionIsCutAndAFailedCutIsToldOnce(bool wpf) => StaTestHost.Run(() =>
+    {
+        using var test = new Fixture();
+        test.Coordinator.UseNativeDibSelector = !wpf;
+        bool? stillShown = null;
+        test.Coordinator.TransitionFailed += _ => stillShown = wpf ? test.Wpf!.IsVisible : test.Native!.IsVisible;
+        test.Start();
+        test.WaitForReady();
+        // An outline that lies outside the frame has no pixels to cut.
+        FreeformMask outside = FreeformMask.Create([new(200, 200), new(240, 200), new(220, 240)], new RectD(190, 190, 60, 60))!;
+        if (wpf) test.Wpf!.CompleteSelection(new RectD(4, 5, 30, 20), null, textCapture: false, freeformMask: outside);
+        else test.Native!.CompleteSelection(new RectD(4, 5, 30, 20), freeform: outside);
+        Drain();
+        Assert.Single(test.Failures);
+        Assert.Single(test.Log.Errors);
+        Assert.False(stillShown);
+        Assert.Empty(test.Images);
+        Assert.False(test.Coordinator.IsActive);
+        Assert.Equal(1, test.Ended);
+        Assert.Single(test.Signals, signal => signal.Kind == PracticeEventKind.CaptureCancelled);
+        test.AssertNativeReleased();
+
+        // The next capture starts as usual.
+        test.NewPracticeRequest();
+        test.Start();
+        test.WaitForReady();
+        new CoordinatorSelector(test.Coordinator, native: !wpf).CompleteSelection(new RectD(4, 5, 30, 20));
+        PinHistoryTestSupport.Await(test.Coordinator.LastTransitionForTest);
+        Assert.Equal(new RectD(4, 5, 30, 20), Assert.Single(test.Images).BitmapRegion);
+        Assert.Single(test.Failures);
     });
 
     private static void Drain() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);

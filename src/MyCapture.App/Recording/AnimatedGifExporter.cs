@@ -52,7 +52,8 @@ internal sealed record GifFrameSchedule(
 /// </summary>
 internal static class AnimatedGifExporter
 {
-    internal const int MaximumLongEdge = 960;
+    /// <summary>Long edge of the largest preset; see <see cref="GifExportQuality.LargerSizes"/> for the sizes above it.</summary>
+    internal const int PresetLongEdge = 960;
     internal const int FramesPerSecond = 10;
 
     internal static int Export(
@@ -122,7 +123,7 @@ internal static class AnimatedGifExporter
             : BuildFrameSchedule(document, 1.0, FramesPerSecond, recording.Fps).SourceTimesMs;
 
         (int width, int height) = FitWithin(recording.Width, recording.Height, quality.LongEdge);
-        (int baseWidth, int baseHeight) = FitWithin(recording.Width, recording.Height, MaximumLongEdge);
+        (int baseWidth, int baseHeight) = FitWithin(recording.Width, recording.Height, BaseLongEdge(quality.LongEdge));
         var plan = new GifRenderPlan(
             new VideoFrameRenderRequest(
                 recording.OutputPath,
@@ -203,12 +204,7 @@ internal static class AnimatedGifExporter
                 try
                 {
                     // Only the exporter-created GUID temporary sibling can reach this cleanup path.
-                    // codeql[cs/path-injection]
-                    if (File.Exists(temporary))
-                    {
-                        // codeql[cs/path-injection]
-                        global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(temporary);
-                    }
+                    global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(temporary);
                 }
                 catch (IOException)
                 {
@@ -272,6 +268,17 @@ internal static class AnimatedGifExporter
             throw;
         }
     }
+
+    /// <summary>
+    /// The size frames are decoded to before the chosen one is scaled from them. The presets share
+    /// one, so a session reuses their frames and each file keeps the same bytes however it is made.
+    /// A larger size needs larger frames: up to 1280 px they still fit the session's budget for a
+    /// short clip, which fitting under a share limit uses, and beyond that they are the recording's.
+    /// </summary>
+    private static int BaseLongEdge(int longEdge) =>
+        longEdge <= PresetLongEdge ? PresetLongEdge
+        : longEdge <= GifExportQuality.LargeLongEdge ? GifExportQuality.LargeLongEdge
+        : int.MaxValue;
 
     internal static (int Width, int Height) FitWithin(int width, int height, int longEdge)
     {

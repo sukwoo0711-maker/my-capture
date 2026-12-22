@@ -253,9 +253,9 @@ internal sealed class ImageReductionExportDialog : Window
             _original ??= Task.Run(() => ImageCodec.EncodePng(_image, _sourcePageUrl));
             byte[] original = await _original;
             cancellation.Token.ThrowIfCancellationRequested();
-            ImageExportResult result = await Task.Run(() => encode is null
+            ImageExportResult result = await StaThreadTask.RunAsync(() => encode is null
                 ? ImageExportEncoder.Encode(_image, original, options, accent, _sourcePageUrl, cancellation.Token)
-                : encode(_image, original, target, cancellation.Token));
+                : encode(_image, original, target, cancellation.Token), "MyCapture image export");
             cancellation.Token.ThrowIfCancellationRequested();
             BitmapSource preview = await Task.Run(() =>
             {
@@ -277,7 +277,7 @@ internal sealed class ImageReductionExportDialog : Window
                 result.PixelWidth > 0 ? result.PixelWidth : _image.PixelWidth, result.PixelHeight > 0 ? result.PixelHeight : _image.PixelHeight);
             KoreanWordWrap.Show(_status, _resultSizes
                 + Environment.NewLine + (result.PreservedTransparency ? UiText.Get("ExportReduction_Transparent")
-                    : !result.TargetReached ? UiText.Get("ExportReduction_Unmet") : UiText.Get("ExportReduction_Ready")));
+                    : !result.TargetReached && (result.Extension != ".webp" || result.TargetReductionPercent > 0) ? UiText.Get("ExportReduction_Unmet") : UiText.Get("ExportReduction_Ready")));
             ShowCurrent();
             _save.IsEnabled = !_saving;
             stage = await Task.Run(() =>
@@ -352,7 +352,7 @@ internal sealed class ImageReductionExportDialog : Window
                     FileName = Path.GetFileNameWithoutExtension(_suggestedPath) + result.Extension,
                     InitialDirectory = Path.GetDirectoryName(_suggestedPath),
                     DefaultExt = result.Extension,
-                    Filter = UiText.Get(result.Extension == ".jpg" ? "ExportOptions.JpegFilter" : "Text_4DCACB688866"),
+                    Filter = SaveFilter(result.Extension),
                     AddExtension = true, OverwritePrompt = true,
                 };
                 dialog.FileOk += (_, e) =>
@@ -386,6 +386,13 @@ internal sealed class ImageReductionExportDialog : Window
             }
         }
     }
+
+    internal static string SaveFilter(string extension) => UiText.Get(extension switch
+    {
+        ".jpg" => "ExportOptions.JpegFilter",
+        ".webp" => "ExportOptions.WebpFilter",
+        _ => "Text_4DCACB688866",
+    });
 
     private void OnDragMove(object sender, MouseEventArgs e)
     {
@@ -424,7 +431,7 @@ internal sealed class ImageReductionExportDialog : Window
             if (!copied)
             {
                 if (!_closed && ReferenceEquals(_result, result) && _stage is null) _stage = stage;
-                else stage.Dispose();
+                else Discard(stage);
             }
             if (!_closed) _drag.IsEnabled = _stage is not null;
         }
@@ -432,6 +439,7 @@ internal sealed class ImageReductionExportDialog : Window
 
     internal static BitmapSource CreatePreview(ImageExportResult result, int width, int height)
     {
+        if (result.Extension == ".webp") return WebpImageCodec.Decode(result.Bytes, 640);
         using var stream = new MemoryStream(result.Bytes, writable: false);
         var preview = new BitmapImage();
         preview.BeginInit();
@@ -449,7 +457,10 @@ internal sealed class ImageReductionExportDialog : Window
 
     private void DeleteUnconsumedStage()
     {
-        _stage?.Dispose();
+        if (_stage is { } stage) Discard(stage);
         _stage = null;
     }
+
+    /// <summary>Deletes a drag file nothing took. The slider that replaces it must not wait for the disk.</summary>
+    private static void Discard(IImageExportStage stage) => _ = Task.Run(stage.Dispose);
 }

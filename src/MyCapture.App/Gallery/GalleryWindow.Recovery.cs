@@ -22,7 +22,10 @@ namespace MyCapture.App.Gallery;
 /// </summary>
 internal sealed partial class GalleryWindow
 {
-    /// <summary>Asks before moving captures to the Recycle Bin (count, whole library). Tests answer it.</summary>
+    /// <summary>
+    /// Asks before the whole library is emptied, or before a delete that Undo could not take back (count, whole
+    /// library). Tests answer it.
+    /// </summary>
     internal Func<int, bool, bool>? ConfirmDelete { get; set; }
 
     /// <summary>Opens the settings window at the automatic-deletion choice. Tests replace it.</summary>
@@ -37,6 +40,7 @@ internal sealed partial class GalleryWindow
     private Guid? _undoBatch;
     private Func<Task>? _statusAction;
     private string? _statusActionText;
+    private bool _statusActionStays;
 
     // The shared confirmation names the real outcome ("휴지통으로 이동") on a danger button.
     private bool ConfirmDeleteWithDialog(int count, bool entireLibrary) =>
@@ -57,15 +61,23 @@ internal sealed partial class GalleryWindow
         {
             if (Keyboard.FocusedElement is not TextBoxBase) _ = UndoLibraryAsync();
         }), new KeyGesture(Key.Z, ModifierKeys.Control)));
+        // A delete's Undo stays on the line until the next result, but does not wait in a closed library.
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible && StatusActionStays) ExpireActionStatus();
+        };
     }
 
     // ---- Status line action ---------------------------------------------------------------
 
     /// <summary>Shows a result with a follow-up action beside it; any later line hides the action.</summary>
-    private void ShowActionStatus(string text, string? actionLabel = null, string? actionName = null, Func<Task>? action = null)
+    /// <param name="stays">Keeps the line until the next one instead of letting it expire.</param>
+    private void ShowActionStatus(string text, string? actionLabel = null, string? actionName = null, Func<Task>? action = null,
+        bool stays = false)
     {
         _statusAction = action;
         _statusActionText = action is null ? null : text;
+        _statusActionStays = stays;
         if (action is not null)
         {
             LibraryStatusAction.Content = actionLabel;
@@ -79,6 +91,8 @@ internal sealed partial class GalleryWindow
 
     private bool StatusActionShown => _statusAction is not null && !string.IsNullOrEmpty(KoreanWordWrap.Strip(LibraryActionStatus.Text))
         && KoreanWordWrap.Strip(LibraryActionStatus.Text) == _statusActionText;
+
+    private bool StatusActionStays => _statusActionStays && StatusActionShown;
 
     /// <summary>The action belongs to the line it was shown with and disappears with it.</summary>
     private void SyncStatusAction()
@@ -97,6 +111,7 @@ internal sealed partial class GalleryWindow
         _statusAction = null;
         _statusActionText = null;
         SyncStatusAction();
+        if (_statusActionStays) _statusCountdown?.Start(FeedbackTiming.Result);
         return action();
     }
 
@@ -115,7 +130,8 @@ internal sealed partial class GalleryWindow
 
     /// <summary>
     /// Moves the captures to the Recycle Bin as one batch and reports the result on the status
-    /// line with Undo. The deleted cards leave the view at once, while their files are still
+    /// line with Undo. A selection is not asked about first: Undo stays on the line until the next
+    /// result, and Ctrl+Z works after that. The deleted cards leave the view at once, while their files are still
     /// moving, and a move that takes a while is counted on the status line, so a large delete
     /// never sits on screen as blank cards.
     /// </summary>
@@ -155,7 +171,8 @@ internal sealed partial class GalleryWindow
 
         try
         {
-            if (!(ConfirmDelete ?? ConfirmDeleteWithDialog)(targets.Length, entireLibrary)) return;
+            if ((entireLibrary || _controller.Recovery is null)
+                && !(ConfirmDelete ?? ConfirmDeleteWithDialog)(targets.Length, entireLibrary)) return;
             CloseInlinePlayer(); // MediaElement must release its source before directory cleanup.
             motion = DeleteMotionEnabled;
             if (motion) exit = BeginDeleteExit(targets);
@@ -210,7 +227,8 @@ internal sealed partial class GalleryWindow
         if (status is null) return;
         if (undo is not null)
         {
-            ShowActionStatus(status, UiText.Get("LibraryUndo_Action"), UiText.Get("LibraryUndo_ActionName"), UndoLibraryAsync);
+            ShowActionStatus(status, UiText.Get("LibraryUndo_Action"), UiText.Get("LibraryUndo_ActionName"), UndoLibraryAsync,
+                stays: true);
         }
         else
         {
@@ -527,8 +545,8 @@ internal sealed partial class GalleryWindow
     /// </summary>
     private void ShowPendingRetentionNotice()
     {
-        if (!IsVisible || _controller.Recovery is not { } recovery || recovery.PendingRetentionNotice is null) return;
-        if (recovery.TakeRetentionNotice() is not int count) return;
+        if (!IsVisible || _controller.Recovery is not { } recovery) return;
+        if (recovery.TakeRetentionNotice() is not int count) { ShowPendingCapacityNotice(recovery); return; }
         ShowActionStatus(UiText.Format("Retention_Notice", count), UiText.Get("Retention_NoticeAction"),
             UiText.Get("Retention_NoticeActionName"), () =>
             {

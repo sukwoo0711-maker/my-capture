@@ -43,4 +43,20 @@ public sealed class ImageDifferenceTests
         Assert.Equal(2, result.Mask.PixelHeight);
         Assert.ThrowsAny<OperationCanceledException>(() => ImageDifference.Compare(a, b, new CancellationToken(true)));
     });
+
+    [Theory]
+    [InlineData(40, 40, 1, "0.1% 미만")]
+    [InlineData(4, 4, 1, "6.3%")]
+    [InlineData(4, 4, 8, "50%")]
+    [InlineData(40, 40, 1599, "99.9%")]
+    [InlineData(4, 4, 16, "100%")]
+    public void ShareSaysHowMuchChangedAndNeverRoundsATraceAway(int width, int height, int changed, string expected) => StaTestHost.Run(() =>
+    {
+        using var language = MyCapture.Core.Localization.UiText.UseLanguage("ko-KR");
+        int[] pixels = new int[width * height];
+        Array.Fill(pixels, -1, 0, changed);
+        var other = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4);
+        other.Freeze();
+        Assert.Equal(expected, ImageDifference.Compare(Image(width, height), other, default).Share);
+    });
 }

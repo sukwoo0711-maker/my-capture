@@ -42,13 +42,17 @@ internal static class PinTextLanguageDecision
     /// human text tells why: already the target language (Mixed text without a translatable run counts as
     /// that), an unsupported script, or nothing translatable (no letters, only code, identifiers or numbers).
     /// </summary>
-    internal static PinTranslationAvailability Decide(string text, bool targetIsKorean, out PinTranslationDirection direction)
+    internal static PinTranslationAvailability Decide(string text, bool targetIsKorean, out PinTranslationDirection direction,
+        bool isMarkdown = false, bool isGrid = false)
     {
         direction = targetIsKorean ? PinTranslationDirection.EnglishToKorean : PinTranslationDirection.KoreanToEnglish;
         if (string.IsNullOrWhiteSpace(text)) return PinTranslationAvailability.NothingToTranslate;
 
-        PinTextFormat format = PinTranslationPlanner.Classify(text, false, false);
-        if (PinTranslationPlanner.Create(text, format, direction).HasTranslatable) return PinTranslationAvailability.Translatable;
+        PinTextFormat format = PinTranslationPlanner.Classify(text, isMarkdown, isGrid);
+        bool translatable = format == PinTextFormat.Table
+            ? PinTranslationPlanner.HasTranslatableCell(text, direction)
+            : PinTranslationPlanner.Create(text, format, direction).HasTranslatable;
+        if (translatable) return PinTranslationAvailability.Translatable;
 
         PinTextLanguage language = Detect(PinTranslationPlanner.ExtractHumanText(text, format));
         return language switch

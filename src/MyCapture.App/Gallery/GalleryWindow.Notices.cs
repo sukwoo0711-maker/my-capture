@@ -66,6 +66,8 @@ internal sealed partial class GalleryWindow
 
     internal TimeSpan? NoticeRemainingForTest => _noticeCountdown?.Remaining;
 
+    internal bool IsNoticeClockRunningForTest => _noticeCountdown?.IsRunning == true;
+
     private void InitializeLibraryNotices()
     {
         IsVisibleChanged += (_, _) => RefreshNotice();
@@ -115,6 +117,7 @@ internal sealed partial class GalleryWindow
             || !string.IsNullOrEmpty(KoreanWordWrap.Strip(LibraryActionStatus.Text)))
         {
             LibraryNotice.Visibility = Visibility.Collapsed;
+            _noticeCountdown?.Pause();
             return false;
         }
 
@@ -138,8 +141,11 @@ internal sealed partial class GalleryWindow
         return IsNoticeVisible;
     }
 
+    /// <summary>The notice's time runs only while it can be read; the first time it can, it counts as shown.</summary>
     private void RecordNoticeShown()
     {
+        if (IsNoticeVisible) _noticeCountdown?.Resume();
+        else _noticeCountdown?.Pause();
         if (IsNoticeVisible && string.IsNullOrEmpty(KoreanWordWrap.Strip(LibraryActionStatus.Text))
             && _notice is { WasShown: false } notice)
         {
@@ -147,7 +153,6 @@ internal sealed partial class GalleryWindow
             FeedbackTiming.Announce(LibraryNoticeText, notice.Text, FeedbackKind.Result, "MyCapture.Library.Notice");
             notice.Shown?.Invoke();
         }
-
     }
 
     private void OnNoticeActionClick(object sender, RoutedEventArgs e)
@@ -157,8 +162,11 @@ internal sealed partial class GalleryWindow
         action?.Invoke();
     }
 
-    /// <summary>Replaces the version text with a button that installs the update.</summary>
-    internal void SetUpdateAvailable(string label, string toolTip, bool enabled, Action install, Action? dismiss = null)
+    /// <summary>
+    /// Replaces the version text with a button that installs the update. The second button closes a failed
+    /// installation, or does what <paramref name="dismissLabel"/> says.
+    /// </summary>
+    internal void SetUpdateAvailable(string label, string toolTip, bool enabled, Action install, Action? dismiss = null, string? dismissLabel = null)
     {
         _installUpdate = install;
         _dismissUpdate = dismiss;
@@ -169,6 +177,8 @@ internal sealed partial class GalleryWindow
         AutomationProperties.SetHelpText(UpdateAvailableButton, toolTip);
         UpdateAvailableButton.IsEnabled = enabled;
         UpdateAvailableButton.Visibility = Visibility.Visible;
+        UpdateDismissButton.Content = dismissLabel ??= UiText.Get("Dialog.Close");
+        AutomationProperties.SetName(UpdateDismissButton, dismissLabel);
         UpdateDismissButton.Visibility = dismiss is null ? Visibility.Collapsed : Visibility.Visible;
         CurrentVersionLabel.Visibility = Visibility.Collapsed;
     }

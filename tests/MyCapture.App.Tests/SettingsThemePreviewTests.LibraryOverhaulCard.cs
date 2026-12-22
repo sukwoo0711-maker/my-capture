@@ -164,8 +164,10 @@ public sealed partial class SettingsThemePreviewTests
                     string[] gestures = menu.Items.OfType<MenuItem>().Where(item => item.Visibility == Visibility.Visible).Select(item => item.InputGestureText).ToArray();
                     Assert.Equal(["Enter", "Space", "P", "T", "", "Ctrl+C", "", "", "M", "", "K", "Del", "F2", "Alt+Enter"], gestures);
                     // Existing pin, copy, recognize and delete icons are preserved in their new positions;
-                    // Open source carries the source application's icon (shown only with a source).
-                    Assert.Equal([T("Gallery.Float"), T("Text_854582314EBD"), T("Text_42A667BC71B0"), T("Source.Open"), T("Text_6139B6C3ED73")],
+                    // Open source carries the source application's icon (shown only with a source), and
+                    // Copy file (a video's copy) the same icon as Copy image.
+                    Assert.Equal([T("Gallery.Float"), T("Text_854582314EBD"), T("Text_42A667BC71B0"), T("Library.File.Copy"), T("Source.Open"),
+                        T("Text_6139B6C3ED73")],
                         menu.Items.OfType<MenuItem>().Where(item => item.Icon is not null).Select(item => (string)item.Header));
                     Assert.DoesNotContain(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, T("LibraryUx_DragHelp")));
                     Assert.Equal(FontWeights.Bold, menu.Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "Edit")).FontWeight);
@@ -186,7 +188,7 @@ public sealed partial class SettingsThemePreviewTests
                     // Video's double-click action is Play, with image-only actions hidden as before.
                     Open(video);
                     Assert.Equal([T("Text_D43A776C5E28"), T("Text_1003CFC78E66"), T("LibraryUx_Preview"), T("OpenWith.Menu"), "-",
-                        T("ContactSheet.Action"), T("Library.ExportGif"), "-", T("Folder410.MoveCaptures"), T("Library.Tags.Edit"), T("LibraryUx_Keep"), "-",
+                        T("Library.File.Copy"), T("ContactSheet.Action"), T("Library.ExportGif"), "-", T("Folder410.MoveCaptures"), T("Library.Tags.Edit"), T("LibraryUx_Keep"), "-",
                         T("Text_6139B6C3ED73"), T("Library453.Rename"), "-", T("Library.Properties")], Visible());
                     Assert.Equal(string.Empty, menu.Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "Edit")).InputGestureText);
                     Assert.Equal(FontWeights.Normal, menu.Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "Edit")).FontWeight);

@@ -27,17 +27,19 @@ public sealed class EditorFlowTests
     // ---- Esc ---------------------------------------------------------------------------
 
     [Fact]
-    public void EscapeCancelsTypingThenClearsTheSelectionThenReturnsToSelectAndAsksToClose() => StaTestHost.Run(() =>
+    public void EscapeFinishesTypingThenClearsTheSelectionThenReturnsToSelectAndAsksToClose() => StaTestHost.Run(() =>
     {
         using EditorWindowHost host = EditorWindowHost.Create();
         AnnotationEditorControl editor = host.Editor;
         AnnotationEditorController controller = Controller(editor);
 
-        // 1. Typing: Esc cancels the new caption and ends the typing.
+        // 1. Typing: Esc commits the new caption as a single undo step.
         Invoke(editor, "PlaceTextBox", new PointD(40, 40));
         Field<TextBox>(editor, "_activeTextBox").Text = "메모";
         Assert.True(Press(Field<TextBox>(editor, "_activeTextBox"), Key.Escape, ime: false));
         Assert.Null(Field<TextBox?>(editor, "_activeTextBox"));
+        Assert.Equal("메모", Assert.IsType<TextAnnotation>(Assert.Single(controller.Document.Items)).Text);
+        Assert.True(controller.PerformUndo());
         Assert.Empty(controller.Document.Items);
         Assert.Same(editor, Keyboard.FocusedElement);
         Assert.True(host.Window.IsVisible);
@@ -567,10 +569,12 @@ public sealed class EditorFlowTests
         using var language = UiText.UseLanguage("ko-KR");
         using EditorWindowHost host = EditorWindowHost.Create();
         Assert.Equal(string.Empty, host.Editor.StatusText);
-        host.Editor.ShowCaptureReceipt(copiedToClipboard: true);
+        host.Editor.ShowCaptureReceipt(CaptureCopyResult.Copied);
         Assert.Equal("클립보드에 복사됨 · 라이브러리에 저장됨", host.Editor.StatusText);
-        host.Editor.ShowCaptureReceipt(copiedToClipboard: false);
+        host.Editor.ShowCaptureReceipt(CaptureCopyResult.Failed);
         Assert.Equal("라이브러리에 저장됨", host.Editor.StatusText);
+        host.Editor.ShowCaptureReceipt(CaptureCopyResult.KeptNewer);
+        Assert.Equal("라이브러리에 저장됨 · 새로 복사한 내용 유지", host.Editor.StatusText);
     });
 
     [Fact]

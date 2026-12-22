@@ -208,7 +208,7 @@ public sealed class GallerySourceDetailTests
         {
             AssertShown(panel, "LibrarySourceUnsaved");
             AssertHidden(panel, "LibrarySourceLocation");
-            Assert.Equal("저장되지 않은 문서", Named<TextBlock>(panel, "LibrarySourceUnsaved").Text);
+            Assert.Equal("저장되지 않은 문서", KoreanWordWrap.Strip(Named<TextBlock>(panel, "LibrarySourceUnsaved").Text));
             tile.Record.SourceDocumentPath = @"C:\Work\Budget.xlsx";
             tile.RaiseMetaChanged();
             Drain(window);

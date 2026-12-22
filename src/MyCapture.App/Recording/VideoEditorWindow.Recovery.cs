@@ -94,6 +94,8 @@ internal sealed partial class VideoEditorWindow
         DateTime deadline = DateTime.UtcNow.AddSeconds(60);
         if (_exportDialog is { IsVisible: true } export)
         {
+            // A close that was waiting for the export ends here: this flow closes the editor itself.
+            _closeAfterExport = null;
             export.Close();
             while (export.IsVisible && DateTime.UtcNow < deadline) await Task.Delay(50);
             if (export.IsVisible) return false;

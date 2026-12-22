@@ -25,7 +25,7 @@ using Xunit;
 
 namespace MyCapture.App.Tests;
 
-public sealed class VideoFrameCaptureTests
+public sealed partial class VideoFrameCaptureTests
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
 
@@ -108,6 +108,26 @@ public sealed class VideoFrameCaptureTests
         VideoFrameCapturePixels eof = VideoFrameRenderPipeline.CaptureSingleFrame(rendered, 300);
         Assert.Equal(reader.ReadFrameAt(300).TimestampMs, eof.DecodedTimeMs);
         Assert.True(eof.DecodedTimeMs < 300);
+    });
+
+    [Fact]
+    public Task ThePlayerSavesAFrameInHangulMode() => Run(nameof(ThePlayerSavesAFrameInHangulMode), () =>
+    {
+        using var fixture = new Fixture();
+        GalleryVideoPlayerWindow player = fixture.Player();
+        try
+        {
+            player.Show();
+            player.UpdateLayout();
+            player.KeyModifiersForTest = ModifierKeys.Shift;
+            KeyEventArgs key = EditorKeysTests.KeyArgs(player, Key.S, ime: true, Keyboard.PreviewKeyDownEvent);
+            player.RaiseEvent(key);
+            Assert.True(key.Handled);
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            while (fixture.Saved.Count == 0 && DateTime.UtcNow < deadline) Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+            Assert.Single(fixture.Saved);
+        }
+        finally { player.Close(); }
     });
 
     [Fact]

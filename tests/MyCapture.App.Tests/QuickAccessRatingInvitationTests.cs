@@ -1209,7 +1209,7 @@ public sealed class QuickAccessRatingInvitationTests
         internal int HideCalls { get; private set; }
         public void ShowInvitation() => IsShown = true;
         public bool ShowUpdateCompleted(string version) => false;
-        public void ShowUpdateAvailable(string? version, bool busy = false, string? status = null, bool failed = false) { }
+        public void ShowUpdateAvailable(string? version, bool busy = false, string? status = null, bool failed = false, Action? cancel = null) { }
         public void Hide() { HideCalls++; IsShown = false; }
     }
 

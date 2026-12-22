@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -390,16 +391,18 @@ public sealed class ShellFirstRunTests
 
             // A failure keeps the draft listed so it can be tried again or discarded.
             failNext = true;
-            discard.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            recover.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Assert.Equal([image, video], dialog.Items);
             Assert.True(FirstRunWelcomeTests.Descendants(dialog).OfType<Border>().All(border => border.IsEnabled));
 
+            // A discarded draft stays in the list, and on disk, until the dialog closes.
             failNext = false;
             discard.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            Assert.Equal([video], dialog.Items);
+            Assert.Equal([image, video], dialog.Items);
             Assert.False(dialog.Completion.IsCompleted);
+            Assert.Equal([(image, DraftRecoveryChoice.Recover)], resolved);
             dialog.ButtonsFor(video).Recover.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            Assert.Equal([(image, DraftRecoveryChoice.Discard), (image, DraftRecoveryChoice.Discard), (video, DraftRecoveryChoice.Recover)],
+            Assert.Equal([(image, DraftRecoveryChoice.Recover), (video, DraftRecoveryChoice.Recover), (image, DraftRecoveryChoice.Discard)],
                 resolved);
             // The last draft handled closes the dialog and ends the initial recovery.
             Assert.True(dialog.Completion.IsCompleted);
@@ -414,6 +417,61 @@ public sealed class ShellFirstRunTests
         Assert.Equal("Button.Primary", ResourceKey(later.ButtonsFor(image).Recover, FrameworkElement.StyleProperty));
         later.LaterButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Assert.True(later.Completion.IsCompleted);
+    });
+
+    [Fact]
+    public void ADiscardedDraftComesBackWithUndoAndIsDeletedOnlyWhenTheDialogCloses() => StaTestHost.Run(() =>
+    {
+        using var language = UiText.UseLanguage("ko-KR");
+        DateTimeOffset saved = new DateTimeOffset(new DateTime(2026, 10, 12, 14, 32, 0, DateTimeKind.Local)).ToUniversalTime();
+        var draft = new DraftRecoveryItem(Guid.NewGuid(), false, saved, 640, 360, null);
+        var discards = new List<DraftRecoveryItem>();
+        var deletion = new TaskCompletionSource<bool>();
+        var dialog = new DraftRecoveryDialog([draft], (item, choice) =>
+        {
+            Assert.Equal(DraftRecoveryChoice.Discard, choice);
+            discards.Add(item);
+            return deletion.Task;
+        })
+        { WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000, ShowActivated = false };
+        dialog.Show();
+        Drain(dialog);
+        (Button recover, Button discard) = dialog.ButtonsFor(draft);
+        Button undo = dialog.UndoFor(draft);
+        double height = dialog.ActualHeight;
+        TextBlock State() => FirstRunWelcomeTests.Descendants(dialog).OfType<TextBlock>().Single(text => text.Text == "버림");
+        Assert.False(undo.IsVisible || State().IsVisible);
+
+        void Click(Button button)
+        {
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Drain(dialog);
+        }
+
+        // One slip beside Recover is taken back in the same place, by the same key.
+        Click(discard);
+        Assert.True(undo.IsVisible && State().IsVisible);
+        Assert.False(recover.IsVisible || discard.IsVisible);
+        Assert.Equal("되돌리기: 10월 12일 14:32 · 640 × 360", AutomationProperties.GetName(undo));
+        Assert.Same(undo, FocusManager.GetFocusedElement(dialog));
+        Assert.Equal("닫기", dialog.LaterButton.Content);
+        Assert.True(dialog.IsVisible);
+        Assert.Equal(height, dialog.ActualHeight, 1);
+        Click(undo);
+        Assert.True(recover.IsVisible && discard.IsVisible);
+        Assert.False(undo.IsVisible || State().IsVisible);
+        Assert.Same(discard, FocusManager.GetFocusedElement(dialog));
+        Assert.Equal("나중에", dialog.LaterButton.Content);
+        Assert.Empty(discards);
+
+        // Closing deletes it, and recovery ends only after that.
+        Click(discard);
+        dialog.LaterButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Assert.Equal([draft], discards);
+        Assert.False(dialog.Completion.IsCompleted);
+        deletion.SetException(new IOException("The draft folder is in use."));
+        Drain(dialog);
+        Assert.True(dialog.Completion.IsCompletedSuccessfully);
     });
 
     [Fact]

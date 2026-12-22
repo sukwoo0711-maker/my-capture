@@ -23,6 +23,7 @@ public sealed class GalleryLibraryExtrasTests
     [InlineData(LibraryUndoKind.Tags, "Library.Undo.Tags")]
     [InlineData(LibraryUndoKind.Pin, "Library.Undo.Pin")]
     [InlineData(LibraryUndoKind.Title, "Library.Undo.Title")]
+    [InlineData(LibraryUndoKind.SavedSearch, "Library.Undo.SavedSearch")]
     [InlineData(null, "Library.Undo.Unavailable")]
     public void UndoStatusResolvesTheCompleteResourceKeyInBothLanguages(LibraryUndoKind? kind, string key)
     {

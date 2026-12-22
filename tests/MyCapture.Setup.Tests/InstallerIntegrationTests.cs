@@ -26,7 +26,13 @@ public sealed class Fixture : IDisposable
     }
     private static string RepositoryFromSource([System.Runtime.CompilerServices.CallerFilePath] string source = "") =>
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "../.."));
-    public string Root { get; } = Path.Combine(Path.GetTempPath(), "MyCapture-SetupTests-" + Guid.NewGuid().ToString("N"));
+    public string Root { get; } = NewRoot();
+    private static string NewRoot()
+    {
+        string temp = Path.GetTempPath();
+        if (string.IsNullOrWhiteSpace(temp)) throw new InvalidOperationException("The temporary folder is not set.");
+        return Path.Combine(temp, "MyCapture-SetupTests-" + Guid.NewGuid().ToString("N"));
+    }
     public string Package => Path.Combine(Root, "package");
     // Settable so a test can install below a junction; the default has Unicode and shell metacharacters.
     public string Install { get; set; }
@@ -36,8 +42,16 @@ public sealed class Fixture : IDisposable
     public PackageManifest Manifest { get; private set; } = new PackageManifest();
     private readonly string? previousData = Environment.GetEnvironmentVariable("MYCAPTURE_DATA_ROOT");
     private readonly bool testKeyParentExisted = TestKeyParentExists();
+    private readonly Action<string> previousRecycle = FileRemoval.Recycle;
+    /// <summary>Stands in for the Recycle Bin: a directory the installer would recycle is moved here.</summary>
+    public string Recycled => Path.Combine(Root, "recycled");
     public Fixture()
     {
+        FileRemoval.Recycle = path =>
+        {
+            var bin = new DirectoryInfo(Recycled); bin.Create();
+            new DirectoryInfo(path).MoveTo(Path.Combine(bin.FullName, Guid.NewGuid().ToString("N")));
+        };
         Install = Path.Combine(Root, "installed 한글 & (test)");
         Directory.CreateDirectory(Root); Directory.CreateDirectory(Package);
         Environment.SetEnvironmentVariable("MYCAPTURE_DATA_ROOT", Path.Combine(Root, "data"));
@@ -161,10 +175,11 @@ public sealed class Fixture : IDisposable
     }
     public void Dispose()
     {
+        FileRemoval.Recycle = previousRecycle;
         Environment.SetEnvironmentVariable("MYCAPTURE_DATA_ROOT", previousData);
         Registry.CurrentUser.DeleteSubKeyTree(Key, false);
         DeleteEmptyTestKeyParent(testKeyParentExisted);
-        // Recycle this fixture's own TEMP root. Failure preserves the fixture and fails the test.
+        // Delete this fixture's own TEMP root. Failure preserves the fixture and fails the test.
         try { FileRemoval.DeleteDirectoryWithRetry(Root); }
         catch (Exception e) { throw new IOException("Cleanup failed; test fixture retained at " + Root, e); }
     }
@@ -398,7 +413,7 @@ public sealed class InstallerIntegrationTests
             File.WriteAllText(Path.Combine(stage, "MyCapture.exe"), "verified replacement");
             // install.ps1 Preserve-UserInstallFiles: without a marker only installer names are owned.
             SetupContractsTests.Code(20, () => PathSafety.PreserveUserFiles(f.Install, stage));
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(Path.Combine(stage, "notes.txt"));
+            global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(Path.Combine(stage, "notes.txt"));
             File.WriteAllText(Path.Combine(f.Install, "install-manifest.json"), "{\"Product\":\"MyCapture\"}");
             Assert.Equal(f.Install, PathSafety.InstallRoot(f.Install, f.Manifest));
             // An existing marker must be a valid inventory (Read-And-ValidateManifest, exit 14).
@@ -410,6 +425,9 @@ public sealed class InstallerIntegrationTests
             Assert.Equal(0, f.Run());
             Assert.False(File.Exists(Path.Combine(f.Install, "notes.txt")));
             Payload.VerifyInventory(f.Install, PackageManifest.Read(Path.Combine(f.Install, "install-manifest.json"), true));
+            // Nothing lists what the installer had put there, so the whole tree can be taken back.
+            Assert.Equal(new[] { "MyCapture.exe", "install-manifest.json", "notes.txt" }, new DirectoryInfo(f.Recycled).GetFiles("*", SearchOption.AllDirectories)
+                .Select(file => file.Name).OrderBy(name => name, StringComparer.Ordinal));
         }
     }
     [Fact] public void VerifyOnlyDiskAndTransactionalLifecycle()
@@ -422,7 +440,7 @@ public sealed class InstallerIntegrationTests
             Assert.Equal(0, f.Run());
             Assert.Empty(Directory.GetFiles(f.Root, ".mycapture-write-probe-*"));
             string user = Path.Combine(f.Install, "notes.txt"); File.WriteAllText(user, "user content");
-            // install.ps1: a direct reinstall replaces the whole root and deletes the previous tree.
+            // install.ps1: a direct reinstall replaces the whole root; the user's file is recycled (RemovalPolicyTests).
             // Only updater sessions carry extra files forward (UpdateReceiptTracksSuccessAndRollback).
             Assert.Equal(0, f.Run()); Assert.False(File.Exists(user));
             Assert.Empty(Directory.GetDirectories(f.Root, ".MyCapture.backup.*"));

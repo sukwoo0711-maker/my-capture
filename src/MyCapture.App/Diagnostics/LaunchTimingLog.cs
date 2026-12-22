@@ -5,7 +5,7 @@ namespace MyCapture.App.Diagnostics;
 internal enum LaunchActivationKind { Regular, Background, StartupTask, Secondary }
 internal enum LaunchVisibleKind { Starting, SecondaryNotice, Presentation }
 
-/// <summary>At most two fixed-schema lines, buffered until the file logger is available.</summary>
+/// <summary>At most three fixed-schema lines, buffered until the file logger is available.</summary>
 internal sealed class LaunchTimingLog
 {
     private readonly long _started = Stopwatch.GetTimestamp();
@@ -26,6 +26,10 @@ internal sealed class LaunchTimingLog
                 (long)Stopwatch.GetElapsedTime(_started).TotalMilliseconds));
         }
     }
+
+    /// <summary>The app can be used from here on: its shortcuts are registered.</summary>
+    internal void HotkeysReady(int failed) => Record(SafeLogLine.LaunchHotkeys(DateTimeOffset.UtcNow, failed,
+        (long)Stopwatch.GetElapsedTime(_started).TotalMilliseconds));
 
     internal void Attach(Action<string> append)
     {

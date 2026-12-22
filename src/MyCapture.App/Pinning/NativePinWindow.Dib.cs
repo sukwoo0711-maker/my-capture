@@ -66,12 +66,18 @@ internal sealed class NativePinWindowDib : IDisposable
         catch { Dispose(); throw; }
     }
 
-    internal byte[] CopyPixels()
+    internal byte[] CopyPixels() => CopyPixels(Width, Height);
+
+    internal byte[] CopyPixels(int width, int height)
     {
         VerifyThread();
         ObjectDisposedException.ThrowIf(Bits == IntPtr.Zero, this);
-        var result = new byte[ByteLength];
-        Marshal.Copy(Bits, result, 0, result.Length);
+        if (width <= 0 || width > Width) throw new ArgumentOutOfRangeException(nameof(width));
+        if (height <= 0 || height > Height) throw new ArgumentOutOfRangeException(nameof(height));
+        int row = width * 4;
+        var result = new byte[row * height];
+        if (row == Stride) Marshal.Copy(Bits, result, 0, result.Length);
+        else for (int y = 0; y < height; y++) Marshal.Copy(Bits + y * Stride, result, y * row, row);
         return result;
     }
 

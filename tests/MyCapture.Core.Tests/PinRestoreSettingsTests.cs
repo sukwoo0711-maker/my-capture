@@ -12,6 +12,7 @@ namespace MyCapture.Core.Tests;
 public sealed class PinRestoreSettingsTests
 {
     private static readonly Hotkey CtrlAltF3 = new(HotkeyModifiers.Control | HotkeyModifiers.Alt, Hotkey.VkF3);
+    private static readonly Hotkey CtrlShiftF3 = new(HotkeyModifiers.Control | HotkeyModifiers.Shift, Hotkey.VkF3);
 
     [Fact]
     public void Defaults_HotkeyUnassignedAndLimitTwenty()
@@ -42,10 +43,98 @@ public sealed class PinRestoreSettingsTests
         var store = new SettingsStore(paths, NullLogger<SettingsStore>.Instance);
         AppSettings loaded = store.Load();
 
-        Assert.Equal(Hotkey.None, loaded.Hotkeys.RestoreClosedPin);
+        Assert.Equal(CtrlShiftF3, loaded.Hotkeys.RestoreClosedPin);
         Assert.Equal(20, loaded.Pin.ClosedWindowRestoreLimit);
         Assert.Equal("F3", loaded.Hotkeys.PasteToScreen.ToString());
         Assert.False(store.LastLoadMigratedUnsafeHotkeys);
+    }
+
+    [Theory]
+    [InlineData("""{"schemaVersion":4,"hotkeys":{"capture":"Ctrl+Shift+C"}}""")]
+    [InlineData("""{"schemaVersion":4,"hotkeys":{"capture":"Ctrl+Shift+C","restoreClosedPin":""}}""")]
+    public void ExistingFile_GetsTheReopenKeyOnce_AndAKeyClearedLaterStaysCleared(string json)
+    {
+        using var workspace = new TempWorkspace();
+        workspace.Paths.EnsureCreated();
+        File.WriteAllText(workspace.Paths.SettingsFile, json);
+        var store = new SettingsStore(workspace.Paths, NullLogger<SettingsStore>.Instance);
+
+        AppSettings loaded = store.Load();
+
+        Assert.Equal(CtrlShiftF3, loaded.Hotkeys.RestoreClosedPin);
+        Assert.True(store.LastLoadAssignedRestoreClosedPin);
+        Assert.Empty(store.LastLoadWarnings);
+        // Reading alone does not rewrite the file.
+        Assert.Equal(json, File.ReadAllText(workspace.Paths.SettingsFile));
+
+        var draft = new SettingsDraft(loaded);
+        Assert.Equal("Ctrl+Shift+F3", draft.RestoreClosedPinHotkey);
+        draft.RestoreClosedPinHotkey = string.Empty;
+        Assert.False(draft.HasErrors);
+        Assert.Equal(1, draft.ToHotkeySettings().RestoreClosedPinRevision);
+        store.Save(draft.ToAppSettings());
+        for (int launch = 0; launch < 2; launch++)
+        {
+            var next = new SettingsStore(workspace.Paths, NullLogger<SettingsStore>.Instance);
+            AppSettings reloaded = next.Load();
+            Assert.Equal(Hotkey.None, reloaded.Hotkeys.RestoreClosedPin);
+            Assert.False(next.LastLoadAssignedRestoreClosedPin);
+            // A save that does not come from the settings window keeps the answer too.
+            next.Save(reloaded.DeepClone());
+        }
+    }
+
+    public static TheoryData<string> OtherCommands => new(typeof(HotkeySettings).GetProperties()
+        .Where(property => property.PropertyType == typeof(Hotkey) && property.Name != nameof(HotkeySettings.RestoreClosedPin))
+        .Select(property => property.Name));
+
+    [Theory]
+    [MemberData(nameof(OtherCommands))]
+    public void ExistingFile_WhoseOtherCommandUsesTheChord_KeepsItThere(string command)
+    {
+        using var workspace = new TempWorkspace();
+        var store = new SettingsStore(workspace.Paths, NullLogger<SettingsStore>.Instance);
+        var source = new AppSettings();
+        var property = typeof(HotkeySettings).GetProperty(command)!;
+        property.SetValue(source.Hotkeys, CtrlShiftF3);
+        store.Save(source);
+
+        AppSettings loaded = store.Load();
+
+        Assert.Equal(CtrlShiftF3, property.GetValue(loaded.Hotkeys));
+        Assert.Equal(Hotkey.None, loaded.Hotkeys.RestoreClosedPin);
+        Assert.False(store.LastLoadAssignedRestoreClosedPin);
+        // Freeing the chord later does not claim it either: it was offered once.
+        property.SetValue(loaded.Hotkeys, Hotkey.None);
+        if (command == nameof(HotkeySettings.Capture)) loaded.Hotkeys.Capture = CoreShortcuts.Capture;
+        store.Save(loaded);
+        Assert.Equal(Hotkey.None, store.Load().Hotkeys.RestoreClosedPin);
+    }
+
+    [Fact]
+    public void ExistingFile_WithItsOwnReopenKey_KeepsIt()
+    {
+        using var workspace = new TempWorkspace();
+        var store = new SettingsStore(workspace.Paths, NullLogger<SettingsStore>.Instance);
+        store.Save(new AppSettings { Hotkeys = { RestoreClosedPin = CtrlAltF3 } });
+
+        Assert.Equal(CtrlAltF3, store.Load().Hotkeys.RestoreClosedPin);
+        Assert.False(store.LastLoadAssignedRestoreClosedPin);
+    }
+
+    [Fact]
+    public void NewInstallation_StartsWithTheKeyAndClearingItLasts()
+    {
+        using var workspace = new TempWorkspace();
+        var store = new SettingsStore(workspace.Paths, NullLogger<SettingsStore>.Instance);
+        AppSettings fresh = store.Load();
+        Assert.Equal(CtrlShiftF3, fresh.Hotkeys.RestoreClosedPin);
+        Assert.False(store.LastLoadAssignedRestoreClosedPin);
+
+        fresh.Hotkeys.RestoreClosedPin = Hotkey.None;
+        store.Save(fresh);
+
+        Assert.Equal(Hotkey.None, store.Load().Hotkeys.RestoreClosedPin);
     }
 
     [Fact]

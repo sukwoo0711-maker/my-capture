@@ -16,6 +16,7 @@ using MyCapture.Core.Serialization;
 using MyCapture.Core.Storage;
 using MyCapture.Platform.Imaging;
 using MyCapture.Platform.Recording;
+using MyCapture.Platform.Shell;
 
 namespace MyCapture.App.Recording;
 
@@ -23,6 +24,12 @@ internal sealed record VideoLibraryItem(
     CaptureRecord Record,
     RecordingResult Recording,
     VideoEditDocument EditDocument);
+
+/// <summary>
+/// A recording an earlier session could not finish and that cannot be opened. Its file is kept in
+/// <paramref name="Directory"/>, which holds nothing else, until the user decides.
+/// </summary>
+internal sealed record UnopenableRecording(string Directory, DateTimeOffset RecordedAt, long Bytes);
 
 /// <summary>
 /// Makes recordings first-class queue records. The source MP4 is immutable; trim/text edits
@@ -36,6 +43,7 @@ internal sealed class VideoLibraryService
     private const string ThumbnailBackup = ".video-thumbnail-backup.jpg";
     private const string EditsBackup = ".video-edits-backup.json";
     private const string PublishReady = ".video-publish-ready.json";
+    private const string UnopenableTold = ".video-unopenable-told";
     private const int ThumbnailLongEdge = 640;
 
     private static readonly JsonSerializerOptions JsonOptions = JsonDefaults.Readable;
@@ -49,6 +57,7 @@ internal sealed class VideoLibraryService
     private readonly HashSet<Guid> _openEdits = [];
     private readonly HashSet<Guid> _blocked = [];
     private readonly Dictionary<Guid, IDisposable> _blockedLeases = [];
+    private readonly List<UnopenableRecording> _unopenable = [];
 
     internal VideoLibraryService(
         CaptureQueue queue,
@@ -82,6 +91,35 @@ internal sealed class VideoLibraryService
     /// test can inject a decoder, platform or timing failure. Startup recovery keeps its own probe.
     /// </summary>
     internal Func<string, CancellationToken, VideoMediaInfo>? CaptureCompletionProbeForTest { get; set; }
+
+    /// <summary>How many recordings of an earlier session startup recovery put into the library.</summary>
+    internal int RecoveredRecordings { get; private set; }
+
+    /// <summary>
+    /// The recordings startup recovery kept but could not open, without the ones the user has
+    /// already been told about.
+    /// </summary>
+    internal IReadOnlyList<UnopenableRecording> UnopenableRecordings => _unopenable;
+
+    /// <summary>Remembers beside each recording that the user was told about it. Runs on any thread.</summary>
+    internal void MarkUnopenableTold(IEnumerable<UnopenableRecording> recordings)
+    {
+        foreach (UnopenableRecording recording in recordings)
+        {
+            try
+            {
+                if (Directory.Exists(recording.Directory))
+                {
+                    File.WriteAllBytes(Path.Combine(recording.Directory, UnopenableTold), []);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The next start tells the user once more.
+                _log.LogWarning(ex, "Could not remember that a kept recording was reported");
+            }
+        }
+    }
 
     internal bool IsBusy(Guid recordId) =>
         _busy.Contains(recordId) || _openEdits.Contains(recordId) || _blocked.Contains(recordId);
@@ -159,9 +197,10 @@ internal sealed class VideoLibraryService
     /// </param>
     /// <remarks>
     /// Once the encoder has handed over its finished file, a failure is never treated as a
-    /// cancellation. Only the evidence startup recovery discards on removes the file: an empty or
-    /// non-MP4 file, or media the decoder itself rejects. Any other failure keeps the file and its
-    /// discovery sidecar for startup recovery and leaves the session retained.
+    /// cancellation. Only the evidence startup recovery discards on removes the file: it is empty, no
+    /// MP4 or without a frame. Any other failure, the decoder's own verdict included, keeps the file and its
+    /// discovery sidecar for startup recovery and leaves the session retained: what was recorded
+    /// cannot be recorded again.
     /// </remarks>
     internal async Task<VideoLibraryItem> CompleteCaptureAsync(
         VideoCaptureWriteSession session,
@@ -206,7 +245,12 @@ internal sealed class VideoLibraryService
             record.DurationMs = Math.Max(1, result.DurationMs);
             record.FrameRate = Math.Max(1, result.Fps);
             record.FrameCount = Math.Max(1, result.EmittedFrames);
+            record.ExpectedAudio = result.ExpectedAudio;
             record.UpdatedAt = DateTimeOffset.Now;
+            // If publication fails, recovery has to know that this file must have its sound.
+            if (record.ExpectedAudio == true)
+                AtomicFile.WriteAllText(Path.Combine(directory, CaptureFileNames.VideoPending),
+                    JsonSerializer.Serialize(record, JsonOptions));
 
             // A path and plausible metadata do not prove that the encoder completed a playable
             // MP4. Decode the first and final presentation samples before creating the durable
@@ -215,6 +259,7 @@ internal sealed class VideoLibraryService
                 session,
                 expectedStage,
                 record,
+                result.Interrupted,
                 cancellationToken);
             openLatency?.Mark(RecordingOpenStage.Validate);
             // RegionRecorder's wall clock includes Media Foundation startup and a capture/encode
@@ -246,13 +291,14 @@ internal sealed class VideoLibraryService
             AtomicFile.WriteAllText(Path.Combine(directory, CaptureFileNames.VideoEdits), editsJson);
             openLatency?.Mark(RecordingOpenStage.Publish);
 
+            // The recording is checked and published; without a picture of it the card shows the
+            // placeholder a recovered one gets, instead of the recording counting as not saved.
             BitmapSource thumbnail = await CreateThumbnailAsync(
                 sourcePath,
                 record.Width,
                 record.Height,
                 Math.Min(100, Math.Max(0, record.DurationMs / 2)),
-                cancellationToken,
-                allowFallback: false);
+                cancellationToken);
             _ = ImageCodec.SaveJpeg(
                 thumbnail,
                 Path.Combine(directory, CaptureFileNames.Thumbnail),
@@ -265,11 +311,11 @@ internal sealed class VideoLibraryService
             _queue.Save();
             if (!CleanupPublishedCaptureSidecars(directory))
             {
+                // The index and meta.json already hold the whole recording, so the leftovers cost
+                // only their bytes; the next start removes them.
                 _log.LogWarning(
-                    "Video publication cleanup remains incomplete for {Id}; the record is " +
-                    "blocked until startup recovery retries it",
+                    "Video publication cleanup remains incomplete for {Id}; the next start retries it",
                     record.Id);
-                BlockRecord(record);
             }
 
             session.MarkCompleted(this);
@@ -282,7 +328,13 @@ internal sealed class VideoLibraryService
                 record.DurationMs,
                 record.TotalBytes);
             openLatency?.Mark(RecordingOpenStage.Publish);
-            return new VideoLibraryItem(record, ToRecordingResult(record, document), document);
+            // The record describes only the saved clip; the editor opened next says it is not all of it.
+            RecordingResult recording = ToRecordingResult(record, document) with
+            {
+                Interrupted = result.Interrupted,
+                CaptureFellBack = result.CaptureFellBack,
+            };
+            return new VideoLibraryItem(record, recording, document);
         }
         catch (Exception ex)
         {
@@ -293,6 +345,25 @@ internal sealed class VideoLibraryService
         {
             _busy.Remove(record.Id);
         }
+    }
+
+    /// <summary>
+    /// The user threw the finished recording away before it reached the library: its folder goes to
+    /// the Recycle Bin with the sidecars, so one restored from there is picked up at the next start.
+    /// </summary>
+    /// <returns>False when the recording was kept; its session can still be completed.</returns>
+    internal async Task<bool> DiscardCaptureAsync(
+        VideoCaptureWriteSession session,
+        IRecoverableTrash trash,
+        Func<int, bool> confirmPermanent)
+    {
+        bool removed = await RecordingRemoval.RemoveAsync([_queue.GetDirectory(session.Record)], trash, confirmPermanent);
+        if (removed)
+        {
+            session.MarkDiscarded(this);
+        }
+
+        return removed;
     }
 
     internal VideoLibraryItem Load(CaptureRecord record)
@@ -379,11 +450,15 @@ internal sealed class VideoLibraryService
                 editDocument.SourceDurationMs);
             cancellationToken.ThrowIfCancellationRequested();
 
+            RecordingAudioExpectation expectedAudio = record.ExpectedAudio is bool present
+                ? new(present, present ? 48_000 : 0, present ? 2 : 0)
+                : await Task.Run(() => RecordingAudioExpectation.FromSource(SourcePath(record)), cancellationToken);
             _ = await ValidateCompletedRenderAsync(
                 stagePath,
                 record,
                 normalized.OutputDurationMs,
-                cancellationToken);
+                cancellationToken,
+                expectedAudio: expectedAudio);
             BitmapSource thumbnail = await CreateThumbnailAsync(
                 stagePath,
                 record.Width,
@@ -404,7 +479,8 @@ internal sealed class VideoLibraryService
                 Math.Max(1, normalized.OutputDurationMs),
                 normalized.HasEdits,
                 MeasureProspectiveMediaBytes(directory, stagePath, thumbnailStage, editsStage),
-                DateTimeOffset.Now);
+                DateTimeOffset.Now,
+                expectedAudio.Present);
             var journal = new VideoFinalizeJournal
             {
                 RecordId = record.Id,
@@ -417,6 +493,7 @@ internal sealed class VideoLibraryService
                 HadEdits = File.Exists(Path.Combine(directory, CaptureFileNames.VideoEdits)),
                 Previous = previous,
                 Next = next,
+                ExpectedAudio = expectedAudio,
             };
             AtomicFile.WriteAllText(
                 Path.Combine(directory, FinalizeJournal),
@@ -492,7 +569,7 @@ internal sealed class VideoLibraryService
 
         // Keep the discovery sidecar if a sharing/ACL failure prevents payload deletion. Startup
         // can then retry instead of leaking an undiscoverable private recording indefinitely.
-        if (DeleteVerified(session.StagingOutputPath)
+        if (RemoveRecording(session.StagingOutputPath)
             && CleanupPendingCaptureSidecars(
                 Path.Combine(directory, CaptureFileNames.VideoPending)))
         {
@@ -563,7 +640,10 @@ internal sealed class VideoLibraryService
         Math.Max(1, record.FrameRate),
         Math.Max(1, record.FrameCount),
         record.Width,
-        record.Height);
+        record.Height)
+        {
+            ExpectedAudio = record.ExpectedAudio,
+        };
 
     private async Task<BitmapSource> CreateThumbnailAsync(
         string sourcePath,
@@ -594,15 +674,15 @@ internal sealed class VideoLibraryService
 
     /// <summary>
     /// Validates the encoder's finished file before publication. Only the evidence
-    /// <see cref="RecoverAbandonedCaptureWrites"/> discards on rejects and removes it here: an
-    /// empty or non-MP4 file, or media the decoder itself rejects as invalid. A decoder, platform,
-    /// storage or timing failure propagates as it is, so the file is kept for recovery instead of
-    /// being read as damage.
+    /// <see cref="RecoverAbandonedCaptureWrites"/> discards on rejects and removes it here: a file
+    /// that is empty, no MP4 or without a single frame. Every other failure propagates as it is, so
+    /// the file is kept for recovery instead of being read as damage.
     /// </summary>
     private async Task<VideoMediaInfo> ValidateCompletedCaptureAsync(
         VideoCaptureWriteSession session,
         string stagePath,
         CaptureRecord record,
+        bool interrupted,
         CancellationToken cancellationToken)
     {
         if (FindConclusiveFileDefect(stagePath) is { } defect)
@@ -611,23 +691,44 @@ internal sealed class VideoLibraryService
             throw new InvalidDataException(defect);
         }
 
-        VideoMediaInfo info;
+        // The encoder could not index an interrupted recording, or one that another program was
+        // reading just then; a recording that stopped before its first frames were written is empty.
         try
         {
-            info = await ProbeOnStaAsync(
-                stagePath,
-                CaptureCompletionProbeForTest ?? VideoFrameRenderPipeline.Probe,
-                cancellationToken);
+            if (await Task.Run(() => FinishRecording(stagePath, interrupted), cancellationToken) == FragmentedMp4Outcome.Empty)
+            {
+                RejectCompletedCapture(session);
+                throw new InvalidDataException("The recording stopped before its first frames were written.");
+            }
         }
-        catch (InvalidDataException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            RejectCompletedCapture(session);
-            throw;
+            // A finished recording opens without it. An unfinished one then has no length: the check
+            // below fails, which keeps the file, and the next start tries again.
+            _log.LogWarning(ex, "Could not index the finished recording; it stays a fragmented MP4");
         }
+
+        VideoMediaInfo info = await ProbeOnStaAsync(
+            stagePath,
+            CaptureCompletionProbeForTest ?? VideoFrameRenderPipeline.Probe,
+            cancellationToken);
 
         // A size or timeline that differs from the encoder's report does not prove damage either:
         // startup recovery publishes a decodable file with its decoded values, so it is kept.
         ValidateDecodedTimeline(info, record, record.DurationMs, allowShorterThanExpected: true);
+        RecordingAudioExpectation? expectedAudio = record.ExpectedAudio is bool present
+            ? new(present, present ? 48_000 : 0, present ? 2 : 0)
+            : CaptureCompletionProbeForTest is not null ? null
+            : await Task.Run(() => interrupted ? RecordingAudioExpectation.FromInterrupted(stagePath)
+                : RecordingAudioExpectation.FromSource(stagePath), cancellationToken);
+        if (expectedAudio is { Present: true })
+        {
+            await Task.Run(
+                () => expectedAudio.Validate(stagePath, info.DurationMs, cancellationToken, mayEndEarly: interrupted),
+                cancellationToken);
+        }
+
+        record.ExpectedAudio ??= expectedAudio?.Present;
         return info;
     }
 
@@ -641,7 +742,9 @@ internal sealed class VideoLibraryService
         CaptureRecord record,
         double expectedDurationMs,
         CancellationToken cancellationToken,
-        bool allowShorterThanExpected = false)
+        bool allowShorterThanExpected = false,
+        RecordingAudioExpectation? expectedAudio = null,
+        bool soundMayEndEarly = false)
     {
         if (FindConclusiveFileDefect(stagePath) is { } defect)
         {
@@ -651,7 +754,10 @@ internal sealed class VideoLibraryService
         VideoMediaInfo info;
         try
         {
-            info = await ProbeOnStaAsync(stagePath, VideoFrameRenderPipeline.Probe, cancellationToken);
+            // The application's start waits for this on its own dispatcher thread, so what follows
+            // must not need that thread.
+            info = await ProbeOnStaAsync(stagePath, VideoFrameRenderPipeline.Probe, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException
                                    or InvalidOperationException
@@ -666,6 +772,13 @@ internal sealed class VideoLibraryService
         }
 
         ValidateDecodedTimeline(info, record, expectedDurationMs, allowShorterThanExpected);
+        if (expectedAudio is { Present: true })
+        {
+            await Task.Run(
+                () => expectedAudio.Validate(stagePath, info.DurationMs, cancellationToken, soundMayEndEarly),
+                cancellationToken).ConfigureAwait(false);
+        }
+
         return info;
     }
 
@@ -725,10 +838,11 @@ internal sealed class VideoLibraryService
     }
 
     /// <summary>
-    /// Repairs the crash window between encoder completion and the publish-ready sidecar. A
-    /// decodable private MP4 is promoted through the normal durable publication path. Only an
-    /// artifact that is conclusively empty/truncated or rejected as invalid media is discarded;
-    /// decoder/platform failures retain both payload and discovery sidecar for a later startup.
+    /// Repairs the crash window between the first recorded frame and the publish-ready sidecar. A
+    /// decodable private MP4 is promoted through the normal durable publication path; one that a
+    /// crash or a power failure cut off keeps everything up to its last complete fragment. Only an
+    /// artifact that holds no frame at all is discarded. Whatever else cannot be opened keeps both
+    /// payload and discovery sidecar for a later startup, and the user is told about it once.
     /// </summary>
     private void RecoverAbandonedCaptureWrites()
     {
@@ -812,6 +926,7 @@ internal sealed class VideoLibraryService
                         "Could not validate abandoned recording sidecar; preserving encoder " +
                         "output for a later recovery: {Path}",
                         LogText.SingleLine(writing));
+                    ReportUnopenable(directory, writing, recordedAt: null);
                     continue;
                 }
 
@@ -827,6 +942,30 @@ internal sealed class VideoLibraryService
                     continue;
                 }
 
+                FragmentedMp4Outcome layout = FinishRecording(writing, interrupted: true);
+                if (layout == FragmentedMp4Outcome.Empty)
+                {
+                    _log.LogInformation(
+                        "Discarding a recording that stopped before its first frames were written: {Path}",
+                        LogText.SingleLine(writing));
+                    if (CleanupCorruptAbandonedCapture(writing, pending))
+                    {
+                        TryDeleteEmptyDirectory(directory);
+                    }
+                    continue;
+                }
+
+                if (layout == FragmentedMp4Outcome.Unfinished)
+                {
+                    // Written by a version that indexed a recording only when it stopped.
+                    _log.LogWarning(
+                        "An interrupted recording has no index and cannot be opened; preserving {Path}",
+                        LogText.SingleLine(writing));
+                    BlockRecordId(recovered.Id);
+                    ReportUnopenable(directory, writing, recovered.CreatedAt);
+                    continue;
+                }
+
                 VideoMediaInfo mediaInfo = _abandonedCaptureProbeForTest is null
                     ? StaThreadTask.RunAsync(
                             () => VideoFrameRenderPipeline.Probe(writing, CancellationToken.None),
@@ -834,6 +973,11 @@ internal sealed class VideoLibraryService
                         .GetAwaiter()
                         .GetResult()
                     : _abandonedCaptureProbeForTest(writing);
+                RecordingAudioExpectation? expectedAudio = recovered.ExpectedAudio is bool present
+                    ? new(present, present ? 48_000 : 0, present ? 2 : 0)
+                    : _abandonedCaptureProbeForTest is null ? RecordingAudioExpectation.FromInterrupted(writing) : null;
+                expectedAudio?.Validate(writing, mediaInfo.DurationMs, mayEndEarly: true);
+                recovered.ExpectedAudio ??= expectedAudio?.Present;
                 int framesPerSecond = recovered.FrameRate is >= 1 and <= 120
                     ? recovered.FrameRate
                     : 30;
@@ -857,32 +1001,8 @@ internal sealed class VideoLibraryService
                     "Recovered completed private encoder output for video {Id}",
                     recovered.Id);
             }
-            catch (InvalidDataException ex)
-            {
-                _log.LogWarning(
-                    ex,
-                    "Discarding conclusively invalid abandoned encoder output {Path}",
-                    LogText.SingleLine(writing));
-                // The sidecar is the only discovery key for this private payload. Never remove
-                // it until the large encoder file is confirmed gone; otherwise a sharing/ACL
-                // failure would turn the MP4 into a permanent, undiscoverable disk leak.
-                if (!CleanupCorruptAbandonedCapture(writing, pending))
-                {
-                    _log.LogWarning(
-                        "Could not remove invalid abandoned encoder output; retaining its " +
-                        "recovery sidecar for a later startup: {Path}",
-                        LogText.SingleLine(writing));
-                    if (recovered is not null)
-                    {
-                        BlockRecordId(recovered.Id);
-                    }
-                }
-                else
-                {
-                    TryDeleteEmptyDirectory(directory);
-                }
-            }
             catch (Exception ex) when (ex is IOException
+                                       or InvalidDataException
                                        or UnauthorizedAccessException
                                        or JsonException
                                        or InvalidOperationException
@@ -902,8 +1022,48 @@ internal sealed class VideoLibraryService
                 {
                     BlockRecordId(recovered.Id);
                 }
+
+                // A file in use or a slow disk is not worth a message: the next start tries again.
+                if (ex is not (IOException or UnauthorizedAccessException or TimeoutException))
+                {
+                    ReportUnopenable(directory, writing, recovered?.CreatedAt);
+                }
             }
         }
+    }
+
+    /// <summary>
+    /// Gives a recording the single index it normally receives when it stops, if it still lacks one.
+    /// A layout this cannot read is left for the decoder to judge.
+    /// </summary>
+    private FragmentedMp4Outcome FinishRecording(string writing, bool interrupted)
+    {
+        try
+        {
+            FragmentedMp4Outcome outcome = FragmentedMp4.MakeOrdinary(writing, interrupted);
+            if (outcome == FragmentedMp4Outcome.Converted)
+            {
+                _log.LogInformation("Finished an interrupted recording: {Path}", LogText.SingleLine(writing));
+            }
+
+            return outcome;
+        }
+        catch (InvalidDataException ex)
+        {
+            _log.LogWarning(ex, "Could not index an interrupted recording: {Path}", LogText.SingleLine(writing));
+            return FragmentedMp4Outcome.Ordinary;
+        }
+    }
+
+    private void ReportUnopenable(string directory, string writing, DateTimeOffset? recordedAt)
+    {
+        var file = new FileInfo(writing);
+        if (!file.Exists || File.Exists(Path.Combine(directory, UnopenableTold)))
+        {
+            return;
+        }
+
+        _unopenable.Add(new UnopenableRecording(directory, recordedAt ?? file.CreationTime, file.Length));
     }
 
     private void RecoverInterruptedCapturePublications()
@@ -951,6 +1111,14 @@ internal sealed class VideoLibraryService
                     throw new InvalidDataException("The recovered video directory is outside the capture root.");
                 }
 
+                if (_queue.Find(recovered.Id) is { } listed
+                    && listed.Width == recovered.Width && listed.Height == recovered.Height)
+                {
+                    // The recording was published in full and only this marker could not be deleted.
+                    // The user may have renamed or edited it since, so the marker's values are old.
+                    continue;
+                }
+
                 recovered.RelativeDirectory = relative;
                 string source = Path.Combine(directory, CaptureFileNames.VideoSource);
                 string writing = Path.Combine(directory, CaptureFileNames.VideoWriting);
@@ -967,7 +1135,12 @@ internal sealed class VideoLibraryService
                         recovered,
                         recovered.DurationMs,
                         CancellationToken.None,
-                        allowShorterThanExpected: true)
+                        allowShorterThanExpected: true,
+                        expectedAudio: recovered.ExpectedAudio is bool present
+                            ? new(present, present ? 48_000 : 0, present ? 2 : 0)
+                            : RecordingAudioExpectation.FromInterrupted(publicationCandidate),
+                        // A recovered recording may have broken off; refusing it would not bring the rest back.
+                        soundMayEndEarly: true)
                     .GetAwaiter()
                     .GetResult();
                 recovered.DurationMs = playable.DurationMs;
@@ -984,6 +1157,7 @@ internal sealed class VideoLibraryService
                 if (existing is null)
                 {
                     _queue.Add(recovered);
+                    RecoveredRecordings++;
                 }
                 else
                 {
@@ -1045,7 +1219,9 @@ internal sealed class VideoLibraryService
                         ImageCodec.ThumbnailJpegQuality);
                 }
 
-                _queue.UpdateByteCount(record.Id, MeasureMediaBytes(directory));
+                long bytes = MeasureMediaBytes(directory);
+                // This also stamps the record as just updated, which leftover sidecars alone are not.
+                if (bytes != record.TotalBytes) _queue.UpdateByteCount(record.Id, bytes);
                 _queue.SaveRecordMetaOrThrow(record);
                 completedDirectories.Add(directory);
                 changed = true;
@@ -1063,17 +1239,11 @@ internal sealed class VideoLibraryService
             _queue.Save();
             foreach (string directory in completedDirectories)
             {
-                CaptureRecord? record = _queue.Records.FirstOrDefault(
-                    candidate => string.Equals(
-                        _queue.GetDirectory(candidate),
-                        directory,
-                        StringComparison.Ordinal));
-                if (!CleanupPublishedCaptureSidecars(directory) && record is not null)
+                if (!CleanupPublishedCaptureSidecars(directory))
                 {
                     _log.LogWarning(
-                        "Recovered video publication cleanup remains incomplete for {Id}",
-                        record.Id);
-                    BlockRecord(record);
+                        "Recovered video publication cleanup remains incomplete; the next start retries it: {Path}",
+                        LogText.SingleLine(directory));
                 }
             }
         }
@@ -1088,6 +1258,7 @@ internal sealed class VideoLibraryService
         target.DurationMs = recovered.DurationMs;
         target.FrameRate = recovered.FrameRate;
         target.FrameCount = recovered.FrameCount;
+        target.ExpectedAudio = recovered.ExpectedAudio;
         target.DpiScale = recovered.DpiScale;
         target.SourceMonitor = recovered.SourceMonitor;
         target.SourceWindowTitle = recovered.SourceWindowTitle;
@@ -1242,6 +1413,13 @@ internal sealed class VideoLibraryService
             BlockRecord(record);
             return false;
         }
+
+        // Old journals have no expectation. The immutable source remains authoritative, so an
+        // interrupted edit cannot make missing audio acceptable by omitting its new metadata.
+        RecordingAudioExpectation expectedAudio = journal.ExpectedAudio
+            ?? (record.ExpectedAudio == true ? new(true, 48_000, 2)
+                : RecordingAudioExpectation.FromSource(SourcePath(record)));
+        expectedAudio.Validate(rendered, next.DurationMs);
 
         ApplySnapshotToQueue(record, next);
         _queue.SaveRecordMetaOrThrow(record);
@@ -1508,7 +1686,7 @@ internal sealed class VideoLibraryService
     private bool CleanupCorruptAbandonedCapture(string writing, string pending)
     {
         // Do not erase the only discovery sidecar until the payload is confirmed gone.
-        return DeleteVerified(writing) && CleanupPendingCaptureSidecars(pending);
+        return RemoveRecording(writing) && CleanupPendingCaptureSidecars(pending);
     }
 
     private static bool IsValidPendingCaptureJson(string json)
@@ -1683,7 +1861,32 @@ internal sealed class VideoLibraryService
             : boxSize >= 8 && boxSize <= stream.Length;
     }
 
-    private bool DeleteVerified(string path)
+    /// <summary>Deletes a file the library wrote for itself: a sidecar, a stage or a replaced render.</summary>
+    private bool DeleteVerified(string path) =>
+        RemoveVerified(path, static file => OwnedFileRemoval.DeleteFile(file));
+
+    /// <summary>
+    /// Removes the encoder's private file. What it holds is the user's own recording, so it goes to
+    /// the Recycle Bin; a file that never received a byte has nothing to bring back.
+    /// </summary>
+    private bool RemoveRecording(string path) =>
+        RemoveVerified(path, static file =>
+        {
+            if (new FileInfo(file).Length == 0)
+            {
+                OwnedFileRemoval.DeleteFile(file);
+            }
+            else
+            {
+                new RecoverableFileRemoval().RecycleFile(file);
+            }
+        });
+
+    /// <summary>
+    /// Runs one removal and confirms that the file is gone. A test can stand in for it to count
+    /// every removal, so it can prove that a kept recording was not touched at all.
+    /// </summary>
+    private bool RemoveVerified(string path, Action<string> remove)
     {
         try
         {
@@ -1694,7 +1897,7 @@ internal sealed class VideoLibraryService
 
             if (File.Exists(path))
             {
-                RemoveRecoverably(path, isDirectory: false);
+                (_recoverableRemovalForTest ?? remove)(path);
             }
 
             return !PathExists(path);
@@ -1715,7 +1918,7 @@ internal sealed class VideoLibraryService
         {
             if (Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
             {
-                RemoveRecoverably(directory, isDirectory: true);
+                (_recoverableRemovalForTest ?? (static path => OwnedFileRemoval.DeleteDirectory(path)))(directory);
             }
         }
         catch (IOException)
@@ -1723,26 +1926,6 @@ internal sealed class VideoLibraryService
         }
         catch (UnauthorizedAccessException)
         {
-        }
-    }
-
-    /// <summary>
-    /// Moves one file or empty directory to the Recycle Bin. A test can stand in for the Recycle
-    /// Bin to count every move, so it can prove that a kept recording was not moved at all.
-    /// </summary>
-    private void RemoveRecoverably(string path, bool isDirectory)
-    {
-        if (_recoverableRemovalForTest is { } remove)
-        {
-            remove(path);
-        }
-        else if (isDirectory)
-        {
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(path);
-        }
-        else
-        {
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);
         }
     }
 
@@ -1768,10 +1951,13 @@ internal sealed class VideoLibraryService
 
         public VideoRecordSnapshot? Next { get; set; } = new();
 
+        public RecordingAudioExpectation? ExpectedAudio { get; set; }
+
         public bool IsStructurallyValid() =>
             RecordId != Guid.Empty
             && Previous is not null
             && Next is not null
+            && (ExpectedAudio is null || ExpectedAudio.IsValid)
             && ExpectedContentRevision is >= 0 and < long.MaxValue
             && Previous.IsValid(ExpectedContentRevision)
             && Next.IsValid(ExpectedContentRevision + 1)
@@ -1799,6 +1985,8 @@ internal sealed class VideoLibraryService
 
         public long ContentRevision { get; set; }
 
+        public bool? ExpectedAudio { get; set; }
+
         public DateTimeOffset UpdatedAt { get; set; }
 
         public string? OcrText { get; set; }
@@ -1813,6 +2001,7 @@ internal sealed class VideoLibraryService
             HasAnnotations = record.HasAnnotations,
             TotalBytes = record.TotalBytes,
             ContentRevision = record.ContentRevision,
+            ExpectedAudio = record.ExpectedAudio,
             UpdatedAt = record.UpdatedAt,
             OcrText = record.OcrText,
             OcrLanguage = record.OcrLanguage,
@@ -1824,12 +2013,14 @@ internal sealed class VideoLibraryService
             double durationMs,
             bool hasAnnotations,
             long totalBytes,
-            DateTimeOffset updatedAt) => new()
+            DateTimeOffset updatedAt,
+            bool expectedAudio) => new()
             {
                 DurationMs = durationMs,
                 HasAnnotations = hasAnnotations,
                 TotalBytes = totalBytes,
                 ContentRevision = checked(record.ContentRevision + 1),
+                ExpectedAudio = expectedAudio,
                 UpdatedAt = updatedAt,
                 OcrText = null,
                 OcrLanguage = null,
@@ -1851,6 +2042,7 @@ internal sealed class VideoLibraryService
             record.HasAnnotations = HasAnnotations;
             record.TotalBytes = TotalBytes;
             record.ContentRevision = ContentRevision;
+            record.ExpectedAudio = ExpectedAudio ?? record.ExpectedAudio;
             record.UpdatedAt = UpdatedAt;
             record.OcrText = OcrText;
             record.OcrLanguage = OcrLanguage;
@@ -1959,6 +2151,10 @@ internal sealed class VideoCaptureWriteSession : IDisposable
 
     internal void MarkCompleted(VideoLibraryService owner) =>
         Transition(owner, Completing, Completed, "The video capture session cannot be completed.");
+
+    /// <summary>The user discarded the recording and its files are gone.</summary>
+    internal void MarkDiscarded(VideoLibraryService owner) =>
+        Transition(owner, Pending, Discarded, "The video capture session is no longer pending.");
 
     /// <summary>Completion proved the encoder output unusable; the library removes it.</summary>
     internal void MarkRejected(VideoLibraryService owner) =>

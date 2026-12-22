@@ -1,11 +1,15 @@
 using System.IO;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Pinning;
+using MyCapture.App.Themes;
+using MyCapture.Core.Localization;
 using MyCapture.Core.Pin;
 using MyCapture.Core.Settings;
 using MyCapture.Core.Storage;
@@ -90,6 +94,173 @@ public sealed class PinSessionShutdownTests
         });
 
     [Fact]
+    public Task SetupRequest_TakesTheNormalExitAndIsRefusedWhenThatExitIs() =>
+        Isolated(nameof(SetupRequest_TakesTheNormalExitAndIsRefusedWhenThatExitIs), () =>
+        {
+            using var fixture = new ShutdownFixture();
+            PinWindow pin = fixture.OpenPin();
+            string name = @"Local\MyCapture.ExitTest." + Guid.NewGuid().ToString("N");
+            using var signal = new ExitRequestSignal(name);
+            signal.Listen(fixture.App.Dispatcher, fixture.App.RequestSafeShutdownAsync);
+            using EventWaitHandle setup = EventWaitHandle.OpenExisting(name);
+
+            // A capture that is still being written, or a question answered with Cancel.
+            fixture.App.PrepareCapturePersistenceForExitAsync = () => Task.FromResult(false);
+            setup.Set();
+            WindowDetectOverlayTests.PumpUntil(() => !setup.WaitOne(0));
+            Assert.False(pin.IsClosed);
+
+            fixture.App.PrepareCapturePersistenceForExitAsync = null;
+            pin.State.SetZoom(1.6);
+            setup.Set();
+            fixture.WaitForExit();
+
+            Assert.True(setup.WaitOne(0));
+            Assert.True(pin.IsClosed);
+            Assert.Equal(1.6, Assert.Single(fixture.Store.Load()).Pin.Zoom);
+        });
+
+    [Fact]
+    public Task SetupRequest_DuringAnExitGetsTheAnswerOfThatExit() =>
+        Isolated(nameof(SetupRequest_DuringAnExitGetsTheAnswerOfThatExit), () =>
+        {
+            using var fixture = new ShutdownFixture();
+            string name = @"Local\MyCapture.ExitTest." + Guid.NewGuid().ToString("N");
+            using var signal = new ExitRequestSignal(name);
+            signal.Listen(fixture.App.Dispatcher, fixture.App.RequestSafeShutdownAsync);
+            using EventWaitHandle setup = EventWaitHandle.OpenExisting(name);
+            var asked = new List<TaskCompletionSource<bool>>();
+            fixture.App.PrepareCapturePersistenceForExitAsync = () => { asked.Add(new()); return asked[^1].Task; };
+
+            // The person chose Exit in the tray and is still answering when setup starts.
+            Task<bool> tray = fixture.App.RequestSafeShutdownAsync();
+            setup.Set();
+            WindowDetectOverlayTests.PumpUntil(() => asked.Count == 1);
+            WindowDetectOverlayTests.Pump();
+            Thread.Sleep(50);
+            WindowDetectOverlayTests.Pump();
+            Assert.True(setup.WaitOne(0));
+            asked[0].SetResult(false);
+            WindowDetectOverlayTests.PumpUntil(() => !setup.WaitOne(0));
+            Wait(tray);
+            Assert.False(tray.Result);
+            Assert.Single(asked);
+
+            tray = fixture.App.RequestSafeShutdownAsync();
+            setup.Set();
+            WindowDetectOverlayTests.PumpUntil(() => asked.Count == 2);
+            asked[1].SetResult(true);
+            fixture.WaitForExit();
+            Assert.True(setup.WaitOne(0));
+            Assert.Equal(2, asked.Count);
+        });
+
+    [Fact]
+    public Task SetupRequest_WithdrawnWhileTheAppSavesLeavesItOpenUnlessThePersonAskedToo() =>
+        Isolated(nameof(SetupRequest_WithdrawnWhileTheAppSavesLeavesItOpenUnlessThePersonAskedToo), () =>
+        {
+            using var fixture = new ShutdownFixture();
+            PinWindow pin = fixture.OpenPin();
+            string name = @"Local\MyCapture.ExitTest." + Guid.NewGuid().ToString("N");
+            using var signal = new ExitRequestSignal(name);
+            fixture.SetAppField("_exitRequest", signal);
+            Task<bool>? exit = null;
+            signal.Listen(fixture.App.Dispatcher, () => exit = fixture.App.RequestSafeShutdownAsync(forSetup: true));
+            using EventWaitHandle setup = EventWaitHandle.OpenExisting(name);
+            var asked = new List<TaskCompletionSource<bool>>();
+            fixture.App.PrepareCapturePersistenceForExitAsync = () => { asked.Add(new()); return asked[^1].Task; };
+
+            setup.Set();
+            WindowDetectOverlayTests.PumpUntil(() => asked.Count == 1);
+            setup.Reset(); // Setup is cancelled and closes.
+            asked[0].SetResult(true);
+            Wait(exit!);
+            Assert.False(exit!.Result);
+            Assert.False(pin.IsClosed);
+
+            setup.Set();
+            WindowDetectOverlayTests.PumpUntil(() => asked.Count == 2);
+            Task<bool> tray = fixture.App.RequestSafeShutdownAsync();
+            Assert.Same(exit, tray);
+            setup.Reset();
+            asked[1].SetResult(true);
+            fixture.WaitForExit();
+            Assert.True(pin.IsClosed);
+        });
+
+    [Fact]
+    public Task AnotherExit_AskedForWhileTheFirstShowsAQuestionGetsItsAnswer() =>
+        Isolated(nameof(AnotherExit_AskedForWhileTheFirstShowsAQuestionGetsItsAnswer), () =>
+        {
+            using var fixture = new ShutdownFixture();
+            int questions = 0;
+            Task<bool>? second = null;
+            fixture.App.PrepareCapturePersistenceForExitAsync = () =>
+            {
+                questions++;
+                // A message box runs its own message loop, so the tray and setup are still answered.
+                second ??= fixture.App.RequestSafeShutdownAsync(forSetup: true);
+                return Task.FromResult(false);
+            };
+
+            Task<bool> first = fixture.App.RequestSafeShutdownAsync();
+            Wait(first);
+
+            Assert.Same(first, second);
+            Assert.False(first.Result);
+            Assert.Equal(1, questions);
+        });
+
+    [Fact]
+    public Task LostRendering_KeepsPinsAsksWithoutAWindowAndStartsTheAppAgain() =>
+        Isolated(nameof(LostRendering_KeepsPinsAsksWithoutAWindowAndStartsTheAppAgain), () => LoseRendering(startAgain: true));
+
+    [Fact]
+    public Task LostRendering_CancelOnlyEndsTheApp() =>
+        Isolated(nameof(LostRendering_CancelOnlyEndsTheApp), () => LoseRendering(startAgain: false));
+
+    /// <summary>
+    /// WPF's render thread really ends here, as a failing graphics driver ends it. Every window of the process
+    /// stays blank from then on and reports the failure again whenever it opens, moves or closes.
+    /// </summary>
+    private static void LoseRendering(bool startAgain)
+    {
+        using var fixture = new ShutdownFixture();
+        StartupSuppressedApp app = fixture.App;
+        MethodInfo handler = typeof(MyCapture.App.App).GetMethod("OnDispatcherUnhandledException",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        app.DispatcherUnhandledException += (sender, e) => handler.Invoke(app, [sender, e]);
+        string instance = @"Local\MyCapture.RenderTest." + Guid.NewGuid().ToString("N");
+        fixture.SetAppField("_singleInstanceMutex", new Mutex(initiallyOwned: true, instance));
+        PinWindow pin = fixture.OpenPin();
+        pin.State.SetZoom(1.9);
+        var messages = new List<string>();
+        int dialogs = -1;
+        double saved = 0;
+        app.AskToStartAgain = message =>
+        {
+            messages.Add(message);
+            dialogs = app.Windows.OfType<ThemedDialog>().Count();
+            saved = Assert.Single(fixture.Store.Load()).Pin.Zoom;
+            return startAgain;
+        };
+        var started = new List<(string File, string Arguments, bool Earlier)>();
+        app.StartProcess = command => started.Add((command.FileName, command.Arguments, Mutex.TryOpenExisting(instance, out _)));
+
+        Exception failure = EndRenderThread();
+        Assert.Equal(unchecked((int)0x88980406), failure.HResult);
+        app.Dispatcher.BeginInvoke(new Action(() => ExceptionDispatchInfo.Throw(failure)));
+        fixture.WaitForExit();
+
+        Assert.Equal([UiText.Get("Dialog.RenderingLost")], messages);
+        Assert.Equal(0, dialogs);
+        Assert.Equal(1.9, saved);
+        Assert.True(pin.IsClosed);
+        // The next process finds no earlier one, so it becomes the resident app, in the tray.
+        Assert.Equal(startAgain ? [(Environment.ProcessPath!, "--background", false)] : [], started);
+    }
+
+    [Fact]
     public Task SessionEnding_SavesAfterExistingHandlersAndSurvivesFrameworkClosure() =>
         Isolated(nameof(SessionEnding_SavesAfterExistingHandlersAndSurvivesFrameworkClosure), () =>
         {
@@ -169,6 +340,27 @@ public sealed class PinSessionShutdownTests
     private static Task Isolated(string name, Action verify) =>
         SettingsThemePreviewTests.RunIsolated(name, verify, typeof(PinSessionShutdownTests));
 
+    /// <summary>Sends WPF's render thread a command it does not know. It gives up, for the whole process.</summary>
+    /// <returns>
+    /// The error WPF reports here once the render thread has given up, as after a failing driver. An exit that
+    /// starts before that closes the connection the render thread is still to report on, and the process crashes.
+    /// </returns>
+    private static Exception EndRenderThread()
+    {
+        const BindingFlags any = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        Type context = typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext", throwOnError: true)!;
+        object current = context.GetMethod("From", any, [typeof(Dispatcher)])!.Invoke(null, [Dispatcher.CurrentDispatcher])!;
+        object channel = context.GetProperty("Channel", any)!.GetValue(current)!;
+        byte[] command = Enumerable.Repeat((byte)0xEE, 16).ToArray();
+        Marshal.ThrowExceptionForHR(SendCommand(command, command.Length, false,
+            (IntPtr)channel.GetType().GetField("_hChannel", any)!.GetValue(channel)!));
+        return Assert.ThrowsAny<Exception>(() =>
+            channel.GetType().GetMethod("SyncFlush", any)!.Invoke(channel, BindingFlags.DoNotWrapExceptions, null, null, null));
+    }
+
+    [DllImport("wpfgfx_cor3.dll", EntryPoint = "MilResource_SendCommand")]
+    private static extern int SendCommand(byte[] command, int size, [MarshalAs(UnmanagedType.Bool)] bool separate, IntPtr channel);
+
     private static SessionEndingCancelEventArgs SessionEndingArgs(ReasonSessionEnding reason)
     {
         ConstructorInfo? constructor = typeof(SessionEndingCancelEventArgs).GetConstructor(
@@ -239,10 +431,10 @@ public sealed class PinSessionShutdownTests
             return preparation.GetAwaiter().GetResult();
         }
 
-        private void SetAppField(string field, object value) =>
+        internal void SetAppField(string field, object value) =>
             typeof(MyCapture.App.App).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(App, value);
 
-        private void WaitForExit()
+        internal void WaitForExit()
         {
             if (_exited) return;
             var frame = new DispatcherFrame();

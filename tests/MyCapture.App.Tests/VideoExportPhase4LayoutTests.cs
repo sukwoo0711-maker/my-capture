@@ -138,7 +138,8 @@ public sealed class VideoExportPhase4LayoutTests
             // the sample-position slider remains available before the four output choices.
             UIElement[] expected = [Field<Slider>(dialog, "_samplePosition"), Field<ComboBox>(dialog, "_quality"),
                 Field<ComboBox>(dialog, "_frameRate"), Field<ComboBox>(dialog, "_speed"),
-                Field<ComboBox>(dialog, "_shareTarget"), Field<Button>(dialog, "_export"), Field<Button>(dialog, "_close")];
+                Field<ComboBox>(dialog, "_shareTarget"), Field<Button>(dialog, "_copy"), Field<Button>(dialog, "_export"),
+                Field<Button>(dialog, "_close")];
             ToggleButton lastFormat = Format(dialog, "GIF");
             KeyboardFocusCue.NotifyKeyboardInput(dialog);
             Assert.Same(lastFormat, Keyboard.Focus(lastFormat));

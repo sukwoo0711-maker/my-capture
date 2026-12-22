@@ -63,15 +63,46 @@ internal sealed partial class PinWindow
         ArgumentNullException.ThrowIfNull(host);
         if (_native is not null || _handle != IntPtr.Zero || _isClosed)
             throw new InvalidOperationException("Only a pin that has not been shown can take a native host.");
+        if (_content.CanRerender)
+        {
+            host.Window.RefreshTextRaster = RefreshNativeTextRaster;
+            // A failed initial repaint must leave the original WPF picture ready for fallback.
+            PinContent original = _content;
+            try
+            {
+                if (RefreshNativeTextRaster(host.Window.DpiScale) is { } initial)
+                    host.Window.ReplaceTextSource(initial);
+            }
+            catch
+            {
+                _content = original;
+                _imageElement.Source = original.Display;
+                throw;
+            }
+        }
         _native = host;
         DropPictureCopy(host);
+    }
+
+    private NativePinPixelSource? RefreshNativeTextRaster(double monitorScale)
+    {
+        if (_isClosed) return null;
+        _mermaidMonitorScale = monitorScale;
+        PinContent rendered = _content.RenderedAt(ZoomRasterScale(monitorScale, _state.Zoom));
+        if (ReferenceEquals(rendered, _content)) return null;
+        NativePinPixelSource source = NativePinPixelSource.FromBitmap(rendered.Image);
+        ClipboardCache.Clear();
+        _content = rendered;
+        _imageElement.Source = null;
+        rendered.Picture.TryDrop(source);
+        return source;
     }
 
     // Design 9, increment 5: an opaque picture keeps one copy, the native source. The never-shown WPF image
     // element lets go of the bitmap too; the switch to WPF builds it again (SwitchToWpf).
     private void DropPictureCopy(NativePinHost host)
     {
-        if (_content.Kind != PinContentKind.Image || _content.HasOverlay || _content.OriginalText is not null) return;
+        if (_content.HasOverlay) return;
         if (host.Window.Source is not { } source) return;
         if (_content.Picture.TryDrop(source) || _content.Picture.IsBitmapDropped) _imageElement.Source = null;
     }
@@ -180,6 +211,11 @@ internal sealed partial class PinWindow
         try
         {
             KeepPictureForWpf();
+            if (_content.CanRerender)
+            {
+                RerenderAt(scale, ZoomRasterScale(scale, _state.Zoom), notify: false);
+                UpdateImageRasterLayout();
+            }
             IntPtr wpf = new WindowInteropHelper(this).EnsureHandle();
             if (hidden)
             {
@@ -330,13 +366,6 @@ internal sealed partial class PinWindow
         HandleKeyDown(args, modifiers);
     }
 
-    internal void RecognizeAfterSwitch()
-    {
-        if (_isClosed) return;
-        Focus();
-        HandleCtrlDoubleClick();
-    }
-
     // ----- Native window callbacks -----
 
     internal void OnNativeActiveChanged(bool active)
@@ -347,7 +376,7 @@ internal sealed partial class PinWindow
 
     internal void OnNativeGestureEnded(bool moved, bool resized, bool cancelled)
     {
-        _ = moved;
+        if (!cancelled && (moved || resized)) PreferredPlacement = null;
         FinishGroupDrag(cancelled);
         if (_isClosed) return;
         // As EndDrag: the session records the place, the practice records a resize.
@@ -360,7 +389,9 @@ internal sealed partial class PinWindow
 
     internal void OnNativeUserZoomChanged()
     {
-        if (!_isClosed) UserZoomChanged?.Invoke(PracticeId);
+        if (_isClosed) return;
+        if (_native?.Window.IsDragging != true) PreferredPlacement = null;
+        UserZoomChanged?.Invoke(PracticeId);
     }
 
     internal void OnNativeSettled()

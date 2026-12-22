@@ -14,6 +14,7 @@ internal sealed partial class OcrResultWindow
     private readonly Dictionary<OcrExtractionMode, string> _textEdits = [];
     private WrapPanel _editIndicator = null!;
     private TextBlock _editCount = null!;
+    private readonly HashSet<OcrExtractionMode> _delivered = [];
     private bool _settingEditorText;
     private bool _editingCell;
     private bool _acceptedJoinLines;
@@ -42,6 +43,7 @@ internal sealed partial class OcrResultWindow
             if (_settingEditorText || _updatingAdvanced || _currentExtraction is null
                 || ExtractionMode is not (OcrExtractionMode.Text or OcrExtractionMode.Code)) return;
             string text = _textBox.Text;
+            _delivered.Remove(ExtractionMode);
             if (text == _generatedText) _textEdits.Remove(ExtractionMode);
             else _textEdits[ExtractionMode] = text;
             EditRevision++;
@@ -115,6 +117,7 @@ internal sealed partial class OcrResultWindow
         OcrTable? original = _currentExtraction?.Table;
         if (original is null || row < 0 || row >= original.Rows.Count
             || column < 0 || column >= original.Rows[row].Cells.Count) return;
+        _delivered.Remove(OcrExtractionMode.Table);
         if (original.Rows[row].Cells[column].Text == text) _tableEdits.Remove((row, column));
         else _tableEdits[(row, column)] = text;
         if (_tableGrid.Items.OfType<EditableRow>().FirstOrDefault(item => item.RawIndex == row) is { } displayed)
@@ -137,8 +140,11 @@ internal sealed partial class OcrResultWindow
         finally { _settingEditorText = false; }
     }
 
-    private void ResetEdits()
+    private void ResetEdits(bool keepDeliveredText = false)
     {
+        _copyRequest++;
+        if (keepDeliveredText) _delivered.Remove(OcrExtractionMode.Table);
+        else _delivered.Clear();
         _tableGrid?.CancelEdit(DataGridEditingUnit.Cell);
         _tableGrid?.CancelEdit(DataGridEditingUnit.Row);
         _editingCell = false;

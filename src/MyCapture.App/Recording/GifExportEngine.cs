@@ -92,8 +92,8 @@ internal readonly record struct GifSourceFrame(
 
 /// <summary>Immutable description of one GIF export run.</summary>
 /// <param name="Request">Source, interval, output size, canvas size and edit layers.</param>
-/// <param name="BaseWidth">Decode normalisation width shared by every preset (cache size).</param>
-/// <param name="BaseHeight">Decode normalisation height shared by every preset.</param>
+/// <param name="BaseWidth">Decode normalisation width, shared by every preset (cache size).</param>
+/// <param name="BaseHeight">Decode normalisation height, shared by every preset.</param>
 /// <param name="SourceTimesMs">Output frame source times, strictly monotonic.</param>
 /// <param name="FrameDelaysCentiseconds">GIF delay of each output frame.</param>
 internal sealed record GifRenderPlan(
@@ -149,7 +149,8 @@ internal sealed record GifRenderStatistics(
 /// Memory is bounded: at most <c>workers + 2</c> frames are in flight between decode and append.
 /// All presets decode to the same base size (the recording fitted within 960 px) and scale down
 /// from it with <see cref="BgraFrameScaler"/>, so a one-shot export and a cached session export of
-/// the same preset produce byte-identical files.
+/// the same preset produce byte-identical files. A size above the presets has a larger base, which
+/// depends on that size alone for the same reason.
 /// </para>
 /// </remarks>
 internal static class GifExportEngine

@@ -1,6 +1,7 @@
 using MyCapture.Core.Platform;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -47,6 +48,7 @@ internal sealed class NeuralOcrEngine : IDisposable
     private readonly Timer _engineIdle;
     private readonly Timer _rowIdle;
     private RapidOcr? _engine;
+    private bool _usingBundledDetector;
     private TextRecognizer? _rowReader;
     private long _retryInitializationAt;
     internal Func<long> InitializationClock { get; init; } = static () => Environment.TickCount64;
@@ -115,7 +117,7 @@ internal sealed class NeuralOcrEngine : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         if (!AppArchitecture.SupportsNeuralOcr) return OcrResult.Unavailable(UiText.Get("Text_D6580A6EEFB2"));
-        if (!await _store.EnsureAsync(cancellationToken).ConfigureAwait(false))
+        if (!await _store.EnsureRequiredAsync(cancellationToken).ConfigureAwait(false))
         {
             return OcrResult.Unavailable(UiText.Get("Text_D6580A6EEFB2"));
         }
@@ -141,30 +143,18 @@ internal sealed class NeuralOcrEngine : IDisposable
             return OcrResult.Failed(UiText.Get("Text_475D185DC33B"), TimeSpan.Zero);
         }
 
-        if (request.EnhanceContrast)
-        {
-            source = ImageCodec.StretchContrastForRecognition(source);
-        }
-
         try
         {
-            (BitmapSource pixels, SKAlphaType alpha) = ForSkia(source);
-            using SKBitmap bitmap = CopyToSkia(pixels, alpha, new Int32Rect(0, 0, pixels.PixelWidth, pixels.PixelHeight));
             lock (_sync)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 // The idle timer may have taken the sessions since the check above; they load again.
                 if (!TryInitializeLocked()) return OcrResult.Unavailable(UiText.Get("Text_D6580A6EEFB2"));
                 RapidOcr engine = _engine ?? throw new InvalidOperationException("PP-OCR session was not initialized.");
                 SetEngineIdle(Timeout.InfiniteTimeSpan);
                 try
                 {
-                    _wholeStageObserved?.Invoke(WholeObservationStage.BeforeDetect, Stopwatch.GetTimestamp());
-                    RapidOcrNet.OcrResult raw = _wholeProgressObserved is { } progress
-                        ? engine.Detect(bitmap, CreateOptions(), progress, cancellationToken)
-                        : engine.Detect(bitmap, CreateOptions(), cancellationToken);
-                    _wholeStageObserved?.Invoke(WholeObservationStage.AfterDetect, Stopwatch.GetTimestamp());
-                    _wholeResultObserved?.Invoke(raw);
-                    return ToResult(raw);
+                    return DetectRegions(engine, source, request.EnhanceContrast, cancellationToken);
                 }
                 finally
                 {
@@ -181,6 +171,161 @@ internal sealed class NeuralOcrEngine : IDisposable
             _log.LogWarning(ex, "PP-OCR detect failed");
             return OcrResult.Failed(UiText.Get("Text_AA254F35F02E"), TimeSpan.Zero);
         }
+    }
+
+    /// <summary>
+    /// RapidOCR shrinks the longest edge to 1024 pixels before it looks for text, which loses the small text of
+    /// a large capture. Up to this size a capture is read at once.
+    /// </summary>
+    private const int WholeCaptureLimit = 1536;
+
+    /// <summary>Reduced from this size, 13-pixel text is still found, light on a dark window included.</summary>
+    private const int BandSide = 1280;
+
+    /// <summary>
+    /// The bands of a larger capture that are read one after another, each with the scale and about the pixels of a
+    /// <see cref="BandSide"/> square. They span its full width, so that no row of text is cut in two.
+    /// </summary>
+    internal static IEnumerable<OcrTile> Bands(int width, int height, IReadOnlyList<(int Top, int Bottom)>? tallRows = null) =>
+        OcrTile.Split(width, height, width, Math.Max(384, BandSide * BandSide / width), tallRows);
+
+    private OcrResult DetectRegions(RapidOcr engine, BitmapSource source, bool enhanceContrast,
+        CancellationToken cancellationToken)
+    {
+        RapidOcrOptions options = CreateOptions();
+        if (Math.Max(source.PixelWidth, source.PixelHeight) <= WholeCaptureLimit)
+        {
+            using SKBitmap whole = PrepareRegion(source, enhanceContrast);
+            return Detect(whole, options);
+        }
+
+        var watch = Stopwatch.StartNew();
+        OcrTile[] bands = [.. Bands(source.PixelWidth, source.PixelHeight)];
+        if (bands.Length > 1)
+        {
+            int shared = bands[0].Crop.Y + bands[0].Crop.Height - bands[1].Crop.Y;
+            bands = [.. Bands(source.PixelWidth, source.PixelHeight, TallRows(engine, source, shared, enhanceContrast, cancellationToken))];
+        }
+        var combined = new OcrTileResults();
+        var angles = new List<double?>();
+        foreach (OcrTile tile in bands)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using SKBitmap bitmap = PrepareRegion(tile.Read(source), enhanceContrast);
+            SKRectI area = ContentArea(bitmap);
+            if (area.IsEmpty) continue;
+            using var subset = new SKBitmap();
+            if (!bitmap.ExtractSubset(subset, area))
+                throw new InvalidOperationException("The OCR region could not be extracted.");
+            int size = Math.Max(area.Width, area.Height) * options.ImgResize / BandSide;
+            OcrResult reading = Detect(subset, options with { ImgResize = Math.Max(options.ImgResize, size) });
+            angles.Add(reading.TextAngle);
+            combined.Add(tile, reading.Lines, area.Left, area.Top);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        IReadOnlyList<OcrLine> lines = combined.Finish();
+        return lines.Count == 0 ? OcrResult.NoText("ko-KR", watch.Elapsed)
+            : OcrResult.Success(OcrPlanner.BuildBlockText(lines.Select(line => line.Text)),
+                "ko-KR", lines, watch.Elapsed, OcrResult.MostTilted(angles));
+
+        OcrResult Detect(SKBitmap bitmap, RapidOcrOptions options)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _wholeStageObserved?.Invoke(WholeObservationStage.BeforeDetect, Stopwatch.GetTimestamp());
+            // Rows below the pipeline's text score come along: one may only have been read upside down.
+            float textScore = options.TextScore;
+            options = options with { TextScore = 0 };
+            RapidOcrNet.OcrResult raw = _wholeProgressObserved is { } progress
+                ? engine.Detect(bitmap, options, progress, cancellationToken)
+                : engine.Detect(bitmap, options, cancellationToken);
+            _wholeStageObserved?.Invoke(WholeObservationStage.AfterDetect, Stopwatch.GetTimestamp());
+            _wholeResultObserved?.Invoke(raw);
+            var blocks = new List<TextBlock>(raw.TextBlocks?.Length ?? 0);
+            foreach (TextBlock block in raw.TextBlocks ?? [])
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                TextBlock[] kept = Certainty(block) < SureText && block.AngleIndex == 1 && block.AngleScore >= options.ClsThresh
+                    && ReadAsItStands(engine, bitmap, block, options, cancellationToken) is { Length: > 0 } standing
+                    && standing.Average(Certainty) > Certainty(block) ? standing : [block];
+                blocks.AddRange(kept.Where(row => Certainty(row) >= textScore));
+            }
+            return ToResult([.. blocks], raw.DetectTime);
+        }
+    }
+
+    /// <summary>
+    /// Rows of text taller than the part two bands share, such as the title of a slide. A cut there would leave each
+    /// band with half of the row. A copy small enough to cost little next to the bands still shows these rows.
+    /// </summary>
+    private static (int Top, int Bottom)[] TallRows(RapidOcr engine, BitmapSource source, int shared, bool enhanceContrast,
+        CancellationToken cancellationToken)
+    {
+        double scale = 24.0 / shared;
+        var copy = new TransformedBitmap(source, new ScaleTransform(scale, scale));
+        copy.Freeze();
+        using SKBitmap bitmap = PrepareRegion(copy, enhanceContrast);
+        return
+        [
+            .. engine.DetectBoxes(bitmap, CreateOptions() with { ImgResize = Math.Max(bitmap.Width, bitmap.Height) }, cancellationToken)
+                .Select(box => (Top: (int)(box.BoxPoints.Min(point => point.Y) / scale), Bottom: (int)(box.BoxPoints.Max(point => point.Y) / scale)))
+                .Where(row => row.Bottom - row.Top > shared),
+        ];
+    }
+
+    /// <summary>A row that was really upside down reads this well once it is turned.</summary>
+    private const float SureText = 0.9f;
+
+    private static float Certainty(TextBlock block) => block.CharScores is { Length: > 0 } scores ? scores.Average() : 0;
+
+    /// <summary>
+    /// The angle model takes some long upright rows for upside-down ones, with a score above any useful limit.
+    /// Turned by mistake, such a row reads as noise and is dropped, so it is read once more without that model.
+    /// </summary>
+    private static TextBlock[] ReadAsItStands(RapidOcr engine, SKBitmap bitmap, TextBlock block, RapidOcrOptions options,
+        CancellationToken cancellationToken)
+    {
+        const int margin = 4;
+        var area = new SKRectI(Math.Max(0, block.BoxPoints.Min(point => point.X) - margin),
+            Math.Max(0, block.BoxPoints.Min(point => point.Y) - margin),
+            Math.Min(bitmap.Width, block.BoxPoints.Max(point => point.X) + margin),
+            Math.Min(bitmap.Height, block.BoxPoints.Max(point => point.Y) + margin));
+        using var row = new SKBitmap();
+        if (area.IsEmpty || !bitmap.ExtractSubset(row, area)) return [];
+        TextBlock[] blocks = engine.Detect(row, options with { DoAngle = false }, cancellationToken).TextBlocks ?? [];
+        foreach (SKPointI[] points in blocks.SelectMany(found => (found.WordResults ?? []).Select(word => word.BoxPoints)
+            .Append(found.BoxPoints)).Where(points => points is not null))
+        {
+            for (int index = 0; index < points.Length; index++) points[index].Offset(area.Left, area.Top);
+        }
+        return blocks;
+    }
+
+    private static SKBitmap PrepareRegion(BitmapSource source, bool enhanceContrast)
+    {
+        if (enhanceContrast) source = ImageCodec.StretchContrastForRecognition(source);
+        (BitmapSource pixels, SKAlphaType alpha) = ForSkia(source);
+        return CopyToSkia(pixels, alpha, new Int32Rect(0, 0, pixels.PixelWidth, pixels.PixelHeight));
+    }
+
+    // Uniform margins would consume the detector's pixel budget. Keep padding around ink
+    // and use only exact BGRA matches so even faint text stays in the input.
+    private static SKRectI ContentArea(SKBitmap bitmap)
+    {
+        const int padding = 24;
+        ReadOnlySpan<int> pixels = MemoryMarshal.Cast<byte, int>(bitmap.GetPixelSpan());
+        int left = bitmap.Width, top = bitmap.Height, right = 0, bottom = 0;
+        for (int y = 0; y < bitmap.Height; y++)
+        {
+            ReadOnlySpan<int> row = pixels.Slice(y * (bitmap.RowBytes / 4), bitmap.Width);
+            int first = row.IndexOfAnyExcept(pixels[0]);
+            if (first < 0) continue;
+            left = Math.Min(left, first);
+            right = Math.Max(right, row.LastIndexOfAnyExcept(pixels[0]) + 1);
+            top = Math.Min(top, y);
+            bottom = y + 1;
+        }
+        return bottom == 0 ? SKRectI.Empty : new SKRectI(Math.Max(0, left - padding), Math.Max(0, top - padding),
+            Math.Min(bitmap.Width, right + padding), Math.Min(bitmap.Height, bottom + padding));
     }
 
     internal static RapidOcrOptions CreateOptions() => RapidOcrOptions.Default with
@@ -243,17 +388,19 @@ internal sealed class NeuralOcrEngine : IDisposable
         {
             // An idle timer that found the lock taken gave up its turn; the quiet spell starts again.
             SetEngineIdle(_engineIdleRelease);
-            return true;
+            if (!_usingBundledDetector || InitializationClock() < _retryInitializationAt || !_store.HasDetector)
+                return true;
         }
 
-        if (_disposed || InitializationClock() < _retryInitializationAt || !_store.HasRequiredModels)
+        if (_disposed || _engine is null && (InitializationClock() < _retryInitializationAt || !_store.HasRequiredModels))
         {
             return false;
         }
 
         string? cls = Bundled(RapidOcr.DefaultClsModelPath);
         string? bundledDet = Bundled(RapidOcr.DefaultDetModelPath);
-        string det = _store.IsPresent(OcrModelCatalog.Detection)
+        bool downloaded = _engine is not null || _store.HasDetector;
+        string det = downloaded
             ? _store.PathFor(OcrModelCatalog.Detection)
             : bundledDet ?? string.Empty;
         string rec = _store.PathFor(OcrModelCatalog.Recognition);
@@ -265,7 +412,7 @@ internal sealed class NeuralOcrEngine : IDisposable
                 AppContext.BaseDirectory,
                 Environment.ProcessPath);
             _retryInitializationAt = InitializationClock() + 30_000;
-            return false;
+            return _engine is not null;
         }
 
         RapidOcr? engine = null;
@@ -286,7 +433,12 @@ internal sealed class NeuralOcrEngine : IDisposable
             }
             _wholeSessionInitializing?.Invoke(options, det, cls, rec, keys);
             engine.InitModels(det, cls, rec, keys, options);
+            // A download can finish during continuous indexing. Keep the working bundled
+            // session until its replacement initializes, then swap between readings under _sync.
+            RapidOcr? previous = _engine;
             Volatile.Write(ref _engine, engine);
+            _usingBundledDetector = !downloaded;
+            previous?.Dispose();
             // An engine loaded and then not used, e.g. by an image that fails to decode, still leaves.
             SetEngineIdle(_engineIdleRelease);
             _log.LogInformation("PP-OCR session ready det={Det} rec={Rec}", det, rec);
@@ -297,7 +449,7 @@ internal sealed class NeuralOcrEngine : IDisposable
             if (!ReferenceEquals(_engine, engine)) engine?.Dispose();
             _log.LogWarning(ex, "PP-OCR session could not be created det={Det} rec={Rec} keys={Keys}", det, rec, keys);
             _retryInitializationAt = InitializationClock() + 30_000;
-            return false;
+            return _engine is not null;
         }
     }
 
@@ -693,16 +845,11 @@ internal sealed class NeuralOcrEngine : IDisposable
         return null;
     }
 
-    private static OcrResult ToResult(RapidOcrNet.OcrResult raw, double scale = 1.0)
+    private static OcrResult ToResult(TextBlock[] blocks, float detectTime, double scale = 1.0)
     {
-        if (raw.TextBlocks is null || raw.TextBlocks.Length == 0)
-        {
-            return OcrResult.NoText("ko-KR", TimeSpan.FromMilliseconds(raw.DetectTime));
-        }
-
-        var lines = new List<OcrLine>(raw.TextBlocks.Length);
+        var lines = new List<OcrLine>(blocks.Length);
         var angles = new List<double?>();
-        foreach (TextBlock block in raw.TextBlocks)
+        foreach (TextBlock block in blocks)
         {
             if (string.IsNullOrWhiteSpace(block.Text))
             {
@@ -734,11 +881,11 @@ internal sealed class NeuralOcrEngine : IDisposable
 
         if (lines.Count == 0)
         {
-            return OcrResult.NoText("ko-KR", TimeSpan.FromMilliseconds(raw.DetectTime));
+            return OcrResult.NoText("ko-KR", TimeSpan.FromMilliseconds(detectTime));
         }
 
         string text = OcrPlanner.BuildBlockText(lines.Select(line => line.Text));
-        return OcrResult.Success(text, "ko-KR", lines, TimeSpan.FromMilliseconds(raw.DetectTime), OcrResult.MostTilted(angles));
+        return OcrResult.Success(text, "ko-KR", lines, TimeSpan.FromMilliseconds(detectTime), OcrResult.MostTilted(angles));
     }
 
     /// <summary>PP-OCR quadrilaterals run top-left to top-right in the source image.</summary>

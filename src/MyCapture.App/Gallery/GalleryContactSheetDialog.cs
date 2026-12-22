@@ -10,7 +10,9 @@ using System.Windows.Markup;
 using System.Windows.Media;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
+using MyCapture.App.Sources;
 using MyCapture.App.Themes;
+using MyCapture.Core.Capture;
 using MyCapture.Core.Export;
 using MyCapture.Core.Queue;
 
@@ -42,6 +44,8 @@ internal sealed partial class GalleryContactSheetDialog : Window
     private readonly ProgressBar _progress = new() { Height = 5, Minimum = 0, Visibility = Visibility.Collapsed };
     private readonly Button _save;
     private readonly Button _cancel;
+    private readonly Button _openLocation;
+    private string? _saved;
     private readonly StackPanel _settings = new();
     private readonly ContactSheetOrder _order;
     private readonly ObservableCollection<GalleryContactSheetOrderRow> _rows = [];
@@ -64,6 +68,10 @@ internal sealed partial class GalleryContactSheetDialog : Window
         _activities = activities;
         _isCurrent = isCurrent;
         _order = new ContactSheetOrder(items.Count);
+        _rowDrag = new ListRowDrag(OrderList, MoveRow)
+        {
+            CanDrag = () => _exportCancellation is null, TargetChanged = RenumberDrag, PutBack = Renumber,
+        };
         bool ordering = items.Count >= 2;
         StandardWindowTheme.Apply(this);
         Title = UiText.Get("ContactSheet.Action");
@@ -79,12 +87,15 @@ internal sealed partial class GalleryContactSheetDialog : Window
         _save.IsEnabled = false;
         _cancel = ThemedDialog.CreateActionButton(UiText.Get("Library.Action.Cancel"), primary: false);
         _cancel.IsCancel = true;
+        _openLocation = ThemedDialog.CreateActionButton(UiText.Get("Dialog.OpenSaveLocation"), primary: false);
+        _openLocation.Visibility = Visibility.Collapsed;
+        _openLocation.Click += async (_, _) => await OpenSavedAsync();
         var footer = new StackPanel();
         _progress.SetResourceReference(Control.ForegroundProperty, "Text.Primary");
         _progress.SetResourceReference(Control.BackgroundProperty, "Surface.Sunken");
         footer.Children.Add(_progress);
         footer.Children.Add(_status);
-        footer.Children.Add(ThemedDialog.CreateActionRow(_save, _cancel));
+        footer.Children.Add(ThemedDialog.CreateActionRow(_openLocation, _save, _cancel));
         DockPanel.SetDock(footer, Dock.Bottom);
         root.Children.Add(footer);
         var body = new Grid();
@@ -138,11 +149,6 @@ internal sealed partial class GalleryContactSheetDialog : Window
         Loaded += (_, _) => { RequestPreview(); _pageSize.Focus(); };
         _save.Click += async (_, _) => await SaveAsync();
         _cancel.Click += (_, _) => _exportCancellation?.Cancel();
-        // Esc while a row is dragged puts it back; it does not reach the Cancel button.
-        PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Escape && IsDraggingRow) { EndRowDrag(commit: false); e.Handled = true; }
-        };
         Closing += (_, e) =>
         {
             if (_exportCancellation is not null) { _exportCancellation.Cancel(); e.Cancel = true; }
@@ -151,7 +157,7 @@ internal sealed partial class GalleryContactSheetDialog : Window
         {
             _closed = true; _generation++; _previewCancellation?.Cancel(); _preview.Source = null;
             _shownLayout = null;
-            DropDragState();
+            _rowDrag.Drop();
             _thumbnailCancellation.Cancel();
         };
     }
@@ -244,10 +250,6 @@ internal sealed partial class GalleryContactSheetDialog : Window
         OrderList.SelectedIndex = 0;
         OrderList.SelectionChanged += (_, _) => { UpdateMoveButtons(); FollowSelection(); };
         OrderList.PreviewKeyDown += OnOrderKeyDown;
-        OrderList.PreviewMouseLeftButtonDown += OnOrderMouseDown;
-        OrderList.PreviewMouseMove += OnOrderMouseMove;
-        OrderList.PreviewMouseLeftButtonUp += OnOrderMouseUp;
-        OrderList.LostMouseCapture += OnOrderLostCapture;
         var frame = new Border { Child = OrderList, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = new Thickness(2) };
         frame.SetResourceReference(Border.BorderBrushProperty, "Border.Subtle");
         panel.Children.Add(frame);
@@ -401,17 +403,6 @@ internal sealed partial class GalleryContactSheetDialog : Window
             if (distance < nearestDistance) { nearestDistance = distance; nearest = position; }
         }
         return nearest;
-    }
-
-    private static ScrollViewer? FindScrollViewer(DependencyObject parent)
-    {
-        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
-        {
-            DependencyObject child = VisualTreeHelper.GetChild(parent, index);
-            if (child is ScrollViewer viewer) return viewer;
-            if (FindScrollViewer(child) is { } nested) return nested;
-        }
-        return null;
     }
 
     private void ApplySort()
@@ -645,11 +636,27 @@ internal sealed partial class GalleryContactSheetDialog : Window
         var picker = new SaveFileDialog
         {
             Title = UiText.Get("ContactSheet.Save"), Filter = UiText.Get("ContactSheet.Filter"),
-            DefaultExt = ".pdf", AddExtension = true, CheckPathExists = true, OverwritePrompt = false,
+            DefaultExt = ".pdf", AddExtension = true, CheckPathExists = true, OverwritePrompt = true,
             FileName = $"MyCapture-{DateTime.Now:yyyyMMdd-HHmmss}.pdf",
         };
-        if (picker.ShowDialog(this) != true) return;
-        if (File.Exists(picker.FileName)) { KoreanWordWrap.Show(_status, UiText.Get("ContactSheet.Exists")); return; }
+        // Windows has asked about a file that is already there; only that one may be replaced.
+        if (picker.ShowDialog(this) == true) await SaveToAsync(picker.FileName, File.Exists(picker.FileName));
+    }
+
+    /// <summary>Opens the saved file's folder in File Explorer; tests replace the launch.</summary>
+    internal CaptureSourceActions SourceActions { get; init; } = CaptureSourceActions.Default;
+
+    internal Button OpenLocationButton => _openLocation;
+
+    internal async Task OpenSavedAsync()
+    {
+        if (_saved is not { } path) return;
+        string failed = await SourceActions.OpenLocationAsync(CaptureProvenance.Create(documentPath: path), allowMissingParent: true);
+        if (failed.Length > 0) KoreanWordWrap.Show(_status, failed);
+    }
+
+    internal async Task SaveToAsync(string path, bool replace)
+    {
         ContactSheetOptions options = Options;
         IReadOnlyList<GalleryContactSheetItem> items = OrderedItems();
         if (items.Count == 0) return;
@@ -662,7 +669,8 @@ internal sealed partial class GalleryContactSheetDialog : Window
         _progress.Value = 0;
         _progress.Visibility = Visibility.Visible;
         KoreanWordWrap.Show(_status, UiText.Get("ContactSheet.Saving"));
-        string stage = Path.Combine(Path.GetDirectoryName(picker.FileName)!, $".MyCapture-{Guid.NewGuid():N}.pdf.partial");
+        _openLocation.Visibility = Visibility.Collapsed;
+        string stage = Path.Combine(Path.GetDirectoryName(path)!, $".MyCapture-{Guid.NewGuid():N}.pdf.partial");
         bool created = false;
         bool acceptingProgress = true;
         try
@@ -685,23 +693,26 @@ internal sealed partial class GalleryContactSheetDialog : Window
             }, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             if (!_isCurrent()) throw new InvalidOperationException("A capture changed during export.");
-            // Claim the destination only after a complete PDF exists; an existing file always survives.
-            File.Move(stage, picker.FileName, overwrite: false);
+            // Claim the destination only after a complete PDF exists; until then an existing file stays as it is.
+            await Task.Run(() => GalleryExportFiles.Publish(stage, path, replace));
             created = false;
-            KoreanWordWrap.Show(_status, UiText.Get("ContactSheet.Saved"));
+            _saved = path;
+            _openLocation.Visibility = Visibility.Visible;
+            KoreanWordWrap.Show(_status, UiText.Get("ContactSheet.Saved") + " · " + Path.GetFileName(path));
         }
         catch (OperationCanceledException) { KoreanWordWrap.Show(_status, UiText.Get("ContactSheet.Cancelled")); }
         catch (Exception ex) when (IsExportError(ex))
         {
             _log?.LogWarning(ex, "Could not save the contact sheet PDF");
-            KoreanWordWrap.Show(_status, ThemedDialog.WithCause(UiText.Get("ContactSheet.Failed"), ex, picker.FileName));
+            KoreanWordWrap.Show(_status, !replace && File.Exists(path) ? UiText.Get("ContactSheet.Exists")
+                : ThemedDialog.WithCause(UiText.Get("ContactSheet.Failed"), ex, path));
         }
         finally
         {
             acceptingProgress = false;
             if (created)
             {
-                try { await Task.Run(() => global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(stage)); }
+                try { await Task.Run(() => global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(stage)); }
                 catch (Exception ex) when (IsExportError(ex))
                 {
                     _log?.LogWarning(ex, "Could not remove the temporary contact sheet file");

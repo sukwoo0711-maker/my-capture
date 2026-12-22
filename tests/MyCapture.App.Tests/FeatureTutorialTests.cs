@@ -134,8 +134,9 @@ public sealed class FeatureTutorialTests
             UniformGrid[] rows = tabs.Items.Cast<TabItem>().SelectMany(tab =>
                 ((StackPanel)((ScrollViewer)tab.Content).Content).Children.OfType<UniformGrid>()).ToArray();
             SaveHelpEvidence(help, tabs, language);
-            // The existing 113 commands plus five canvas and three pin shortcuts.
-            Assert.Equal(121, rows.Length);
+            // The existing 113 commands plus six canvas and three pin shortcuts, then ten more for the pin, thirteen for the
+            // video editor, twenty for the windows without a tab of their own and five for the capture screen.
+            Assert.Equal(170, rows.Length);
             var pins = tabs.Items.Cast<TabItem>().Single(tab => Equals(tab.Header, UiText.Get("Text_33EFD44366A7")));
             var pinRows = ((StackPanel)((ScrollViewer)pins.Content).Content).Children.OfType<UniformGrid>();
             var editPin = Assert.Single(pinRows, row => ShortcutHelpRowAssertions.Title(row) == UiText.Get("QuickAccess.Edit"));
@@ -149,6 +150,7 @@ public sealed class FeatureTutorialTests
                 (canvasRows, "Text_69D1C5307298", "Ctrl+−"),
                 (canvasRows, "Video.PreviewFit", "Ctrl+0"),
                 (canvasRows, "ExportOptions.OriginalSize", "Ctrl+1"),
+                (canvasRows, "Editor.CanvasNavigation", UiText.Get("Editor.CanvasMouse")),
                 (pinRows, "Pin_Peek", UiText.Get("Pin_PeekGesture")),
                 (pinRows, "Pin_Refresh", "F5"),
                 (pinRows, "Pin_UndoRefresh", "Ctrl+Z"),
@@ -165,6 +167,7 @@ public sealed class FeatureTutorialTests
                 ("VideoFrame_Save", "Shift+S"),
                 ("MediaExport_SaveEdits", "Ctrl+S"),
                 ("MediaExport_ExportFormats", "Ctrl+Shift+S"),
+                ("PlaybackAudio_Toggle", "M"),
             })
             {
                 UniformGrid added = Assert.Single(rows, row => ShortcutHelpRowAssertions.Title(row) == UiText.Get(label));

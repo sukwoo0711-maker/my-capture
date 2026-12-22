@@ -578,9 +578,10 @@ internal static partial class StoreScreenshotSelfTest
         {
             static void None() { }
             var commands = new TrayMenuCommands(None, None, None, None, None, None, None, None, None, None,
-                None, None, None, PinClipboard: None, HideOrShowAllPins: None, ClearClickThrough: None, ContactSupport: None);
+                None, None, None, PinClipboard: None, HideOrShowAllPins: None, ClearClickThrough: None, ContactSupport: None,
+                FirstUseGuide: None, LastCaptureCard: None, PauseOrResumeHotkeys: None);
             var state = new TrayMenuState(PinCount: 2, PinsHidden: false, ClickThroughPinCount: 1,
-                CanRestoreClosedPin: true, ClipboardHasContent: true);
+                CanRestoreClosedPin: true, ClipboardHasContent: true, HasLastCapture: true);
             IReadOnlyList<ThemedShellPresenter.MenuEntry> entries = TrayMenuLayout.Build(commands, NewInstallDefaults.Create().Hotkeys, state);
             ContextMenu menu = new ThemedShellPresenter(() => true).CreateMenu(entries);
             // 6.0 order (TrayMenuLayout): recovery stays at the top of the pin group, every-pin commands last.

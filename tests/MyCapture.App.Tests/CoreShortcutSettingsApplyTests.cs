@@ -79,7 +79,7 @@ public sealed class CoreShortcutSettingsApplyTests
     [Fact]
     public void HotkeyClone_CopiesBothCoreShortcutFlags()
     {
-        var source = new HotkeySettings { ForceCoreShortcuts = true, CoreShortcutsAsked = true, ExcludedPrograms = "Code.exe" };
+        var source = new HotkeySettings { ForceCoreShortcuts = true, CoreShortcutsAsked = true, ExcludedPrograms = "Code.exe", RestoreClosedPinRevision = 1 };
 
         HotkeySettings clone = source.DeepCloneHotkeys();
         source.ForceCoreShortcuts = false;
@@ -88,6 +88,8 @@ public sealed class CoreShortcutSettingsApplyTests
         Assert.True(clone.ForceCoreShortcuts);
         Assert.True(clone.CoreShortcutsAsked);
         Assert.Equal("Code.exe", clone.ExcludedPrograms);
+        // Rolling back to the previous keys must not offer the reopen key a second time.
+        Assert.Equal(1, clone.RestoreClosedPinRevision);
     }
 
     [Theory]

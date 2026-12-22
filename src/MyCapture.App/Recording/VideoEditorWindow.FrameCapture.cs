@@ -14,6 +14,7 @@ internal sealed partial class VideoEditorWindow
     private Button? _saveCurrentFrameButton;
     private TextBlock? _saveCurrentFrameText;
     private readonly Button _showSavedFrameButton = new() { Name = "VideoShowSavedFrame", Visibility = Visibility.Collapsed };
+    private readonly Button _pinSavedFrameButton = new() { Name = "VideoPinSavedFrame", Visibility = Visibility.Collapsed };
     private VideoFrameCaptureService? _frameCaptureService;
     private bool _savingCurrentFrame;
     private CancellationTokenSource? _frameSaveCts;
@@ -133,6 +134,8 @@ internal sealed partial class VideoEditorWindow
                 + _saveCurrentFrameButton.Margin.Left + _saveCurrentFrameButton.Margin.Right;
             double required = _playButton!.DesiredSize.Width + _positionChip.Margin.Left
                 + TextWidth(_positionLabel) + saveWidth + _detailToggle.DesiredSize.Width;
+            if (_muteButton.Visibility == Visibility.Visible)
+                required += _muteButton.DesiredSize.Width + _muteButton.Margin.Left + _muteButton.Margin.Right;
             bool compact = required > transport.ActualWidth + 0.5;
             // The shared helper also switches to the icon-only padding used by every command face.
             CommandButtonPresentation.CompactLabel(_saveCurrentFrameButton, compact);
@@ -158,8 +161,29 @@ internal sealed partial class VideoEditorWindow
         _showSavedFrameButton.Click += (_, _) => { if (_savedFrameId is { } id) ShowFrameInLibrary?.Invoke(id); };
         DockPanel.SetDock(_showSavedFrameButton, Dock.Right);
         status.Children.Add(_showSavedFrameButton);
+        _pinSavedFrameButton.Content = UiText.Get("Gallery.Float");
+        _pinSavedFrameButton.ToolTip = UiText.Get("Gallery.FloatHint");
+        _pinSavedFrameButton.SetResourceReference(StyleProperty, "Button.Ghost");
+        _pinSavedFrameButton.Click += async (_, _) => await PinSavedFrameAsync();
+        DockPanel.SetDock(_pinSavedFrameButton, Dock.Right);
+        status.Children.Add(_pinSavedFrameButton);
         status.Children.Add(_statusLabel);
         return status;
+    }
+
+    private async Task PinSavedFrameAsync()
+    {
+        if (_savedFrameId is not { } id || FrameCaptureService is not { } frames) return;
+        _pinSavedFrameButton.IsEnabled = false;
+        try { await frames.PinAsync(id); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _log.LogWarning(ex, "Could not pin the saved frame {Id}", id);
+            if (_closing || _savedFrameId != id) return;
+            _statusLabel.Text = UiText.Get("Gallery.FloatFailed");
+            _statusLabel.Foreground = TryBrush("State.Danger", Colors.OrangeRed);
+        }
+        finally { _pinSavedFrameButton.IsEnabled = true; }
     }
 
     private void UpdateCurrentFrameSaveState()
@@ -198,7 +222,7 @@ internal sealed partial class VideoEditorWindow
         SetEditControlsEnabled(false);
         _statusLabel.Text = UiText.Get("VideoFrame_Saving");
         _statusLabel.Foreground = TryBrush("Text.Secondary", Colors.LightGray);
-        _showSavedFrameButton.Visibility = Visibility.Collapsed;
+        _showSavedFrameButton.Visibility = _pinSavedFrameButton.Visibility = Visibility.Collapsed;
         using var cancellation = new CancellationTokenSource();
         _frameSaveCts = cancellation;
         long pausedVersion = _playRequestVersion;
@@ -212,6 +236,7 @@ internal sealed partial class VideoEditorWindow
                 _statusLabel.Text = UiText.Format("VideoFrame_Saved", saved.Title);
                 _resumedFrameSaveStatus = _statusLabel.Text;
                 _showSavedFrameButton.Visibility = ShowFrameInLibrary is null ? Visibility.Collapsed : Visibility.Visible;
+                _pinSavedFrameButton.Visibility = FrameCaptureService.PinImage is null ? Visibility.Collapsed : Visibility.Visible;
             }
             return saved;
         }

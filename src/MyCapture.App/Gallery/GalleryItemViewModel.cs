@@ -30,7 +30,7 @@ namespace MyCapture.App.Gallery;
 public sealed class GalleryItemViewModel : INotifyPropertyChanged
 {
     private readonly Func<CaptureRecord, string> _thumbnailPathResolver;
-    private readonly int _decodePixelWidth;
+    private readonly Func<int> _decodePixelWidth;
 
     private BitmapSource? _thumbnail;
     private bool _isBroken;
@@ -46,7 +46,7 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
     private bool _tracksViewport;
     private (bool IsFile, bool IsUnsaved, string Action) _publishedSourceLocation;
     private readonly record struct SourceFields(string? Url, string? Title, string? AppName, string? AppPath,
-        string? AppId, string? Document, string? Origin, string? Imported, CaptureMediaKind Kind);
+        string? AppId, string? Document, string? Place, string? Origin, string? Imported, CaptureMediaKind Kind);
     private readonly record struct CardFields(SourceFields Source, string Culture, string Caption, string Tags,
         bool Pinned, bool Annotated, int Width, int Height, DateTime Created, string Duration,
         bool Expiring, string Retention);
@@ -102,16 +102,16 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
     public GalleryItemViewModel(
         CaptureRecord record,
         Func<CaptureRecord, string> thumbnailPathResolver,
-        int decodePixelWidth) : this(record, thumbnailPathResolver, decodePixelWidth, null, null, null)
+        int decodePixelWidth) : this(record, thumbnailPathResolver, () => decodePixelWidth, null, null, null)
     {
     }
 
     internal GalleryItemViewModel(CaptureRecord record, Func<CaptureRecord, string> thumbnailPathResolver,
-        int decodePixelWidth, Func<DateTimeOffset>? clock, Func<int>? retentionHours, Func<CaptureRecord, string>? folderFileName)
+        Func<int> decodePixelWidth, Func<DateTimeOffset>? clock, Func<int>? retentionHours, Func<CaptureRecord, string>? folderFileName)
     {
         Record = record ?? throw new ArgumentNullException(nameof(record));
         _thumbnailPathResolver = thumbnailPathResolver ?? throw new ArgumentNullException(nameof(thumbnailPathResolver));
-        _decodePixelWidth = Math.Max(1, decodePixelWidth);
+        _decodePixelWidth = decodePixelWidth ?? throw new ArgumentNullException(nameof(decodePixelWidth));
         if (clock is not null) Clock = clock;
         if (retentionHours is not null) RetentionHours = retentionHours;
         FolderFileName = folderFileName;
@@ -414,7 +414,7 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
             && CaptureRetention.Remaining(Record.RetentionReference, ttl, now) < TimeSpan.FromHours(24);
         return new CardFields(
             new SourceFields(Record.SourcePageUrl, Record.SourceWindowTitle, Record.SourceAppName, Record.SourceAppPath,
-                Record.SourceAppUserModelId, Record.SourceDocumentPath, Record.SourceDocumentOrigin,
+                Record.SourceAppUserModelId, Record.SourceDocumentPath, Record.SourceDocumentPlace, Record.SourceDocumentOrigin,
                 Record.ImportedFileName, Record.MediaKind),
             UiText.Culture.Name, Caption, TagsCaption, IsPinned, HasAnnotations, Record.Width, Record.Height,
             Record.CreatedAt.DateTime, DurationCaption, expiring,
@@ -567,7 +567,7 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
         BitmapSource? decoded;
         try
         {
-            decoded = await loader.LoadAsync(request, _decodePixelWidth, cancellationToken, _priority).ConfigureAwait(false);
+            decoded = await loader.LoadAsync(request, Math.Max(1, _decodePixelWidth()), cancellationToken, _priority).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { return; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
@@ -604,7 +604,7 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
 
             // OnLoad + DecodePixelWidth via ImageCodec: the file is never left locked and the
             // full frame is never materialised for a tile.
-            return ImageCodec.TryLoadScaled(path, _decodePixelWidth);
+            return ImageCodec.TryLoadScaled(path, Math.Max(1, _decodePixelWidth()));
         }
         catch (IOException)
         {

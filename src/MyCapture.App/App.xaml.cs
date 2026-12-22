@@ -46,7 +46,9 @@ public partial class App : Application
     private Mutex? _singleInstanceMutex;
     private EventWaitHandle? _activationSignal;
     private ResidentReadySignal? _residentReady;
+    private ExitRequestSignal? _exitRequest;
     private LaunchStatusPresentation? _launchStatus;
+    private UnhandledErrorDialogs? _errorDialogs;
     private LaunchTimingLog? _launchTiming;
     private RegisteredWaitHandle? _activationWait;
     private ServiceProvider? _services;
@@ -65,6 +67,7 @@ public partial class App : Application
     private OcrIndexingService? _automaticIndexer;
     private readonly CancellationTokenSource _indexingCancellation = new();
     private bool _indexingRunning;
+    private bool _indexingDeferred;
     private bool _indexingRequested;
     private CancellationTokenSource? _automaticIndexingPassCancellation;
     private CapturePersistenceService? _persistence;
@@ -85,7 +88,8 @@ public partial class App : Application
     private SettingsWindow? _settingsWindow;
     private IStartupRegistration? _startupService;
     private SettingsApplyService? _settingsApply;
-    private bool _pasteToScreenInFlight;
+    private PinPasteQueue? _pasteToScreen;
+    private bool _pasteToScreenInFlight => _pasteToScreen?.IsRunning == true;
     private bool _gitHubUploadInFlight;
     private GitHubIssueImageUploadService? _gitHubUpload;
 
@@ -130,6 +134,25 @@ public partial class App : Application
         // Explicit preview mode never initializes the resident shell or the user's stores.
         if (TryStartPinPreview(e.Args)) return;
 #endif
+
+        // Validate this explicit diagnostic before any resident-probe or real-profile setup.
+        // It owns its output root and never participates in the resident mutex/hotkey lifecycle.
+        if (FindSwitch(e.Args, RecordingAudioSelfTestOptions.CommandLineSwitch) >= 0)
+        {
+            try
+            {
+                RecordingAudioSelfTestOptions request = RecordingAudioSelfTestOptions.Parse(e.Args);
+                RecordingAudioSelfTest.ValidateOutputRoot(request.OutputDirectory);
+                RunSelfTest(request.OutputDirectory, RecordingAudioSelfTest.ReportName,
+                    directory => RecordingAudioSelfTest.Run(request with { OutputDirectory = directory }));
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine(ex.Message);
+                Shutdown(2);
+            }
+            return;
+        }
 
         // Diagnostics intentionally run before the ownership gate. Capture hardware
         // can be tested beside a normal resident instance; the shell test will report
@@ -190,6 +213,7 @@ public partial class App : Application
 
         // The probe's readiness event carries its instance suffix so it never resets the user's own resident signal.
         _residentReady = new ResidentReadySignal(ResidentReadySignal.Name + instanceSuffix);
+        _exitRequest = new ExitRequestSignal(ExitRequestSignal.Name + instanceSuffix);
         _launchTiming.Activation(startupTask ? LaunchActivationKind.StartupTask
             : quietLaunch ? LaunchActivationKind.Background : LaunchActivationKind.Regular);
         _launchStatus = LaunchStatusPresentation.Start(quietLaunch,
@@ -208,6 +232,7 @@ public partial class App : Application
                     ObserveIdleMemoryWindow(window);
                     ObserveEditorPrewarmWindow(window);
                     OfferDeferredUnexpectedExitNotice(window);
+                    OfferDeferredInterruptedRecordings(window);
                 }
             }));
 
@@ -226,6 +251,7 @@ public partial class App : Application
             InitializeShell(quietLaunch, FindSwitch(e.Args, SettingsCommandLineSwitch) >= 0, selectorVariants);
             if (s_residentProbe?.LibraryFirstPage == true) _libraryFirstPageShellFinished = System.Diagnostics.Stopwatch.GetTimestamp();
             StartActivationListener();
+            _exitRequest.Listen(Dispatcher, () => RequestSafeShutdownAsync(forSetup: true));
             _residentReady.MarkReady();
             _launchStatus.Complete();
         }
@@ -234,6 +260,9 @@ public partial class App : Application
             _launchStatus?.Complete();
             AttachEarlyLaunchLog();
             _log?.LogCritical(ex, "Could not initialize the resident shell");
+            // Nobody answers setup while this message is up; without the event it closes the app as it closes older ones.
+            _exitRequest?.Dispose();
+            _exitRequest = null;
             MyCapture.App.Themes.ThemedDialog.StartupFailure(ex);
             Shutdown(2);
             return;
@@ -243,7 +272,7 @@ public partial class App : Application
         else
         {
             _ = OfferLegacyImportAfterLaunchAsync(quietLaunch);
-            _ = OfferUnexpectedExitAfterLaunchAsync(quietLaunch);
+            _ = OfferInterruptedRecordingsAsync(quietLaunch, OfferUnexpectedExitAfterLaunchAsync(quietLaunch));
         }
     }
 
@@ -308,6 +337,8 @@ public partial class App : Application
         {
             // A spreadsheet picture opens as large as its cells looked in the sheet window.
             BeginSpreadsheetViewRead = PinManager.ReadSpreadsheetView,
+            CopySource = new PinCopySource(),
+            ClipboardVersion = ClipboardWriter.GetVersion,
             GuardRecaptureAsync = () => GuardStillCaptureAsync(GlobalHotkeyCommand.CaptureRegion),
             CaptureOriginalArea = area => _services.GetRequiredService<ScreenCaptureEngine>().CaptureRegion(area, includeCursor: false),
         };
@@ -338,6 +369,7 @@ public partial class App : Application
             _services.GetRequiredService<NeuralOcrEngine>().EngineReleased += ModelLeft;
         }
         _pins.ClickThroughHintShown += SaveFirstUseTips;
+        _pins.AllPinsClosed += NotifyAllPinsClosed;
         _pins.BackgroundWorkEnded += ScheduleIdleMemoryReclamation;
         // A native pin's mouse-up never reaches WPF input; its manager reports the end of a gesture.
         _pins.InteractionEnded += ScheduleIdleMemoryReclamation;
@@ -355,9 +387,16 @@ public partial class App : Application
         // Accurate uses downloaded PP-OCR models, including settings migrated from Enhanced.
         // Switching to Accurate also prepares missing models before the next recognition.
         if (OcrQualityProfile.UseNeuralModel(_settings.Ocr.Quality)) StartOcrModelDownload();
+        var power = new WindowsOcrDownloadEnvironment();
         _automaticIndexer = new OcrIndexingService(
             _galleryController!, _ocrService, record => _queue!.GetDirectory(record),
-            () => _settings!.Ocr, _services.GetRequiredService<ILogger<OcrIndexingService>>(), Dispatcher);
+            () => _settings!.Ocr, _services.GetRequiredService<ILogger<OcrIndexingService>>(), Dispatcher)
+        {
+            ShouldDeferAutomaticPass = async () =>
+                await Dispatcher.InvokeAsync(() => _overlay?.IsSelecting == true || _recorder?.HasRecordingSession == true,
+                    DispatcherPriority.Background, _indexingCancellation.Token)
+                || await Task.Run(() => power.IsBatterySaverOn == true, _indexingCancellation.Token),
+        };
         _persistence!.ImagePersisted += (_, _) =>
             _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
             {
@@ -373,6 +412,7 @@ public partial class App : Application
         _historyMaintenance.Start();
         MaintainHistory();
         RequestAutomaticIndexing();
+        ResumeStoredTextDeletion();
         _ocrPresenter = new OcrResultPresenter(
             _ocrService,
             Dispatcher,
@@ -385,6 +425,12 @@ public partial class App : Application
                 _ocrModelPreparation.CancelForQuality(_settings!.Ocr.Quality);
                 _settingsWindow?.RefreshOcrQuality();
             }, new OcrAccuracyModel(_services.GetRequiredService<OcrModelStore>(), new WindowsOcrDownloadEnvironment())));
+        _ocrPresenter.Window.ConfigureTableCopy(_settings.Ocr.TableCopyFormat, format =>
+        {
+            _settings!.Ocr.TableCopyFormat = format;
+            _services.GetRequiredService<SettingsStore>().SaveInBackground(
+                _settings.DeepClone(), "Could not persist the OCR table copy format");
+        });
         // Text copied from the OCR window counts toward the Store rating invitation; a refused copy blocks it.
         _ocrPresenter.TextCopied += copied => _storeRating?.RecordCapture(copied);
         _ocrPresenter.PinRequested += (_, request) =>
@@ -432,13 +478,15 @@ public partial class App : Application
             PinClipboard: HandlePasteToScreen, HideOrShowAllPins: () => _pins?.HideOrShowAll(),
             ClearClickThrough: () => _pins?.ClearClickThroughAll(), ContactSupport: SupportWindow.ShowSupport,
             ActivateOpenPin: pin => _pins?.ActivateOpenPin(pin), InstallUpdate: () => _ = InstallKnownUpdateAsync(),
-            FirstUseGuide: ShowOnboardingAgain);
+            FirstUseGuide: ShowOnboardingAgain, LastCaptureCard: () => _ = ShowLastCaptureCardAsync(),
+            PauseOrResumeHotkeys: PauseOrResumeHotkeys);
         _tray.MenuPresenter = () => _shellPresenter.ShowMenu(TrayMenuLayout.Build(trayCommands, _settings!.Hotkeys,
             new TrayMenuState(_pins?.CanRestoreClosed == true, _scrollCancellation is not null,
                 ClipboardAvailability.HasPinnableContent(), _pins?.Count ?? 0, _pins?.AnyHidden == true,
                 _pins?.ClickThroughCount ?? 0, _pins?.SnapshotOpenPinWindows(),
                 UpdateAvailable: _updates?.HasAvailableUpdate == true, UpdateVersion: _updates?.AvailableVersion,
-                UpdateBusy: _updates?.IsBusy == true)));
+                UpdateBusy: _updates?.IsBusy == true, HasLastCapture: FindLastCapture() is not null,
+                HotkeysPaused: _hotkeys?.IsPaused == true)));
         // A capture started from the tray menu races the menu's dismissal; the coordinator
         // uses this to decide whether the frozen frame must wait it out.
         _shellPresenter.CaptureSurfaceDismissed += excluded => _overlay?.NoteForegroundDismissal(excluded);
@@ -458,6 +506,7 @@ public partial class App : Application
         _tray.ScrollingCaptureRequested += (_, _) => HandleScrollingCapture();
         _tray.RecordRegionRequested += (_, _) => HandleRecordRegion();
         _tray.GalleryRequested += (_, _) => HandleGalleryRequested();
+        _tray.PointerSettled += (_, _) => RequestLibraryPrewarm();
         _tray.SettingsRequested += (_, _) => HandleSettingsRequested();
         _tray.ExitRequested += async (_, _) => await RequestSafeShutdownAsync();
         InitializeTextCapture();
@@ -470,8 +519,8 @@ public partial class App : Application
             new System.Windows.Input.KeyEventHandler(OnQuickAccessKeyboardRequested));
         _launchedFirstRun = _settings.General.IsFirstRun;
         _hotkeys.Pressed += OnGlobalHotkeyPressed;
-        _overlay.SelectionPersistRequested = e => _capturePersistenceTask = ObserveMemoryWorkAsync(OnCaptureSelectionCompletedAsync(e));
-        _overlay.EditorScreenCaptureRequested = e => _capturePersistenceTask = ObserveMemoryWorkAsync(SaveEditorScreenCaptureAsync(e));
+        _overlay.SelectionPersistRequested = e => DeliverCaptureAsync(e, OnCaptureSelectionCompletedAsync);
+        _overlay.EditorScreenCaptureRequested = e => DeliverCaptureAsync(e, SaveEditorScreenCaptureAsync);
         _overlay.HasVisiblePreservedWindow = () => CaptureEditorRegistry.HasVisibleEditor
             || _galleryWindow is { IsVisible: true, WindowState: not WindowState.Minimized };
         _overlay.EditorSourcePath = () => _currentRecord is { } record ? _queue?.GetFilePath(record, CaptureFileNames.Original) : null;
@@ -480,6 +529,7 @@ public partial class App : Application
         _overlay.DraftRecord = () => _currentRecord is { } record && _currentEditSession is { } session
             && session.RecordId == record.Id ? (record.Id, session.ExpectedContentRevision) : null;
         _overlay.EditingCompleted += OnAnnotationEditingCompleted;
+        _overlay.SelectorShown += OnSelectorShown;
         _overlay.OverlayClosed += (_, _) =>
         {
             _currentEditSession?.Dispose();
@@ -494,6 +544,7 @@ public partial class App : Application
         _overlay.CommitRequested = HandleCommitAsync;
         // The selector's record switch and ⋯ menu run the same commands as the tray and the hotkeys.
         _overlay.CanRepeatLastRegion = () => _lastRegions?.Count > 0;
+        _overlay.ReadRecentRegions = () => _lastRegions?.SnapshotEntries() ?? [];
         _overlay.CanSwitchToRecording = CanSwitchToRecording;
         _overlay.SelectorActionRequested = request =>
         {
@@ -549,6 +600,13 @@ public partial class App : Application
             _services.GetRequiredService<SettingsStore>().SaveInBackground(
                 _settings.DeepClone(), "Could not persist recording watermark preferences");
         };
+        _recorder.PersistSystemAudio = enabled =>
+        {
+            _settings!.Recording.RecordSystemAudio = enabled;
+            _settingsWindow?.RefreshRecordingAudio();
+            _services.GetRequiredService<SettingsStore>().SaveInBackground(
+                _settings.DeepClone(), "Could not persist the recording audio preference");
+        };
         _recorder.PrivacyRedactionService = _privacyRedactionService;
         _recorder.ShowSelectionGrid = () => _settings!.Capture.ShowSelectionGrid;
         _recorder.ShowMagnifier = () => _settings!.Capture.ShowMagnifier;
@@ -562,6 +620,9 @@ public partial class App : Application
         // Answers the record command while the previous recording is still being saved.
         _recorder.FinishingBusyFeedback += () => ShowCommandNotice("MyCapture", UiText.Get("Recording.FinishingBusy"));
         ApplySelectorVariants(selectorVariants);
+        if (s_residentProbe is null)
+            GiveWayToOtherPrograms(_settings.Hotkeys,
+                _services.GetRequiredService<SettingsStore>().LastLoadAssignedRestoreClosedPin, _hotkeys.CanRegister);
 
         // Add the icon first so registration failures have a non-modal place to be
         // reported. A tray utility must not interrupt logon with a message box merely
@@ -569,7 +630,11 @@ public partial class App : Application
         _tray.Initialize();
         _tray.SetCaptureCount(_queue?.Count ?? 0);
         // The probe runs beside the user's own instance, which owns the global shortcuts.
-        if (s_residentProbe is null) _hotkeys.Initialize(_settings.Hotkeys);
+        if (s_residentProbe is null)
+        {
+            _hotkeys.Initialize(_settings.Hotkeys);
+            _launchTiming?.HotkeysReady(_hotkeys.Failures.Count);
+        }
 
         // Launch-at-login: reconcile a stale/moved Run entry to this build's path on
         // startup, best-effort. Never mutates the Run key on this machine during tests
@@ -599,6 +664,7 @@ public partial class App : Application
                 bool previousShortcutHints = _settings.General.AlwaysShowShortcutHints;
                 _settings = updated;
                 _recorder?.RefreshWatermarkSettings(updated.Recording.Watermark);
+                _recorder?.RefreshSystemAudio(updated.Recording.RecordSystemAudio);
                 if (previousShortcutHints != updated.General.AlwaysShowShortcutHints) ShortcutPresentation.Refresh();
                 _pins?.TrimClosedHistory();
                 _pins?.ApplySettings();
@@ -624,6 +690,7 @@ public partial class App : Application
         };
 
         ShowLaunchPresentation(quietLaunch, openSettings);
+        if (_unavailableCapturesFolder is not null) _ = Dispatcher.BeginInvoke(new Action(ShowUnavailableCapturesFolder));
     }
 
     private void OnGlobalHotkeyPressed(object? sender, GlobalHotkeyPressedEventArgs e)
@@ -736,8 +803,8 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Reopens the most recently closed pin. With nothing to reopen, a quiet notice explains
-    /// why instead of the command silently doing nothing.
+    /// Reopens the most recently closed pin, or the pins one "Close all" closed. With nothing to
+    /// reopen, a quiet notice explains why instead of the command silently doing nothing.
     /// </summary>
     private async void HandleRestoreClosedPin()
     {
@@ -749,7 +816,8 @@ public partial class App : Application
         try
         {
             CancelIdleMemoryReclamation();
-            if (await _pins.RestoreLastClosedAsync() is null)
+            // Null with something left: every pin was closed again while they were coming back.
+            if (await _pins.RestoreLastClosedAsync() is null && !_pins.CanRestoreClosed)
             {
                 _tray?.ShowBalloon(
                     UiText.Get("PinRestore_NothingTitle"),
@@ -771,51 +839,70 @@ public partial class App : Application
         }
     }
 
-    private async void HandleGitHubImageUpload()
+    private void HandleGitHubImageUpload() => _ = UploadGitHubImageAsync();
+
+    private async Task UploadGitHubImageAsync()
     {
-        if (_gitHubUpload is null || _gitHubUploadInFlight)
+        if (_gitHubUpload is null) return;
+        if (_gitHubUploadInFlight)
         {
+            // A card that shows the upload already answers, and keeps its way to stop it.
+            if (_shellPresenter?.HasProgress != true)
+                ShowCommandResult("MyCapture", UiText.Get("GitHub.Busy"), TrayBalloonKind.Warning);
             return;
         }
 
         _gitHubUploadInFlight = true;
+        using var cancellation = new CancellationTokenSource();
+        using IDisposable? progress = _shellPresenter?.ShowProgressWhenSlow(UiText.Get("GitHub.Uploading"), cancellation.Cancel);
         try
         {
-            GitHubIssueImageUploadResult result = await _gitHubUpload.UploadClipboardImageAsync(
-                openingBrowser: fallback => _tray?.ShowBalloon("MyCapture",
-                    UiText.Get(fallback ? "GitHub.TokenFailed" : "GitHub.Opening"),
-                    fallback ? TrayBalloonKind.Warning : TrayBalloonKind.Information, playSound: false));
+            GitHubIssueImageUploadResult result = await _gitHubUpload.UploadClipboardImageAsync(cancellation.Token,
+                openingBrowser: reason =>
+                {
+                    ShowCommandResult("MyCapture", UiText.Get(reason switch
+                    {
+                        GitHubBrowserUpload.TokenFailed => "GitHub.TokenFailed",
+                        GitHubBrowserUpload.TokenWithoutAccess => "GitHub.TokenNoAccess",
+                        _ => "GitHub.Opening",
+                    }), reason == GitHubBrowserUpload.Configured ? TrayBalloonKind.Information : TrayBalloonKind.Warning);
+                    // The browser shows the rest of the upload.
+                    progress?.Dispose();
+                });
+            // Stopping it needs no answer, unless the link had already reached the clipboard.
+            if (cancellation.IsCancellationRequested && result.Status != GitHubIssueImageUploadStatus.CopiedUrl) return;
             string message = result.Status switch
             {
                 GitHubIssueImageUploadStatus.CopiedUrl => UiText.Get("GitHub.Done"),
                 GitHubIssueImageUploadStatus.Failed when result.Url is { } link => link,
-                GitHubIssueImageUploadStatus.NeedImage => UiText.Get("GitHub.NeedImage"),
+                GitHubIssueImageUploadStatus.NeedImage => GitHubRetryText("GitHub.NeedImage", "GitHub.NeedImageKey"),
                 GitHubIssueImageUploadStatus.InvalidUrl => UiText.Get("GitHub.InvalidUrl"),
+                GitHubIssueImageUploadStatus.TooLarge => UiText.Get("GitHub.TooLarge"),
                 GitHubIssueImageUploadStatus.Busy => UiText.Get("GitHub.Busy"),
-                _ => UiText.Get("GitHub.Failed"),
+                _ => GitHubRetryText("GitHub.Failed", "GitHub.FailedKey"),
             };
-            _tray?.ShowBalloon(
-                "MyCapture",
-                message,
-                result.Status switch
-                {
-                    GitHubIssueImageUploadStatus.CopiedUrl => TrayBalloonKind.Information,
-                    // An upload failure needs the user to act, so it stays until closed.
-                    GitHubIssueImageUploadStatus.Failed => TrayBalloonKind.Error,
-                    _ => TrayBalloonKind.Warning,
-                },
-                playSound: false);
+            ShowCommandResult("MyCapture", message, result.Status switch
+            {
+                GitHubIssueImageUploadStatus.CopiedUrl => TrayBalloonKind.Information,
+                // An upload failure needs the user to act, so it stays until closed.
+                GitHubIssueImageUploadStatus.Failed => TrayBalloonKind.Error,
+                _ => TrayBalloonKind.Warning,
+            });
         }
         catch (Exception ex)
         {
-            _log?.LogWarning(ex, "F9 GitHub image upload failed");
-            _tray?.ShowBalloon("MyCapture", UiText.Get("GitHub.Failed"), TrayBalloonKind.Error, playSound: false);
+            _log?.LogWarning(ex, "GitHub image upload failed");
+            ShowCommandResult("MyCapture", GitHubRetryText("GitHub.Failed", "GitHub.FailedKey"), TrayBalloonKind.Error);
         }
         finally
         {
             _gitHubUploadInFlight = false;
         }
     }
+
+    /// <summary>What to do before trying the upload again, naming the shortcut it has now, if it has one.</summary>
+    private string GitHubRetryText(string text, string textWithShortcut) =>
+        _settings?.Hotkeys.UploadGitHubImage is { IsAssigned: true } shortcut ? UiText.Format(textWithShortcut, shortcut) : UiText.Get(text);
 
     /// <summary>
     /// Pins a clipboard image, text selection, or spreadsheet range to the screen, or shows a
@@ -825,16 +912,17 @@ public partial class App : Application
     /// </summary>
     private async void HandlePasteToScreen()
     {
-        if (_storeInstallationPending || _preparingExit) return;
-        if (_pins is null || _pasteToScreenInFlight)
-        {
-            return;
-        }
+        if (_storeInstallationPending || _preparingExit || _pins is null) return;
+        await (_pasteToScreen ??= new PinPasteQueue(PasteToScreenAsync)).PressAsync();
+    }
 
-        _pasteToScreenInFlight = true;
+    private async Task PasteToScreenAsync(bool pressedWhileOpening)
+    {
+        // Exit can begin while the pin before this one opens.
+        if (_storeInstallationPending || _preparingExit || _pins is null) return;
         try
         {
-            PasteResult result = await _pins.PasteFromClipboardAsync();
+            PasteResult result = await _pins.PasteFromClipboardAsync(pressedWhileOpening: pressedWhileOpening);
             switch (result)
             {
                 case PasteResult.NoSupportedContent:
@@ -864,10 +952,6 @@ public partial class App : Application
                 MyCapture.App.Themes.ThemedDialog.RecoveryMessage(ex),
                 TrayBalloonKind.Error,
                 playSound: false);
-        }
-        finally
-        {
-            _pasteToScreenInFlight = false;
         }
     }
 
@@ -973,8 +1057,6 @@ public partial class App : Application
                 return;
             }
             SelectorTimeline.Mark?.Invoke("guard-passed");
-            _tray?.SetState(TrayIconState.Capturing);
-            SelectorTimeline.Mark?.Invoke("tray-state");
             // Start reserves the session immediately; full-desktop acquisition runs off the UI
             // thread and reports asynchronous failures through TransitionFailed on this dispatcher.
             _overlay.Start(
@@ -1011,7 +1093,7 @@ public partial class App : Application
         }
 
         _tray?.SetState(TrayIconState.Capturing);
-        await CompleteAdvancedCaptureAsync(_advancedCapture.CaptureFullScreen, UiText.Get("Text_254C836B9ED2"));
+        await CompleteAdvancedCaptureAsync(_advancedCapture.CaptureFullScreenAsync, UiText.Get("Text_254C836B9ED2"));
     }
 
     /// <summary>
@@ -1026,7 +1108,7 @@ public partial class App : Application
         }
 
         _tray?.SetState(TrayIconState.Capturing);
-        await CompleteAdvancedCaptureAsync(_advancedCapture.CaptureWindow, UiText.Get("Text_36458FABBDBB"));
+        await CompleteAdvancedCaptureAsync(_advancedCapture.CaptureWindowAsync, UiText.Get("Text_36458FABBDBB"));
     }
 
     /// <summary>
@@ -1041,7 +1123,7 @@ public partial class App : Application
         }
 
         _tray?.SetState(TrayIconState.Capturing);
-        await CompleteAdvancedCaptureAsync(_advancedCapture.RepeatLastRegion, UiText.Get("Text_92E815063265"));
+        await CompleteAdvancedCaptureAsync(_advancedCapture.RepeatLastRegionAsync, UiText.Get("Text_92E815063265"));
     }
 
     /// <summary>
@@ -1244,12 +1326,17 @@ public partial class App : Application
     {
         await _initialEditRecoveryTask;
         await _initialLibraryRecoveryTask;
-        if (_overlay?.IsSelecting == true || _overlay?.IsCountingDown == true || _scrollCancellation is not null
-            || _preparingAdvancedCapture || _pasteToScreenInFlight || _gitHubUploadInFlight) return false;
+        if (IsBusy(HeldBackBy.Exit)) return false;
+        // Regions picked for one combined picture exist only in its window until they are saved.
+        if (Windows.OfType<ImageCombineDialog>().FirstOrDefault(dialog => dialog.IsModeless) is { } combining)
+        {
+            WindowForeground.BringForward(combining);
+            return false;
+        }
         await _capturePersistenceTask;
         await _combinedSaves;
         // Late page/application details normally land within the readers' deadlines; never hold exit longer.
-        await Task.WhenAny(_sourceBackfillTask, Task.Delay(3000));
+        await Task.WhenAny(FinishLateSourcesAsync(), Task.Delay(3000));
         if (_libraryRecovery is not null) await _libraryRecovery.WaitForPendingOperationsAsync();
         // Let the coordinator finish its awaited selection transition before enumerating editors.
         await Dispatcher.Yield(DispatcherPriority.Background);
@@ -1258,6 +1345,9 @@ public partial class App : Application
     private readonly ReceiptKeyboardRouter _receiptKeyboard = new();
     private QuickAccessWindow? _quickAccess;
     private Guid? _latestReceipt;
+    // Advances when a capture command clears what the last capture shows. A copy that reports after that
+    // is still logged and counted, but shows nothing over the newer capture.
+    private int _captureTurn;
     private bool _preparingAdvancedCapture;
 
     private void DismissQuickAccessForCapture()
@@ -1265,6 +1355,7 @@ public partial class App : Application
         CancelIdleMemoryReclamation();
         // Keep the pending card until its save finishes. A queued region checks again then.
         if (IsQuickAccessFirstAnsweringCapture()) return;
+        _captureTurn++;
         _latestReceipt = null;
         CancelQuickAccessFirst();
         // A capture still flying into its card lands at once; the next capture never waits for it.
@@ -1277,13 +1368,15 @@ public partial class App : Application
         if (_settings?.General.PlayCaptureSound == true) CaptureShutterSound.Prepare();
     }
 
-    private async Task CompleteAdvancedCaptureAsync(Func<CaptureOutcome> capture, string mode)
+    private async Task CompleteAdvancedCaptureAsync(Func<Task<CaptureOutcome>> capture, string mode)
     {
         _preparingAdvancedCapture = true;
         try
         {
             if (_overlay is not null) await _overlay.WaitForPresentationDismissalAsync();
-            if (!Dispatcher.HasShutdownStarted) ReportOutcome(capture(), mode);
+            if (Dispatcher.HasShutdownStarted) return;
+            CaptureOutcome outcome = await capture();
+            if (!Dispatcher.HasShutdownStarted) ReportOutcome(outcome, mode);
         }
         catch (Exception ex)
         {
@@ -1301,8 +1394,13 @@ public partial class App : Application
             e.Handled = _receiptKeyboard.Activate();
     }
 
-    internal static string LibrarySaveFailureMessage(AfterCaptureAction mode, Exception error) =>
-        UiText.Format(mode == AfterCaptureAction.Editor ? "Capture.LibrarySaveFailed" : "Capture.LibrarySaveFailedNoEditor",
+    /// <summary>
+    /// What to do about a capture the library did not take. The recovery editor opens with it whatever
+    /// the user does after a capture (<see cref="AfterCaptureBehavior"/>); one taken over an open editor
+    /// or the library leaves that work on screen and can only be taken again.
+    /// </summary>
+    internal static string LibrarySaveFailureMessage(bool opensRecoveryEditor, Exception error) =>
+        UiText.Format(opensRecoveryEditor ? "Capture.LibrarySaveFailed" : "Capture.LibrarySaveFailedNoEditor",
             MyCapture.App.Themes.ThemedDialog.RecoveryMessage(error));
 
     private async Task OnCaptureSelectionCompletedAsync(CaptureSelectionCompletedEventArgs e)
@@ -1320,8 +1418,8 @@ public partial class App : Application
             e.SelectedBitmap.PixelHeight);
 
         // Keep one identity through original persistence, retries, and edited saves. The
-        // coordinator awaits this handler before opening the editor, so Esc cannot discard
-        // an otherwise successfully captured image from the library.
+        // coordinator waits for the original (e.Saved) before opening the editor, so Esc cannot
+        // discard an otherwise successfully captured image from the library.
         // Page and application details still being read never hold back the save: they are added
         // to this same capture once read (BackfillSourceAsync).
         // Save display identity before persistence and clipboard work can outlive the original layout.
@@ -1336,6 +1434,9 @@ public partial class App : Application
         EditorWrite = write;
         Task<CaptureSelectionSource>? lateSource = delivery.LateSource;
         QuickAccessFirst? first = delivery.First;
+        // A selector F3 pin answers now, while the save and the copy run: it waits for neither, stays open
+        // when either fails, and shows on the next turn, once the selector has closed.
+        Task pinned = e.PinRequested ? PinCapturedRegionAsync(e, delivery, pinSource) : Task.CompletedTask;
         try
         {
             if (_persistence is null || _commit is null)
@@ -1346,7 +1447,8 @@ public partial class App : Application
             // are pinned or this image alone exceeds the configured capacity.
             write.Lease = _commit.BeginEditSession(write.Pending);
             ReceiptTimeline.Mark?.Invoke("save-start");
-            write.Saved = await _persistence.PersistPendingOriginalAsync(write.Pending, e.SelectedBitmap, png: delivery.Png);
+            write.Saved = await _persistence.PersistPendingOriginalAsync(write.Pending, e.SelectedBitmap, png: delivery.Png,
+                lateSource: lateSource);
             ReceiptTimeline.Mark?.Invoke("save-resumed");
         }
         catch (Exception ex)
@@ -1356,56 +1458,55 @@ public partial class App : Application
             write.RecoveryOriginal = e.SelectedBitmap;
             ReportCaptureSaveFailure(first, ex);
         }
+        await pinned;
 
+        // The session, and _currentRecord with it, may end before the copy reports; keep this capture's own.
+        CaptureRecord? saved = write.Saved;
+        if (saved is not null) _lastCapture = saved.Id;
         // A card shown first takes the saved capture now, while the copy may still run.
-        bool receiptTaken = first is not null && _currentRecord is { } saved && BindQuickAccessFirst(first, saved);
+        bool receiptTaken = first is not null && saved is not null && BindQuickAccessFirst(first, saved);
+        // Without a card shown first (another mode, a text capture), the receipt shows once saved and copied.
+        CaptureRecord? receipt = !e.PinRequested && _services is not null && !receiptTaken ? saved : null;
+        IDisposable? pendingReceipt = null;
+        if (receipt is not null)
+        {
+            _latestReceipt = receipt.Id;
+            // The session releases the capture's edit lease once it is saved. Hold the receipt until the
+            // deferred presentation owns its own lease.
+            pendingReceipt = _queue?.AcquireEvictionLease(receipt.Id);
+        }
 
         if (lateSource is not null)
             _sourceBackfillTask = Task.WhenAll(_sourceBackfillTask ?? Task.CompletedTask,
-                BackfillLateSourceAsync(write.Pending, published: write.Saved is not null, lateSource));
+                BackfillLateSourceAsync(write.Pending, published: saved is not null, lateSource));
 
         RecordManualCaptureRegion(e);
         try { _tray?.SetCaptureCount(_queue?.Count ?? 0); }
         catch (Exception ex) { _log?.LogWarning(ex, "Could not update tray count"); }
 
-        // The normal path keeps its 4.10.0 notice; only a capture over a preserved window
-        // (whose editor belongs to an older image) points to capturing again.
-        bool copiedToClipboard = await CompleteCaptureCopyAsync(delivery, _currentRecord, opensCaptureEditor: true);
-        // Region, window, full-screen and scrolling captures all complete here. Only a durable, copied
-        // result counts toward the Store rating invitation, and not one the practice window asked for; a
-        // capture taken as a pin is counted by its new pin. A save or copy failure blocks the invitation.
-        bool delivered = _currentRecord is not null && copiedToClipboard;
+        // The editor or the next capture waits for the save only: another app can hold the clipboard for a
+        // second or more. A capture the practice window asked for, and one that needs the recovery editor,
+        // keep the session until everything has reported.
+        if (saved is not null && e.PracticeTarget is null) e.Saved?.Invoke();
+
+        // A failed save opens the recovery editor in every mode; a saved capture opens one only in the
+        // editor mode, and not when it was taken as a pin.
+        CaptureCopyResult copied = await CompleteCaptureCopyAsync(delivery, saved,
+            opensCaptureEditor: saved is null || !e.PinRequested && AfterCaptureBehavior.Resolve(
+                _settings?.General.AfterCapture ?? AfterCaptureAction.Editor, originalSaved: true) == AfterCaptureAction.Editor,
+            cardFollows: receipt is not null && _settings?.General.AfterCapture == AfterCaptureAction.QuickAccess);
+        // Region, window, full-screen and scrolling captures all complete here. Only a durable result whose
+        // copy did not fail counts toward the Store rating invitation, and not one the practice window asked
+        // for; a capture taken as a pin is counted by its new pin. A save or copy failure blocks the invitation.
+        bool delivered = saved is not null && copied != CaptureCopyResult.Failed;
         RecordStoreRatingCapture(delivered,
             practice: e.PracticeTarget is not null, pinRequested: e.PinRequested);
         ResolveStoreRatingCapture(first, delivered);
-        if (_services is null || _currentRecord is null) CancelCaptureFlight(e.SelectedBitmap);
-        // Without a card shown first (another mode, a text capture), the receipt shows once saved and copied.
-        if (e.PinRequested && _currentRecord is { } pinRecord && _commit is not null)
+        if (_services is null || saved is null) CancelCaptureFlight(e.SelectedBitmap);
+        if (receipt is not null)
         {
-            try
-            {
-                var image = await _commit.RenderCapturedImageAsync(e.SelectedBitmap, e.SourceTitle,
-                    pinRecord.InitialRenderShowsSourceWindowTitle);
-                var region = new Core.Primitives.RectD(e.Frame.ScreenBounds.Left + e.BitmapRegion.Left,
-                    e.Frame.ScreenBounds.Top + e.BitmapRegion.Top, e.BitmapRegion.Width, e.BitmapRegion.Height);
-                (_pins ?? throw new InvalidOperationException("Pinning is unavailable.")).PinImageAtRegion(
-                    image, Core.Capture.CaptureProvenance.FromRecord(pinRecord), region, PinCaptureLink.From(pinRecord), pinSource);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                _log?.LogWarning(ex, "Could not pin the selected capture");
-                NotifyPinFailed();
-            }
-        }
-        if (!e.PinRequested && _services is not null && _currentRecord is { } receipt && !receiptTaken)
-        {
-            _latestReceipt = receipt.Id;
             var selected = e.SelectedBitmap;
             var monitor = e.Frame.Monitor ?? MonitorEnumerator.GetFromCursor();
-            // Clipboard-only and card modes release the edit session once persistence ends.
-            // Hold the receipt until the deferred presentation owns its own lease.
-            IDisposable? pendingReceipt = _queue?.AcquireEvictionLease(receipt.Id);
-            bool copied = copiedToClipboard;
             bool practice = e.PracticeTarget is not null;
             _ = QuickAccessWindow.Schedule(Dispatcher, new Action(() =>
             {
@@ -1417,7 +1518,8 @@ public partial class App : Application
                     else
                     {
                         if (ReferenceEquals(_currentRecord, receipt)) _overlay?.CurrentEditor?.ShowCaptureReceipt(copied);
-                        ShowCaptureToast(receipt, copied);
+                        // A failed copy has its own notice, which also says the capture is in the library.
+                        if (copied != CaptureCopyResult.Failed) ShowCaptureToast(receipt, copied);
                     }
                 }
                 finally
@@ -1429,7 +1531,7 @@ public partial class App : Application
             }));
             ReceiptTimeline.Mark?.Invoke("card-scheduled");
         }
-        PublishPracticeCapture(e, _currentRecord?.Id);
+        PublishPracticeCapture(e, saved?.Id);
         CompleteWelcomeCaptureAnnouncement();
     }
 
@@ -1500,7 +1602,8 @@ public partial class App : Application
 
     /// <summary>
     /// Adds the page and application details that were still being read when the capture was saved.
-    /// The read ends within its own deadlines; deleted captures are never written again.
+    /// The read ends within its own deadlines; deleted captures are never written again. The library gets
+    /// them at once and the image files once the app is quiet (<see cref="ScheduleImageLinks"/>).
     /// </summary>
     private async Task BackfillLateSourceAsync(CaptureRecord record, bool published, Task<CaptureSelectionSource> lateSource)
     {
@@ -1510,7 +1613,7 @@ public partial class App : Application
             if (source.HasNoDetails) return;
             await Dispatcher.InvokeAsync(() => _persistence is { } persistence
                 ? persistence.BackfillSourceAsync(record, source.PageUrl, source.Details,
-                    UiText.Get("Capture.WebpageTag"), unpublished: !published)
+                    UiText.Get("Capture.WebpageTag"), unpublished: !published, imagesLater: !_preparingExit)
                 : Task.FromResult(false)).Task.Unwrap().ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -1520,13 +1623,18 @@ public partial class App : Application
         finally
         {
             if (!Dispatcher.HasShutdownStarted)
-                _ = Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(ScheduleIdleMemoryReclamation));
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
+                {
+                    ScheduleIdleMemoryReclamation();
+                    ScheduleImageLinks();
+                }));
         }
     }
 
+    /// <param name="copied">The automatic copy's result; null for a card shown again later, which has none to report.</param>
     /// <param name="practice">A capture the practice window asked for: its card never carries the rating invitation.</param>
     private void ShowQuickAccess(CaptureRecord record, System.Windows.Media.Imaging.BitmapSource image,
-        MonitorInfo monitor, bool copiedToClipboard, bool preserveEditor = false, bool practice = false)
+        MonitorInfo monitor, CaptureCopyResult? copied, bool preserveEditor = false, bool practice = false)
     {
         if (_latestReceipt != record.Id) return;
         if (_preparingAdvancedCapture || _overlay?.IsSelecting == true) return;
@@ -1535,18 +1643,17 @@ public partial class App : Application
         // The newer card replaces the older one at once, without its exit.
         _quickAccess?.CloseNow();
         CaptureFlight? flight = _captureFlight is { } lifted && ReferenceEquals(lifted.Image, image) ? lifted : null;
-        IDisposable lease = _queue.AcquireEvictionLease(record.Id);
+        var lease = new CardCaptureLease(_queue, record.Id);
         QuickAccessWindow? card = null;
         // Decided before the card is built, so an invitation is on the card from its first appearance.
-        var invitation = OfferStoreRatingOnCard(practice);
+        var invitation = copied is null ? null : OfferStoreRatingOnCard(practice);
         try
         {
-            QuickAccessCardActions actions = CreateQuickAccessActions(record, () => card);
-            card = new QuickAccessWindow(image, actions.Copy, actions.Edit, actions.Pin, actions.Save, actions.Library,
-                actions.Export, targetMonitor: monitor, copyText: actions.CopyText,
-                copiedToClipboard: copiedToClipboard,
-                firstCaptureTip: _settings.General.FirstCaptureTipShown ? null : UiText.Get("Onboard_FirstCaptureTip"),
-                keyboardRouter: _receiptKeyboard);
+            QuickAccessCardActions actions = CreateQuickAccessActions(record, () => card, lease);
+            card = QuickAccessWindow.ForSavedCapture(image, actions, copied == CaptureCopyResult.Copied, monitor,
+                _settings.General.FirstCaptureTipShown ? null : UiText.Get("Onboard_FirstCaptureTip"), _receiptKeyboard);
+            if (copied == CaptureCopyResult.KeptNewer) card.ReportKeptCopy();
+            else if (copied == CaptureCopyResult.Failed) card.ReportFailedCopy();
             if (invitation is not null) AttachStoreRatingInvitation(card, invitation);
             card.PlacementMissed = error => _log?.LogWarning(error, "The capture card missed its bounds; the card stays open");
             ReceiptTimeline.Mark?.Invoke("card-constructed");
@@ -1557,7 +1664,7 @@ public partial class App : Application
                 _overlay?.NoteForegroundDismissal(card.IsCaptureExcluded);
                 lease.Dispose();
                 if (ReferenceEquals(_quickAccess, card)) _quickAccess = null;
-                ShowSavedLocationAfterCard(card, record);
+                if (copied is not null) ShowSavedLocationAfterCard(card, record);
                 _storeRating?.NotifyFlowEnded();
             };
             _quickAccess = card;
@@ -1584,7 +1691,8 @@ public partial class App : Application
     /// editor's, or its rendered file) under its own eviction lease and shows it in
     /// <paramref name="card"/>'s preview.
     /// </summary>
-    private QuickAccessCardActions CreateQuickAccessActions(CaptureRecord record, Func<QuickAccessWindow?> card)
+    /// <param name="lease">The card's own hold on the capture, which deleting it lets go of.</param>
+    private QuickAccessCardActions CreateQuickAccessActions(CaptureRecord record, Func<QuickAccessWindow?> card, CardCaptureLease lease)
     {
         CaptureQueue queue = _queue ?? throw new InvalidOperationException("The capture library is unavailable.");
         CaptureCommitService commit = _commit ?? throw new InvalidOperationException("Capture persistence is unavailable.");
@@ -1607,7 +1715,8 @@ public partial class App : Application
                 Core.Capture.CaptureProvenance.FromRecord(record), copied: link.OnClipboardCopy),
             bitmap => _pins?.PinImage(bitmap, Core.Capture.CaptureProvenance.FromRecord(record), link),
             async bitmap => (await saver.QuickSaveAsync(bitmap, record.SourcePageUrl)).Status == PinSaveStatus.Saved,
-            record.SourcePageUrl, new GalleryDragExportService(queue));
+            record.SourcePageUrl, new GalleryDragExportService(queue),
+            () => ReferenceEquals(_currentRecord, record) && _overlay?.CurrentEditor is not null ? null : record);
         var actions = CreateActions(PinCaptureLink.From(record));
         return new QuickAccessCardActions(() => CreateActions(CurrentPinLink(record)).CopyAsync(),
             () =>
@@ -1632,7 +1741,9 @@ public partial class App : Application
                     RecordStoreRatingTextCopy(outcome.Status);
                     return outcome;
                 }
-                : null);
+                : null,
+            actions.DragAsync,
+            () => DeleteCaptureFromCardAsync(record, lease, card()));
     }
 
     /// <summary>
@@ -1659,6 +1770,7 @@ public partial class App : Application
                     write.Saved = await _persistence.PersistPendingOriginalAsync(write.Pending,
                         write.RecoveryOriginal ?? throw new InvalidOperationException("Original capture pixels are unavailable."));
                     write.RecoveryOriginal = null;
+                    _lastCapture = write.Saved.Id;
                     return (write.Saved, write.Lease);
                 }
                 catch
@@ -1748,7 +1860,11 @@ public partial class App : Application
             return;
         }
 
-        if (!_recorder.HasRecordingSession) await WaitForEditorFinishedAsync();
+        if (!_recorder.HasRecordingSession)
+        {
+            await WaitForEditorFinishedAsync();
+            if (!await WaitForCaptureSavedAsync()) return;
+        }
         DismissQuickAccessForCapture();
         _shellPresenter?.DismissForCapture();
         // A running recording stops or reports its own state; a new one waits for a still capture in progress.
@@ -1865,13 +1981,8 @@ public partial class App : Application
             return;
         }
 
-        AppPaths paths = _services.GetRequiredService<AppPaths>();
-
         // Honour a relocated captures directory before anything reads or writes it.
-        if (!string.IsNullOrWhiteSpace(_settings.Queue.CapturesDirectoryOverride))
-        {
-            paths = paths.WithCapturesRoot(_settings.Queue.CapturesDirectoryOverride);
-        }
+        AppPaths paths = ResolveCapturePaths(_services.GetRequiredService<AppPaths>(), _settings.Queue);
 
         var queue = new CaptureQueue(
             paths,
@@ -1915,7 +2026,11 @@ public partial class App : Application
             queue,
             paths,
             _services.GetRequiredService<ILogger<MyCapture.App.Recording.VideoLibraryService>>());
-        _videoFrameCapture = new MyCapture.App.Recording.VideoFrameCaptureService(queue, _persistence, _videoLibrary.IsWriting);
+        _videoFrameCapture = new MyCapture.App.Recording.VideoFrameCaptureService(queue, _persistence, _videoLibrary.IsWriting)
+        {
+            PinImage = (image, provenance, link) =>
+                (_pins ?? throw new InvalidOperationException("Pinning is unavailable.")).PinImage(image, provenance, link),
+        };
         _videoLibrary.VideoAdded += (_, _) =>
             _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
@@ -1959,6 +2074,8 @@ public partial class App : Application
         {
             return;
         }
+        // Text is not kept with captures: turning that on again asks for a new pass.
+        if (!_automaticIndexer.StoresText) return;
         _indexingRunning = true;
         CancelIdleMemoryReclamation();
         try
@@ -1968,7 +2085,31 @@ public partial class App : Application
                 _indexingRequested = false;
                 using var passCancellation = CancellationTokenSource.CreateLinkedTokenSource(_indexingCancellation.Token);
                 _automaticIndexingPassCancellation = passCancellation;
-                try { await _automaticIndexer.IndexMissingAsync(cancellationToken: passCancellation.Token, automatic: true); }
+                try
+                {
+                    var outcome = await _automaticIndexer.IndexMissingAsync(
+                        cancellationToken: passCancellation.Token, automatic: true);
+                    if (outcome == OcrIndexingOutcome.Deferred)
+                    {
+                        // Poll only while there is deferred work. Keep the indexer's gate
+                        // free for manual requests, imports and library maintenance.
+                        _indexingDeferred = true;
+                        ScheduleIdleMemoryReclamation();
+                        try
+                        {
+                            do { await Task.Delay(TimeSpan.FromSeconds(2), passCancellation.Token); }
+                            while (await _automaticIndexer.ShouldDeferAutomaticPass!());
+                        }
+                        finally
+                        {
+                            _indexingDeferred = false;
+                            CancelIdleMemoryReclamation();
+                        }
+                        passCancellation.Token.ThrowIfCancellationRequested();
+                        _indexingRequested = true;
+                    }
+                }
+                catch (OperationCanceledException) when (passCancellation.IsCancellationRequested) { return; }
                 finally { _automaticIndexingPassCancellation = null; }
                 _galleryWindow?.RefreshFromQueue();
             }
@@ -1983,6 +2124,27 @@ public partial class App : Application
             _indexingRunning = false;
             ScheduleIdleMemoryReclamation();
         }
+    }
+
+    /// <summary>The taskbar can take seconds to answer, so the icon changes only once the selector takes input.</summary>
+    private void OnSelectorShown() => _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+    {
+        if (_overlay?.IsActive == true) _tray?.SetState(TrayIconState.Capturing);
+    }));
+
+    /// <summary>
+    /// Hands every shortcut to the other programs, or takes them back. Nothing is saved, so the next start
+    /// has them on; the tray's menu and tooltip say that they are off.
+    /// </summary>
+    private void PauseOrResumeHotkeys()
+    {
+        if (_hotkeys is null || _tray is null) return;
+        _hotkeys.SetPaused(!_hotkeys.IsPaused);
+        _tray.SetHotkeysPaused(_hotkeys.IsPaused);
+        if (_hotkeys.IsPaused) return;
+        // Another program may have taken a shortcut in the meantime, or given one back.
+        if (_hotkeys.Failures.Count > 0) ShowStartupHotkeyNotification();
+        else RestoreTrayAfterCapture();
     }
 
     private void RestoreTrayAfterCapture()
@@ -2105,7 +2267,7 @@ public partial class App : Application
             viewModel = new GalleryViewModel(
                 _galleryController,
                 record => Path.Combine(galleryQueue.GetDirectory(record), CaptureFileNames.Thumbnail),
-                _settings.Queue.ThumbnailLongEdge,
+                () => _settings!.Queue.ThumbnailLongEdge,
                 imageRetentionHours: () => _settings!.Queue.ImageRetentionHours);
             viewModel.ConfigureAsyncThumbnailPathRequests(
                 record => GalleryThumbnailLoader.CreateQueuePathRequest(galleryQueue, record));
@@ -2218,6 +2380,8 @@ public partial class App : Application
         window.WatermarkImageFolder = Path.Combine(
             (_capturePaths ?? _services.GetRequiredService<AppPaths>()).DataRoot, StampStore.FolderName);
         window.RecordingWatermarkLocked = () => _recorder?.IsWatermarkLocked == true;
+        window.PreviewLibraryRemoval = limits => _queue?.PreviewAutomaticRemoval(limits, DateTimeOffset.Now) ?? default;
+        window.CanAskQuestions = () => !_preparingExit && !_shutdownRequested;
 
         ConfigureEngagementWindow(window);
         ConfigureLegacyImportWindow(window);
@@ -2227,6 +2391,9 @@ public partial class App : Application
         TextTranslationService translation = _services.GetRequiredService<TextTranslationService>();
         window.DeleteTranslationModel = translation.DeleteModelAsync;
         window.TranslationModelBytes = () => _services.GetRequiredService<TranslationModelStore>().InstalledBytes;
+
+        ConfigureStoredText(window);
+        window.ReadableLanguages = () => _ocrService?.SupportedLanguages;
 
         // Keep the tray state in sync after an apply (a hotkey collision flips it to Error).
         window.Applied += (_, _) => RestoreTrayAfterCapture();
@@ -2266,7 +2433,14 @@ public partial class App : Application
             {
                 // Download only. Session creation stays on the first Accurate OCR so a
                 // native ONNX fault during startup cannot take down the tray process.
-                await download.EnsureAsync(quality, isBackground, token, deferForBatterySaver).ConfigureAwait(false);
+                if (await download.EnsureAsync(quality, isBackground, token, deferForBatterySaver).ConfigureAwait(false)
+                    && !Dispatcher.HasShutdownStarted && !token.IsCancellationRequested)
+                {
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (_ocrPresenter?.Window is { IsVisible: true } window) window.RefreshAccuracy();
+                    }, DispatcherPriority.Background, token);
+                }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex)
@@ -2466,6 +2640,13 @@ public partial class App : Application
                 outputDirectory,
                 "selftest-report.txt",
                 CaptureSelfTest.Run);
+        }
+
+        int hdrIndex = FindSwitch(args, HdrCaptureSelfTest.CommandLineSwitch);
+        if (hdrIndex >= 0)
+        {
+            string outputDirectory = OutputDirectoryAfter(args, hdrIndex, "mycapture-hdr-capture");
+            return RunSelfTest(outputDirectory, HdrCaptureSelfTest.ReportName, HdrCaptureSelfTest.Run);
         }
 
         int shellIndex = FindSwitch(args, ShellSelfTest.CommandLineSwitch);
@@ -2794,8 +2975,8 @@ public partial class App : Application
 
         // A capture tool that dies mid-annotation loses the user's work. Failing soft
         // keeps the tray alive so the queue and any remaining windows survive.
-        _tray?.SetState(TrayIconState.Error);
-        ThemedDialog.ShowUnhandled(e.Exception);
+        if (_tray?.State != TrayIconState.Error) _tray?.SetState(TrayIconState.Error);
+        if (!HasLostRendering(e.Exception)) (_errorDialogs ??= new UnhandledErrorDialogs()).Report(e.Exception);
 
         e.Handled = true;
     }
@@ -2936,6 +3117,8 @@ public partial class App : Application
         // Last: services log while they dispose. Dispose writes every queued line first.
         _fileLog?.Dispose();
         _launchFallbackLog?.Dispose();
+        // Until here setup finds the event and waits for this exit instead of ending the process.
+        _exitRequest?.Dispose();
 
         if (_singleInstanceMutex is not null)
         {
@@ -2951,6 +3134,7 @@ public partial class App : Application
             _singleInstanceMutex.Dispose();
         }
 
+        if (_startAgainAfterExit) StartAgain();
         base.OnExit(e);
     }
 }

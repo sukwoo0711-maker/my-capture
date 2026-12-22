@@ -15,6 +15,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Capture;
 using MyCapture.App.Diagnostics;
 using MyCapture.App.Editing;
+using MyCapture.App.Gallery;
+using MyCapture.App.Pinning;
 using MyCapture.App.Store;
 using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
@@ -71,7 +73,8 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
                 () => { copies++; return Task.FromResult(true); }, () => edits++,
                 () => { pins++; return Task.CompletedTask; }, () => { saves++; return Task.FromResult(true); },
                 () => library++, () => Task.FromResult("unused.png"),
-                () => { texts++; return Task.FromResult(new TextCaptureOutcome(TextCaptureStatus.Copied, null, 3)); }));
+                () => { texts++; return Task.FromResult(new TextCaptureOutcome(TextCaptureStatus.Copied, null, 3)); },
+                Delete: () => Task.FromResult(CaptureDeletionResult.InUse)));
             Assert.False(card.IsPending);
             Assert.All(card.CaptureActionControlsForTest, button => Assert.True(button.IsEnabled));
             Assert.True(card.LibraryMenuItemForTest.IsEnabled);
@@ -327,10 +330,12 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
         Assert.Equal("복사 중…", card.StatusForTest.Text);
         Assert.True(shell.Settings.General.FirstCaptureTipShown);
         Assert.Equal(0, shell.Settings.StoreRating.SuccessfulCaptureCount);
-        Assert.False(handler.IsCompleted);
+        // The capture session ends with the save; only the copy's report is still to come.
+        shell.Wait(handler);
+        Assert.False(shell.CaptureDelivery.IsCompleted);
 
         copy.SetResult(true);
-        shell.Wait(handler);
+        shell.Wait(shell.CaptureDelivery);
         Assert.Equal(("복사됨", FeedbackKind.Confirmation, true, false), card.StatusForTest);
         Assert.Equal("복사됨", card.LastAnnouncementForTest);
         Assert.Equal(1, shell.Settings.StoreRating.SuccessfulCaptureCount);
@@ -502,7 +507,8 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
         Assert.True(card.IsOpen);
         Assert.True(card.HasCaptureFailed);
         Assert.Equal((UiText.Get("Text_4033027EAEDB"), FeedbackKind.ActionRequired, true, false), card.StatusForTest);
-        Assert.Equal((App.LibrarySaveFailureMessage(AfterCaptureAction.QuickAccess, failure), true), card.DetailForTest);
+        // The recovery editor opens with the capture, so the card points to its Save.
+        Assert.Equal((App.LibrarySaveFailureMessage(opensRecoveryEditor: true, failure), true), card.DetailForTest);
         Assert.All(card.CaptureActionControlsForTest, button => Assert.False(button.IsEnabled));
         Assert.Empty(shell.Notices);
         // The capture is kept for the recovery editor, as before; nothing counts as a success.
@@ -530,7 +536,7 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
         Assert.Null(shell.Card);
         (string title, string message) = Assert.Single(shell.Notices);
         Assert.Equal(UiText.Get("Text_4033027EAEDB"), title);
-        Assert.StartsWith(UiText.Get("Capture.LibrarySaveFailedNoEditor")[..10], message, StringComparison.Ordinal);
+        Assert.StartsWith(UiText.Format("Capture.LibrarySaveFailed", string.Empty).Trim(), message, StringComparison.Ordinal);
     });
 
     [Fact]
@@ -599,7 +605,7 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
             card.ShortcutActions["Close"]();
             copy.SetResult(false);
             shell.Wait(handler);
-            Assert.Equal((UiText.Get("Text_422F61DDCB7C"), UiText.Get("Text_9E0860CEAEC2")), Assert.Single(shell.Notices));
+            Assert.Equal((UiText.Get("Text_422F61DDCB7C"), UiText.Get("Capture.CopyFailedLibrary")), Assert.Single(shell.Notices));
         }
 
         // Neither saved nor copied: the card shows the save failure, the notification the copy's retry in the editor.
@@ -841,7 +847,8 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
         Assert.IsType<QuickAccessWindow>(shell.Card).Close();
         shell.Wait(handler);
         shell.RunIdleTurns();
-        Assert.False(presenter.HasNotification);
+        // With its card closed, the failure has its own notice, and no saved-location receipt covers it.
+        Assert.Contains(UiText.Get("Text_4033027EAEDB"), SelectorPinDeliveryTests.Texts(presenter.NotificationWindowForTest!));
         Assert.Equal(0, shell.Settings.General.SavedLocationTipCount);
     });
 
@@ -959,6 +966,7 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
             _app.QuickAccessFirstCopyWaitForTest = copyWait ?? TimeSpan.Zero;
             FluidMotion.AnimationsEnabledOverrideForTest = motion;
             MonitorInfo monitor = Offscreen();
+            _app.CardMonitorForTest = monitor;
             CaptureFlight.ReadRemoteSession = () => false;
             CaptureFlight.ReadLayeredSupport = () => true;
             CaptureFlight.ReadMonitors = () => [monitor];
@@ -991,6 +999,8 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
             Set("_services", _services);
             Set("_receiptKeyboard", _router);
             Set("_storeRating", StoreRating);
+            Set("_capturePersistenceTask", Task.CompletedTask);
+            Set("_sourceBackfillTask", Task.CompletedTask);
             MyCapture.App.Diagnostics.ReceiptTimeline.Mark = stage =>
             {
                 _previousTimeline?.Invoke(stage);
@@ -1063,6 +1073,9 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
         internal CaptureRecord? CurrentRecord => _app.EditorWrite?.Saved;
         internal CaptureRecord? PendingRecord => _app.EditorWrite?.Pending;
         internal Guid? LatestReceipt => (Guid?)Get("_latestReceipt");
+        internal Task SourceBackfill => (Task)Get("_sourceBackfillTask")!;
+        /// <summary>Everything the captures so far still report, their copies included.</summary>
+        internal Task CaptureDelivery => (Task)Get("_capturePersistenceTask")!;
 
         internal bool ShowsCardAfterSave
         {
@@ -1103,7 +1116,31 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
 
         internal void SetPersistence(CapturePersistenceService? persistence) => Set("_persistence", persistence);
 
+        /// <summary>The app whose handlers this shell runs.</summary>
+        internal App App => _app;
+
+        /// <summary>The pins a capture taken with F3 opens in.</summary>
+        internal void UsePins(PinManager pins) => Set("_pins", pins);
+
         internal void UseReceiptPresenter(ThemedShellPresenter presenter) => Set("_shellPresenter", presenter);
+
+        /// <summary>The library's own deletion, moving captures through <paramref name="trash"/> instead of the Recycle Bin.</summary>
+        internal RecoverableLibraryService UseRecovery(IRecoverableTrash trash)
+        {
+            var recovery = new RecoverableLibraryService(Queue, Paths, trash, NullLogger.Instance);
+            recovery.ConnectAutomaticMaintenance();
+            Set("_libraryRecovery", recovery);
+            return recovery;
+        }
+
+        /// <summary>Copies through the clipboard service, whose writes the test process records, instead of <see cref="CopyResult"/>.</summary>
+        internal void UseClipboard() => Set("_commit", new CaptureCommitService(Persistence, () => Settings, () => Paths,
+            NullLogger<CaptureCommitService>.Instance));
+
+        /// <summary>The capture handler as the capture session runs it: the session waits for the save only.</summary>
+        internal Task Deliver(CaptureSelectionCompletedEventArgs selection, bool preserveEditor = false) =>
+            (Task)typeof(App).GetMethod("DeliverCaptureAsync", Flags)!.Invoke(_app, [selection,
+                (Func<CaptureSelectionCompletedEventArgs, Task>)(preserveEditor ? SelectSeparate : Select)])!;
 
         /// <summary>
         /// The real coordinator around the handler, as App.InitializeShell wires it; the recovery editor never opens here.
@@ -1119,7 +1156,7 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
                 SelectionPersistRequested = selection =>
                 {
                     Selection = selection;
-                    return (Task)typeof(App).GetMethod("OnCaptureSelectionCompletedAsync", Flags)!.Invoke(_app, [selection])!;
+                    return Deliver(selection);
                 },
                 OpenEditorAfterCapture = () => false,
                 ReadWindowSources = null,
@@ -1208,11 +1245,11 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
             CaptureFlightDecoration.ApplyCaptureExclusion = _previousExclusion;
             MyCapture.App.Diagnostics.ReceiptTimeline.Mark = _previousTimeline;
             SynchronizationContext.SetSynchronizationContext(_previous);
-            if (Directory.Exists(_root)) TestRecycleBin.DeleteDirectory(_root, recursive: true);
+            OwnedTestDirectory.Delete(_root);
         }
 
-        private object? Get(string name) => typeof(App).GetField(name, Flags)!.GetValue(_app);
+        internal object? Get(string name) => typeof(App).GetField(name, Flags)!.GetValue(_app);
 
-        private void Set(string name, object? value) => typeof(App).GetField(name, Flags)!.SetValue(_app, value);
+        internal void Set(string name, object? value) => typeof(App).GetField(name, Flags)!.SetValue(_app, value);
     }
 }

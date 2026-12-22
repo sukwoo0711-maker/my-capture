@@ -112,6 +112,9 @@ internal static class CommandButtonPresentation
             Text = previous?.ToString() ?? string.Empty,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
+        // The face is as wide as the wider of its two lines, so a name shorter than its shortcut
+        // (Save above Ctrl+S) belongs in the middle of it, not at its left edge.
+        if (content.HorizontalAlignment == HorizontalAlignment.Stretch) content.HorizontalAlignment = HorizontalAlignment.Center;
         face = new Grid
         {
             Name = "CommandButtonFace",

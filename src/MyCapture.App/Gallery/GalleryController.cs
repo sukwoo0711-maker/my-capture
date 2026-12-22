@@ -70,17 +70,20 @@ public sealed class GalleryController
     /// </remarks>
     public IReadOnlyList<GalleryGroupedRecords> BuildGroups(string? query, DateTimeOffset now,
         CaptureFolderScope scope = default, GallerySortOrder sort = GallerySortOrder.Newest,
-        bool includeFolders = false, IDictionary<Guid, CaptureMatchField>? searchMatchFields = null)
+        bool includeFolders = false, IDictionary<Guid, CaptureMatchField>? searchMatchFields = null) =>
+        BuildGroups(CaptureSearchQuery.Parse(query), now, scope, sort, includeFolders, searchMatchFields);
+
+    internal IReadOnlyList<GalleryGroupedRecords> BuildGroups(CaptureSearchQuery query, DateTimeOffset now,
+        CaptureFolderScope scope, GallerySortOrder sort, bool includeFolders,
+        IDictionary<Guid, CaptureMatchField>? searchMatchFields)
     {
         CaptureFolder[] folders = includeFolders ? FolderCardsInScope(scope) : [];
         IEnumerable<CaptureRecord> matches = RecordsInView(scope, browsing: includeFolders);
-        string? trimmed = query?.Trim();
-        if (!string.IsNullOrEmpty(trimmed))
+        if (!string.IsNullOrWhiteSpace(query.Text))
         {
-            CaptureSearchQuery prepared = CaptureSearchQuery.Parse(trimmed);
             matches = matches.Where(record =>
             {
-                bool matched = MatchesSearch(record, prepared, out CaptureMatchField fields,
+                bool matched = MatchesSearch(record, query, out CaptureMatchField fields,
                     collectFields: searchMatchFields is not null);
                 if (matched && searchMatchFields is not null) searchMatchFields[record.Id] = fields;
                 return matched;
@@ -160,6 +163,9 @@ public sealed class GalleryController
             }).ToArray(), fields);
         }, cancellation);
     }
+
+    internal bool MatchesSearch(CaptureRecord record, CaptureSearchQuery query) =>
+        MatchesSearch(record, query, out _, collectFields: false);
 
     private bool MatchesSearch(CaptureRecord record, CaptureSearchQuery query, out CaptureMatchField fields,
         bool collectFields)

@@ -173,15 +173,15 @@ public sealed class Ux402RevisionTests
     });
 
     [Theory]
-    [InlineData("ko", AfterCaptureAction.Editor)] [InlineData("ko", AfterCaptureAction.QuickAccess)] [InlineData("ko", AfterCaptureAction.ClipboardOnly)]
-    [InlineData("en", AfterCaptureAction.Editor)] [InlineData("en", AfterCaptureAction.QuickAccess)] [InlineData("en", AfterCaptureAction.ClipboardOnly)]
-    public void LibrarySaveFailureGuidanceMatchesConfiguredMode(string language, AfterCaptureAction mode)
+    [InlineData("ko", true)] [InlineData("ko", false)]
+    [InlineData("en", true)] [InlineData("en", false)]
+    public void LibrarySaveFailureGuidanceNamesTheEditorOnlyWhenItOpens(string language, bool opensRecoveryEditor)
     {
         using var culture = UiText.UseLanguage(language);
-        string message = App.LibrarySaveFailureMessage(mode, new IOException("test-save-failure"));
+        string message = App.LibrarySaveFailureMessage(opensRecoveryEditor, new IOException("test-save-failure"));
         Assert.Contains(language == "ko" ? "라이브러리" : "library", message);
-        Assert.Equal(mode == AfterCaptureAction.Editor, message.Contains(language == "ko" ? "편집창" : "editor", StringComparison.Ordinal));
-        Assert.Equal(mode != AfterCaptureAction.Editor, message.Contains(language == "ko" ? "다시 캡처" : "capture again", StringComparison.Ordinal));
+        Assert.Equal(opensRecoveryEditor, message.Contains(language == "ko" ? "이미지 편집기" : "editor", StringComparison.Ordinal));
+        Assert.Equal(!opensRecoveryEditor, message.Contains(language == "ko" ? "다시 캡처" : "capture again", StringComparison.Ordinal));
     }
 
     [Fact]

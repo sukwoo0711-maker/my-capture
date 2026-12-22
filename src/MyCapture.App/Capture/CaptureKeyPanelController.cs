@@ -126,7 +126,8 @@ internal sealed class CaptureKeyPanelController
             view.CopyColorText is not null, view.TextCaptureAvailable, view.TextCaptureMode,
             view.PinSelectionAvailable, view.PasteToScreenHotkey, view.FreeformAvailable,
             view.Mode == CaptureSelectorMode.Freeform, view.ScrollAvailableForKeys, view.Mode == CaptureSelectorMode.Scroll,
-            view.ScrollAvailableForKeys && CaptureModeBar.DelayApplies(view.Mode), view.Mode == CaptureSelectorMode.Color);
+            view.ScrollAvailableForKeys && CaptureModeBar.DelayApplies(view.Mode), view.Mode == CaptureSelectorMode.Color,
+            view.RecentRegionsAvailable && view.CanRepeatLastRegion(), view.PointerChoiceAvailable);
         public FontFamily UiFont => view.DeferredGuideUiFont;
         public FontFamily MonoFont => view.DeferredGuideMonoFont;
         public IReadOnlyDictionary<string, Brush> Palette => view.GuidePalette;

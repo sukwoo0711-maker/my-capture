@@ -1,7 +1,9 @@
 using MyCapture.Core.Platform;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using MyCapture.Core.Storage;
@@ -50,6 +52,15 @@ internal sealed class OcrModelStore
 
     internal bool HasRequiredModels => AppArchitecture.SupportsNeuralOcr && OcrModelCatalog.Required.All(IsPresent);
 
+    internal bool HasDetector
+    {
+        get
+        {
+            try { return IsPresent(OcrModelCatalog.Detection); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        }
+    }
+
     internal string PathFor(OcrModelFile file) => ValidateModelPath(Path.Combine(_paths.OcrModelsRoot, file.FileName));
 
     /// <summary>
@@ -58,7 +69,8 @@ internal sealed class OcrModelStore
     internal Task EnsureFileAsync(OcrModelFile file, CancellationToken cancellationToken) =>
         AppArchitecture.SupportsNeuralOcr ? Task.Run(() => EnsureFileCoreAsync(file, cancellationToken)) : Task.CompletedTask;
 
-    private async Task EnsureFileCoreAsync(OcrModelFile file, CancellationToken cancellationToken)
+    private async Task EnsureFileCoreAsync(OcrModelFile file, CancellationToken cancellationToken,
+        Action<long>? progress = null)
     {
         if (IsPresent(file)) return;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -66,7 +78,7 @@ internal sealed class OcrModelStore
         {
             if (IsPresent(file)) return;
             ValidatedFilePaths.CreateDirectory(_paths.OcrModelsRoot);
-            await DownloadAsync(file, cancellationToken).ConfigureAwait(false);
+            await DownloadAsync(file, cancellationToken, progress).ConfigureAwait(false);
         }
         finally
         {
@@ -185,9 +197,9 @@ internal sealed class OcrModelStore
             string path = Path.Combine(_paths.OcrModelsRoot, name);
             try
             {
-                _ = ValidateModelPath(path);
+                path = ValidateModelPath(path);
                 if (!File.Exists(path)) continue;
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);
+                File.Delete(path);
                 InvalidateVerification(path);
                 _log.LogInformation("Removed retired super-resolution model file {File}", name);
             }
@@ -206,60 +218,43 @@ internal sealed class OcrModelStore
     }
 
     /// <summary>
-    /// Starts preparation on a worker before performing any file or hash work.
+    /// Startup and explicit preparation retry a missing detector, even when recognition
+    /// already works. Their return value describes whether the engine can run.
     /// </summary>
     internal Task<bool> EnsureAsync(CancellationToken cancellationToken, IProgress<double>? progress = null) =>
-        AppArchitecture.SupportsNeuralOcr ? Task.Run(() => EnsureCoreAsync(cancellationToken, progress)) : Task.FromResult(false);
+        AppArchitecture.SupportsNeuralOcr ? Task.Run(() => EnsureCoreAsync(cancellationToken, progress, true)) : Task.FromResult(false);
 
-    private async Task<bool> EnsureCoreAsync(CancellationToken cancellationToken, IProgress<double>? progress)
+    /// <summary>Recognition can use the bundled detector without waiting for a background download.</summary>
+    internal Task<bool> EnsureRequiredAsync(CancellationToken cancellationToken) =>
+        AppArchitecture.SupportsNeuralOcr ? Task.Run(() => EnsureCoreAsync(cancellationToken, null, false)) : Task.FromResult(false);
+
+    private async Task<bool> EnsureCoreAsync(CancellationToken cancellationToken, IProgress<double>? progress,
+        bool includeDetector)
     {
-        if (HasRequiredModels)
-        {
-            return true;
-        }
-
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (HasRequiredModels)
-            {
-                return true;
-            }
-
-            ValidatedFilePaths.CreateDirectory(_paths.OcrModelsRoot);
+            if (HasRequiredModels && (!includeDetector || HasDetector)) return true;
             long total = OcrModelCatalog.DownloadBytesFor(MyCapture.Core.Settings.OcrQuality.Accurate);
             long completed = 0;
             void ReportFile(long bytes) => progress?.Report(DownloadProgress(completed, bytes, total));
+            // Release the transfer gate between files so a waiting recognition can start
+            // as soon as the dictionary and recognizer have been verified.
             foreach (OcrModelFile file in OcrModelCatalog.Required)
             {
-                if (IsPresent(file))
-                {
-                    completed += file.ExpectedBytes ?? 0;
-                    ReportFile(0);
-                    continue;
-                }
-
-                await DownloadAsync(file, cancellationToken, ReportFile).ConfigureAwait(false);
+                await EnsureFileCoreAsync(file, cancellationToken, ReportFile).ConfigureAwait(false);
                 completed += file.ExpectedBytes ?? 0;
+                ReportFile(0);
             }
 
-            foreach (OcrModelFile file in OcrModelCatalog.Optional)
+            if (includeDetector)
             {
-                if (IsPresent(file))
-                {
-                    completed += file.ExpectedBytes ?? 0;
-                    ReportFile(0);
-                    continue;
-                }
-
                 try
                 {
-                    await DownloadAsync(file, cancellationToken, ReportFile).ConfigureAwait(false);
-                    completed += file.ExpectedBytes ?? 0;
+                    await EnsureFileCoreAsync(OcrModelCatalog.Detection, cancellationToken, ReportFile).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is HttpRequestException or IOException or CryptographicException)
+                catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or CryptographicException)
                 {
-                    _log.LogWarning(ex, "Optional OCR model {File} was skipped", file.FileName);
+                    _log.LogWarning(ex, "Using the bundled OCR detector until the download succeeds");
                 }
             }
 
@@ -274,10 +269,6 @@ internal sealed class OcrModelStore
             _log.LogWarning(ex, "Could not download PP-OCR models");
             return false;
         }
-        finally
-        {
-            _gate.Release();
-        }
     }
 
     internal static double DownloadProgress(long completedBytes, long currentFileBytes, long totalBytes) =>
@@ -287,6 +278,12 @@ internal sealed class OcrModelStore
     {
         string destination = PathFor(file);
         string temp = ValidateModelPath(destination + ".download");
+        // Only the large, pinned detector has a persistent partial. No engine opens this
+        // name; the complete file, including the saved prefix, must pass the catalog hash.
+        bool resume = file.FileName == OcrModelCatalog.Detection.FileName
+            && file.ExpectedSha256 is not null && file.ExpectedBytes == file.ByteLimit;
+        long offset = resume && File.Exists(temp) ? new FileInfo(temp).Length : 0;
+        if (offset >= file.ByteLimit) offset = 0;
         InvalidateVerification(destination);
         // HttpClient.Timeout ends at the headers with ResponseHeadersRead. Bound the wait
         // for headers and each subsequent network read, like TranslationModelStore.
@@ -294,11 +291,12 @@ internal sealed class OcrModelStore
         stall.CancelAfter(_stallTimeout);
         try
         {
-            using HttpResponseMessage response = await OpenDownloadAsync(file.Uri, file.ByteLimit, stall.Token)
+            using HttpResponseMessage response = await OpenDownloadAsync(file.Uri, file.ByteLimit, offset, stall.Token)
                 .ConfigureAwait(false);
+            if (response.StatusCode != HttpStatusCode.PartialContent) offset = 0;
             using Stream source = await response.Content.ReadAsStreamAsync(stall.Token).ConfigureAwait(false);
             stall.CancelAfter(Timeout.InfiniteTimeSpan);
-            await WriteVerifiedAsync(source, temp, file, stall, cancellationToken, progress).ConfigureAwait(false);
+            await WriteVerifiedAsync(source, temp, file, offset, stall, cancellationToken, progress).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             CommitModelFile(temp, destination);
             _log.LogInformation("Stored OCR model {File}", file.FileName);
@@ -309,18 +307,41 @@ internal sealed class OcrModelStore
         }
         finally
         {
-            CleanDownload(temp);
+            if (!resume || !HasPartialDownload(temp, file.ByteLimit)) CleanDownload(temp);
         }
     }
 
-    private async Task<HttpResponseMessage> OpenDownloadAsync(string uri, long cap, CancellationToken cancellationToken)
+    private bool HasPartialDownload(string temp, long cap)
     {
-        HttpResponseMessage response = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead,
+        try
+        {
+            var info = new FileInfo(ValidateModelPath(temp));
+            return info.Exists && info.Length > 0 && info.Length < cap;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private async Task<HttpResponseMessage> OpenDownloadAsync(string uri, long cap, long offset, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        if (offset > 0) request.Headers.Range = new RangeHeaderValue(offset, null);
+        HttpResponseMessage response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
             cancellationToken).ConfigureAwait(false);
         try
         {
+            if (offset > 0 && (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable
+                || response.StatusCode == HttpStatusCode.PartialContent && !MatchesRange(response, offset, cap)))
+            {
+                // A stale or unsupported range gets one ordinary request. Never append
+                // bytes unless the response covers exactly the requested suffix.
+                response.Dispose();
+                return await OpenDownloadAsync(uri, cap, 0, cancellationToken).ConfigureAwait(false);
+            }
             response.EnsureSuccessStatusCode();
-            if (response.Content.Headers.ContentLength is long length && length > cap)
+            if (response.StatusCode == HttpStatusCode.OK) offset = 0;
+            else if (response.StatusCode != HttpStatusCode.PartialContent || offset == 0)
+                throw new IOException("Unexpected OCR download response.");
+            if (response.Content.Headers.ContentLength is long length && length > cap - offset)
                 throw new IOException("OCR download exceeds its byte limit.");
             return response;
         }
@@ -331,10 +352,16 @@ internal sealed class OcrModelStore
         }
     }
 
-    private async Task WriteVerifiedAsync(Stream source, string temp, OcrModelFile file,
+    private static bool MatchesRange(HttpResponseMessage response, long offset, long cap) =>
+        response.Content.Headers.ContentRange is { } range
+        && string.Equals(range.Unit, "bytes", StringComparison.OrdinalIgnoreCase)
+        && range.From == offset && range.To == cap - 1 && range.Length == cap
+        && (response.Content.Headers.ContentLength is not long length || length == cap - offset);
+
+    private async Task WriteVerifiedAsync(Stream source, string temp, OcrModelFile file, long offset,
         CancellationTokenSource stall, CancellationToken cancellationToken, Action<long>? progress = null)
     {
-        (long length, string hash) = await WriteBoundedAsync(source, temp, file.ByteLimit, stall, cancellationToken, progress)
+        (long length, string hash) = await WriteBoundedAsync(source, temp, file.ByteLimit, offset, stall, cancellationToken, progress)
             .ConfigureAwait(false);
         if (length < file.MinimumBytes || (file.ExpectedBytes is long expected && length != expected))
             throw new IOException($"OCR model was truncated or has an unexpected size: {file.FileName}");
@@ -343,14 +370,23 @@ internal sealed class OcrModelStore
     }
 
     private async Task<(long Length, string Hash)> WriteBoundedAsync(Stream source, string temp,
-        long cap, CancellationTokenSource stall, CancellationToken cancellationToken, Action<long>? progress = null)
+        long cap, long offset, CancellationTokenSource stall, CancellationToken cancellationToken, Action<long>? progress = null)
     {
         temp = ValidateModelPath(temp);
-        using var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None,
+        using var output = new FileStream(temp, offset > 0 ? FileMode.Open : FileMode.Create, FileAccess.ReadWrite, FileShare.None,
             64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] buffer = new byte[64 * 1024];
         long length = 0;
+        if (output.Length != offset) throw new IOException("The saved OCR download changed.");
+        while (length < offset)
+        {
+            int read = await output.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            if (read == 0) throw new EndOfStreamException("The saved OCR download was truncated.");
+            hash.AppendData(buffer, 0, read);
+            length += read;
+        }
+        if (offset > 0) progress?.Invoke(offset);
         while (true)
         {
             // Only waiting for network bytes consumes the stall deadline. Local hashing,
@@ -437,7 +473,7 @@ internal sealed class OcrModelStore
             path = ValidateModelPath(path);
             if (File.Exists(path))
             {
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);
+                File.Delete(path);
             }
         }
         catch (IOException)

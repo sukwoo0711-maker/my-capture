@@ -30,8 +30,8 @@ returns exit code 1. No elapsed-time threshold decides pass/fail.
   after the timed call; an independent construction-map oracle must contain both
   folders and records for every scope. A complete fixture fingerprint verifies
   read-only behavior.
-- **Publication:** 300 and 1,000 records, with 0, 4 KiB, or 64 KiB of ASCII OCR text
-  on every record. Input records share the same OCR string to bound fixture memory;
+- **Publication:** 300 and 1,000 records, with 0, 4 KiB, or 64 KiB of ASCII OCR text,
+  or 4 KiB of Hangul OCR text (UTF-8), on every record. Input records share the same OCR string to bound fixture memory;
   JSON still serializes the text independently for every record. Public `Add`
   creates the in-memory fixture without repeated setup index writes. One target's
   title changes per publication. There is no folder state, queue backlog, OCR
@@ -55,7 +55,7 @@ returns exit code 1. No elapsed-time threshold decides pass/fail.
   warmup and repeated writes, even when an existing file is atomically replaced.
   These are actual completed JSON payload bytes, not device/NTFS physical I/O
   counters, write amplification, or retained disk usage. The current fixed matrix
-  writes approximately 0.6 GB, capped at 768 MiB of completed publication payload.
+  writes approximately 0.7 GB, capped at 768 MiB of completed publication payload.
   Final retained bytes are reported separately (including existing writer backups).
   Large cases run sequentially; there are no concurrent queued full-index writes.
   Expected live working data stays below roughly 1 GiB; cumulative managed

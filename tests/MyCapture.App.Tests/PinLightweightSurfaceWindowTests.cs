@@ -29,6 +29,26 @@ public sealed class PinLightweightSurfaceWindowTests
     private static readonly MonitorInfo Offscreen = new("PINLIGHT-OFFSCREEN", OffscreenArea, OffscreenArea, 96, false);
 
     [Fact]
+    public void LettersPressedInHangulModeStayCommandsOnTheNativeHost() => Run(false, () =>
+    {
+        PinWindow pin = NativePin(new PinSettings { LightweightImagePins = true });
+        try
+        {
+            NativePinWindow native = pin.NativeWindowForTest!;
+            var copies = new List<PinImageCopyRequest>();
+            pin.CopyRequested += (_, request) => copies.Add(request);
+            // The pin takes no text, so it is out of the input method and a letter starts no composition.
+            Assert.Equal(IntPtr.Zero, ImmGetContext(native.Handle));
+            // An input method that takes the key all the same leaves only its scan code.
+            pin.NativeHostForTest!.ReadModifiers = static () => ModifierKeys.Control;
+            Assert.True(PostMessageW(native.Handle, 0x0100, new IntPtr(0xE5), new IntPtr(0x002E_0001))); // C
+            PinNativeSpeedTestWait.Until(() => copies.Count == 1);
+            Assert.True(pin.IsNativeHosted);
+        }
+        finally { Close(pin); }
+    });
+
+    [Fact]
     public void KeysRunTheSameCommandsOnTheNativeHostWithoutSwitching() => Run(false, () =>
     {
         PinWindow pin = NativePin(new PinSettings { LightweightImagePins = true });
@@ -437,4 +457,7 @@ public sealed class PinLightweightSurfaceWindowTests
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PostMessageW(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+
+    [DllImport("imm32.dll")]
+    private static extern IntPtr ImmGetContext(IntPtr window);
 }

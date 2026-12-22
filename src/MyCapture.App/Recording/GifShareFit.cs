@@ -12,7 +12,8 @@ internal sealed record GifShareFitResult(GifExportQuality Quality, long Bytes, b
 /// the real size is checked after the encode, and a file over the limit is encoded again at a
 /// smaller setting: down the preset ladder to the first that fits, then a bisection of the
 /// long edge between that preset and the one above it, so the result lands just under the limit
-/// instead of a whole preset below it.
+/// instead of a whole preset below it. Every candidate that fits is larger than the one before
+/// it, so the last one that fits is the result.
 /// </summary>
 internal static class GifShareFit
 {
@@ -21,6 +22,33 @@ internal static class GifShareFit
 
     /// <summary>The bisection stops when the long edge is known to within this many pixels.</summary>
     internal const int LongEdgeStep = 16;
+
+    /// <summary>
+    /// A result that fills this share of the limit is good enough: the pixels another encode could
+    /// still win, at most 2.5% of the long edge, are not visible.
+    /// </summary>
+    internal const double EnoughFill = 0.95;
+
+    /// <summary>
+    /// Encodes an export over its limit takes on average, the first included: 3.1 to 3.8 for sizes
+    /// that follow the 1.2nd to the 2.1st power of the long edge with 3% noise.
+    /// </summary>
+    private const double UsualEncodes = 3.5;
+
+    /// <summary>
+    /// Encodes to expect before the first is made. Its share of the bar is what an export that
+    /// fits at once fills, so an estimate under the limit leaves only a little room for more.
+    /// </summary>
+    /// <param name="estimate">The size expected of the first encode, or null before a sample tells.</param>
+    internal static double ExpectedEncodes(GifSizeEstimate? estimate, long target)
+    {
+        long limit = UpperLimit(target);
+        return estimate is not { } size ? 2 : size.HighBytes <= limit ? 1.05 : size.LowBytes > limit ? UsualEncodes : 2;
+    }
+
+    /// <summary>Encodes to expect once <paramref name="made"/> of them were over or could be larger.</summary>
+    internal static double ExpectedEncodes(int made) =>
+        made >= MaximumEncodes - 1 ? 1 : Math.Max(1.5, UsualEncodes - made);
 
     /// <summary>
     /// The most bytes a result may take for <paramref name="target"/>: below it by 0.01% of the
@@ -42,11 +70,14 @@ internal static class GifShareFit
     /// Fits an export whose first encode (<paramref name="start"/>, <paramref name="startBytes"/>)
     /// is already made. <paramref name="encode"/> encodes a setting and returns the file's size.
     /// The frame rate is kept and the long edge alone is searched, assuming bytes follow its
-    /// square: a first guess from that law, then the guess is corrected by each result until the
-    /// largest edge that fits is known to within <see cref="LongEdgeStep"/>. Only when even the
-    /// smallest preset edge is over does the frame rate drop to the next preset rate.
+    /// square: a first guess from that law, then the guess is corrected by each result until one
+    /// fills <see cref="EnoughFill"/> of the limit or the largest edge that fits is known to within
+    /// <see cref="LongEdgeStep"/>. Only when even the smallest preset edge is over does the frame
+    /// rate drop to the next preset rate.
     /// </summary>
-    internal static GifShareFitResult Fit(GifExportQuality start, long startBytes, long target, Func<GifExportQuality, long> encode)
+    /// <param name="sourceLongEdge">The recording's own long edge, which no setting enlarges.</param>
+    internal static GifShareFitResult Fit(GifExportQuality start, long startBytes, long target,
+        Func<GifExportQuality, long> encode, int sourceLongEdge = int.MaxValue)
     {
         ArgumentNullException.ThrowIfNull(start);
         ArgumentNullException.ThrowIfNull(encode);
@@ -60,8 +91,10 @@ internal static class GifShareFit
         GifExportQuality last = start;
         long lastBytes = startBytes;
         int fps = start.FramesPerSecond;
-        // Reference over-limit point of the stage: edge and the bytes expected at this rate.
-        int overEdge = start.LongEdge;
+        // Reference over-limit point of the stage: edge and the bytes expected at this rate. A
+        // smaller recording was encoded at its own size, so nothing between that and the setting's
+        // edge is worth an encode.
+        int overEdge = Math.Min(start.LongEdge, Math.Max(sourceLongEdge, MinimumLongEdge + LongEdgeStep));
         double overBytes = startBytes;
         while (encodes < MaximumEncodes)
         {
@@ -96,6 +129,10 @@ internal static class GifShareFit
                     low = next;
                     best = candidate;
                     bestBytes = bytes;
+                    if (bytes >= limit * EnoughFill)
+                    {
+                        break;
+                    }
                 }
                 else
                 {

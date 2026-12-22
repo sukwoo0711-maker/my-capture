@@ -52,8 +52,11 @@ internal static partial class Program
                 foreach (int depth in new[] { 1, 5 })
                     MeasureScopes(output, folders, depth, report);
             foreach (int records in new[] { 300, 1_000 })
+            {
                 foreach (int ocrBytes in new[] { 0, 4 * 1024, 64 * 1024 })
                     MeasurePublication(output, records, ocrBytes, report);
+                MeasurePublication(output, records, 4 * 1024, report, hangul: true);
+            }
             report.CompletedPublicationPayloadBytes = _completedPublicationBytes;
             report.FinishedUtc = DateTimeOffset.UtcNow;
             report.RetainedFileBytesBeforeReport = Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories)
@@ -179,13 +182,16 @@ internal static partial class Program
             expected.Count, ScopeWarmups, samples));
     }
 
-    private static void MeasurePublication(string output, int recordCount, int ocrBytes, ProbeReport report)
+    private static void MeasurePublication(string output, int recordCount, int ocrBytes, ProbeReport report,
+        bool hangul = false)
     {
-        // ASCII means byte count equals character count before JSON framing; one shared input
-        // string bounds fixture memory, while serialization writes it for every record.
-        string ocr = new('x', ocrBytes);
-        string name = $"PublishRecordAsync/r{recordCount}/ocr{ocrBytes}";
-        AppPaths paths = AppPaths.CreateForRoot(Path.Combine(output, $"publish-r{recordCount}-ocr{ocrBytes}"));
+        // ASCII means byte count equals character count before JSON framing, and a Hangul syllable
+        // takes three UTF-8 bytes; one shared input string bounds fixture memory, while
+        // serialization writes it for every record.
+        string ocr = hangul ? new('가', ocrBytes / 3) : new('x', ocrBytes);
+        string text = hangul ? "ko-ocr" : "ocr";
+        string name = $"PublishRecordAsync/r{recordCount}/{text}{ocrBytes}";
+        AppPaths paths = AppPaths.CreateForRoot(Path.Combine(output, $"publish-r{recordCount}-{text}{ocrBytes}"));
         paths.EnsureCreated();
         CaptureQueue queue = NewQueue(paths);
         for (int index = 0; index < recordCount; index++) queue.Add(Record(index, ocr));
@@ -193,7 +199,7 @@ internal static partial class Program
         CaptureRecord target = queue.Records[0];
         WriteJson(Path.Combine(paths.DataRoot, "fixture-description.json"), new
         {
-            recordCount, ocrAsciiBytesPerRecord = ocrBytes, targetId = target.Id,
+            recordCount, ocrTextBytesPerRecord = ocrBytes, ocrText = hangul ? "Hangul" : "ASCII", targetId = target.Id,
             mediaPayloads = "None; this probe measures metadata publication only.",
         });
         var samples = new List<Sample>(PublicationRepetitions);
@@ -308,7 +314,7 @@ internal static partial class Program
     }
 
     private sealed record CaseResult(string Name, int FolderCount, int MaximumDepth, int RecordCount,
-        int OcrAsciiBytesPerRecord, int ResultCount, int Warmups, List<Sample> Samples)
+        int OcrTextBytesPerRecord, int ResultCount, int Warmups, List<Sample> Samples)
     {
         public long CompletedPayloadBytesIncludingWarmup { get; init; }
         public Distribution ReturnMilliseconds => Distribution.From(Samples.Select(sample => sample.ReturnMilliseconds));

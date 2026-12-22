@@ -26,7 +26,9 @@ internal sealed record TrayMenuCommands(
     Action? ContactSupport = null,
     Action<PinWindow>? ActivateOpenPin = null,
     Action? InstallUpdate = null,
-    Action? FirstUseGuide = null);
+    Action? FirstUseGuide = null,
+    Action? LastCaptureCard = null,
+    Action? PauseOrResumeHotkeys = null);
 
 /// <summary>What the tray menu reflects at the moment it opens. Read cheaply on every open.</summary>
 /// <param name="CanRestoreClosedPin">A closed pin can come back.</param>
@@ -36,6 +38,8 @@ internal sealed record TrayMenuCommands(
 /// <param name="PinsHidden">At least one open pin is hidden.</param>
 /// <param name="ClickThroughPinCount">Open pins that let clicks through to the windows behind.</param>
 /// <param name="OpenPins">Open pin windows in newest-first opening order, including hidden pins.</param>
+/// <param name="HasLastCapture">The last capture is still in the library, so its card can show again.</param>
+/// <param name="HotkeysPaused">The shortcuts are off until the user turns them on again.</param>
 internal sealed record TrayMenuState(
     bool CanRestoreClosedPin = false,
     bool ScrollingActive = false,
@@ -46,7 +50,9 @@ internal sealed record TrayMenuState(
     IReadOnlyList<PinWindow>? OpenPins = null,
     bool UpdateAvailable = false,
     string? UpdateVersion = null,
-    bool UpdateBusy = false);
+    bool UpdateBusy = false,
+    bool HasLastCapture = false,
+    bool HotkeysPaused = false);
 
 /// <summary>
 /// The tray menu's order, kept apart from the shell so it can be checked without a tray icon.
@@ -129,7 +135,7 @@ internal static class TrayMenuLayout
             var children = openPins.Take(MaxOpenPinEntries)
                 .Select(pin => new ThemedShellPresenter.MenuEntry(OpenPinLabel(pin.PinnedContent), () => activatePin(pin),
                     Gesture: OpenPinStatus(pin),
-                    LiteralLabel: true, Thumbnail: pin.PinnedContent.Image,
+                    LiteralLabel: true, Thumbnail: pin.PinnedContent.Preview,
                     IsMuted: pin.State.IsHidden, ItemStatus: OpenPinStatus(pin)))
                 .ToList();
             // The rest cannot be told apart in a menu, so their row brings them all to the front instead.
@@ -151,8 +157,15 @@ internal static class TrayMenuLayout
         if (entries.Count > captureEnd)
             entries.Insert(captureEnd, ThemedShellPresenter.MenuEntry.Separator);
         entries.Add(ThemedShellPresenter.MenuEntry.Separator);
+        if (commands.LastCaptureCard is { } lastCaptureCard)
+        {
+            entries.Add(new(UiText.Get("Tray_LastCaptureCard"), lastCaptureCard, IsEnabled: state.HasLastCapture,
+                ToolTip: state.HasLastCapture ? string.Empty : UiText.Get("Tray_NoLastCapture")));
+        }
         entries.Add(new(UiText.Get("Text_8739F6684453"), commands.Library, Gesture: Gesture(keys.OpenLibrary)));
         entries.Add(new(UiText.Get("Text_00480581AAB5"), commands.Settings));
+        if (commands.PauseOrResumeHotkeys is { } pauseOrResume)
+            entries.Add(new(UiText.Get("Tray_PauseHotkeys"), pauseOrResume, IsChecked: state.HotkeysPaused));
         if (state.UpdateAvailable && commands.InstallUpdate is { } installUpdate)
             entries.Add(new(state.UpdateVersion is { } version ? UiText.Format("Update_TrayInstallVersion", version)
                 : UiText.Get("Update_TrayInstall"), installUpdate, IsEnabled: !state.UpdateBusy));

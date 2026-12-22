@@ -2,29 +2,47 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 
 namespace MyCapture.Ocr;
 
-public static class OcrTableExport
+public static partial class OcrTableExport
 {
     private const string SpreadsheetNamespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     public static string Csv(OcrTable table) => Delimited(table, ',');
     public static string Tsv(OcrTable table) => Delimited(table, '\t');
 
-    private static string Delimited(OcrTable table, char separator)
+    internal static string PinTsv(OcrTable table) => Delimited(table, '\t', protectFormulas: false);
+
+    private static string Delimited(OcrTable table, char separator, bool protectFormulas = true)
     {
         ArgumentNullException.ThrowIfNull(table);
         return string.Join("\r\n", table.Rows.Select(row => string.Join(separator,
-            row.Cells.Select(cell => Quote(SpreadsheetLiteral(cell.Text), separator)))));
+            row.Cells.Select(cell => Quote(protectFormulas ? SpreadsheetLiteral(cell.Text) : cell.Text, separator)))));
     }
 
     public static string SpreadsheetLiteral(string text)
     {
         string trimmed = text.TrimStart();
-        return trimmed.Length > 0 && "=+-@".Contains(trimmed[0])
-            && !OcrTableReconstructor.IsNumeric(trimmed) ? "'" + text : text;
+        if (trimmed.Length < 2 || !"=+-@".Contains(trimmed[0])) return text;
+        if (SignedCellReference().IsMatch(trimmed.TrimEnd())) return "'" + text;
+        if (trimmed[0] == '@' && !trimmed.AsSpan().ContainsAny("(!|+-*/=:$[\t\r\n")) return text;
+        if (trimmed[0] is '+' or '-' && (OcrTableReconstructor.IsNumeric(trimmed)
+            || SpecificationLiteral().IsMatch(trimmed.TrimEnd()))) return text;
+        return "'" + text;
     }
+
+    [GeneratedRegex(@"\A(?:--|@)[a-zA-Z]{1,3}[1-9][0-9]{0,6}(?:-|\z)", RegexOptions.CultureInvariant)]
+    private static partial Regex SignedCellReference();
+
+    // Exempt literal switches, bullets and signed measurements. Operators, calls,
+    // external references and DDE syntax must never pass as a unit suffix.
+    [GeneratedRegex(@"\A(?:--[a-zA-Z][\w-]*|-[ ]+[\p{L} ]+|[+-]\d+(?:[.,]\d+)?[ ]*[°µμΩ%a-zA-Z]+)\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex SpecificationLiteral();
+
+    internal static string TsvCell(string value) => Quote(SpreadsheetLiteral(value), '\t');
 
     private static string Quote(string text, char separator) =>
         text.Contains(separator) || text.IndexOfAny(['"', '\r', '\n']) >= 0

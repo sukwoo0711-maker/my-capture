@@ -237,7 +237,7 @@ public sealed class GalleryFolderTests
     }
 
     [Fact]
-    public async Task NamedCaptureBatchUsesFolderNames_AndDropDisposalRemovesStagingImmediately()
+    public async Task NamedCaptureBatchUsesFolderNames_AndADroppedFileStaysForTheCleanup()
     {
         var f = new Fixture();
         var folder = await f.Queue.CreateFolderAsync("Names");
@@ -251,8 +251,11 @@ public sealed class GalleryFolderTests
             Assert.Equal("myCapture01.png", Path.GetFileName(path));
             prepared.MarkPublished();
         }
-        Assert.False(File.Exists(path));
-        Assert.False(Directory.Exists(Path.GetDirectoryName(path)!));
+        Assert.True(File.Exists(path));
+        string batch = Path.GetDirectoryName(path)!;
+        Directory.SetLastWriteTimeUtc(batch, DateTime.UtcNow.AddDays(-3));
+        exporter.CleanupExpiredBestEffort(DateTimeOffset.UtcNow.AddDays(-2));
+        Assert.False(Directory.Exists(batch));
         Assert.True(File.Exists(f.Queue.GetFilePath(record, CaptureFileNames.Rendered)));
     }
 
@@ -330,8 +333,10 @@ public sealed class GalleryFolderTests
         Directory.CreateDirectory(ValidatedFilePaths.DirectoryWithinRoot(outside, batchName));
         string keep = ValidatedFilePaths.FileWithinRoot(outside, Path.Combine(batchName, "keep.png"), ".png");
         File.WriteAllText(keep, "unrelated");
+        HandedOutFile.MarkOwn(keep); // Were it reached, it would be deleted.
         UpdatePathsTests.CreateJunction(f.Staging, outside);
         prepared.Dispose();
+        await prepared.Cleanup;
         GalleryExportFiles.CleanupFolderBatches(f.Staging, DateTimeOffset.Now.AddDays(1));
         Assert.Equal("unrelated", File.ReadAllText(keep));
         Assert.True(f.Queue.Remove(record.Id));
@@ -369,6 +374,7 @@ public sealed class GalleryFolderTests
         root = ValidatedFilePaths.CreateDirectory(root);
         string file = ValidatedFilePaths.FileWithinRoot(root, "keep.png", ".png");
         File.WriteAllText(file, content);
+        HandedOutFile.MarkOwn(file);
         return file;
     }
 

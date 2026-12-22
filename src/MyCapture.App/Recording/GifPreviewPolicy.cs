@@ -79,11 +79,9 @@ internal static class GifPreviewSampling
         int frameBudget = 60;
         if (pixelWidth > 0 && pixelHeight > 0)
         {
-            frameBudget = Math.Min(frameBudget, GifSampleDecoder.FrameCapacity(pixelWidth, pixelHeight));
-            if (frameBudget == 0)
-            {
-                throw new GifExportLimitException(UiText.Get("GifExport_PreviewMemoryLimit"));
-            }
+            // One frame even then: the decoder says on the preview that the canvas is too large for
+            // it, while this runs on the dialog's own thread as well.
+            frameBudget = Math.Clamp(GifSampleDecoder.FrameCapacity(pixelWidth, pixelHeight), 1, frameBudget);
         }
 
         double rate = double.IsFinite(framesPerSecond) && framesPerSecond > 0 ? framesPerSecond : 10;
@@ -142,14 +140,25 @@ internal static class GifPreviewSampling
     /// Start and end segments rendered only for the size estimate, skipping any part already
     /// covered by the visual sample.
     /// </summary>
-    internal static IReadOnlyList<GifSampleWindow> PlanRefinement(double trimInMs, double trimOutMs, GifSampleWindow visual)
+    /// <param name="centreMs">
+    /// Source time to measure in the middle. The preview's memory budget shortens the visual sample
+    /// of a large canvas; what follows it is then measured without being shown, so the estimate does
+    /// not rest on the start and the end, where a screen recording is usually still.
+    /// </param>
+    internal static IReadOnlyList<GifSampleWindow> PlanRefinement(double trimInMs, double trimOutMs, GifSampleWindow visual, double centreMs = 0)
     {
         if (visual.CoversWholeRange)
         {
             return [];
         }
 
-        var segments = new List<GifSampleWindow>(2);
+        var segments = new List<GifSampleWindow>(3);
+        double rest = Math.Min(centreMs - visual.DurationMs, trimOutMs - RefinementSegmentMs - visual.EndMs);
+        if (rest >= RefinementSegmentMs)
+        {
+            segments.Add(new GifSampleWindow(visual.EndMs, visual.EndMs + rest, false));
+        }
+
         if (visual.StartMs - trimInMs >= RefinementSegmentMs)
         {
             segments.Add(new GifSampleWindow(trimInMs, trimInMs + RefinementSegmentMs, false));
@@ -163,20 +172,20 @@ internal static class GifPreviewSampling
         return segments;
     }
 
-    internal static IReadOnlyList<GifSampleWindow> PlanRefinement(VideoEditDocument document, GifSampleWindow visual)
+    internal static IReadOnlyList<GifSampleWindow> PlanRefinement(VideoEditDocument document, GifSampleWindow visual, double centreMs = 0)
     {
         ArgumentNullException.ThrowIfNull(document);
         VideoCutTimeline timeline = document.CreateTimeline();
         if (timeline.RemovedRanges.Count == 0)
         {
-            return PlanRefinement(timeline.StartMs, timeline.EndMs, visual);
+            return PlanRefinement(timeline.StartMs, timeline.EndMs, visual, centreMs);
         }
 
         var output = new GifSampleWindow(
             timeline.ToOutputTime(visual.StartMs),
             timeline.ToOutputTime(visual.EndMs),
             visual.CoversWholeRange);
-        return PlanRefinement(0, timeline.OutputDurationMs, output)
+        return PlanRefinement(0, timeline.OutputDurationMs, output, centreMs)
             .Select(window => MapWindow(timeline, window))
             .ToArray();
     }
@@ -633,7 +642,12 @@ internal static class GifSizeEstimator
 /// <param name="Bytes">Decimal size limit (a site's "10 MB" is taken as 10,000,000 bytes), or null for none.</param>
 /// <param name="MaximumFrames">Frame-count limit of the destination, or null for none.</param>
 /// <param name="LabelKey">Resource key of the combo-box label.</param>
-internal sealed record GifShareTarget(long? Bytes, int? MaximumFrames, string LabelKey);
+/// <param name="MaximumCanvas">Largest GIF in pixels the destination takes, or null for any.</param>
+internal sealed record GifShareTarget(long? Bytes, int? MaximumFrames, string LabelKey, (int Width, int Height)? MaximumCanvas = null)
+{
+    internal bool Takes(int width, int height) =>
+        MaximumCanvas is not { } canvas || (width <= canvas.Width && height <= canvas.Height);
+}
 
 /// <summary>How much of the picture changes between sample frames.</summary>
 internal enum GifMotionClass
@@ -704,7 +718,7 @@ internal static class GifSharePolicy
     /// (notion.com/help/images-files-and-media); GitHub issue/PR attachments "10MB for images
     /// and gifs" (docs.github.com, attaching-files); X animated GIF up to 15 MB and at most 350
     /// frames, 1280x1080 (docs.x.com/x-api/media/quickstart/best-practices; every preset is at
-    /// most 960 px, inside 1280x1080); Discord free uploads 20 MB since 2026-08
+    /// most 960 px, inside 1280x1080, and a larger size is advised against); Discord free uploads 20 MB since 2026-08
     /// (support.discord.com, File Attachments FAQ). The 10 MB default also satisfies Jira,
     /// Teams chat and Slack.
     /// </summary>
@@ -712,7 +726,7 @@ internal static class GifSharePolicy
     [
         new(5_000_000, null, "GifPreview_Target5"),
         new(10_000_000, null, "GifPreview_Target10"),
-        new(15_000_000, 350, "GifPreview_Target15"),
+        new(15_000_000, 350, "GifPreview_Target15", (1280, 1080)),
         new(20_000_000, null, "GifPreview_Target20"),
         new(null, null, "GifPreview_TargetNone"),
     ];
@@ -796,10 +810,22 @@ internal static class GifSharePolicy
         }
 
         IReadOnlyList<GifExportQuality> candidates = CandidatesFor(Classify(motionFraction));
+        if (current.LongEdge > AnimatedGifExporter.PresetLongEdge)
+        {
+            // Never suggested, but a larger size chosen by hand is not talked down while it fits.
+            candidates = [current, .. candidates];
+        }
+
         GifLimitReason reason = GifLimitReason.None;
         GifSizeEstimate last = default;
         foreach (GifExportQuality preset in candidates)
         {
+            (int width, int height) = AnimatedGifExporter.FitWithin(sourceWidth, sourceHeight, preset.LongEdge);
+            if (!target.Takes(width, height))
+            {
+                continue; // Only a larger size: the presets fit every destination's canvas.
+            }
+
             GifSizeEstimate estimate = EstimateFor(preset, fullSourceMs, sourceWidth, sourceHeight, measurements, calibration);
             last = estimate;
             int frames = GifPreviewSampling.FrameCountFor(fullSourceMs, preset, measurements, layers);

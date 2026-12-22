@@ -239,8 +239,9 @@ public sealed class EditorPointerIntentModelTests
         Assert.Equal(PointerAction.ToggleSelection, c.ResolvePointerIntent(first.Rect.TopLeft, control: true).Action);
         c.SelectAll(); Assert.Empty(c.GetSelectionHandles(1));
         c.Tool = EditorTool.Rectangle; c.SetSelected(first);
-        Assert.Empty(c.GetSelectionHandles(1));
-        Assert.Equal(PointerAction.Create, c.ResolvePointerIntent(first.Rect.TopLeft).Action);
+        Assert.Equal(8, c.GetSelectionHandles(1).Count);
+        Assert.Equal(PointerAction.Resize, c.ResolvePointerIntent(first.Rect.TopLeft).Action);
+        Assert.Equal(PointerAction.Create, c.ResolvePointerIntent(first.Rect.Center).Action);
     }
 
     [Fact]

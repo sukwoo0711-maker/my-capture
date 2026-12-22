@@ -64,12 +64,12 @@ internal sealed partial class PinManager
                 catch (Exception ex)
                 {
                     _log.LogWarning("Diagram rendering failed ({ErrorType})", ex.GetType().Name);
-                    result = new MermaidRenderResult(null, "그림을 표시할 수 없어 원문을 표시합니다.");
+                    result = new MermaidRenderResult(null, UiText.Get("Pin_MarkdownDiagramFallback"));
                 }
                 if (!Current()) return;
                 results[block.Index] = result;
-                pin.ApplyMermaidResults(results, scale, translated);
             }
+            if (Current()) pin.ApplyMermaidResults(results, scale, translated);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)

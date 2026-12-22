@@ -5,8 +5,9 @@ using System.Security.Cryptography;
 namespace MyCapture.Tests;
 
 /// <summary>
-/// Recycles only fixtures allocated by this test process, after confining the path to an owned
-/// temporary root. Link targets are checked before and after recycling the link itself.
+/// Deletes only fixtures allocated by this test process, after confining the path to an owned
+/// temporary root. Link targets are checked before and after deleting the link itself. Nothing
+/// reaches the user's Recycle Bin.
 /// </summary>
 internal static class TestRecycleBin
 {
@@ -35,7 +36,7 @@ internal static class TestRecycleBin
         if (!File.Exists(canonical)) return;
         var file = new FileInfo(canonical);
         Dictionary<string, string>? target = SnapshotLinkTarget(file);
-        Remove(canonical, directory: false, link: target is not null, recursive: false);
+        global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(canonical);
         VerifyRemoved(canonical, file, target);
     }
 
@@ -51,7 +52,7 @@ internal static class TestRecycleBin
             if (!recursive && directory.EnumerateFileSystemInfos().Any())
                 throw new IOException("Refusing to delete a nonempty directory without recursive consent.");
         }
-        Remove(canonical, directory: true, link: target is not null, recursive);
+        global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(canonical, recursive);
         VerifyRemoved(canonical, directory, target);
     }
 
@@ -125,12 +126,5 @@ internal static class TestRecycleBin
         Snapshot(target[root] == "directory" ? new DirectoryInfo(root) : new FileInfo(root), actual);
         if (actual.Count != target.Count || target.Any(pair => !actual.TryGetValue(pair.Key, out string? value) || value != pair.Value))
             throw new IOException("The fixture link target changed during deletion.");
-    }
-
-    private static void Remove(string path, bool directory, bool link, bool recursive)
-    {
-        // Windows must confirm a recoverable move. Link targets remain untouched.
-        if (!directory) global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);
-        else global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(path, recursive: recursive && !link);
     }
 }

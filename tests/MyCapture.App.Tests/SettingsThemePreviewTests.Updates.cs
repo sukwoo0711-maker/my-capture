@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -36,7 +35,7 @@ public sealed partial class SettingsThemePreviewTests
                 using var coordinator = new AppUpdateCoordinator(channel, new UpdateVersion(4, 1, 0),
                     () => settings.Updates, () => { }, () => Task.FromResult(false), () => { },
                     () => Assert.Fail("The settings fixture cannot exit the application."), NullLogger.Instance,
-                    AppContext.BaseDirectory, Path.Combine(Path.GetTempPath(), "mc-settings-update-unused"),
+                    AppContext.BaseDirectory, AppContext.BaseDirectory,
                     github: github, store: _ => store, open: opened.Add, clock: () => checkedAt);
                 SettingsWindow window = CreateOffscreenSettingsWindow(settings);
                 try
@@ -99,9 +98,55 @@ public sealed partial class SettingsThemePreviewTests
         finally { application.Shutdown(); }
     }
 
+    [Fact]
+    public Task UpdateTab_TheButtonStopsARunningDownload() =>
+        RunIsolated(nameof(UpdateTab_TheButtonStopsARunningDownload), () =>
+        {
+            Application application = CreateThemedApplication();
+            using var language = UiText.UseLanguage("ko-KR");
+            var settings = new AppSettings();
+            var download = new TaskCompletionSource<StagedUpdateResult>();
+            var github = new SettingsUpdateService { Download = token =>
+            {
+                token.Register(() => download.TrySetResult(StagedUpdateResult.Failed(UpdateErrorKind.Cancelled, "cancelled")));
+                return download.Task;
+            } };
+            using var coordinator = new AppUpdateCoordinator(UpdateChannel.GitHubInstall, new UpdateVersion(4, 1, 0),
+                () => settings.Updates, () => { }, () => Task.FromResult(false), () => { },
+                () => Assert.Fail("The settings fixture cannot exit the application."), NullLogger.Instance,
+                AppContext.BaseDirectory, AppContext.BaseDirectory, github: github);
+            SettingsWindow window = CreateOffscreenSettingsWindow(settings);
+            try
+            {
+                window.ConfigureUpdates(coordinator);
+                window.Show();
+                ((TabControl)window.FindName("CategoryTabs")).SelectedItem = window.FindName("UpdateTab");
+                Drain(window);
+                var action = (Button)window.FindName("UpdateAction");
+                PumpUntil(window, window.RunUpdateActionAsync());
+                Assert.Equal(UiText.Get("StoreUpdate_Install"), action.Content);
+
+                Task installation = window.RunUpdateActionAsync();
+                Drain(window);
+                Assert.Equal(UpdateStrings.Cancel, action.Content);
+                Assert.Equal(action.Content, AutomationProperties.GetName(action));
+                Assert.True(action.IsEnabled);
+                Assert.True(window.RunUpdateActionAsync().IsCompletedSuccessfully);
+                PumpUntil(window, installation);
+                Drain(window);
+
+                Assert.Equal(1, github.Downloads);
+                Assert.Equal(UiText.Get("StoreUpdate_Install"), action.Content);
+                Assert.True(action.IsEnabled);
+                Assert.Equal(StoreUpdatePhase.Canceled, coordinator.Snapshot.Phase);
+            }
+            finally { window.CloseForExit(); application.Shutdown(); }
+        });
+
     private sealed class SettingsUpdateService : IUpdateService
     {
         internal int Checks, Downloads;
+        internal Func<CancellationToken, Task<StagedUpdateResult>>? Download;
         internal static readonly UpdatePackageInfo Package = new(new UpdateVersion(4, 2, 0), "4.2.0", "",
             new Uri("https://github.com/sukwoo0711-maker/my-capture/releases/tag/v4.2.0"), DateTimeOffset.UnixEpoch,
             "MyCapture-4.2.0-win-x64-setup.exe",
@@ -119,7 +164,8 @@ public sealed partial class SettingsThemePreviewTests
             IProgress<UpdateProgress>? progress = null, CancellationToken cancellationToken = default)
         {
             Downloads++;
-            throw new InvalidOperationException("This fixture never downloads or launches an installer.");
+            return Download?.Invoke(cancellationToken)
+                ?? throw new InvalidOperationException("This fixture never downloads or launches an installer.");
         }
         public Task<StagedUpdateResult> CheckAndStageAsync(UpdateVersion currentVersion, string stagingRoot,
             IProgress<UpdateProgress>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();

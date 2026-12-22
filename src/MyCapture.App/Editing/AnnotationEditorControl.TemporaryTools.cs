@@ -114,6 +114,7 @@ internal sealed partial class AnnotationEditorControl
         if (_panStart is null) return;
         _panStart = null;
         if (cancel) _surface.PanTo(_panBefore);
+        _surface.RequestDocumentPaint();
         ReleasePointer();
         if (_heldTool?.Released == true) RestoreHeldTool();
         RefreshPointerFeedback();

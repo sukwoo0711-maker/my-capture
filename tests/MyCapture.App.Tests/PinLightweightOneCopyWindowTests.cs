@@ -86,7 +86,7 @@ public sealed class PinLightweightOneCopyWindowTests
     });
 
     [Fact]
-    public void WithTheSettingOffAndForTextPinsNothingChanges() => Run(() =>
+    public void StandardPicturesKeepTheirBitmapAndLightweightTextKeepsOneSource() => Run(() =>
     {
         BitmapSource picture = OneCopyTestImages.Opaque("Pbgra32", 90, 60);
         var manager = Manager(new PinSettings());
@@ -101,8 +101,8 @@ public sealed class PinLightweightOneCopyWindowTests
 
             BitmapSource rendered = OneCopyTestImages.Opaque("Pbgra32", 60, 30);
             PinWindow text = light.PinRenderedText(rendered, "text", isTable: false);
-            Assert.False(text.IsNativeHosted);
-            Assert.False(text.IsPictureBitmapDropped);
+            Assert.True(text.IsNativeHosted);
+            Assert.True(text.IsPictureBitmapDropped);
         }
         finally { manager.CloseAllForExit(); light.CloseAllForExit(); }
     });
@@ -143,6 +143,54 @@ public sealed class PinLightweightOneCopyWindowTests
         }
         finally { manager.CloseAllForExit(); }
     });
+
+    [Fact]
+    public void OpeningTheTrayMenuAgainBuildsNoBitmapAndShowsAChangedPin() => Run(() =>
+    {
+        var manager = Manager(new PinSettings { LightweightImagePins = true });
+        try
+        {
+            for (int index = 0; index < TrayMenuLayout.MaxOpenPinEntries; index++)
+                manager.PinImage(Plain((byte)(index * 16)));
+            IReadOnlyList<PinWindow> pins = manager.SnapshotOpenPinWindows();
+            Assert.All(pins, pin => Assert.True(pin.IsPictureBitmapDropped));
+            long rebuilds = PinPicture.RebuildCount;
+
+            BitmapSource[] first = MenuPictures(manager), second = MenuPictures(manager);
+
+            Assert.Equal(rebuilds, PinPicture.RebuildCount);
+            Assert.Equal(TrayMenuLayout.MaxOpenPinEntries, first.Length);
+            Assert.All(first, picture => Assert.InRange(picture.PixelWidth, 1, 90));
+            Assert.All(first.Zip(second), pair => Assert.Same(pair.First, pair.Second));
+            Assert.All(pins, pin => Assert.True(pin.IsPictureBitmapDropped));
+
+            // F5 and an edit replace the pin's content, so its row shows the new picture.
+            pins[0].ApplyRecapture(PinContent.FromImage(Plain(250)), pins[0].PinnedContent);
+            BitmapSource[] changed = MenuPictures(manager);
+            Assert.Equal(250, OneCopyTestImages.Raw(changed[0])[0]);
+            Assert.Same(first[1], changed[1]);
+        }
+        finally { manager.CloseAllForExit(); }
+
+        static BitmapSource Plain(byte value)
+        {
+            byte[] pixels = new byte[640 * 400 * 4];
+            Array.Fill(pixels, value);
+            BitmapSource picture = BitmapSource.Create(640, 400, 96, 96, PixelFormats.Bgr32, null, pixels, 640 * 4);
+            picture.Freeze();
+            return picture;
+        }
+    });
+
+    private static BitmapSource[] MenuPictures(PinManager manager)
+    {
+        var commands = new TrayMenuCommands(() => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { },
+            () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, ActivateOpenPin: _ => { });
+        ThemedShellPresenter.MenuEntry branch = Assert.Single(TrayMenuLayout.Build(commands, new HotkeySettings(),
+            new TrayMenuState(PinCount: manager.Count, OpenPins: manager.SnapshotOpenPinWindows())),
+            entry => entry.Children is { Count: > 0 } children && children[0].Thumbnail is not null);
+        return [.. branch.Children!.Select(entry => Assert.IsAssignableFrom<BitmapSource>(entry.Thumbnail))];
+    }
 
     [Fact]
     public void AHiddenPinSwitchesWithItsBitmapAndWithoutItsSource() => Run(() =>
@@ -304,7 +352,7 @@ public sealed class PinLightweightOneCopyWindowTests
 
                 Seen? recognized = null;
                 pin.OcrRequested += (_, image) => recognized = Seen.Of(image);
-                pin.OnNativeCtrlDoubleClick();
+                pin.SimulateCtrlDoubleClickForTest();
                 After("text recognition", recognized);
 
                 // The tray's open-pin thumbnail and other readers of the content's bitmap.

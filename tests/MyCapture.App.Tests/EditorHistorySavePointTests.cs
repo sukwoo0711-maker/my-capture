@@ -18,7 +18,9 @@ public sealed class EditorHistorySavePointTests
         host.Window.ConfirmClose = () => EditorCloseChoice.DontSave;
         AnnotationEditorController controller = Controller(host.Editor);
         controller.SetSelected(shape);
-        for (int i = 0; i < 510; i++) controller.NudgeSelected(1, 0);
+        // Distinct pointer moves stay separate even when keyboard nudges merge.
+        for (int i = 0; i < 510; i++)
+            controller.Undo.Execute(new MyCapture.Core.Undo.TranslateAnnotationsCommand([shape], 1, 0));
         Assert.Equal(500, controller.Undo.UndoCount);
         for (int i = 0; i < 500; i++) Assert.True(controller.PerformUndo());
 

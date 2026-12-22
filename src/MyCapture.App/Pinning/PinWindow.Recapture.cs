@@ -79,8 +79,9 @@ internal sealed partial class PinManager
             }
             CancelPinTranslation(pin);
             // Never write pixels from the current desktop into the old library capture or
-            // attach its stale page address. Undo restores that exact original and its link.
-            pin.ApplyRecapture(PinContent.FromImage(picture), previous);
+            // attach its stale page address. Undo restores that exact original and its link,
+            // with a source that was read while the screen was captured.
+            pin.ApplyRecapture(PinContent.FromImage(picture), pin.PinnedContent);
             pin.RecaptureStatus("Pin_Refreshed", success: true);
         }
         catch (Exception error) when (error is not OutOfMemoryException)

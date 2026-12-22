@@ -92,12 +92,12 @@ public sealed class FolderR2Tests
             Assert.Single(Directory.GetFiles(destination, "*.png", SearchOption.AllDirectories)), ".png");
         Assert.True(exported.Length <= 240); Assert.Equal(png, File.ReadAllBytes(exported));
         string existing = ValidatedFilePaths.FileWithinRoot(root, "export.zip", ".zip"); File.WriteAllText(existing, "keep");
-        string archivePath = GalleryWindow.UniqueArchivePath(existing);
-        Assert.EndsWith("export~2.zip", archivePath);
-        await GalleryFolderExportService.ExportZipAsync(prepared, archivePath);
+        // A file that is already there stays unless Windows has asked about replacing it.
+        await Assert.ThrowsAsync<IOException>(() => GalleryFolderExportService.ExportZipAsync(prepared, existing));
         Assert.Equal("keep", File.ReadAllText(existing));
-        string extract = ValidatedFilePaths.DirectoryWithinRoot(root, "export~2");
-        ZipFile.ExtractToDirectory(archivePath, extract);
+        await GalleryFolderExportService.ExportZipAsync(prepared, existing, replace: true);
+        string extract = ValidatedFilePaths.DirectoryWithinRoot(root, "export");
+        ZipFile.ExtractToDirectory(existing, extract);
         string extracted = ValidatedFilePaths.FileWithinRoot(extract,
             Assert.Single(Directory.GetFiles(extract, "*.png", SearchOption.AllDirectories)), ".png");
         Assert.True(extracted.Length <= 240); Assert.Equal(png, File.ReadAllBytes(extracted));

@@ -1,7 +1,7 @@
 # Forward and reverse installation compatibility with the installer from commit 4769935.
 # The legacy fixture adapts policy arguments, shell isolation and file removal for this host.
 # Manifest parsing, ownership, extraction, transaction and uninstall integrity stay intact;
-# file removal uses verified Recycle Bin moves confined to this test's TEMP fixture.
+# file removal is confined to this test's TEMP fixture and checked against the file's identity.
 [CmdletBinding()]
 param()
 Set-StrictMode -Version 2.0
@@ -122,10 +122,10 @@ function Remove-LegacyFixtureItem {
     $recycler = New-Object MyCapture.Core.Storage.RecoverableFileRemoval
     $identity = $recycler.GetIdentity($full)
     if ($target.PSIsContainer) {
-        [MyCapture.Core.Storage.RecoverableFileRemoval]::DeleteDirectory($full, [bool]$Recurse, $identity)
+        [MyCapture.Core.Storage.OwnedFileRemoval]::DeleteDirectory($full, [bool]$Recurse, $identity)
     }
-    else { [MyCapture.Core.Storage.RecoverableFileRemoval]::DeleteFile($full, $identity) }
-    if (Test-Path -LiteralPath $full -ErrorAction Stop) { throw "Legacy recycle did not remove its original path: $full" }
+    else { [MyCapture.Core.Storage.OwnedFileRemoval]::DeleteFile($full, $identity) }
+    if (Test-Path -LiteralPath $full -ErrorAction Stop) { throw "Legacy removal did not remove its path: $full" }
 }
 '@
 $legacyRemovalPrelude = $legacyRemovalPrelude.Replace('__LEGACY_FIXTURE_ROOT__', $root.Replace("'", "''")).Replace('__LEGACY_SETUP_ASSEMBLY__', $setupTestExe.Replace("'", "''"))
@@ -146,7 +146,7 @@ try {
         finally { $process.Dispose() }
         if ($name.EndsWith('.ps1')) {
             # Preserve the old ownership checks, retry loops, rollback and manifest validation.
-            # Only the final filesystem removal primitive changes to verified recycling.
+            # Only the final filesystem removal primitive changes to the fixture-scoped one.
             $replacements = switch ($name) {
                 'install.ps1' { @(
                     @('[IO.File]::Delete($probe)', 'Remove-LegacyFixtureItem -LiteralPath $probe'),
@@ -249,7 +249,7 @@ try {
     Wait-Removed $install $log
     $fixtureSucceeded = $true
     Write-Output 'INSTALLER_COMPATIBILITY_TESTS=PASS (legacy -> new direct/receipt -> uninstall; new -> legacy -> uninstall)'
-    Write-Output 'LEGACY_ISOLATION: NoShellIntegration; policy arguments removed; fixture-scoped verified recycling; real shell cleanup calls suppressed. Legacy real registry/shortcut rewriting is not exercised.'
+    Write-Output 'LEGACY_ISOLATION: NoShellIntegration; policy arguments removed; fixture-scoped verified removal; real shell cleanup calls suppressed. Legacy real registry/shortcut rewriting is not exercised.'
 }
 catch {
     Write-Output ('TEST_FAILURE=' + $_.Exception.Message)

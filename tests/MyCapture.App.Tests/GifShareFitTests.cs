@@ -1,4 +1,10 @@
+using System.Globalization;
 using System.IO;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Recording;
 using MyCapture.Core.Localization;
@@ -108,6 +114,55 @@ public sealed class GifShareFitTests(Xunit.Abstractions.ITestOutputHelper output
         Assert.True(result.Encodes <= GifShareFit.MaximumEncodes);
     }
 
+    /// <summary>Sixteen more pixels cannot be seen, and each search for them made the whole GIF again.</summary>
+    [Theory]
+    [InlineData("square", 10_000_000, 2.5)]
+    [InlineData("square", 5_000_000, 1.2)]
+    [InlineData("nonlinear", 15_000_000, 2.0)]
+    [InlineData("noisy", 5_000_000, 3.0)]
+    public void Fit_StopsAtTheFirstResultThatNearlyFillsTheLimit(string model, long target, double overshoot)
+    {
+        double scale = target * overshoot / Models[model](GifExportQuality.Standard);
+        long limit = GifShareFit.UpperLimit(target);
+        var sizes = new List<long>();
+        long Encode(GifExportQuality quality)
+        {
+            Assert.DoesNotContain(sizes, size => size <= limit && size >= limit * GifShareFit.EnoughFill);
+            sizes.Add((long)(Models[model](quality) * scale));
+            return sizes[^1];
+        }
+
+        GifShareFitResult result = GifShareFit.Fit(GifExportQuality.Standard, (long)(target * overshoot), target, Encode);
+
+        // The last encode is the result, so the file it left is the export.
+        Assert.Equal(sizes[^1], result.Bytes);
+        Assert.InRange(result.Bytes, limit * GifShareFit.EnoughFill, limit);
+        Assert.Equal(sizes.Count + 1, result.Encodes);
+    }
+
+    /// <summary>Nothing enlarges a recording, so settings between its own size and the chosen one all make the same GIF.</summary>
+    [Theory]
+    [InlineData(700, 10)]
+    [InlineData(400, 5)]
+    public void Fit_StartsFromTheRecordingsOwnSize(int sourceLongEdge, int expectedRate)
+    {
+        long limit = GifShareFit.UpperLimit(10_000_000);
+        double scale = limit * 1.4 / (Math.Min(sourceLongEdge, 960d) * Math.Min(sourceLongEdge, 960d) * 10);
+        var edges = new List<int>();
+        long Encode(GifExportQuality quality)
+        {
+            edges.Add(quality.LongEdge);
+            double edge = Math.Min(quality.LongEdge, sourceLongEdge);
+            return (long)(edge * edge * quality.FramesPerSecond * scale);
+        }
+
+        GifShareFitResult result = GifShareFit.Fit(GifExportQuality.Standard, Encode(GifExportQuality.Standard), 10_000_000, Encode, sourceLongEdge);
+
+        Assert.True(result.Fits);
+        Assert.Equal(expectedRate, result.Quality.FramesPerSecond);
+        Assert.All(edges.Skip(1), edge => Assert.True(edge < Math.Max(sourceLongEdge, GifShareFit.MinimumLongEdge + 1)));
+    }
+
     [Fact]
     public void Fit_KeepsAnExportThatAlreadyFitsWithoutAnotherEncode()
     {
@@ -192,9 +247,94 @@ public sealed class GifShareFitTests(Xunit.Abstractions.ITestOutputHelper output
         }
     });
 
-    private static RecordingResult EncodeNoisyClip(string path, int width, int height, int fps, int frames)
+    /// <summary>
+    /// The export itself, over its limit: the bar never goes back, the status says what the time is
+    /// spent on, no size is made twice and the saved file is the last one that fitted.
+    /// </summary>
+    [Fact]
+    public void AnExportOverItsLimitMovesForwardAndSavesTheCandidateItKept() => RunSta(() =>
     {
-        var options = new VideoEncoderOptions(path, width, height, fps, VideoEncoderOptions.DeriveBitrate(width, height, fps));
+        using var scope = UiText.UseLanguage("ko-KR");
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        string root = OwnedTestDirectory.Create("gif-fit-export-");
+        try
+        {
+            // Noise at the highest bitrate stays noise, which no GIF makes small; at 960 px the search has room
+            // above the smallest size it may choose.
+            RecordingResult recording = EncodeNoisyClip(Path.Combine(root, "noise.mp4"), 960, 540, 10, 14, bitrate: 24_000_000);
+            var rendered = new RenderedSizes();
+            var dialog = new VideoExportDialog(recording, VideoEditDocument.CreateFor(960, 540, recording.DurationMs), rendered, gif: true);
+            string destination = Path.Combine(root, "shared.gif");
+            dialog.DestinationChooserForTest = () => destination;
+            dialog.ShareTargetIndex = 0;
+            long limit = GifShareFit.UpperLimit(GifSharePolicy.Targets[0].Bytes!.Value);
+            var values = new List<double>();
+            var lines = new List<string>();
+            Task export = dialog.ExportAsync();
+            object row = Field(dialog, "_progressRow");
+            ((ProgressBar)Field(row, "_bar")).ValueChanged += (_, e) => values.Add(e.NewValue);
+            var status = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock));
+            status.AddValueChanged(Field(dialog, "_status"), (_, _) => lines.Add(dialog.StatusText));
+
+            Pump(export);
+
+            Assert.Equal(destination, dialog.SavedPath);
+            output.WriteLine($"rendered {string.Join(", ", rendered.Widths)}; saved {new FileInfo(destination).Length:N0} of {limit:N0}");
+            Assert.True(rendered.Widths.Count > 1, "The clip must take another encode: " + string.Join(", ", rendered.Widths));
+            Assert.Equal(rendered.Widths.Count, rendered.Widths.Distinct().Count());
+            Assert.All(rendered.Widths.Skip(1), width => Assert.True(width < 960));
+            Assert.InRange(new FileInfo(destination).Length, (long)(limit * 0.9), limit);
+            byte[] header = File.ReadAllBytes(destination)[..10];
+            Assert.Contains($"가로 {header[6] | (header[7] << 8)}px", dialog.StatusText, StringComparison.Ordinal);
+            Assert.All(values.Zip(values.Skip(1)), pair => Assert.True(pair.First <= pair.Second, "The bar went back."));
+            int fitting = lines.IndexOf("공유 크기에 맞추는 중");
+            Assert.True(fitting > 0, string.Join(" | ", lines.Take(5)));
+            // The frames of a single encode are not the export's, so they are not shown any more.
+            Assert.DoesNotContain(lines.Skip(fitting), line => line.Contains("/14", StringComparison.Ordinal));
+            Assert.Equal(["noise.mp4", "shared.gif"], Directory.GetFiles(root).Select(Path.GetFileName).Order());
+            dialog.Close();
+        }
+        finally { OwnedTestDirectory.Delete(root); }
+    });
+
+    private static object Field(object owner, string name) =>
+        owner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner)!;
+
+    private static void Pump(Task task)
+    {
+        var frame = new DispatcherFrame();
+        _ = task.ContinueWith(_ => frame.Continue = false, TaskScheduler.Default);
+        var timeout = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromSeconds(60) };
+        timeout.Tick += (_, _) => frame.Continue = false;
+        timeout.Start();
+        Dispatcher.PushFrame(frame);
+        timeout.Stop();
+        Assert.True(task.IsCompleted, "The export did not finish in a minute.");
+        task.GetAwaiter().GetResult();
+    }
+
+    /// <summary>Notes the width of every GIF the export makes, from the engine's own log line.</summary>
+    private sealed class RenderedSizes : ILoggerFactory, ILogger
+    {
+        internal List<int> Widths { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => this;
+        public void AddProvider(ILoggerProvider provider) { }
+        public void Dispose() { }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            Match match = Regex.Match(formatter(state, exception), @"^GIF rendered .* at (\d+)x\d+ from");
+            if (!match.Success) return;
+            lock (Widths) Widths.Add(int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture));
+        }
+    }
+
+    private static RecordingResult EncodeNoisyClip(string path, int width, int height, int fps, int frames, int? bitrate = null)
+    {
+        var options = new VideoEncoderOptions(path, width, height, fps, bitrate ?? VideoEncoderOptions.DeriveBitrate(width, height, fps));
         using (var encoder = new MediaFoundationVideoEncoder(options, NullLogger.Instance))
         {
             int stride = width * 4;

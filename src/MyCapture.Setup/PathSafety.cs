@@ -133,6 +133,31 @@ public static class PathSafety
             if (entries.Length != 1 || !entries[0].Matches(path)) throw new SetupException(14, "Installed application does not match its ownership manifest.");
         }
     }
+    private static readonly string[] InstallerNames = { "install-manifest.json", "uninstall.ps1", "uninstall.cmd", "uninstall-cleanup.ps1" };
+    /// <summary>
+    /// Whether the tree may hold a file the installer did not put there. A missing or unreadable
+    /// inventory, or a link, proves nothing and counts as yes.
+    /// </summary>
+    public static bool MayHoldUserFiles(string root)
+    {
+        try
+        {
+            var inventory = PreviousInventory(root);
+            if (inventory == null) return true;
+            var owned = new HashSet<string>(InstallerNames.Concat(inventory.Files.Select(file => file.Path.Replace('/', '\\'))), StringComparer.OrdinalIgnoreCase);
+            var top = new DirectoryInfo(Path.GetFullPath(root).TrimEnd('\\'));
+            var pending = new Stack<DirectoryInfo>(); pending.Push(top);
+            while (pending.Count != 0)
+                foreach (var item in pending.Pop().EnumerateFileSystemInfos())
+                {
+                    if ((item.Attributes & FileAttributes.ReparsePoint) != 0) return true;
+                    if (item is DirectoryInfo child) pending.Push(child);
+                    else if (!owned.Contains(item.FullName.Substring(top.FullName.Length + 1))) return true;
+                }
+            return false;
+        }
+        catch { return true; }
+    }
     public static void PreserveUserFiles(string oldRoot, string stage)
     {
         if (!Directory.Exists(oldRoot)) return;
@@ -142,7 +167,7 @@ public static class PathSafety
         // (exit 14 otherwise); without a marker only the installer's own names are owned.
         string marker = Path.Combine(oldRoot, "install-manifest.json"); NoLinks(marker);
         if (File.Exists(marker)) foreach (var file in PackageManifest.Read(marker, true).Files) owned.Add(file.Path.Replace('/', '\\'));
-        foreach (string name in new[] { "install-manifest.json", "uninstall.ps1", "uninstall.cmd", "uninstall-cleanup.ps1" }) owned.Add(name);
+        foreach (string name in InstallerNames) owned.Add(name);
         var pending = new Stack<string>(); pending.Push(oldRoot);
         while (pending.Count != 0)
             foreach (string item in Directory.EnumerateFileSystemEntries(pending.Pop()))
@@ -181,8 +206,7 @@ public static class PathSafety
         {
             Directory.CreateDirectory(parent);
             string probe = Path.Combine(parent, ".mycapture-write-probe-" + Guid.NewGuid().ToString("N"));
-            using (var stream = File.Open(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None)) stream.WriteByte(1);
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(probe);
+            using (var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) stream.WriteByte(1);
         }
         catch (Exception e) { throw new SetupException(12, "Install location is not writable: " + parent + " (" + e.Message + ")"); }
     }

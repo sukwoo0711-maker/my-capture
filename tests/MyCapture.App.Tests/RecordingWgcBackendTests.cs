@@ -110,6 +110,24 @@ public sealed class RecordingWgcBackendTests
     });
 
     [Fact]
+    public void WgcGrabber_SaysWhenTheScreenHasNotChanged() => StaTestHost.Run(() =>
+    {
+        using var fixture = new PatternFixture();
+        using var wgc = new RegionFrameGrabber(fixture.Engine, false, backend: RecordingCaptureBackend.WindowsGraphicsCapture);
+        wgc.Open(fixture.Region);
+        byte[] last = (byte[])wgc.GrabInto().Clone();
+        Assert.False(wgc.FrameRepeated);
+        for (int grab = 0; grab < 20; grab++)
+        {
+            long reused = wgc.WgcDiagnostics?.ReusedCalls ?? 0;
+            byte[] pixels = wgc.GrabInto();
+            Assert.Equal(wgc.WgcDiagnostics?.ReusedCalls > reused, wgc.FrameRepeated);
+            if (wgc.FrameRepeated) Assert.Equal(last, pixels);
+            last = (byte[])pixels.Clone();
+        }
+    });
+
+    [Fact]
     public void WgcGrabber_RegionAcrossADisplayEdge_FallsBackToGdi() => StaTestHost.Run(() =>
     {
         var engine = new ScreenCaptureEngine(NullLogger<ScreenCaptureEngine>.Instance);
@@ -164,6 +182,54 @@ public sealed class RecordingWgcBackendTests
         reopened.CaptureInto(pixels, stride);
         Assert.Equal(1, reopened.GetDiagnostics().FramesCopied);
         reopened.Dispose();
+    });
+
+    [Fact]
+    public void WgcSession_OpenedAheadOfTime_DeliversNothingUntilItStarts() => StaTestHost.Run(() =>
+    {
+        using var fixture = new PatternFixture();
+        if (!WgcRegionCaptureSession.IsSupported()) return;
+
+        // As the recorder does it: opened by a worker, started and read by its MTA thread.
+        WgcRegionCaptureSession session = Task.Run(
+            () => WgcRegionCaptureSession.Create(fixture.Region, includeCursor: false, start: false)).GetAwaiter().GetResult();
+        try
+        {
+            PatternFixture.Pump(500);
+            Assert.Equal(0, session.GetDiagnostics().FramesArrived);
+
+            var pixels = new byte[session.Width * 4 * session.Height];
+            Task.Run(() =>
+            {
+                Assert.True(session.Start());
+                Assert.True(session.Start());
+                session.CaptureInto(pixels, session.Width * 4);
+            }).GetAwaiter().GetResult();
+
+            Assert.Equal(1, session.GetDiagnostics().FramesCopied);
+        }
+        finally
+        {
+            session.Dispose();
+        }
+    });
+
+    [Fact]
+    public void WgcGrabber_OpenedAheadOfTime_ReadsWhatIsOnTheScreenAtTheStart() => StaTestHost.Run(() =>
+    {
+        using var fixture = new PatternFixture();
+        using var gdi = new RegionFrameGrabber(fixture.Engine, false, backend: RecordingCaptureBackend.Gdi);
+        using var wgc = new RegionFrameGrabber(fixture.Engine, false, backend: RecordingCaptureBackend.WindowsGraphicsCapture);
+        gdi.Open(fixture.Region);
+        wgc.Open(fixture.Region, startNow: false);
+        PatternFixture.PumpUntil(() => CountColour(gdi.GrabInto(), PatternFixture.Marker) > 1000, TimeSpan.FromSeconds(5));
+
+        byte[] actual = wgc.GrabInto();
+
+        Assert.Equal(0, CountColourMismatches(gdi.GrabInto(), actual));
+        Assert.Equal(WgcRegionCaptureSession.IsSupported()
+            ? RecordingCaptureBackend.WindowsGraphicsCapture
+            : RecordingCaptureBackend.Gdi, wgc.ActiveBackend);
     });
 
     [Fact]

@@ -236,6 +236,21 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BITMAP
+    {
+        public int bmType;
+        public int bmWidth;
+        public int bmHeight;
+        public int bmWidthBytes;
+        public ushort bmPlanes;
+        public ushort bmBitsPixel;
+        public IntPtr bmBits;
+    }
+
+    [LibraryImport("gdi32.dll", EntryPoint = "GetObjectW")]
+    internal static partial int GetObject(IntPtr handle, int size, out BITMAP bitmap);
+
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool DrawIconEx(
@@ -283,6 +298,9 @@ internal static partial class NativeMethods
     internal const uint WM_KEYUP = 0x0101;
     internal const uint WM_SYSKEYDOWN = 0x0104;
     internal const uint WM_SYSKEYUP = 0x0105;
+    internal const uint WM_WTSSESSION_CHANGE = 0x02B1;
+    internal const uint WM_POWERBROADCAST = 0x0218;
+    internal const int PBT_APMRESUMEAUTOMATIC = 0x0012;
     internal const int VK_SHIFT = 0x10;
     internal const int VK_CONTROL = 0x11;
     internal const int VK_MENU = 0x12;
@@ -347,6 +365,8 @@ internal static partial class NativeMethods
     internal const uint NOTIFYICON_VERSION_4 = 4;
     internal const int NOTIFYICON_CALLBACK_MESSAGE = WM_APP + 42;
 
+    internal const int WM_MOUSEMOVE = 0x0200;
+    internal const int WM_LBUTTONDOWN = 0x0201;
     internal const int WM_LBUTTONUP = 0x0202;
     internal const int WM_LBUTTONDBLCLK = 0x0203;
 
@@ -602,6 +622,16 @@ internal static partial class NativeMethods
 
     [LibraryImport("user32.dll", SetLastError = true)]
     internal static partial uint SendInput(uint cInputs, [In] INPUT[] pInputs, int cbSize);
+
+    // ----- Recording keep-awake -----
+
+    internal const uint ES_SYSTEM_REQUIRED = 0x00000001;
+    internal const uint ES_DISPLAY_REQUIRED = 0x00000002;
+    internal const uint ES_CONTINUOUS = 0x80000000;
+
+    /// <summary>Replaces the calling thread's power request and returns the previous one; the thread's end drops it.</summary>
+    [LibraryImport("kernel32.dll")]
+    internal static partial uint SetThreadExecutionState(uint flags);
 
     // ----- Recording frame pacing -----
 

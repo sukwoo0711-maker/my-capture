@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Media.Imaging;
 using MyCapture.Core.Annotations;
 using MyCapture.Core.Undo;
@@ -230,25 +231,62 @@ internal sealed class AnnotationImageStore
 
     private static BitmapSource DecodeWithoutLocking(string path)
     {
-        // OnLoad forces the whole image to decode before the constructor returns, so the
-        // stream can be — and is — disposed immediately. Without it BitmapImage keeps the
-        // file handle open lazily and the source file stays locked for the session.
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return DecodeUpright(stream);
+    }
+
+    /// <summary>Frozen pixels any thread may use, turned the way the camera held the picture.</summary>
+    internal static BitmapSource DecodeUpright(Stream stream)
+    {
+        // OnLoad forces the whole image to decode before EndInit returns, so the stream can be
+        // disposed immediately. Without it BitmapImage keeps the file handle open lazily and the
+        // source file stays locked for the session. Unlike a decoder's own frame, the result is
+        // not tied to this thread and carries none of the file's metadata into later copies.
         //
         // IgnoreImageCache is deliberately not set: with a StreamSource (no UriSource) it
         // sends BitmapImage.FinalizeCreation into ImagingCache.RemoveFromCache with a null
         // Uri, which throws. OnLoad alone already guarantees the stream can be released.
-        var bitmap = new BitmapImage();
-        bitmap.BeginInit();
-        bitmap.CacheOption = BitmapCacheOption.OnLoad;
-
-        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        long start = stream.Position;
+        BitmapImage Load(BitmapCreateOptions options)
         {
-            bitmap.StreamSource = stream;
-            bitmap.EndInit();
+            stream.Position = start;
+            var loaded = new BitmapImage();
+            loaded.BeginInit();
+            loaded.CreateOptions = options;
+            loaded.CacheOption = BitmapCacheOption.OnLoad;
+            loaded.StreamSource = stream;
+            loaded.EndInit();
+            loaded.Freeze();
+            return loaded;
         }
 
-        bitmap.Freeze();
-        return bitmap;
+        BitmapImage bitmap;
+        try { bitmap = Load(BitmapCreateOptions.None); }
+        catch (Exception ex) when (ex is ArgumentException or OverflowException or FileFormatException or COMException)
+        {
+            // Damaged camera details also stop the search for a colour profile. A picture that is
+            // damaged itself fails again here.
+            bitmap = Load(BitmapCreateOptions.IgnoreColorProfile);
+        }
+
+        try
+        {
+            stream.Position = start;
+            if (BitmapDecoder.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.None) is not JpegBitmapDecoder jpeg)
+                return bitmap;
+            BitmapSource turned = Gallery.GalleryImportService.OrientJpeg(jpeg.Frames[0], bitmap);
+            if (ReferenceEquals(turned, bitmap)) return bitmap;
+            // Turn the pixels once instead of at every paint.
+            var upright = new WriteableBitmap(turned);
+            upright.Freeze();
+            return upright;
+        }
+        catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or ArgumentException
+            or FileFormatException or IOException or COMException)
+        {
+            // Damaged camera details do not make the picture itself unusable.
+            return bitmap;
+        }
     }
 
     private static string SafeExtension(string path)

@@ -86,7 +86,6 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     private (string Text, FeedbackKind Kind)? _heldFeedback;
     private int _feedbackGeneration;
     private bool _feedbackHiding;
-    private readonly DispatcherTimer _ctrlClickTimer;
     private readonly DispatcherTimer _zoomSettleTimer;
     private readonly DispatcherTimer _hoverHideTimer;
     private DispatcherTimer? _hoverShowTimer;
@@ -98,7 +97,10 @@ internal sealed partial class PinWindow : Window, IPinAnchor
 
     private bool _liveZooming;
     private int _wheelRemainder;
+    private PinPressControl _pressControl;
     private bool _dragging;
+    // The pointer has left the press by the Windows drag distance (PinPointerRules.IsDrag).
+    private bool _dragMoved;
     private PinResizeEdge _resizeEdge;
     private RectD _resizeStartBounds;
     private PinDragOrigin _dragOrigin;
@@ -133,6 +135,8 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     private MenuItem? _clickThroughItem;
     private MenuItem? _selectTextItem;
     private PinTextSelectionView? _textSelection;
+    // What the text copy under way took, for its confirmation (RequestTextCopy).
+    private string? _copiedNotice;
     private RectD? _restorePhysicalBounds;
     private Stopwatch? _landingClock;
     private PinLandingDecoration? _landingDecoration;
@@ -150,11 +154,13 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         Func<PinSettings>? settings = null,
         IPinDragInput? dragInput = null,
         Func<BitmapSource, CancellationToken, Task<OcrResult>>? recognizeSelection = null,
-        PinRefreshTarget? refreshTarget = null)
+        PinRefreshTarget? refreshTarget = null,
+        double? monitorScale = null,
+        bool deferMenu = false)
     {
         ArgumentNullException.ThrowIfNull(content);
         _content = content;
-        _mermaidMonitorScale = (content.HasOverlay ? content.Image.DpiX : content.Picture.DpiX) / 96;
+        _mermaidMonitorScale = monitorScale ?? (content.HasOverlay ? content.Image.DpiX : content.Picture.DpiX) / 96;
         _contentKind = content.Kind;
         _originalText = content.OriginalText;
         RefreshTarget = refreshTarget;
@@ -296,7 +302,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
                 ? UiText.Format("Text_E22E2C953A8B", ClickThroughRecoveryHint())
                 : UiText.Get("Text_55694B0252DB"));
 
-        BuildContextMenu();
+        if (!deferMenu) BuildContextMenu();
 
         // Hides the bottom message after its kind's display time (FeedbackTiming); pointing at
         // it or focusing its close button pauses the countdown.
@@ -312,10 +318,6 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             AnchorShownChanged?.Invoke(args.NewValue is true);
         };
 
-        // Tracks the double-click interval without modifying the clipboard on a single click.
-        // Ctrl+C copies the image and retained source; Ctrl+double-click copies only text.
-        _ctrlClickTimer = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher);
-        _ctrlClickTimer.Tick += OnCtrlClickTimerTick;
         _zoomSettleTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
             Interval = TimeSpan.FromMilliseconds(160),
@@ -390,6 +392,14 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             await pin.Dispatcher.InvokeAsync(() =>
             {
                 if (pin._isClosed) return;
+                if (!ReferenceEquals(pin._content.PendingProvenance, pending))
+                {
+                    // The pin was captured again while its source was being read: the source belongs to the
+                    // picture it showed then, which Undo can still bring back.
+                    if (pin.PreviousCapture is { } previous && ReferenceEquals(previous.PendingProvenance, pending))
+                        pin.PreviousCapture = previous.WithProvenance(source);
+                    return;
+                }
                 bool changed = pin.Provenance != source;
                 pin._content = pin._content.WithProvenance(source);
                 if (!changed) return;
@@ -689,7 +699,10 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     internal PinClosedPlacement? ClosedPlacement { get; private set; }
 
     /// <summary>Reads the live placement without closing the window or recording history.</summary>
-    internal PinClosedPlacement? GetCurrentPlacement() => CaptureClosedPlacement();
+    internal PinClosedPlacement? GetCurrentPlacement() => PreferredPlacement ?? CaptureClosedPlacement();
+
+    // An automatic fallback after undocking is temporary until a deliberate move or zoom.
+    internal PinClosedPlacement? PreferredPlacement { get; set; }
 
     /// <summary>The pin's live presentation state.</summary>
     internal PinViewState State => _state;
@@ -813,27 +826,20 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     /// For an image pin the text comes from OCR, and a failure there usually means no text was
     /// found, which retrying cannot fix; it is a warning rather than a message that stays.
     /// </remarks>
-    internal void ReportOriginalTextCopyResult(bool copied) => ShowFeedback(
-        copied ? UiText.Get("Text_5C9B3C62EC41") : UiText.Get("Text_BCC2F939B733"),
-        copied ? FeedbackKind.Confirmation : _originalText is null ? FeedbackKind.Warning : FeedbackKind.ActionRequired);
-
-    /// <summary>Test hook: whether the Ctrl+click copy debounce timer is currently armed.</summary>
-    internal bool IsCtrlClickTimerRunning => _ctrlClickTimer.IsEnabled;
-
-    /// <summary>
-    /// Test hook: simulates a Ctrl+single-click, arming the copy debounce exactly as the mouse
-    /// handler does, so the single-vs-double-click race is testable without a live pointer.
-    /// </summary>
-    internal void SimulateCtrlSingleClickForTest() => StartCtrlClickCopyDebounce();
+    internal void ReportOriginalTextCopyResult(bool copied)
+    {
+        string? notice = _copiedNotice;
+        _copiedNotice = null;
+        ShowFeedback(
+            copied ? notice ?? UiText.Get("Text_5C9B3C62EC41") : UiText.Get("Text_BCC2F939B733"),
+            copied ? FeedbackKind.Confirmation : _originalText is null ? FeedbackKind.Warning : FeedbackKind.ActionRequired);
+    }
 
     /// <summary>
     /// Test hook: simulates a Ctrl+double-click. Image pins request OCR; rendered text/table
-    /// pins copy their retained source string. Both cancel the pending single-click copy.
+    /// pins copy their retained source string.
     /// </summary>
-    internal void SimulateCtrlDoubleClickForTest() => HandleCtrlDoubleClick();
-
-    /// <summary>Test hook: fires the copy debounce immediately as the real timer tick would.</summary>
-    internal void ForceCtrlClickTimeoutForTest() => OnCtrlClickTimerTick(this, EventArgs.Empty);
+    internal void SimulateCtrlDoubleClickForTest() => CopyPinText();
 
     /// <summary>Applies click-through by toggling extended window styles via the facade.</summary>
     internal void ApplyClickThrough(bool enabled)
@@ -1052,8 +1058,9 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     /// </summary>
     private void RerenderAt(double monitorScale, double rasterScale, bool notify = true)
     {
-        if (_isClosed || _state.IsCollapsed || !_content.CanRerender) return;
+        if (_isClosed) return;
         _mermaidMonitorScale = monitorScale;
+        if (_state.IsCollapsed || !_content.CanRerender) return;
         PinContent rendered = _content.RenderedAt(rasterScale);
         PinContent? renderedSource = _markdownSourceContent?.RenderedAt(rasterScale);
         if (ReferenceEquals(rendered, _content) && ReferenceEquals(renderedSource, _markdownSourceContent)) return;
@@ -1261,7 +1268,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         RefreshTarget = null;
         PreviousCapture = null;
         // Snapshot while the native window still exists and nothing has moved it.
-        ClosedPlacement = CaptureClosedPlacement();
+        ClosedPlacement = GetCurrentPlacement();
         _isClosed = true;
         // A pin that closes while it moves to its WPF window drops the native one now; it never switches back.
         if (_native is not null) ReleaseNativeSurfaces(leaving: false);
@@ -1273,7 +1280,6 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         EndDrag();
         _feedbackCountdown.Stop();
         ReleaseTranslationProgress();
-        _ctrlClickTimer.Stop();
         _zoomSettleTimer.Stop();
         CancelHoverBarShow();
         _hoverHideTimer.Stop();
@@ -1329,6 +1335,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         // WPF's ShowInTaskbar=false does not remove the window from Alt+Tab; without the
         // tool-window bit every pin on the desk shows up as an identical switcher entry.
         WindowStyleFacade.ExcludeFromAltTab(_handle);
+        HwndSource.FromHwnd(_handle)?.AddHook(OnWindowMessage);
 
         // Re-apply any click-through state that was set before the handle existed.
         if (_state.IsClickThrough)
@@ -1345,6 +1352,16 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             _switchPlacementPending = false;
             CompleteRestorePlacement();
         }
+    }
+
+    private IntPtr OnWindowMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        // Selecting text needs the keys; only the cells of a table are copied without them.
+        if (message != PinPointerRules.MouseActivate || _textSelection is { TableGrid: null }
+            || !PinPointerRules.KeepsActiveWindow(lParam, _pressControl.Expects(
+                _dragInput.Modifiers.HasFlag(ModifierKeys.Control), _dragInput.CursorPosition))) return IntPtr.Zero;
+        handled = true;
+        return PinPointerRules.NoActivate;
     }
 
     /// <summary>The accent token brush the outline follows (<see cref="PinFrameColor.AccentKey"/>).</summary>
@@ -1440,7 +1457,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         Math.Max(0, size.Width - (2 * FrameClipInsetDip)),
         Math.Max(0, size.Height - (2 * FrameClipInsetDip)));
 
-    // ----- Mouse: interior drag to move, edge drag/wheel to zoom, Ctrl+wheel opacity -----
+    // ----- Mouse: interior drag to move, edge drag/wheel to zoom, Ctrl+wheel opacity, middle click to reset both -----
 
     // On the size the screen shows: a running zoom motion places steps without setting Width and Height.
     internal PinResizeEdge ResizeEdgeAt(Point point) =>
@@ -1464,23 +1481,14 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         if (e.Handled || HandleCollapseDoubleClick(e)) return;
         if (_isClosed || _state.IsClickThrough || IsTextSelectionMode) return;
 
-        bool ctrl = _dragInput.Modifiers.HasFlag(ModifierKeys.Control);
-
-        if (ctrl)
+        if (PressModifiers(e).HasFlag(ModifierKeys.Control))
         {
-            // Ctrl gestures never drag. A single click only focuses; double-click copies
-            // recognized text for an image or exact source text for a rendered text/table pin.
-            if (e.ClickCount >= 2)
-            {
-                Focus();
-                HandleCtrlDoubleClick();
-            }
-            else
-            {
-                StartCtrlClickCopyDebounce();
-                Focus();
-            }
-
+            // Ctrl gestures never drag. A double-click copies recognized text for an image or exact source text
+            // for a rendered text/table pin. Focusing a window that is not active would take the keys from the
+            // window the text is copied for (OnWindowMessage).
+            if (IsActive) Focus();
+            // A third quick press must not replace the cell the double-click before it copied (CopyCell).
+            if (e.ClickCount == 2) CopyPinText();
             e.Handled = true;
             return;
         }
@@ -1497,7 +1505,6 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         }
 
         EndDrag();
-        HideHoverBar();
         // Hit test on the visible step. Finish the remaining zoom around the point just grabbed.
         Point pressed = _dragInput.LocalAnchor(e, this);
         PinResizeEdge pressedEdge = ResizeEdgeAt(pressed);
@@ -1551,6 +1558,14 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         e.Handled = true;
     }
 
+    // The modifiers of a press; a double-click that began with Ctrl keeps it (PinPressControl).
+    private ModifierKeys PressModifiers(MouseButtonEventArgs e)
+    {
+        ModifierKeys held = _dragInput.Modifiers;
+        return _pressControl.Read(e.ClickCount, held.HasFlag(ModifierKeys.Control), _dragInput.CursorPosition)
+            ? held | ModifierKeys.Control : held;
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
@@ -1571,6 +1586,14 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         if (cursorX == _lastDragCursorX && cursorY == _lastDragCursorY && _lastDragModifiers == modifiers)
         {
             return;
+        }
+        if (!_dragMoved)
+        {
+            // Until then the press is a click: the pin stays where it is and keeps its bar.
+            if (!PinPointerRules.IsDrag(cursorX - _dragAnchor.X - _dragOrigin.Bounds.Left,
+                cursorY - _dragAnchor.Y - _dragOrigin.Bounds.Top, _dragOrigin.Dpi)) return;
+            _dragMoved = true;
+            HideHoverBar();
         }
 
         _lastDragCursorX = cursorX;
@@ -1627,7 +1650,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         _dragPacer?.Reset();
         bool wasDragging = _dragging;
         bool resized = !cancelled && !_isClosed && IsPracticeResizeInProgress && Math.Abs(_state.Zoom - _dragOrigin.Zoom) >= 1e-9;
-        _dragging = false;
+        _dragging = _dragMoved = false;
         _resizeEdge = PinResizeEdge.None;
         Cursor = null;
         _dragDesktop = null;
@@ -1641,6 +1664,8 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         if (wasDragging)
         {
             if (cancelled && !_isClosed) RestoreDragOrigin(_dragOrigin);
+            else if (PreferredPlacement is not null && (resized || GroupBounds != _dragOrigin.Bounds))
+                PreferredPlacement = null;
             FinishGroupDrag(cancelled);
         }
         if (wasDragging && !_isClosed && (IsMouseOver || _chromeHover)) ScheduleHoverBarShow();
@@ -1700,6 +1725,43 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         return true;
     }
 
+    protected override void OnPreviewMouseDown(MouseButtonEventArgs e)
+    {
+        base.OnPreviewMouseDown(e);
+        if (e.ChangedButton != MouseButton.Middle || e.Handled) return;
+        e.Handled = true;
+        Point pointer = _dragInput.LocalAnchor(e, this);
+        ResetViewAt(new Point(pointer.X + Left, pointer.Y + Top));
+    }
+
+    /// <summary>
+    /// A middle press: the zoom returns to 100% around the pointer, so it undoes a wheel zoom in place, and the opacity
+    /// to the one a new pin starts with. A folded pin has no zoom to reset, as with the wheel.
+    /// </summary>
+    /// <param name="pointer">On the screen: in DIP on the WPF window, in physical pixels on the native one.</param>
+    private void ResetViewAt(Point pointer)
+    {
+        if (_isClosed || _dragging || _native?.Window.IsDragging == true || _state.IsClickThrough) return;
+        double opacity = _state.Opacity, initial = PinGeometry.ClampOpacity(_settings().InitialOpacity);
+        if (Math.Abs(opacity - initial) >= 1e-9) opacity = FadeOpacityTo(initial);
+        if (_state.IsCollapsed) return;
+        double oldZoom = _state.Zoom;
+        bool zoomed = Math.Abs(oldZoom - 1) >= 1e-9;
+        if (_native is { } host)
+        {
+            if (zoomed) host.Window.ResetZoom(pointer);
+            ShowNativeZoomReadout(_state.Zoom, opacity);
+            return;
+        }
+        if (zoomed)
+        {
+            _state.ResetZoom();
+            ZoomToState(oldZoom, pointer.X, pointer.Y);
+        }
+        ShowZoomReadout(_state.Zoom, opacity);
+        if (zoomed) UserZoomChanged?.Invoke(PracticeId);
+    }
+
     /// <summary>A zoom transition is still moving the pin on the screen (never true before the zoom motion).</summary>
     internal bool ResidentProbeZoomMotionActive => IsZoomMoving;
 
@@ -1723,8 +1785,9 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         }
 
         RefreshDragShift(e.Key);
-        // Text controls consume Copy and navigation before the bubbling window handler.
-        if (IsTextSelectionMode) HandleKeyDown(e, Keyboard.Modifiers);
+        // Text controls consume Copy and navigation before the bubbling window handler, and WPF passes a
+        // letter typed in Hangul mode on to the input method after this stage.
+        if (IsTextSelectionMode || e.Key == Key.ImeProcessed) HandleKeyDown(e, Keyboard.Modifiers);
     }
 
     protected override void OnPreviewKeyUp(KeyEventArgs e)
@@ -1744,7 +1807,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     {
         // Holding Escape must not turn a cancellation into a second press that closes the pin.
         if (e.Key is Key.Escape or Key.F5 && e.IsRepeat) { e.Handled = true; return; }
-        if (HandleKey(e.Key, modifiers)) e.Handled = true;
+        if (HandleKey(ShortcutInput.Resolve(e.Key, e.ImeProcessedKey, textInputFocused: false), modifiers)) e.Handled = true;
     }
 
     /// <summary>The pin's keys, for either host; true when the key was a pin command.</summary>
@@ -1897,7 +1960,6 @@ internal sealed partial class PinWindow : Window, IPinAnchor
 
     private void EnterTextSelection(PinTextSelectionView selection)
     {
-        _ctrlClickTimer.Stop();
         EndDrag();
         HideHoverBar();
         var clip = new RectangleGeometry(ImageClipBounds(new Size(Width, Height)),
@@ -1906,17 +1968,30 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         selection.Clip = clip;
         selection.SizeChanged += (_, args) => clip.Rect = ImageClipBounds(args.NewSize);
         selection.ContextMenu = ContextMenu;
+        selection.PressModifiers = PressModifiers;
+        selection.CellCopyRequested += CopyCell;
         selection.SetZoom(_state.Zoom * TranslationFitScale);
         _textSelection = selection;
         _chrome.Children.Insert(1, selection);
         if (_selectTextItem is not null) _selectTextItem.IsChecked = true;
         SelectionFocus.Enter(this, selection);
-        bool firstEntry = Interlocked.Exchange(ref _selectionHintShown, 1) == 0;
-        ShowFeedback(UiText.Get("Pin_SelectTextStarted"),
+        int hint = selection.TableGrid is null ? 1 : 2;
+        bool firstEntry = (Interlocked.Or(ref _selectionHintShown, hint) & hint) == 0;
+        ShowFeedback(UiText.Get(hint == 1 ? "Pin_SelectTextStarted" : "Pin_SelectTextTableStarted"),
             firstEntry ? FeedbackKind.Result : FeedbackKind.Confirmation);
     }
 
-    private void LeaveTextSelection(bool restoreFocus = true)
+    // Ctrl+double-click on a cell in text selection: that cell only, and back to the pin's picture. Outside text
+    // selection the same gesture keeps copying the pin's whole original text.
+    private void CopyCell()
+    {
+        if (_textSelection is not { SelectedOriginalText: { } cell } selection) return;
+        string? notice = selection.CopiedNotice;
+        LeaveTextSelection(announce: false);
+        RequestTextCopy(cell, notice);
+    }
+
+    private void LeaveTextSelection(bool restoreFocus = true, bool announce = true)
     {
         CancelSelectionRecognition();
         CancelPendingProgress();
@@ -1928,7 +2003,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         {
             SelectionFocus.Restore(this);
         }
-        ShowFeedback(UiText.Get("Pin_SelectTextEnded"), FeedbackKind.Confirmation);
+        if (announce) ShowFeedback(UiText.Get("Pin_SelectTextEnded"), FeedbackKind.Confirmation);
         if (IsMouseOver) ScheduleHoverBarShow();
     }
 
@@ -1938,6 +2013,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     {
         _dragPacer?.Reset();
         FinishZoomMotion();
+        PreferredPlacement = null;
         if (GroupId is not null)
         {
             _native?.Window.FinishZoomMotion();
@@ -2018,6 +2094,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         }
 
         // The state, readout and session have the new zoom now; the window moves to it (PinWindow.ZoomMotion).
+        PreferredPlacement = null;
         ZoomToState(oldZoom, pointerXDip, pointerYDip);
         UserZoomChanged?.Invoke(PracticeId);
     }
@@ -2065,15 +2142,24 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         return new(full, new Thickness(padX, padY, padX, padY), new Thickness(marginX, 0, marginX, marginY));
     }
 
-    // A zoom readout stays on one line and inside the pin, down to the smallest pin a user zoom leaves.
-    private void ShowZoomReadout(double zoom)
+    // A zoom readout stays on one line and inside the pin, down to the smallest pin a user zoom leaves. A reset
+    // names the opacity too, while there is room for it.
+    private void ShowZoomReadout(double zoom, double? opacity = null)
     {
-        string text = ZoomReadout(zoom);
-        (double fullWidth, double lineHeight) = MeasureFeedbackText(text);
+        string percent = ZoomPercent(zoom), text = ZoomReadout(zoom);
+        string reset = opacity is { } value ? " · " + UiText.Format("Text_C740003A2150", value * 100) : string.Empty;
+        (double fullWidth, double lineHeight) = MeasureFeedbackText(text + reset);
         FeedbackFit fit = FitZoomReadout(_state.WidthDip, _state.HeightDip, fullWidth, 0, lineHeight);
-        if (!fit.Full)
+        if (!fit.Full && reset.Length > 0)
         {
-            text = ZoomPercent(zoom);
+            text = percent;
+            fullWidth = MeasureFeedbackText(text + reset).Width;
+            fit = FitZoomReadout(_state.WidthDip, _state.HeightDip, fullWidth, 0, lineHeight);
+        }
+        if (fit.Full) text += reset;
+        else
+        {
+            text = percent;
             fit = FitZoomReadout(_state.WidthDip, _state.HeightDip, fullWidth, MeasureFeedbackText(text).Width, lineHeight);
         }
         ShowFeedback(text, FeedbackKind.Echo, fit);
@@ -2120,6 +2206,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         double centerY = Top + (Height / 2.0);
         double oldZoom = _state.Zoom;
         double newZoom = _state.ResetZoom();
+        if (Math.Abs(newZoom - oldZoom) >= 1e-9) PreferredPlacement = null;
 
         ZoomToState(oldZoom, centerX, centerY);
         ShowZoomReadout(newZoom);
@@ -2196,14 +2283,12 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         InvalidateDelayedTextCopy();
         if (_textSelection?.SelectedOriginalText is { } selection)
         {
-            ShowFeedback(UiText.Get("Text_BDB7C68F7452"), FeedbackKind.Progress);
-            OriginalTextCopyRequested?.Invoke(this, selection);
+            RequestTextCopy(selection, _textSelection.CopiedNotice);
             return;
         }
         if (_textSelection?.ImageSelection is { } imageSelection)
         {
-            ShowFeedback(UiText.Get("Text_BDB7C68F7452"), FeedbackKind.Progress);
-            OriginalTextCopyRequested?.Invoke(this, imageSelection.Selection.AllText);
+            RequestTextCopy(imageSelection.Selection.AllText);
             return;
         }
         string? text = VisibleText;
@@ -2234,12 +2319,6 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         ShowFeedback(UiText.Get("Text_15A871A266BE"), FeedbackKind.Progress);
         // The picture that was copied, even while its translation is shown.
         OcrRequested?.Invoke(this, TranslationSourceContent.Image);
-    }
-
-    private void HandleCtrlDoubleClick()
-    {
-        _ctrlClickTimer.Stop();
-        CopyPinText();
     }
 
     /// <summary>
@@ -2328,9 +2407,18 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             return;
         }
 
+        RequestTextCopy(_originalText);
+    }
+
+    /// <param name="notice">What the copy took, for its confirmation; null for the text as a whole.</param>
+    private void RequestTextCopy(string text, string? notice = null)
+    {
         InvalidateDelayedTextCopy();
+        // Start the copy on this command, without queueing it behind the first WPF frame.
+        if (_native is not null) SwitchToWpf(PinSwitchReason.Command);
+        _copiedNotice = notice;
         ShowFeedback(UiText.Get("Text_BDB7C68F7452"), FeedbackKind.Progress);
-        OriginalTextCopyRequested?.Invoke(this, _originalText);
+        OriginalTextCopyRequested?.Invoke(this, text);
     }
 
     private void RequestSave(PinSaveMode mode)
@@ -2357,12 +2445,14 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         handler.Invoke(this, new PinSaveRequestedEventArgs(mode, image, SourcePageUrl));
     }
 
-    private double AdjustOpacity(double delta)
+    private double AdjustOpacity(double delta) => FadeOpacityTo(_state.Opacity + delta);
+
+    private double FadeOpacityTo(double opacity)
     {
         // The native window fades itself and reports the change (OnNativeUserOpacityChanged).
-        if (_native is { } host) return host.Window.FadeOpacityBy(delta);
+        if (_native is { } host) return host.Window.FadeOpacityTo(opacity);
         double oldOpacity = Opacity;
-        double target = _state.AdjustOpacity(delta);
+        double target = _state.SetOpacity(opacity);
         BeginAnimation(Window.OpacityProperty, null);
         Opacity = target;
         if (FluidMotion.AnimationsEnabled)
@@ -2580,31 +2670,6 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         (byte)Math.Round(rest.G + ((accent.G - rest.G) * amount)),
         (byte)Math.Round(rest.B + ((accent.B - rest.B) * amount)));
 
-    /// <summary>
-    /// Tracks the configured double-click interval. Expiry never changes the clipboard;
-    /// the second click invokes text copy and Ctrl+C independently invokes image copy.
-    /// </summary>
-    private void StartCtrlClickCopyDebounce()
-    {
-        if (IsTextSelectionMode) return;
-        int debounceMs = Math.Max(0, _settings().CtrlClickDebounceMs);
-        _ctrlClickTimer.Stop();
-
-        if (debounceMs == 0)
-        {
-            // A Ctrl single-click only focuses the pin. Ctrl+C copies its image.
-            return;
-        }
-
-        _ctrlClickTimer.Interval = TimeSpan.FromMilliseconds(debounceMs);
-        _ctrlClickTimer.Start();
-    }
-
-    private void OnCtrlClickTimerTick(object? sender, EventArgs e)
-    {
-        _ctrlClickTimer.Stop();
-    }
-
     // ----- Feedback toast -----
 
     /// <summary>
@@ -2770,7 +2835,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     /// hover bar has a button for the same command, and it is that button's icon (copy, text copy, save,
     /// translation, close). Every other row has none, so the copy commands no longer share one icon.
     /// </remarks>
-    private void BuildContextMenu()
+    internal void BuildContextMenu()
     {
         ContextMenuBuildCountForTest++;
         var menu = new ContextMenu();
@@ -2818,19 +2883,24 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         menu.Items.Add(copyItem);
         if (_originalText is not null)
         {
-            menu.Items.Add(MenuItemFor(
+            menu.Items.Add(WithToolTip(MenuItemFor(
                 UiText.Get("Text_976A6C92B870"),
                 (_, _) => RequestOriginalTextCopy(),
                 UiText.Get("Text_BB7798D87E07"),
                 "Icon.Ocr",
-                UiText.Get("Text_C7011B8D345C")));
+                UiText.Get("Text_C7011B8D345C"))));
             // While the translation is shown, its own copy item (at the top) is the one this follows.
             if (!TranslationCopyItemShown) menu.Items.Add(CopyImageOnlyMenuItem());
             if (_contentKind == PinContentKind.Table) menu.Items.Add(TableFormatMenu());
         }
         else
         {
-            menu.Items.Add(MenuItemFor(UiText.Get("Text_03A1596F1681"), (_, _) => RequestOcr(), iconResourceKey: "Icon.Ocr", inputGestureText: UiText.Get("Text_C7011B8D345C")));
+            menu.Items.Add(WithToolTip(MenuItemFor(
+                UiText.Get("Pin_CopyAllText"),
+                (_, _) => RequestOcr(),
+                UiText.Get("Pin_CopyAllTextHelp"),
+                "Icon.Ocr",
+                UiText.Get("Text_C7011B8D345C"))));
             if (_contentKind == PinContentKind.Image)
                 menu.Items.Add(MenuItemFor(UiText.Get("Pin_Extract"), (_, _) => ExtractTextAndTables()));
         }
@@ -2917,9 +2987,10 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         {
             if (_selectTextItem is null)
             {
-                _selectTextItem = MenuItemFor(UiText.Get("Pin_SelectText"),
+                _selectTextItem = WithToolTip(MenuItemFor(UiText.Get("Pin_SelectText"),
                     (_, _) => ToggleTextSelection(),
-                    inputGestureText: ShortcutCatalog.Get(ShortcutScope.Pin, "SelectText").Hint);
+                    UiText.Get("Pin_SelectTextHelp"),
+                    inputGestureText: ShortcutCatalog.Get(ShortcutScope.Pin, "SelectText").Hint));
                 _selectTextItem.IsCheckable = true;
                 menu.Items.Insert(index, _selectTextItem);
             }
@@ -2981,6 +3052,13 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             : UiText.Get("Hotkey.TrayRestore");
     }
 
+    // Copying all of the text and selecting some of it sit together, so these two show their help on hover too.
+    private static MenuItem WithToolTip(MenuItem item)
+    {
+        item.ToolTip = AutomationProperties.GetHelpText(item);
+        return item;
+    }
+
     private static MenuItem MenuItemFor(
         string header,
         RoutedEventHandler onClick,
@@ -3025,8 +3103,6 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         EndDrag();
         _feedbackCountdown.Stop();
         ReleaseTranslationProgress();
-        _ctrlClickTimer.Stop();
-        _ctrlClickTimer.Tick -= OnCtrlClickTimerTick;
         StopZoomMotion();
         _zoomSettleTimer.Stop();
         _zoomSettleTimer.Tick -= OnZoomSettleTick;

@@ -37,6 +37,12 @@ public readonly record struct EncoderFrame(
 {
     /// <summary>Layout of <see cref="Pixels"/>; must match the encoder's input format.</summary>
     public VideoEncoderInputFormat Format { get; init; }
+
+    /// <summary>
+    /// True when <see cref="Pixels"/> are those of the frame written just before this one, so the
+    /// encoder need not read them again.
+    /// </summary>
+    public bool RepeatsPrevious { get; init; }
 }
 
 /// <summary>
@@ -73,6 +79,11 @@ public sealed record VideoEncoderOptions(
     int Fps,
     int BitrateBitsPerSecond)
 {
+    /// <summary>
+    /// Adds an AAC stream when requested at session start. Null preserves the video-only path.
+    /// </summary>
+    public AudioEncoderOptions? Audio { get; init; }
+
     /// <summary>
     /// Layout every <see cref="IVideoEncoder.WriteFrame"/> call supplies. BGRA32 (the default)
     /// lets Media Foundation convert to Y'CbCr; NV12 skips that conversion, for frames that are
@@ -122,6 +133,13 @@ public sealed record VideoEncoderOptions(
     /// are encoded full range instead. Has no effect on NV12 input.
     /// </summary>
     public bool FullRange { get; init; }
+
+    /// <summary>
+    /// Writes the file in self-contained pieces (a fragmented MP4) while it is being recorded, so a
+    /// process or PC that stops halfway loses only the last piece, and turns it into an ordinary
+    /// MP4 when it is completed. Off for renders and exports, which can simply be made again.
+    /// </summary>
+    public bool SurvivesInterruption { get; init; }
 
     /// <summary>
     /// A frame-size- and rate-aware default bitrate when none is specified.

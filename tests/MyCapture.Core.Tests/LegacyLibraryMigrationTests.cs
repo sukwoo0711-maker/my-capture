@@ -412,8 +412,8 @@ public sealed partial class LegacyLibraryMigrationTests
     public async Task UnrecognizedCaptureFolderWithoutAnyIndex_ReportsMissingIndex()
     {
         using var fixture = new Fixture(); CaptureRecord record = fixture.AddSourceImage("No sidecar"); fixture.SaveSource();
-        global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(fixture.SourcePaths.IndexFile);
-        global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(fixture.SourceQueue.GetFilePath(record, CaptureFileNames.Meta));
+        global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(fixture.SourcePaths.IndexFile);
+        global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(fixture.SourceQueue.GetFilePath(record, CaptureFileNames.Meta));
         LegacyMigrationScan scan = await new LegacyLibraryMigrationService().ScanAsync(fixture.SourcePaths.DataRoot, fixture.TargetPaths);
         Assert.Equal(LegacyMigrationScanStatus.Failed, scan.Status); Assert.Equal("MissingIndex", scan.ErrorCode);
     }
@@ -471,6 +471,8 @@ public sealed partial class LegacyLibraryMigrationTests
     public async Task MalformedRecoveryJournal_CannotTouchAnOutsideFileOrBlockStartup(string kind)
     {
         using var fixture = new Fixture(); fixture.AddSourceImage("Owned"); fixture.SaveSource();
+        // As in the app, the library was loaded before the import, so its index names its folder.
+        fixture.TargetQueue.Load(); fixture.TargetQueue.Save();
         var service = new LegacyLibraryMigrationService { CheckpointForTest = phase =>
         {
             if (phase == "AfterPayloadPublication") throw new SimulatedProcessCrash();
@@ -639,6 +641,8 @@ public sealed partial class LegacyLibraryMigrationTests
             TargetQueue.Save();
         }
         internal CaptureRecord AddSourceImage(string title, Guid? id = null, bool pinned = false) => AddImage(SourceQueue, title, id, pinned);
+        /// <summary>A capture in the target folder that the target index does not list.</summary>
+        internal CaptureRecord AddUnlistedTargetImage(string title) => AddImage(NewQueue(TargetPaths, TargetSettings), title, null, false);
         private CaptureRecord AddImage(CaptureQueue queue, string title, Guid? id, bool pinned)
         {
             var record = new CaptureRecord { Id = id ?? Guid.NewGuid(), Title = title, Width = 1, Height = 1,

@@ -29,11 +29,11 @@ public sealed class AppPaths
     private AppPaths(string dataRoot, string capturesRoot, string quickSaveRoot, string ocrModelsRoot,
         string translationModelsRoot)
     {
-        DataRoot = CanonicalizeRoot(dataRoot, nameof(dataRoot));
-        CapturesRoot = CanonicalizeRoot(capturesRoot, nameof(capturesRoot));
+        DataRoot = FollowLinks(CanonicalizeRoot(dataRoot, nameof(dataRoot)));
+        CapturesRoot = FollowLinks(CanonicalizeRoot(capturesRoot, nameof(capturesRoot)));
         QuickSaveRoot = CanonicalizeRoot(quickSaveRoot, nameof(quickSaveRoot));
-        OcrModelsRoot = CanonicalizeRoot(ocrModelsRoot, nameof(ocrModelsRoot));
-        TranslationModelsRoot = CanonicalizeRoot(translationModelsRoot, nameof(translationModelsRoot));
+        OcrModelsRoot = FollowLinks(CanonicalizeRoot(ocrModelsRoot, nameof(ocrModelsRoot)));
+        TranslationModelsRoot = FollowLinks(CanonicalizeRoot(translationModelsRoot, nameof(translationModelsRoot)));
     }
 
     /// <summary>
@@ -163,6 +163,27 @@ public sealed class AppPaths
         return new AppPaths(DataRoot, capturesRoot, QuickSaveRoot, OcrModelsRoot, TranslationModelsRoot);
     }
 
+    /// <summary>
+    /// <see cref="WithCapturesRoot"/> when that folder can be opened or created now. Otherwise returns
+    /// this instance and the reason: an unplugged or offline drive must not keep the app from starting.
+    /// </summary>
+    public AppPaths WithAvailableCapturesRoot(string capturesRoot, out Exception? failure)
+    {
+        failure = null;
+        try
+        {
+            AppPaths relocated = WithCapturesRoot(capturesRoot);
+            Directory.CreateDirectory(relocated.CapturesRoot);
+            return relocated;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                                       or NotSupportedException or System.Security.SecurityException)
+        {
+            failure = ex;
+            return this;
+        }
+    }
+
     public AppPaths WithQuickSaveRoot(string quickSaveRoot)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(quickSaveRoot);
@@ -194,5 +215,32 @@ public sealed class AppPaths
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path, parameterName);
         return Path.GetFullPath(path);
+    }
+
+    /// <summary>
+    /// A user profile or a data folder moved to another drive leaves a junction behind. The links that
+    /// lead to a root the app keeps its own files in are followed here, once. Everything below the root
+    /// is still checked, and refused, as a link. A path written down before 7.0.0 still leads through them.
+    /// </summary>
+    public static string FollowLinks(string root)
+    {
+        // From the drive down, so an unavailable one is asked once.
+        string existing = Path.GetPathRoot(root)!;
+        bool linked = false;
+        foreach (string segment in root[existing.Length..].Split(
+                     [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var directory = new DirectoryInfo(Path.Combine(existing, segment));
+            if (!directory.Exists) break;
+            linked |= (directory.Attributes & FileAttributes.ReparsePoint) != 0;
+            existing = directory.FullName;
+        }
+        if (!linked) return root;
+        try
+        {
+            return Path.Combine(RecoverableFileRemoval.FinalPath(existing),
+                root[existing.Length..].TrimStart(Path.DirectorySeparatorChar));
+        }
+        catch (IOException) { return root; } // The drive behind the link is not there.
     }
 }

@@ -146,10 +146,33 @@ public sealed class GlobalHotkeyService : IDisposable
 
     public IReadOnlyCollection<GlobalHotkeyCommand> RegisteredCommands => _idsByCommand.Keys;
 
+    /// <summary>
+    /// Whether every shortcut is handed back to Windows and the other programs, as <see cref="SetPaused"/>
+    /// asked. Never saved: a new start has the shortcuts on.
+    /// </summary>
+    public bool IsPaused { get; private set; }
+
     /// <summary>Commands claimed ahead of another program's registered shortcut.</summary>
     public IReadOnlyCollection<GlobalHotkeyCommand> OverriddenCommands => _overriddenCommands;
 
     public Hotkey? GetAssigned(GlobalHotkeyCommand command) => (_suspended ?? _assignedByCommand).GetValueOrDefault(command);
+
+    /// <summary>
+    /// Whether every shortcut and exception of <paramref name="settings"/> is already in effect, so
+    /// <see cref="Reconfigure"/> would only release and claim the same set. A chord that could not be
+    /// registered is not in effect: saving any setting tries it again.
+    /// </summary>
+    public bool IsInEffect(HotkeySettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (!_initialized || _failures.Count > 0 || settings.ForceCoreShortcuts != _forceCoreShortcuts) return false;
+        string[] excluded = HotkeySettings.TryParseExcludedPrograms(settings.ExcludedPrograms, out string[] parsed) ? parsed : [];
+        if (!excluded.SequenceEqual(_excludedPrograms, StringComparer.OrdinalIgnoreCase)) return false;
+        Dictionary<GlobalHotkeyCommand, Hotkey> current = _suspended ?? _assignedByCommand;
+        (GlobalHotkeyCommand Command, Hotkey Hotkey)[] wanted = Enumerate(settings).Where(entry => entry.Hotkey.IsAssigned).ToArray();
+        return wanted.Length == current.Count
+            && wanted.All(entry => current.GetValueOrDefault(entry.Command) == entry.Hotkey);
+    }
 
     public bool CanRegister(Hotkey hotkey)
     {
@@ -182,6 +205,17 @@ public sealed class GlobalHotkeyService : IDisposable
         UpdateExclusions(settings);
     }
 
+    /// <summary>
+    /// Releases every shortcut, the ones claimed ahead of another program included, until this is called
+    /// again. Resuming records in <see cref="Failures"/> a chord another program took in the meantime.
+    /// </summary>
+    public void SetPaused(bool paused)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        IsPaused = paused;
+        RefreshSuspension();
+    }
+
     private void UpdateExclusions(HotkeySettings settings)
     {
         if (!HotkeySettings.TryParseExcludedPrograms(settings.ExcludedPrograms, out _excludedPrograms))
@@ -190,20 +224,20 @@ public sealed class GlobalHotkeyService : IDisposable
         {
             _foreground?.Dispose();
             _foreground = null;
-            return;
         }
-        _foreground ??= ObserveForeground(RefreshForeground);
-        RefreshForeground();
+        else _foreground ??= ObserveForeground(RefreshSuspension);
+        RefreshSuspension();
     }
 
-    private void RefreshForeground()
+    private void RefreshSuspension()
     {
-        if (_disposed || _excludedPrograms.Length == 0) return;
-        bool excluded = ReadForegroundProgram() is { } name && _excludedPrograms.Contains(name, StringComparer.OrdinalIgnoreCase);
-        if (excluded == (_suspended is not null)) return;
+        if (_disposed) return;
+        bool suspend = IsPaused || _excludedPrograms.Length > 0
+            && ReadForegroundProgram() is { } name && _excludedPrograms.Contains(name, StringComparer.OrdinalIgnoreCase);
+        if (suspend == (_suspended is not null)) return;
         // Ignoring WM_HOTKEY would still eat the key. Release both the OS
-        // registrations and any priority claims for the duration of the exception.
-        if (excluded)
+        // registrations and any priority claims for the duration of the pause.
+        if (suspend)
         {
             _suspended = new(_assignedByCommand);
             ReleaseRegistrations();
@@ -307,7 +341,7 @@ public sealed class GlobalHotkeyService : IDisposable
             }
         }
 
-        RefreshForeground();
+        RefreshSuspension();
         _log.LogWarning(
             "Hotkey reconfigure rolled back: {Count} collision(s); previous set restored",
             failures.Count);
@@ -426,7 +460,7 @@ public sealed class GlobalHotkeyService : IDisposable
         }
 
         int id = unchecked((int)e.WParam.ToInt64());
-        if (_foreground is not null && _commandsById.ContainsKey(id)) RefreshForeground();
+        if (_foreground is not null && _commandsById.ContainsKey(id)) RefreshSuspension();
         if (!_commandsById.TryGetValue(id, out GlobalHotkeyCommand command))
         {
             return;

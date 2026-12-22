@@ -15,6 +15,7 @@ internal sealed partial class GalleryVideoPlayerWindow
 {
     private readonly Button _saveFrameButton = new() { Name = "PlayerSaveFrame", Margin = new Thickness(0, 0, 8, 0) };
     private readonly Button _showFrameButton = new() { Name = "PlayerShowFrame", Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 8, 0) };
+    private readonly Button _pinFrameButton = new() { Name = "PlayerPinFrame", Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 8, 0) };
     private readonly TextBlock _saveFrameText = new();
     private VideoFrameCaptureService? _frameCaptureService;
     private Action<Guid>? _showFrameInLibrary;
@@ -33,6 +34,8 @@ internal sealed partial class GalleryVideoPlayerWindow
     private long _frameSeekVersion;
     private bool _frameSeekFailed;
     private bool _resumeAfterFrameSeek;
+    private bool _frameScrubbing;
+    private bool _resumeAfterScrub;
     private double? _framePresentedPositionMs;
 
     internal Func<MediaElement, IVideoPreviewEngine>? FrameSeekEngineFactoryForTest { get; set; }
@@ -48,6 +51,8 @@ internal sealed partial class GalleryVideoPlayerWindow
         _frameSeekPending = false;
         _frameSeekFailed = false;
         _resumeAfterFrameSeek = false;
+        _frameScrubbing = false;
+        _resumeAfterScrub = false;
         _framePresentedPositionMs = null;
     }
 
@@ -60,7 +65,12 @@ internal sealed partial class GalleryVideoPlayerWindow
 
     private void RequestFrameSeek(double targetMs)
     {
-        bool resume = _frameSeekPending ? _resumeAfterFrameSeek : _playing;
+        bool resume = _frameScrubbing ? _resumeAfterScrub : _frameSeekPending ? _resumeAfterFrameSeek : _playing;
+        RequestFrameSeekAndResume(targetMs, resume);
+    }
+
+    private void RequestFrameSeekAndResume(double targetMs, bool resume)
+    {
         _frameSeekCts?.Cancel();
         var cancellation = new CancellationTokenSource();
         _frameSeekCts = cancellation;
@@ -99,10 +109,12 @@ internal sealed partial class GalleryVideoPlayerWindow
             cancellation.Token.ThrowIfCancellationRequested();
             if (_frameClosed || version != _frameSeekVersion) return;
             _framePresentedPositionMs = targetMs;
+            _playbackEnded = false;
             _frameSeekPending = false;
             UpdateFrameCaptureState();
             UpdatePosition();
-            SetPlayback(_resumeAfterFrameSeek);
+            if (_frameScrubbing) SetStatusPlaying(_resumeAfterScrub);
+            else SetPlayback(_resumeAfterFrameSeek);
         }
         catch (OperationCanceledException) { }
         catch (Exception error)
@@ -153,7 +165,12 @@ internal sealed partial class GalleryVideoPlayerWindow
         _showFrameButton.Content = UiText.Get("VideoFrame_ShowInLibrary");
         _showFrameButton.SetResourceReference(StyleProperty, "Button.Ghost");
         _showFrameButton.Click += (_, _) => { if (_lastFrameId is { } id) _showFrameInLibrary?.Invoke(id); };
+        _pinFrameButton.Content = UiText.Get("Gallery.Float");
+        _pinFrameButton.ToolTip = UiText.Get("Gallery.FloatHint");
+        _pinFrameButton.SetResourceReference(StyleProperty, "Button.Ghost");
+        _pinFrameButton.Click += async (_, _) => await PinSavedFrameAsync();
         controls.Children.Add(_saveFrameButton);
+        controls.Children.Add(_pinFrameButton);
         controls.Children.Add(_showFrameButton);
         SizeChanged += (_, _) => UpdateFrameCaptureState();
         Activated += (_, _) => UpdateFrameCaptureState();
@@ -164,7 +181,7 @@ internal sealed partial class GalleryVideoPlayerWindow
     }
 
     private bool CanSaveCurrentFrame => _mediaReady && !_frameClosed && !_frameCaptureRunning
-        && !_frameSeekPending && !_frameSeekFailed && !_seek.IsMouseCaptureWithin && !_frameBuffering
+        && !_frameSeekPending && !_frameSeekFailed && !_frameScrubbing && !_seek.IsMouseCaptureWithin && !_frameBuffering
         && _frameCaptureService?.CanCapture(_videoId, _frameSourceRevision) == true;
 
     private void UpdateFrameCaptureState()
@@ -173,12 +190,27 @@ internal sealed partial class GalleryVideoPlayerWindow
         _saveFrameText.Text = UiText.Get(ActualWidth is > 0 and < 680 ? "VideoFrame_SaveShort" : "VideoFrame_Save");
     }
 
+    internal ModifierKeys? KeyModifiersForTest { get; set; }
+
     internal bool HandleFrameShortcut(Key key, ModifierKeys modifiers, IInputElement? focusedElement, bool isRepeat = false)
     {
         if (key != Key.S || modifiers != ModifierKeys.Shift || isRepeat
             || focusedElement is TextBoxBase or PasswordBox || !CanSaveCurrentFrame) return false;
         _ = SaveCurrentFrameAsync();
         return true;
+    }
+
+    private async Task PinSavedFrameAsync()
+    {
+        if (_lastFrameId is not { } id || _frameCaptureService is not { } frames) return;
+        _pinFrameButton.IsEnabled = false;
+        try { await frames.PinAsync(id); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _log?.LogWarning(ex, "Could not pin the saved frame {Id}", id);
+            if (!_frameClosed && _lastFrameId == id) KoreanWordWrap.Show(_status, UiText.Get("Gallery.FloatFailed"));
+        }
+        finally { _pinFrameButton.IsEnabled = true; }
     }
 
     internal async Task<CaptureRecord?> SaveCurrentFrameAsync()
@@ -196,7 +228,7 @@ internal sealed partial class GalleryVideoPlayerWindow
         _seek.IsEnabled = false;
         UpdateFrameCaptureState();
         KoreanWordWrap.Show(_status, UiText.Get("VideoFrame_Saving"));
-        _showFrameButton.Visibility = Visibility.Collapsed;
+        _showFrameButton.Visibility = _pinFrameButton.Visibility = Visibility.Collapsed;
         using var cancellation = new CancellationTokenSource();
         _frameCaptureCts = cancellation;
         try
@@ -207,6 +239,7 @@ internal sealed partial class GalleryVideoPlayerWindow
                 _lastFrameId = saved.Id;
                 KoreanWordWrap.Show(_status, UiText.Format("VideoFrame_Saved", saved.Title));
                 _showFrameButton.Visibility = _showFrameInLibrary is null ? Visibility.Collapsed : Visibility.Visible;
+                _pinFrameButton.Visibility = service.PinImage is null ? Visibility.Collapsed : Visibility.Visible;
             }
             return saved;
         }

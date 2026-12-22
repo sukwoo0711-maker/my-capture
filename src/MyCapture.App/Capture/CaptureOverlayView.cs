@@ -200,6 +200,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     private PointD? _drawnAnchor;
     private bool _drawnPrecision;
     private PointD? _drawnPointer;
+    private bool _drawnOverPlaced;
     private PointD? _drawnMagnifierPointer;
     private bool _drawnMagnifierMouseOver;
     private bool _guideGeometryReady;
@@ -583,7 +584,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
 
     private void OnModeChanged()
     {
-        Cursor = _scrollMode ? Cursors.ScrollNS : Cursors.Cross;
+        Cursor = _scrollMode ? Cursors.ScrollNS : OverPlaced ? Cursors.SizeAll : Cursors.Cross;
         // The colour mode never highlights a window; leaving it shows the one under the pointer again.
         if (_pointerInitialized) RefreshHover(_cursorPixel.Offset(_screenBounds.Left, _screenBounds.Top));
         _modeBar?.ShowMode(Mode, _windowSelected);
@@ -646,7 +647,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         _startGuide = null;
         _modeBarBounds = null;
         ReleaseFreeformPreview();
-        _frame = null;
+        _frame = _otherFrame = null;
         _magnifierCrop = null;
         _lastSample = null;
         foreach (DrawingVisual visual in _visuals.OfType<DrawingVisual>())
@@ -747,6 +748,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             DismissStartGuide();
         }
         if (RefreshHover(target)) changed = true;
+        if (_placed) ShowMoveCursor();
         if (changed) QueueFeedback();
         return ClampEdgePoint(local);
     }
@@ -1183,6 +1185,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             _selection = _interaction == InteractionMode.Create
                 ? SelectionRatios.FitDrag(_dragAnchor, ClampEdgePoint(UpdatePointer()), FrameBounds, ratio, EvenSelection)
                 : RefitSelection(current, ratio);
+            if (_interaction == InteractionMode.Move) Grip(ClampEdgePoint(UpdatePointer()), _selection.Value);
         }
 
         ShowToast(UiText.Format("CaptureRatio_Changed", CaptureModeBar.RatioName(ratio)), FeedbackKind.Echo, RatioActivity);
@@ -1222,12 +1225,8 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         if (_ended || _released || _copyingColor || !RatioAvailable) return false;
         CaptureGuideArea monitor = CaptureModeBarLayout.ChooseArea(_monitors ??= ReadMonitors(), ReadCursor(), _screenBounds);
         if (SelectionRatios.PlaceFixed(size, monitor.Bounds, FrameBounds, EvenSelection) is not { } placed) return false;
-        ResetRefitCycle();
-        _selection = placed;
-        _selectedWindow = null;
-        ClearHover();
+        Place(placed);
         ShowToast(UiText.Get("CaptureRatio_FixedHint"), FeedbackKind.Result, RatioActivity);
-        QueueFeedback();
         return true;
     }
 
@@ -1410,11 +1409,13 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         UpdateStartingGuides(rebuild);
         // Over the mode bar the pointer is an ordinary arrow: no crosshair, guides or magnifier.
         PointD? pointer = _pointerInitialized && !_ended && !_pointerOverBar ? _cursorPixel : null;
-        if (rebuild || _drawnPointer != pointer)
+        bool overPlaced = OverPlaced;
+        if (rebuild || _drawnPointer != pointer || _drawnOverPlaced != overPlaced)
         {
             _drawnPointer = pointer;
+            _drawnOverPlaced = overPlaced;
             using DrawingContext dc = _pointerVisual.RenderOpen();
-            if (pointer.HasValue) DrawPointerFeedback(dc, anchor: false);
+            if (pointer.HasValue && !overPlaced) DrawPointerFeedback(dc, anchor: false);
         }
         bool mouseOver = PointerInside;
         bool magnifierOn = ShowsMagnifier;
@@ -2274,6 +2275,11 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             AppendFreeformPoint(rawPixel, filter: true);
             return;
         }
+        if (_interaction == InteractionMode.Move)
+        {
+            MovePlaced(ClampEdgePoint(rawPixel));
+            return;
+        }
         RectD? previous = _selection;
 
         if (_interaction == InteractionMode.Create)
@@ -2352,6 +2358,12 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         }
         PointD point = ClampEdgePoint(rawPoint);
         _cursorPixel = ClampSamplePoint(rawPoint);
+        if (PickUpPlaced(point))
+        {
+            if (capture) _ = Mouse.Capture(this);
+            return true;
+        }
+        _placed = false;
         _dragAnchor = point;
         _elements?.Stop();
         _selectedWindow = null;
@@ -2383,6 +2395,16 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             if (releaseCapture && IsMouseCaptured) Mouse.Capture(null);
             if (_scrollMode) RequestScroll(press, _dragBeyondClick ||
                 !WindowDetectHitTest.IsClick(press, released, ClickThresholdX, ClickThresholdY) ? released : null);
+            return true;
+        }
+        if (_interaction == InteractionMode.Move && !_ended)
+        {
+            // The region stays where it is let go, still waiting for Enter.
+            MovePlaced(ClampEdgePoint(UpdatePointer(input)));
+            _interaction = InteractionMode.None;
+            if (releaseCapture) Mouse.Capture(null);
+            ShowMoveCursor();
+            QueueFeedback();
             return true;
         }
         if (_interaction != InteractionMode.Create || _ended)
@@ -2518,6 +2540,8 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
                 return;
             case Key.A when !_freeformMode && !_scrollMode && modifiers.HasFlag(ModifierKeys.Control):
                 ResetRefitCycle();
+                _placed = false;
+                ShowMoveCursor();
                 _selection = FrameBounds;
                 _selectedWindow = null;
                 ClearHover();
@@ -2541,16 +2565,29 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
                 TextCaptureMode = !TextCaptureMode;
                 e.Handled = true;
                 return;
+            case Key.M when PointerChoiceAvailable && IsPlainOrShift(modifiers):
+                TogglePointerInCapture();
+                e.Handled = true;
+                return;
             // Plain R only, like C and T: Shift may be held for precision, Ctrl/Alt chords stay untouched.
             case Key.R when RatioAvailable && IsPlainOrShift(modifiers):
                 SelectRatio(SelectionRatios.Next(_selectionRatio));
+                e.Handled = true;
+                return;
+            case Key.OemComma or Key.OemPeriod when RecentRegionsAvailable && IsPlainOrShift(modifiers):
+                SelectRecentRegion(older: key == Key.OemComma);
+                e.Handled = true;
+                return;
+            case Key.OemOpenBrackets or Key.OemCloseBrackets when !modifiers.HasFlag(ModifierKeys.Alt)
+                && Mode is CaptureSelectorMode.Capture or CaptureSelectorMode.Text:
+                InflateSelection(grow: key == Key.OemCloseBrackets, modifiers);
                 e.Handled = true;
                 return;
             case Key.Left:
             case Key.Right:
             case Key.Up:
             case Key.Down:
-                NudgeSelection(e.Key, modifiers);
+                PressArrow(key, modifiers);
                 e.Handled = true;
                 return;
         }
@@ -2572,6 +2609,11 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     {
         base.OnLostMouseCapture(e);
         _precisionPointer.Reset();
+        if (_interaction == InteractionMode.Move && !_ended)
+        {
+            _interaction = InteractionMode.None;
+            QueueFeedback();
+        }
         if (_interaction == InteractionMode.Create && !_ended)
         {
             if (_freeformMode) { DiscardFreeform(); return; }
@@ -2606,7 +2648,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             return;
         }
 
-        double step = modifiers.HasFlag(ModifierKeys.Control) ? 10 : 1;
+        double step = Step(modifiers);
         bool resize = modifiers.HasFlag(ModifierKeys.Shift);
         ResetRefitCycle();
         _selectedWindow = null;
@@ -2651,7 +2693,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     {
         if (_textCaptureMode || _scrollMode || RecordingSelection) return;
         if (_freeformMode) { CompleteFreeform(pinRequested: true); return; }
-        ConfirmSelection(wholeMonitor: false, pinRequested: true);
+        ConfirmHoveredOrSelected(pinRequested: true);
     }
 
     private void ConfirmSelection(bool wholeMonitor, bool pinRequested = false)
@@ -2813,6 +2855,28 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         _magnifierCropY = -1;
         _lastSample = null;
         QueueFeedback();
+    }
+
+    // The same screen with the pointer the other way round, once the key has asked for it.
+    private FrozenFrame? _otherFrame;
+
+    /// <summary>A recording, a scrolling capture and a colour have no pointer to choose.</summary>
+    internal bool PointerChoiceAvailable => !RecordingSelection && !_colorPickMode && !_scrollMode;
+
+    /// <summary>Puts the mouse pointer into this capture or takes it out. The setting keeps its value.</summary>
+    internal void TogglePointerInCapture()
+    {
+        if (_ended || _copyingColor || _frame is not { } frame) return;
+        if (frame.Cursor is null)
+        {
+            ShowToast(UiText.Get("CapturePointer_None"), FeedbackKind.Result, "MyCapture.Capture.Pointer");
+            return;
+        }
+        FrozenFrame shown = _otherFrame ?? frame.WithCursorToggled();
+        _otherFrame = frame;
+        AttachFrame(shown);
+        ShowToast(UiText.Get(shown.ShowsCursor ? "CapturePointer_Shown" : "CapturePointer_Hidden"), FeedbackKind.Echo,
+            "MyCapture.Capture.Pointer");
     }
 
     private void UpdateMagnifier()
@@ -3007,6 +3071,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     {
         None,
         Create,
+        Move,
     }
 }
 

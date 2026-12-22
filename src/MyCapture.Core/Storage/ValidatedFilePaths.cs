@@ -23,7 +23,10 @@ public static class ValidatedFilePaths
     /// <summary>Creates a GUID-isolated fixture directory below the OS temporary directory.</summary>
     public static string CreateTemporaryDirectory() => CreateTemporaryDirectory(Path.GetTempPath());
 
-    internal static string CreateTemporaryDirectory(string temporaryRoot)
+    /// <summary>Resolves the OS temp location before validating app-owned subdirectories.</summary>
+    public static string SystemTemporaryRoot() => ResolveTemporaryRoot(Path.GetTempPath());
+
+    private static string ResolveTemporaryRoot(string temporaryRoot)
     {
         // The OS-selected temp root may itself be redirected. Resolve that trusted
         // location before applying the strict fixture policy to our own descendants.
@@ -34,7 +37,12 @@ public static class ValidatedFilePaths
             var directory = new DirectoryInfo(Path.Combine(resolved, segment));
             resolved = directory.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? directory.FullName;
         }
-        string root = CreateDirectory(Path.Combine(resolved, "MyCapture", "Diagnostics"));
+        return resolved;
+    }
+
+    internal static string CreateTemporaryDirectory(string temporaryRoot)
+    {
+        string root = CreateDirectory(Path.Combine(ResolveTemporaryRoot(temporaryRoot), "MyCapture", "Diagnostics"));
         string path = Path.GetFullPath(Path.Combine(root, Guid.NewGuid().ToString("N")));
         if (!IsWithinRoot(root, path) || !IsPlainDirectory(path))
             throw new IOException("The temporary directory escaped its approved root.");

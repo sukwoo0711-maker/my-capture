@@ -28,11 +28,7 @@ public partial class App
         _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(RequestEditorPrewarm));
     }
 
-    private bool EditorPrewarmBusy() =>
-        _overlay?.IsActive == true || _recorder?.IsActive == true || _recorder?.HasRecordingSession == true
-        || _preparingAdvancedCapture || _overlay?.IsCountingDown == true || _scrollCancellation is not null
-        || _textCaptureCancellation is not null || !_capturePersistenceTask.IsCompleted
-        || _preparingExit || _storeInstallationPending;
+    private bool EditorPrewarmBusy() => IsBusy(HeldBackBy.EditorPrewarm);
 
     private bool EditorPrewarmStopped() =>
         _imageEditorOpened || _shutdownRequested || Dispatcher.HasShutdownStarted
@@ -46,8 +42,7 @@ public partial class App
             if (await AnnotationEditorPrewarm.RunAtIdleAsync(() =>
                 EditorPrewarmStopped() || EditorPrewarmBusy() || _editorPrewarmGallery?.IsVisible == true))
                 timing?.Complete();
-            else
-                _editorPrewarm?.Interrupted();
+            else _editorPrewarm?.Interrupted();
         }
         catch (Exception ex) { _log?.LogDebug(ex, "Image editor prewarm failed"); }
     }

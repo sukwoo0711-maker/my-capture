@@ -104,7 +104,7 @@ internal sealed class PinImageEdit : IDisposable
                 Context?.Record.SourceWindowTitle ?? string.Empty, string.Empty,
                 sourcePageUrl: string.IsNullOrEmpty(_sourcePageUrl) ? _source.Url : _sourcePageUrl,
                 sourceDetails: CaptureSourceDetails.Create(_source.AppName, _source.AppExecutablePath,
-                    _source.DocumentPath, _source.AppUserModelId));
+                    _source.DocumentPath, _source.AppUserModelId, documentPlace: _source.DocumentPlace));
         return _commit.CommitAsync(Record, result, _session, PublishCopyAsync, namingRecord: _pending);
     }
 

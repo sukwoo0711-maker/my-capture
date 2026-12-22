@@ -60,14 +60,19 @@ internal static partial class GalleryExportFiles
         cancellationToken.ThrowIfCancellationRequested();
     }
 
-    internal static void WriteStreamNew(string destination, Action<Stream> write, CancellationToken cancellationToken = default)
+    /// <param name="replace">
+    /// True only for a file the save dialog has just asked about replacing. The new file is still written
+    /// beside it first and takes its place in one step, so a failed or cancelled export leaves it as it was.
+    /// </param>
+    internal static void WriteStreamNew(string destination, Action<Stream> write, CancellationToken cancellationToken = default,
+        bool replace = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         // Validate even the user-selected final component before entering native path syntax.
         string target = Child(Path.GetDirectoryName(Path.GetFullPath(destination))!, Path.GetFileName(destination));
         string parent = Path.GetDirectoryName(target)!;
         using DirectoryLease parents = DirectoryLease.Open(parent, create: false);
-        if (File.Exists(target) || Directory.Exists(target))
+        if ((File.Exists(target) && !replace) || Directory.Exists(target))
             throw new IOException("Choose a new archive filename.", new System.ComponentModel.Win32Exception(183));
         string stage = Child(parent, $".mycapture-folder-{Guid.NewGuid():N}.zip.partial");
         using SafeFileHandle handle = OpenRegularFile(stage, 0x40000000 | DeleteAccess, CreateNew);
@@ -81,7 +86,7 @@ internal static partial class GalleryExportFiles
             cancellationToken.ThrowIfCancellationRequested();
             // Keep the same validated file handle through atomic publication. Reopening a
             // path for File.Move conflicts with the pinned directory share contract.
-            RenameNew(handle, Path.GetFileName(target));
+            Rename(handle, target, replace);
             published = true;
         }
         finally
@@ -92,28 +97,54 @@ internal static partial class GalleryExportFiles
                 string identity = $"{info.VolumeSerialNumber:X8}:{info.FileIndexHigh:X8}{info.FileIndexLow:X8}";
                 output.Dispose();
                 handle.Dispose();
-                try { MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(stage, identity); }
-                catch (IOException) { } // Preserve the staging file if it cannot be recycled.
+                try { MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(stage, identity); }
+                catch (IOException) { } // The staging file stays if it cannot be deleted.
             }
         }
     }
 
-    private static void RenameNew(SafeFileHandle file, string targetName)
+    /// <summary>
+    /// Moves a finished temporary file into the place the save dialog named. A file that is there is replaced
+    /// only with <paramref name="replace"/>; one that another program has open is reported as in use.
+    /// </summary>
+    internal static void Publish(string stage, string target, bool replace)
     {
-        byte[] name = System.Text.Encoding.Unicode.GetBytes(targetName);
+        try { File.Move(stage, target, overwrite: replace); }
+        catch (UnauthorizedAccessException) when (replace && IsOpenElsewhere(target))
+        {
+            throw new IOException("The chosen file is open in another program.", unchecked((int)0x80070020));
+        }
+    }
+
+    /// <summary>
+    /// Windows refuses to replace an open file with "access denied", which reads as a permission problem. Asking
+    /// for the file itself tells the two apart: only a missing permission is still denied.
+    /// </summary>
+    private static bool IsOpenElsewhere(string target)
+    {
+        using SafeFileHandle probe = CreateFileW(NativePath(target), DeleteAccess, 7 /* read/write/delete */, IntPtr.Zero,
+            OpenExisting, OpenReparsePoint, IntPtr.Zero);
+        return !probe.IsInvalid || Marshal.GetLastWin32Error() is 32;
+    }
+
+    private static void Rename(SafeFileHandle file, string target, bool replace)
+    {
+        byte[] name = System.Text.Encoding.Unicode.GetBytes(Path.GetFileName(target));
         // FILE_RENAME_INFORMATION: flags, pointer-aligned root, length, UTF-16 name.
         int lengthOffset = (IntPtr.Size == 8 ? 8 : 4) + IntPtr.Size;
         int nameOffset = lengthOffset + sizeof(int);
         byte[] information = new byte[nameOffset + name.Length + IntPtr.Size];
+        information[0] = replace ? (byte)1 : (byte)0; // ReplaceIfExists
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(information.AsSpan(lengthOffset), name.Length);
         name.CopyTo(information, nameOffset);
         // A single name with RootDirectory=null renames within this file's existing
-        // directory. Keep its parent pinned and retain ordinary no-replacement semantics.
+        // directory. Keep its parent pinned; an existing file is replaced only when that was asked.
         // https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information
         int status = NtSetInformationFile(file, out _, information, (uint)information.Length, 10);
-        if (status != 0)
-            throw new IOException("Could not publish a completed archive.",
-                new System.ComponentModel.Win32Exception(unchecked((int)RtlNtStatusToDosError(status))));
+        if (status == 0) return;
+        int error = unchecked((int)RtlNtStatusToDosError(status));
+        if (replace && error == 5) error = IsOpenElsewhere(target) ? 32 : 5;
+        throw new IOException("Could not publish a completed archive.", new System.ComponentModel.Win32Exception(error));
     }
 
     internal static void DeleteFolderBatchBestEffort(string batchRoot, DateTimeOffset? cutoff = null)
@@ -125,17 +156,18 @@ internal static partial class GalleryExportFiles
         DeleteTreeContentsBestEffort(batchRoot, cutoff);
     }
 
-    private static void DeleteTreeContentsBestEffort(string root, DateTimeOffset? cutoff = null)
+    // The batch's own age decides about the whole tree, except for a file a program has saved into since.
+    private static void DeleteTreeContentsBestEffort(string root, DateTimeOffset? cutoff, bool expired = false)
     {
         try
         {
             using (DirectoryLease current = DirectoryLease.Open(root, create: false))
             {
-                if (cutoff is { } expiry && Directory.GetLastWriteTimeUtc(root) >= expiry.UtcDateTime) return;
+                if (!expired && cutoff is { } expiry && Directory.GetLastWriteTimeUtc(root) >= expiry.UtcDateTime) return;
                 foreach (string file in Directory.EnumerateFiles(root))
-                    DeleteBestEffort(WithinRoot(root, file));
+                    RemoveCopyBestEffort(WithinRoot(root, file), cutoff, batchExpired: true);
                 foreach (string directory in Directory.EnumerateDirectories(root))
-                    DeleteTreeContentsBestEffort(WithinRoot(root, directory));
+                    DeleteTreeContentsBestEffort(WithinRoot(root, directory), cutoff, expired: true);
             }
             DeleteEmptyDirectoryBestEffort(root);
         }
@@ -156,7 +188,7 @@ internal static partial class GalleryExportFiles
             FileInformation info = Information(directory);
             string identity = $"{info.VolumeSerialNumber:X8}:{info.FileIndexHigh:X8}{info.FileIndexLow:X8}";
             directory.Dispose();
-            MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(path, expectedIdentity: identity);
+            MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(path, expectedIdentity: identity);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }

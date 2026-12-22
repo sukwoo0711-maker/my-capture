@@ -3,8 +3,14 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using Microsoft.Extensions.Logging.Abstractions;
+using MyCapture.App.Pinning;
 using MyCapture.App.Themes;
+using MyCapture.Core.Capture;
 using MyCapture.Core.Localization;
+using MyCapture.Core.Pin;
+using MyCapture.Core.Primitives;
 using MyCapture.Core.Settings;
 using Xunit;
 
@@ -38,6 +44,10 @@ public sealed class ShortcutHelpSearchTests
             ("Shortcuts.Search", "Ctrl+F"), ("Folder410.NewFolder", "Ctrl+Shift+N"),
             ("Shortcuts.Back", "Backspace / Alt+←"), ("Shortcuts.Forward", "Alt+→"), ("Shortcuts.Parent", "Alt+↑"), ("Shortcuts.SelectAll", "Ctrl+A"),
             ("Shortcuts.MouseNavigation", UiText.Get("Shortcuts.MouseButtons")), ("Shortcuts.LibraryDrag", UiText.Get("Shortcuts.Drag")),
+            ("Shortcuts.PreviewBrowse", "← / →"), ("Shortcuts.PreviewEdit", "E"), ("Shortcuts.PreviewPin", "P / F3"), ("Shortcuts.PreviewCopy", "Ctrl+C"),
+            ("Shortcuts.PreviewZoom", "Ctrl++ / Ctrl+−"), ("Shortcuts.PreviewFit", "Ctrl+0"), ("Shortcuts.PreviewActual", "Ctrl+1"),
+            ("Shortcuts.PreviewClose", "Esc / Space"), ("Shortcuts.CompareSwap", "Ctrl+Shift+S"), ("Shortcuts.CompareDivider", "← / →"),
+            ("Shortcuts.CompareClose", "Esc"), ("Shortcuts.OcrCopy", "Ctrl+C"), ("Shortcuts.OcrExport", "Ctrl+S"), ("Shortcuts.OcrClose", "Esc"),
         ];
         Assert.Equal(expected.Select(entry => UiText.Get(entry.Label)), rows.Select(ShortcutHelpRowAssertions.Title));
         Assert.Equal(expected.Select(entry => entry.Shortcut), rows.Select(row =>
@@ -46,9 +56,9 @@ public sealed class ShortcutHelpSearchTests
         view.Search.Text = category;
         help.UpdateLayout();
         Border[] results = view.VisibleResults();
-        Assert.Equal(23, results.Length); // 21 library commands, Open Library and video Save to Library.
+        Assert.Equal(37, results.Length); // 21 library commands, 14 of its windows, Open Library and video Save to Library.
         Border[] libraryResults = results.Where(row => KoreanWordWrap.Strip(Texts(row)[1].Text) == category).ToArray();
-        Assert.Equal(21, libraryResults.Length);
+        Assert.Equal(35, libraryResults.Length);
         Assert.Equal(expected.Select(entry => UiText.Get(entry.Label)), libraryResults.Select(row => KoreanWordWrap.Strip(Texts(row)[0].Text)));
         Border[] otherResults = results.Where(row => KoreanWordWrap.Strip(Texts(row)[1].Text) != category).ToArray();
         Assert.Equal(2, otherResults.Length);
@@ -87,13 +97,13 @@ public sealed class ShortcutHelpSearchTests
     {
         view.Tabs.SelectedIndex = 0;
 
-        // F2 edits annotation text, renames a library item and selects pin text across tabs.
+        // F2 edits annotation text and a video layer, renames a library item and selects pin text across tabs.
         view.Search.Text = "F2";
         help.UpdateLayout();
         Assert.Equal(Visibility.Collapsed, view.Tabs.Visibility);
         Assert.Equal(Visibility.Visible, view.ResultsView.Visibility);
         Border[] f2Results = view.VisibleResults();
-        Assert.Equal(3, f2Results.Length);
+        Assert.Equal(4, f2Results.Length);
         Assert.Single(f2Results, row => KoreanWordWrap.Strip(Texts(row)[0].Text) == UiText.Get("Shortcuts.EditText"));
         Border folder = Assert.Single(f2Results, row => KoreanWordWrap.Strip(Texts(row)[0].Text) == UiText.Get("Folder410.Rename"));
         Assert.Equal(UiText.Get("Folder410.Rename"), KoreanWordWrap.Strip(Texts(folder)[0].Text));
@@ -103,7 +113,7 @@ public sealed class ShortcutHelpSearchTests
         Assert.Equal(new Thickness(12, 4, 12, 4), folder.Padding);
         Assert.True(folder.ActualHeight >= 36, $"A result row is {folder.ActualHeight} high.");
         Assert.Equal(Visibility.Visible, view.Count.Visibility);
-        Assert.Equal(UiText.Format("Help.SearchCount", 3), view.Count.Text);
+        Assert.Equal(UiText.Format("Help.SearchCount", 4), view.Count.Text);
         Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(view.Count));
         Border selection = Assert.Single(f2Results, row => KoreanWordWrap.Strip(Texts(row)[0].Text) == UiText.Get("Pin_SelectText"));
         Assert.Equal(UiText.Get("Text_33EFD44366A7"), KoreanWordWrap.Strip(Texts(selection)[1].Text));
@@ -114,22 +124,25 @@ public sealed class ShortcutHelpSearchTests
         Assert.Single(view.VisibleResults());
         Assert.Equal(UiText.Format("Help.SearchCountOne", 1), view.Count.Text);
 
-        // Ctrl+C covers the editor, library, the pin and the quick-access alias; the pin's original-text row
-        // is Ctrl+double-click only, because Ctrl+C also copies the image.
+        // Ctrl+C covers the editor, library, its preview, the text recognition window, the pin and the quick-access alias; the
+        // pin's original-text row is Ctrl+double-click only, because Ctrl+C also copies the image.
         view.Search.Text = "Ctrl+C";
         Border[] copies = view.VisibleResults();
-        Assert.Equal(4, copies.Length);
-        Assert.Equal(new[] { UiText.Get("Help.Annotation"), UiText.Get("Workspace.Library"), UiText.Get("Text_33EFD44366A7"),
-            UiText.Get("Help.QuickAccess") }, copies.Select(row => KoreanWordWrap.Strip(Texts(row)[1].Text)));
-        Assert.All(copies.Take(3), row => Assert.Contains(FirstRunWelcomeTests.Descendants(row).OfType<WrapPanel>(),
+        Assert.Equal(6, copies.Length);
+        Assert.Equal(new[] { UiText.Get("Help.Annotation"), UiText.Get("Workspace.Library"), UiText.Get("Workspace.Library"),
+            UiText.Get("Workspace.Library"), UiText.Get("Text_33EFD44366A7"), UiText.Get("Help.QuickAccess") },
+            copies.Select(row => KoreanWordWrap.Strip(Texts(row)[1].Text)));
+        Assert.All(copies.Take(5), row => Assert.Contains(FirstRunWelcomeTests.Descendants(row).OfType<WrapPanel>(),
             keys => AutomationProperties.GetName(keys) == "Ctrl+C"));
-        Assert.Contains(FirstRunWelcomeTests.Descendants(copies[3]).OfType<WrapPanel>(),
+        Assert.Contains(FirstRunWelcomeTests.Descendants(copies[5]).OfType<WrapPanel>(),
             keys => AutomationProperties.GetName(keys) == "C / Ctrl+C");
-        Assert.Equal(UiText.Format("Help.SearchCount", 4), view.Count.Text);
+        Assert.Equal(UiText.Format("Help.SearchCount", 6), view.Count.Text);
 
         // A category name finds its commands too.
         view.Search.Text = UiText.Get("Help.Video");
-        Assert.Equal(8, view.VisibleResults().Length);
+        Assert.Equal(21, view.VisibleResults().Length);
+        Assert.Contains(view.VisibleResults(), row =>
+            KoreanWordWrap.Strip(Texts(row)[0].Text) == UiText.Get("PlaybackAudio_Toggle"));
 
         // Only spaces is no search: the tabs stay.
         view.Search.Text = "   ";
@@ -165,6 +178,91 @@ public sealed class ShortcutHelpSearchTests
         Assert.True(index >= 0 && index + 1 < rows.Length);
         Assert.Equal(UiText.Get("Pin_SelectText"), ShortcutHelpRowAssertions.Title(rows[index + 1]));
         Assert.Equal("F2", ShortcutHelpRowAssertions.Keys(rows[index + 1]));
+    });
+
+    [Theory]
+    [InlineData("ko-KR", "불투명도")]
+    [InlineData("ko-KR", "투명도")]
+    [InlineData("ko-KR", "반투명")]
+    [InlineData("en-US", "opacity")]
+    [InlineData("en-US", "transparency")]
+    [InlineData("en-US", "see-through")]
+    public void PinOpacityIsFoundByTheNamesPeopleUse(string language, string query) => WithHelp((_, view) =>
+    {
+        view.Search.Text = query;
+        Border opacity = Assert.Single(view.VisibleResults(), row => KoreanWordWrap.Strip(Texts(row)[0].Text) == UiText.Get("Onboard_PinOpacity"));
+        Assert.Equal(UiText.Get("Text_33EFD44366A7"), KoreanWordWrap.Strip(Texts(opacity)[1].Text));
+        string keys = AutomationProperties.GetName(Assert.Single(FirstRunWelcomeTests.Descendants(opacity).OfType<WrapPanel>()));
+        Assert.Equal($"{UiText.Get("Pin_OpacityGesture")} / O", keys);
+        Assert.StartsWith("Ctrl+", keys);
+    }, language);
+
+    /// <summary>A key added to the pin without a row in its tab fails here, for a picture and while text is selected.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EveryPinKeyHasARow(bool selectingText) => WithHelp((_, view) =>
+    {
+        string[] shown = Keys(view, "Text_33EFD44366A7");
+        ShortcutDefinition[] documented = ShortcutCatalog.ForScope(ShortcutScope.Pin).ToArray();
+        BitmapSource image = PinCollapseTests.Image();
+        var area = new RectD(0, 0, 320, 180);
+        var manager = new PinManager(() => new PinSettings(), NullLogger.Instance);
+        var handled = new HashSet<string>();
+        PinWindow? pin = null;
+        try
+        {
+            foreach (Key key in Enum.GetValues<Key>().Distinct())
+            foreach (ModifierKeys modifiers in new[] { ModifierKeys.None, ModifierKeys.Control, ModifierKeys.Shift, ModifierKeys.Control | ModifierKeys.Shift, ModifierKeys.Alt })
+            {
+                if (pin is not { IsClosed: false }) pin = NewPin();
+                if (pin.IsTextSelectionMode != selectingText) Assert.True(pin.HandleKey(Key.F2, ModifierKeys.None));
+                if (!pin.HandleKey(key, modifiers)) continue;
+                // More modifiers than a shortcut names do the same thing, except where they are a shortcut of their own.
+                ShortcutDefinition? row = documented.Where(item => item.Key == key && (modifiers & item.Modifiers) == item.Modifiers)
+                    .MaxBy(item => item.Modifiers == modifiers);
+                Assert.True(row is not null, $"{modifiers}+{key} is not in the shortcut list.");
+                Assert.True(shown.Contains(row.Hint), $"{row.Hint} is not in the pin's help.");
+                handled.Add(row.Command);
+            }
+        }
+        finally { pin?.Close(); manager.CloseAllForExit(); }
+        Assert.Superset(new HashSet<string>(selectingText ? ["SelectText", "SelectAll", "Copy", "Save", "SaveAs", "Opacity", "Close"]
+            : ["Copy", "Edit", "Save", "SaveAs", "SelectText", "Recapture", "UndoRecapture", "Opacity", "ZoomIn", "ZoomOut", "ZoomActual",
+                "Move", "MoveFast", "Close"]), handled);
+
+        PinWindow NewPin()
+        {
+            var state = new PinViewState(320, 180, 1, 1, 0.1);
+            if (selectingText) return new PinWindow(PinContent.FromText(image, "one two", false), state, 0, 0);
+            var created = new PinWindow(PinContent.FromImage(image), state, 0, 0,
+                refreshTarget: new PinRefreshTarget(manager, new RegionHistoryEntry(area, "screen", area, 96)));
+            created.ApplyRecapture(PinContent.FromImage(image), PinContent.FromImage(image));
+            return created;
+        }
+    });
+
+    [Fact]
+    public void EveryVideoEditorCommandHasARow() => WithHelp((_, view) =>
+    {
+        string[] shown = Keys(view, "Help.Video");
+        Assert.All(ShortcutCatalog.ForScope(ShortcutScope.Video).GroupBy(item => item.Command),
+            command => Assert.True(command.Any(item => shown.Contains(item.Hint)), $"{command.Key} is not in the video editor's help."));
+    });
+
+    [Theory]
+    [InlineData(1366 / 1.25, 720 / 1.25, 660, 576)] // 1366 × 768 with the taskbar, at 125 % and 150 %.
+    [InlineData(1366 / 1.5, 720 / 1.5, 660, 480)]
+    [InlineData(1920, 1040, 660, 600)]
+    [InlineData(400, 280, 400, 280)]
+    public void TheHelpFitsTheWorkArea(double workWidth, double workHeight, double width, double height) => WithHelp((help, view) =>
+    {
+        help.FitToWorkArea(new Size(workWidth, workHeight));
+        help.UpdateLayout();
+        Assert.Equal((width, height), (help.Width, help.Height));
+        var rows = (ScrollViewer)((TabItem)view.Tabs.Items[0]).Content;
+        Assert.True(rows.ScrollableHeight > 0); // The rows that no longer fit are scrolled to.
+        Assert.InRange(rows.TranslatePoint(new Point(0, rows.ActualHeight), help).Y, 0, help.ActualHeight);
     });
 
     [Fact]
@@ -247,6 +345,14 @@ public sealed class ShortcutHelpSearchTests
     }
 
     private static TextBlock[] Texts(Border row) => FirstRunWelcomeTests.Descendants(row).OfType<TextBlock>().ToArray();
+
+    // Every shortcut the rows of one tab show, one by one.
+    private static string[] Keys(HelpView view, string category)
+    {
+        TabItem tab = Assert.Single(view.Tabs.Items.OfType<TabItem>(), item => Equals(item.Header, UiText.Get(category)));
+        return ((StackPanel)((ScrollViewer)tab.Content).Content).Children.OfType<UniformGrid>()
+            .SelectMany(row => ShortcutHelpRowAssertions.Keys(row).Split(" / ")).ToArray();
+    }
 
     private static void PressEscape(UIElement target) =>
         target.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target), 0, Key.Escape)

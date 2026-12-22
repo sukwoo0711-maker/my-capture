@@ -59,6 +59,44 @@ public sealed class RollingFileLogTests
     }
 
     [Fact]
+    public void FileLineKeepsNumbersAndTrueOrFalseByPlaceButNoTextThatLooksLikeOne()
+    {
+        string root = OwnedTestDirectory.Create("mc-file-log-numbers-");
+        try
+        {
+            using var log = new RollingFileLog(Path.Combine(root, "logs"), clock: () => FixedTime);
+            using var provider = new RollingFileLogProvider(log, () => FixedTime);
+            ILogger logger = provider.CreateLogger("MyCapture.App.App");
+            const string phone = "01012345678";
+
+            logger.LogInformation("Idle memory collection completed in {PauseMs:F2} ms", 30.918273);
+            logger.LogWarning("Moved {Count} of {Total} from {Path} ({Kept}) in {Elapsed} as {Kind} for {Id} at {Size}",
+                3, 12L, CapturePath, true, TimeSpan.FromSeconds(2), LogLevel.Error, Guid.NewGuid(), 1.5f);
+            logger.LogInformation("Call {Number} about {Title}", phone, WindowTitle);
+            logger.LogError(ThrowPrivateFailure(), "{A} {B} {C} {D} {E} {F} {G} {H} {I} {J}", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+            logger.LogInformation("Rate {Rate} of {Limit} at {Scale}", double.NaN, -0.5m, 1e30);
+            log.Dispose();
+
+            string[] lines = File.ReadAllLines(log.CurrentPath);
+            Assert.All(lines, line => Assert.True(SafeLogLine.IsWellFormed(line), line));
+            string[] values = lines.Select(line => line[(line.IndexOf(" msg=", StringComparison.Ordinal) + " msg=12345678".Length)..]).ToArray();
+            Assert.Equal(" a=30.9183", values[0]);
+            Assert.Equal(" a=3 b=12 d=true h=1.5", values[1]);
+            Assert.Equal(string.Empty, values[2]);
+            // The first eight, so that a failure with its cause still fits the grammar the bundle checks.
+            Assert.StartsWith(" a=1 b=2 c=3 d=4 e=5 f=6 g=7 h=8 ex=System.InvalidOperationException ", values[3], StringComparison.Ordinal);
+            Assert.EndsWith(" base-hresult=0x80070005", values[3], StringComparison.Ordinal);
+            Assert.Equal(" a=NaN b=-0.5 c=1E+30", values[4]);
+            string text = string.Join("\n", lines);
+            foreach (string fragment in PersonalFragments.Append(phone)) Assert.DoesNotContain(fragment, text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            OwnedTestDirectory.Delete(root);
+        }
+    }
+
+    [Fact]
     public void FilesRotateAtTheSizeCapAndOnlyTheNewestFilesRemain()
     {
         string root = OwnedTestDirectory.Create("mc-file-log-rotate-");
@@ -102,7 +140,7 @@ public sealed class RollingFileLogTests
             Assert.True(log.Flush(TimeSpan.FromSeconds(5)));
             Assert.True(File.Exists(folder));
 
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(folder);
+            global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(folder);
             now += TimeSpan.FromSeconds(31);
             log.Append(SafeLogLine.Format(now, LogLevel.Information, "MyCapture.App.App", 9, "Resumed", null));
             log.Dispose();

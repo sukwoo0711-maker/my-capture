@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using MyCapture.App.Diagnostics;
 
 namespace MyCapture.App.Themes;
@@ -19,6 +20,9 @@ internal sealed record DialogCommand(string Label, Func<string?> Run, bool Close
 internal sealed class ThemedDialog : Window
 {
     private readonly TextBlock _commandStatus;
+    private TextBlock? _repeats;
+    private int _repeatCount;
+    private DispatcherOperation? _repeatsUpdate;
 
     internal MessageBoxResult Result { get; private set; } = MessageBoxResult.Cancel;
 
@@ -105,6 +109,26 @@ internal sealed class ThemedDialog : Window
         }
         panel.Children.Add(actions);
         Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    }
+
+    /// <summary>
+    /// Says under the message how often its error came back. The line waits until nothing more urgent does,
+    /// so an error that never stops cannot keep the person from closing the dialog.
+    /// </summary>
+    internal void ShowRepeats(int count)
+    {
+        _repeatCount = count;
+        if (_repeatsUpdate?.Status == DispatcherOperationStatus.Pending) return;
+        _repeatsUpdate = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            if (_repeats is null)
+            {
+                _repeats = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, -8, 0, 20) };
+                _repeats.SetResourceReference(TextBlock.ForegroundProperty, "Text.Secondary");
+                ((Panel)_commandStatus.Parent).Children.Insert(2, _repeats);
+            }
+            KoreanWordWrap.Show(_repeats, UiText.Format("Dialog.Repeated", _repeatCount));
+        }));
     }
 
     private Button MakeButton(string label, MessageBoxResult result, bool isDefault, bool isCancel, bool? filled = null)
@@ -337,13 +361,19 @@ internal sealed class ThemedDialog : Window
                 return null;
             }, Closes: true)]);
 
+    /// <param name="opening">Receives the dialog before it opens, to keep it up to date while it is modal.</param>
     internal static void ShowUnhandled(Exception error, Action<Exception>? showThemed = null,
-        Action<string, string>? showFallback = null)
+        Action<string, string>? showFallback = null, Action<ThemedDialog>? opening = null)
     {
         try
         {
             if (showThemed is not null) showThemed(error);
-            else Present(null, CreateUnhandled(error), MessageBoxImage.Error);
+            else
+            {
+                ThemedDialog dialog = CreateUnhandled(error);
+                opening?.Invoke(dialog);
+                Present(null, dialog, MessageBoxImage.Error);
+            }
         }
         catch (Exception)
         {

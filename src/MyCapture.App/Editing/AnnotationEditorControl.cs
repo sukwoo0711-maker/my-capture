@@ -171,7 +171,7 @@ internal sealed partial class AnnotationEditorControl : Grid
     private bool _redactionInProgress;
     private CancellationTokenSource? _redactionCts;
     // Reserve the command during a pending insert as well as the actual search.
-    private bool RedactionBusy => _redactionInProgress || _redactionCts is not null;
+    internal bool RedactionBusy => _redactionInProgress || _redactionCts is not null;
 
     internal AnnotationEditorControl(FrozenFrame frame, RectD bitmapRegion, BitmapSource selectedBitmap)
         : this(
@@ -237,7 +237,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         foreach (TextAnnotation text in document.Items.OfType<TextAnnotation>())
         {
             // A repair, not an edit: older versions cut text that outgrew its box.
-            TextAnnotationLayout.GrowToText(text);
+            RepairedCaption |= TextAnnotationLayout.GrowToText(text);
         }
 
         var undo = new UndoStack();
@@ -256,6 +256,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             ? Math.Clamp(defaults.StrokeThickness, SettingsRanges.StrokeThickness.Min, SettingsRanges.StrokeThickness.Max) : 3;
         // The controller keeps the highlighter's own width within 12 to 64 and reads anything else as 12.
         _controller.HighlighterThickness = defaults.HighlighterThickness;
+        _controller.HighlighterAlpha = defaults.HighlighterAlpha;
         _controller.ApplyStrokeStyle(Enum.IsDefined(defaults.StrokeStyle) ? defaults.StrokeStyle : AnnotationStrokeStyle.Solid);
         _controller.ApplyArrowHeads(defaults.ArrowHeads);
         _controller.ApplyFillTransparency(double.IsFinite(defaults.FillTransparency) ? Math.Clamp(defaults.FillTransparency, 0, 100) : 100);
@@ -327,7 +328,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         {
             // SurfacePointerMove updates the active cursor and footprint once,
             // using the current image point without another hit test.
-            if (_advancingStrokeOrResize) return;
+            if (_advancingPointer) return;
             SyncLiveTextInk();
             RefreshPointerFeedback();
         };
@@ -360,6 +361,10 @@ internal sealed partial class AnnotationEditorControl : Grid
             RefreshPointerFeedback();
         };
 
+        IsVisibleChanged += (_, args) =>
+        {
+            if (args.NewValue is false) CommitActiveText();
+        };
         SizeChanged += (_, _) => { UpdateResponsiveLayout(); RefreshPointerFeedback(); };
 
         Loaded += (_, _) =>
@@ -453,10 +458,10 @@ internal sealed partial class AnnotationEditorControl : Grid
     /// saved to the library and, when it was, copied to the clipboard.
     /// </summary>
     /// <remarks>Called by the capture flow only after both results are known.</remarks>
-    internal void ShowCaptureReceipt(bool copiedToClipboard)
+    internal void ShowCaptureReceipt(CaptureCopyResult copied)
     {
         if (_completed || _commitInProgress) return;
-        SetStatus(UiText.Get(copiedToClipboard ? "Capture.CopiedAndSaved" : "Capture.Saved"));
+        SetStatus(copied.ReceiptText());
     }
 
     /// <summary>
@@ -670,7 +675,12 @@ internal sealed partial class AnnotationEditorControl : Grid
         if (_activeTextBox is not null)
         {
             string? command = ShortcutCatalog.Match(ShortcutScope.Annotation, key, modifiers);
-            if (command == "Cancel") { FinishActiveText(cancel: true); return true; }
+            if (command == "Cancel")
+            {
+                FinishActiveText(cancel: !_controller.IsCreatingText || _activeTextBox.Text.Length == 0);
+                return true;
+            }
+            if (command == "Copy" && _activeTextBox.SelectionLength == 0) command = "Done";
             if (command == "Done") { CommitActiveText(); Commit(EditorCommitAction.Done); return true; }
             if (command is "Save" or "SaveAs")
             {
@@ -687,6 +697,15 @@ internal sealed partial class AnnotationEditorControl : Grid
             if (key == Key.Escape) { CancelPendingCrop(); Focus(); return true; }
             if (key == Key.Enter) { ChangeCropSize(cropInput); return true; }
         }
+        if ((key == Key.Apps && modifiers == ModifierKeys.None || key == Key.F10 && modifiers == ModifierKeys.Shift)
+            && IsKeyboardFocused && !PointerBusy && _crop is null && !_pickingColor && _controller.Selected is not null)
+        {
+            CreateObjectMenu(PlacementMode.Center).IsOpen = true;
+            return true;
+        }
+        if (key == Key.Tab && modifiers is ModifierKeys.None or ModifierKeys.Shift
+            && IsKeyboardFocused && !PointerBusy && _crop is null && !_pickingColor)
+            return SelectAdjacentObject(modifiers == ModifierKeys.Shift);
         if (Keyboard.FocusedElement is ButtonBase && key is Key.Space or Key.Enter
             && modifiers == ModifierKeys.None) return false;
         if (Keyboard.FocusedElement is RangeBase && key is Key.Left or Key.Right or Key.Up or Key.Down)
@@ -808,7 +827,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             if (notifyDraft) DraftChanged?.Invoke(this, EventArgs.Empty);
         }
         _surface.PendingCrop = _crop;
-        _surface.InvalidateVisual();
+        _surface.RequestDocumentPaint(_crop?.IsDragging == true);
         UpdateCommandMode();
         if (_crop is null)
         {
@@ -912,7 +931,7 @@ internal sealed partial class AnnotationEditorControl : Grid
     }
 
     private bool _simulatingPointer;
-    private bool _advancingStrokeOrResize;
+    private bool _advancingPointer;
     private Point? _lastPointerDip;
     private bool _lastPointerShift;
     private bool _lastPointerControl;
@@ -926,12 +945,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         using var update = BatchInspectorUpdate();
         if (_completed || _commitInProgress) return false;
         _autoTrimCts?.Cancel();
-        if (_activeTextBox is not null)
-        {
-            CommitActiveText();
-            return false;
-        }
-
+        CommitActiveText();
         Focus();
         PointD image = _surface.ToImagePoint(dip);
         RememberPointer(dip, shift, control);
@@ -949,6 +963,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         if (_heldTool is { } held) held.Used = true;
 
         if (!control && !(_controller.Tool == EditorTool.Select && shift)
+            && !_controller.OnDrawingHandle(image)
             && _controller.BeginTextAtPointer(image, clickCount, shift) is { } text)
         {
             _heldTool = null;
@@ -956,7 +971,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             return true;
         }
 
-        if (!(_controller.Tool == EditorTool.Select && (shift || control)) && TryBeginEdgeCrop(image))
+        if (!(_controller.Tool == EditorTool.Select && (shift || control)) && !_controller.OnDrawingHandle(image) && TryBeginEdgeCrop(image))
         {
             RefreshPointerFeedback();
             CapturePointer();
@@ -1150,7 +1165,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         RememberPointer(dip, shift, control);
         if (_panStart is Point start)
         {
-            if (leftPressed) _surface.PanTo(_panBefore + (dip - start));
+            if (leftPressed) _surface.PanTo(_panBefore + (dip - start), dragging: true);
             else EndPan(cancel: true);
             return;
         }
@@ -1158,8 +1173,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         ConfigurePointerScale();
         if (_activeTextBox is not null)
         {
-            // Outside the box the canvas only ends the entry, so it shows the plain arrow, not
-            // the move cursor of the caption the box was opened on.
+            // Keep the arrow outside the live caption until the next press.
             ApplyCursorKind(EditorCursorKind.Arrow);
             HidePointerPreview();
             return;
@@ -1190,11 +1204,11 @@ internal sealed partial class AnnotationEditorControl : Grid
                 : _crop.HitTest(image, 7 / Math.Max(double.Epsilon, _surface.DipPerPixel))));
             return;
         }
-        if (leftPressed && (_controller.IsDrawingStroke || _controller.IsResizingShape))
+        if (leftPressed && _controller.HasPointerGesture)
         {
-            _advancingStrokeOrResize = true;
+            _advancingPointer = true;
             try { _controller.PointerMove(image, shift, alt); }
-            finally { _advancingStrokeOrResize = false; }
+            finally { _advancingPointer = false; }
             if (_controller.ActivePointerIntent is { Action: PointerAction.Resize } resize)
             {
                 _pointerTarget = new EditorPointerTarget(resize.Handle);
@@ -1264,8 +1278,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             return true;
         }
 
-        EditorTool toolBeforeCommit = _controller.Tool;
-        int itemsBefore = _controller.Document.Items.Count;
+        AnnotationItem? draft = _controller.ActiveDraft;
         bool erasing = _controller.IsErasing;
 
         PointD image = _surface.ToImagePoint(dip);
@@ -1278,41 +1291,54 @@ internal sealed partial class AnnotationEditorControl : Grid
         // The eraser reports what deleting a selection reports; a click on bare capture says nothing.
         if (erasing && _controller.LastEraseCount > 0) SetStatus(UiText.Get("Text_5D27F0D47A0B"));
 
-        // A gesture that produced a new object is worth announcing; a bare click that did not
-        // is not. Pencil strokes intentionally stay unselected to avoid an interrupting
-        // selection polygon, so report them from the tool that began the gesture.
-        if (_controller.Document.Items.Count > itemsBefore)
-        {
-            if (toolBeforeCommit == EditorTool.Pen)
-            {
-                SetStatus(UiText.Format("EditorFlow_Added", _controller.Document.Items[^1].DisplayName));
-            }
-            else if (_controller.Selected is { } selected)
-            {
-                SetStatus(UiText.Format("EditorFlow_Added", selected.DisplayName));
-            }
-        }
+        // Creation inserts a draft on press. Only announce it if release kept it.
+        if (draft is not null && ReferenceEquals(_controller.Document.Items.LastOrDefault(), draft))
+            SetStatus(UiText.Format("EditorFlow_Added", draft.DisplayName));
 
         return false;
     }
 
     private void OnSurfaceRightDown(object sender, MouseButtonEventArgs e)
     {
-        if (CancelTemporaryInput())
-        {
-            e.Handled = true;
-            return;
-        }
-        if (_activeTextBox is not null)
-        {
-            CommitActiveText();
-        }
+        if (_activeTextBox is { } box && e.OriginalSource is DependencyObject origin
+            && (origin == box || box.IsAncestorOf(origin))) return;
 
+        e.Handled = true;
+        if (_commitInProgress || CancelTemporaryInput()) return;
+        bool cancelling = PointerBusy || _crop is not null;
+        CommitActiveText();
         _controller.CancelGesture();
         ReleasePointer();
-        _controller.SetSelected(null);
+        AnnotationItem? hit = cancelling ? null : _controller.HitTest(_surface.ToImagePoint(e.GetPosition(_surface)));
+        if (hit is null || !_controller.SelectedItems.Contains(hit))
+            _controller.SetSelected(hit);
         SelectTool(EditorTool.Select);
-        e.Handled = true;
+        if (hit is not null) CreateObjectMenu(PlacementMode.MousePoint).IsOpen = true;
+    }
+
+    private ContextMenu CreateObjectMenu(PlacementMode placement)
+    {
+        var menu = new ContextMenu { PlacementTarget = _viewport, Placement = placement };
+        void Add(string label, string command)
+        {
+            var item = new MenuItem
+            {
+                Header = UiText.Get(label),
+                InputGestureText = ShortcutCatalog.Get(ShortcutScope.Annotation, command).Hint,
+            };
+            item.Click += (_, _) => _shortcutActions[command]();
+            menu.Items.Add(item);
+        }
+
+        Add("Shortcuts.Duplicate", "Duplicate");
+        Add("Shortcuts.BringForward", "BringForward");
+        Add("Shortcuts.SendBackward", "SendBackward");
+        var picker = new MenuItem { Header = UiText.Get("Editor.Eyedropper") };
+        picker.Click += (_, _) => StartColorPicking();
+        menu.Items.Add(picker);
+        menu.Items.Add(new Separator());
+        Add("Shortcuts.DeleteSelection", "Delete");
+        return menu;
     }
 
     private void UpdateCursor(PointD image)
@@ -1469,13 +1495,23 @@ internal sealed partial class AnnotationEditorControl : Grid
     {
         DetachPointerWindow();
         _pointerWindow = Window.GetWindow(this);
-        if (_pointerWindow is not null) _pointerWindow.Deactivated += PointerWindowDeactivated;
+        if (_pointerWindow is null) return;
+        _pointerWindow.Deactivated += PointerWindowDeactivated;
+        _pointerWindow.Activated += PointerWindowActivated;
     }
 
     private void DetachPointerWindow()
     {
-        if (_pointerWindow is not null) _pointerWindow.Deactivated -= PointerWindowDeactivated;
+        if (_pointerWindow is null) return;
+        _pointerWindow.Deactivated -= PointerWindowDeactivated;
+        _pointerWindow.Activated -= PointerWindowActivated;
         _pointerWindow = null;
+    }
+
+    private void PointerWindowActivated(object? sender, EventArgs e)
+    {
+        if (_activeTextBox is { IsVisible: true, IsKeyboardFocusWithin: false } box)
+            box.Focus();
     }
 
     private void PointerWindowDeactivated(object? sender, EventArgs e)
@@ -1555,8 +1591,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             textBox.BorderThickness.Top + textBox.Padding.Top);
         _overlayCanvas.Children.Add(textBox);
         _activeTextBox = textBox;
-        // The tool just became Select and the pointer is over the new caption, so the canvas would
-        // keep the move cursor until the pointer next moves.
+        // The caption owns the I-beam while the rest of the canvas uses the arrow.
         ApplyCursorKind(EditorCursorKind.Arrow);
         SizeChangedEventHandler resize = (_, _) => LayoutLiveTextBox(textBox);
         ScrollChangedEventHandler scroll = (_, e) =>
@@ -1615,7 +1650,15 @@ internal sealed partial class AnnotationEditorControl : Grid
         // A box placed by a simulated gesture lives in a window that never takes keyboard focus;
         // it commits on the next canvas press instead.
         bool simulated = _simulatingPointer;
-        textBox.LostKeyboardFocus += (_, _) => { if (!simulated) CommitActiveText(); };
+        textBox.LostKeyboardFocus += (_, args) =>
+        {
+            if (simulated || !ReferenceEquals(_activeTextBox, textBox)) return;
+            // A deactivation or an IME/menu popup has no new focus in this window.
+            // Keep the actual TextBox, including its selection and composition state.
+            if (args.NewFocus is DependencyObject next && next is not System.Windows.Controls.ContextMenu and not MenuItem
+                && Window.GetWindow(next) == Window.GetWindow(this))
+                CommitActiveText();
+        };
         _ = textBox.Focus();
         textBox.CaretIndex = textBox.Text.Length;
     }
@@ -1887,7 +1930,9 @@ internal sealed partial class AnnotationEditorControl : Grid
         return snapshot;
     }
 
-    private void CommitActiveText() => FinishActiveText(cancel: false);
+    internal bool RepairedCaption { get; private set; }
+    internal bool HasLiveText => _activeTextBox is not null;
+    internal void CommitActiveText() => FinishActiveText(cancel: false);
 
     private void FinishActiveText(bool cancel)
     {
@@ -1950,19 +1995,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         int y = (int)Math.Floor(normalized.Y);
         int width = (int)Math.Ceiling(normalized.Width);
         int height = (int)Math.Ceiling(normalized.Height);
-        int cropStride = width * 4;
-        byte[] crop = ReadBgraPixels(cropBase, x, y, width, height);
-
-        var cropped = BitmapSource.Create(
-            width,
-            height,
-            cropBase.DpiX,
-            cropBase.DpiY,
-            System.Windows.Media.PixelFormats.Bgra32,
-            null,
-            crop,
-            cropStride);
-        cropped.Freeze();
+        BitmapSource cropped = CopyCrop(cropBase, new Int32Rect(x, y, width, height));
 
         // The crop command's history refresh adopts these pixels instead of cutting the same
         // region a second time out of the re-rotated original (see SyncBaseBitmapWithDocument).
@@ -2081,6 +2114,7 @@ internal sealed partial class AnnotationEditorControl : Grid
     /// </summary>
     private async Task WhilePendingImageAsync(Func<Task> work)
     {
+        CommitActiveText();
         _pendingImageInserts++;
         try
         {
@@ -3220,7 +3254,7 @@ internal sealed partial class AnnotationEditorControl : Grid
 
             _controller.ApplyBlurRadius(args.NewValue);
             RememberPreferences();
-            if (_controller.Selected is BlurAnnotation)
+            if (_controller.SelectedItems.Any(item => item is BlurAnnotation))
             {
                 SetStatus(UiText.Format("EditorBlur_StrengthChanged", _controller.BlurRadius));
             }
@@ -3662,6 +3696,21 @@ internal sealed partial class AnnotationEditorControl : Grid
         }
     }
 
+    private bool SelectAdjacentObject(bool reverse)
+    {
+        var items = _controller.Document.Items;
+        int i = _controller.Selected is { } selected ? items.IndexOf(selected) : reverse ? items.Count : -1;
+        for (i += reverse ? -1 : 1; i >= 0 && i < items.Count; i += reverse ? -1 : 1)
+        {
+            if (items[i] is PendingMosaicAnnotation) continue;
+            if (_controller.Tool != EditorTool.Select) SelectTool(EditorTool.Select);
+            _controller.SetSelected(items[i]);
+            SetStatus(UiText.Format("Editor.ObjectPosition", ItemName(items[i]), i + 1, items.Count));
+            return true;
+        }
+        return false; // WPF moves focus to the next control outside the canvas.
+    }
+
     private void OnSelectionChanged()
     {
         UpdateInspector();
@@ -3773,6 +3822,24 @@ internal sealed partial class AnnotationEditorControl : Grid
         RefreshDimensionsText();
     }
 
+    private static BitmapSource CopyCrop(BitmapSource source, Int32Rect region)
+    {
+        // Copy straight into a detached destination. No frame-sized managed array,
+        // lazy WIC crop or shared source lock survives a crop, undo or redo.
+        var copy = new WriteableBitmap(region.Width, region.Height, source.DpiX, source.DpiY, PixelFormats.Bgra32, null);
+        copy.Lock();
+        try
+        {
+            BitmapSource pixels = source.Format == PixelFormats.Bgra32 || source.Format == PixelFormats.Pbgra32
+                ? source : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+            pixels.CopyPixels(region, copy.BackBuffer, checked(copy.BackBufferStride * region.Height), copy.BackBufferStride);
+            copy.AddDirtyRect(new Int32Rect(0, 0, region.Width, region.Height));
+        }
+        finally { copy.Unlock(); }
+        copy.Freeze();
+        return copy;
+    }
+
     private void ApplyCropFromOriginal(int width, int height, BitmapSource baseBitmap)
     {
         PointD origin = _controller.CropOrigin;
@@ -3785,26 +3852,14 @@ internal sealed partial class AnnotationEditorControl : Grid
             return;
         }
 
-        int cropStride = width * 4;
-        byte[] crop = ReadBgraPixels(baseBitmap, x, y, width, height);
-
-        var cropped = BitmapSource.Create(
-            width,
-            height,
-            baseBitmap.DpiX,
-            baseBitmap.DpiY,
-            System.Windows.Media.PixelFormats.Bgra32,
-            null,
-            crop,
-            cropStride);
-        cropped.Freeze();
+        BitmapSource cropped = CopyCrop(baseBitmap, new Int32Rect(x, y, width, height));
         SwapBaseBitmap(cropped, new RectD(0, 0, width, height));
     }
 
     /// <summary>
     /// The base pixels inside <paramref name="x"/>, <paramref name="y"/>,
     /// <paramref name="width"/>, <paramref name="height"/> as Bgra32 rows of
-    /// <c>width * 4</c> bytes, for a crop and for the mosaic averages.
+    /// <c>width * 4</c> bytes, for the mosaic averages.
     /// </summary>
     /// <remarks>
     /// Bgra32 and Pbgra32 keep their raw channel bytes. Bgr32 keeps its colour bytes and
@@ -3892,7 +3947,8 @@ internal sealed partial class AnnotationEditorControl : Grid
         bool thicknessApplies = hasSelection ? _controller.SelectedItems.Any(item => ThicknessApplies(item, _controller.Tool)) : ThicknessApplies(null, _controller.Tool);
         bool shapeApplies = _controller.SelectedItems.Any(item => item is ShapeAnnotation) || (selected is null && _controller.Tool is EditorTool.Rectangle or EditorTool.Ellipse);
         bool fontSizeApplies = selectedText is not null || (selected is null && _controller.Tool == EditorTool.Text);
-        bool blurApplies = selected is BlurAnnotation || (selected is null && _controller.Tool == EditorTool.Blur);
+        var selectedBlur = _controller.SelectedItems.OfType<BlurAnnotation>().LastOrDefault();
+        bool blurApplies = selectedBlur is not null || (selected is null && _controller.Tool == EditorTool.Blur);
 
         bool cropping = _crop is not null;
         bool arrowApplies = _controller.SelectedItems.Any(item => item is PolylineAnnotation)
@@ -3993,7 +4049,7 @@ internal sealed partial class AnnotationEditorControl : Grid
 
             if (blurApplies)
             {
-                _blurSlider.Value = (selected as BlurAnnotation)?.Radius ?? _controller.BlurRadius;
+                _blurSlider.Value = selectedBlur?.Radius ?? _controller.BlurRadius;
             }
         }
         finally
@@ -4417,8 +4473,13 @@ internal sealed partial class AnnotationEditorControl : Grid
             succeeded = false;
         }
 
-        if (result.SaveCompleted)
+        // Save As writes the export before persisting the library revision. If that
+        // second write failed, retrying Done must not copy the old library image.
+        bool exportOnly = action == EditorCommitAction.SaveAs && !succeeded
+            && result.SavedImage is null && !result.ClipboardCopyFailed;
+        if (result.SaveCompleted && !exportOnly)
         {
+            if (result.SavedImage is not null) RepairedCaption = false;
             _controller.Undo.MarkSaved();
             _lastSavedCapture = result.SavedImage is { } saved ? new ClipboardCapture(saved.Id, saved.Revision) : null;
         }
@@ -4444,15 +4505,15 @@ internal sealed partial class AnnotationEditorControl : Grid
         _commitInProgress = false;
         ResumeDeferredDraft();
         IsHitTestVisible = true;
-        SetStatus(savedCopyFailed
+        SetStatus(result.CommitFailure ?? (savedCopyFailed
             ? UiText.Get("EditorFlow_SavedCopyFailed")
             : copyOnly
             ? UiText.Get(succeeded ? "EditorFlow_Copied" : "Text_3D1E714B56CA")
-            : UiText.Get("Text_06F58809C083"));
+            : UiText.Get("Text_06F58809C083")));
     }
 
     /// <summary>
-    /// Esc: cancel typing (handled before this runs), else clear the selection, else go back
+    /// Esc: finish typing (handled before this runs), else clear the selection, else go back
     /// to the select tool, then request close. Crop mode has its own Esc (cancel the frame).
     /// </summary>
     private void StepBack()

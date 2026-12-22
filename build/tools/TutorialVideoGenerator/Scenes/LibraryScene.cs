@@ -15,8 +15,8 @@ using MyCapture.Core.Settings;
 namespace MyCapture.TutorialGenerator.Scenes;
 
 /// <summary>
-/// The library clips: the real GalleryWindow over a fixture queue, the real tray menu, folder and
-/// confirmation dialogs and the real image editor. Selection, folder navigation, dialog buttons and
+/// The library clips: the real GalleryWindow over a fixture queue, the real tray menu, folder
+/// dialogs and the real image editor. Selection, folder navigation, dialog buttons and
 /// deletion run through the product's own handlers and queue operations.
 /// </summary>
 /// <remarks>
@@ -25,9 +25,8 @@ namespace MyCapture.TutorialGenerator.Scenes;
 /// same dialog the handler builds (GalleryFolderEditDialog.ForName/ForMove, GalleryEditorWindow)
 /// with the same arguments, shows it off screen, and after the dialog closes does what the handler
 /// does next (refresh, navigate, status line). Del runs the product's own
-/// GalleryWindow.DeleteCapturesAsync; only its confirmation, the dialog
-/// LibraryPermanentDeletion.CreateRecycleConfirmation builds, is shown off screen and answered
-/// with its own button first.
+/// GalleryWindow.DeleteCapturesAsync, which asks nothing about a selection, and Undo the action
+/// that leaves on the status line.
 /// </remarks>
 internal sealed class LibraryScene : TutorialScene
 {
@@ -55,7 +54,7 @@ internal sealed class LibraryScene : TutorialScene
     private readonly Dictionary<string, (PointD Planned, Func<PointD> Actual)> _pointerChecks = [];
     private CaptureRecord? _target;
     private CaptureFolder? _destination;
-    private bool _libraryOpen = true, _deleted;
+    private bool _libraryOpen = true;
 
     // Tray menu (library-open).
     private ContextMenu? _menu;
@@ -84,10 +83,10 @@ internal sealed class LibraryScene : TutorialScene
     internal override string Provenance =>
         "Real GalleryWindow over a fixture CaptureQueue (temporary AppPaths under the output folder, synthetic captures), "
         + "real tray ContextMenu from ThemedShellPresenter.CreateMenu(TrayMenuLayout.Build) with every command App wires, "
-        + "real GalleryFolderEditDialog, LibraryPermanentDeletion.CreateRecycleConfirmation and GalleryEditorWindow; "
+        + "real GalleryFolderEditDialog and GalleryEditorWindow; "
         + "selection, folder navigation, folder create/rename and capture move run through the product's view model, "
         + "handlers and queue, and deletion through GalleryWindow.DeleteCapturesAsync with a real RecoverableLibraryService "
-        + "(status line result with Undo) whose trash is a folder inside the fixture, never the Recycle Bin. "
+        + "(status line result, then its Undo) whose trash is a folder inside the fixture, never the Recycle Bin. "
         + "Taskbar and desktop are synthetic.";
 
     private GalleryWindow Gallery => _library.Window;
@@ -316,18 +315,13 @@ internal sealed class LibraryScene : TutorialScene
         _target = _library.Records["meeting"];
         var story = new TutorialStoryboard(Rest);
         story.Hold("open", 0.8);
-        story.Move("tile-move", TilePoint(_target, onTitle: true)).Click("tile-click").Hold("selected", 0.6);
-        // Del → DeleteCapturesAsync asks LibraryPermanentDeletion.ConfirmRecycle first: the dialog it
-        // builds ([Move to Recycle Bin] in the danger style, Cancel as the default), shown off screen.
-        // It asks about the selection, which the click makes this one capture (checked when Del runs).
-        _dialog = OpenDialog(LibraryPermanentDeletion.CreateRecycleConfirmation(1, entireLibrary: false));
-        story.Hold("key", 0.5).Hold("dialog", 1.0);
-        story.Move("ok-move", _dialog.Of(DialogButton(_dialog, "LibrarySelection_MoveToRecycleBin"))).Click("ok").Hold("removed", 1.4);
-        // The result goes to the status line with Undo beside it; the pointer goes to Undo.
+        story.Move("tile-move", TilePoint(_target, onTitle: true)).Click("tile-click").Hold("selected", 0.8);
+        // Del takes the card away at once; the result goes to the status line with Undo beside it.
+        story.Hold("key", 0.6).Hold("removed", 1.8);
         PointD undo = MeasureUndo();
-        story.Move("undo-move", undo).Hold("undo", 1.8);
+        story.Move("undo-move", undo).Hold("undo", 0.8).Click("undo-click").Hold("restored", 1.6);
         _pointerChecks["undo-move"] = (undo, () => _gallery.Of(Gallery.LibraryStatusAction));
-        return story.Finish("result", 11);
+        return story.Finish("result", 10);
     }
 
     /// <summary>
@@ -357,10 +351,6 @@ internal sealed class LibraryScene : TutorialScene
         return new Shown(host, new Point(Math.Round(ClientOrigin.X + (ClientWidth - client.Width) * Scale / 2),
             Math.Round(ownerTop + (ownerHeight - outerHeight) / 2 + Stage.TitleBarHeight)), closeOnly: true);
     }
-
-    // Dialog actions name themselves with their label; their visible face also holds the Alt caption.
-    private static Button DialogButton(Shown dialog, string key) => dialog.Host.Find<Button>()
-        .First(button => button.IsVisible && AutomationProperties.GetName(button) == UiText.Get(key));
 
     private ListBoxItem DestinationItem(CaptureFolder folder)
     {
@@ -450,7 +440,7 @@ internal sealed class LibraryScene : TutorialScene
                 // Selecting the tree row runs the tree's own SelectedItemChanged handler.
                 Node((_feature == "folder-rename" ? _library.ReferenceFolder : _destination!).Id).IsSelected = true;
                 break;
-            case "dialog" when _dialog is { Visible: false } && !_deleted:
+            case "dialog" when _dialog is { Visible: false }:
                 ShowDialogNow();
                 break;
             case "typing":
@@ -468,8 +458,11 @@ internal sealed class LibraryScene : TutorialScene
                 _save = null;
                 LibraryFixture.Wait(save());
                 break;
-            case "ok" when frame.IsLast:
+            case "key" when frame.IsLast && _feature == "library-delete":
                 Delete();
+                break;
+            case "undo-click" when frame.IsLast:
+                Undo();
                 break;
         }
 
@@ -527,22 +520,20 @@ internal sealed class LibraryScene : TutorialScene
 
     private void Delete()
     {
-        // The danger button records OK and closes the dialog, as it does over the library.
-        var confirm = (ThemedDialog)_dialog!.Host.Window;
-        DialogButton(_dialog, "LibrarySelection_MoveToRecycleBin").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-        _dialog.Visible = false;
-        if (confirm.Result != MessageBoxResult.OK) throw new InvalidOperationException("The confirmation did not return OK.");
-        Settle(60);
-        // Del runs DeleteCapturesAsync over the selection (ConfirmDeleteMany); its confirmation is
-        // the dialog just answered, asked about exactly this selection.
+        // Del runs DeleteCapturesAsync over the selection (ConfirmDeleteMany).
         Guid[] selected = [.. ViewModel.Selection.SelectedIds];
         if (selected.Length != 1 || selected[0] != _target!.Id)
-            throw new InvalidOperationException("The click did not select exactly the capture the confirmation asked about.");
-        Gallery.ConfirmDelete = (count, entireLibrary) => count == 1 && !entireLibrary && confirm.Result == MessageBoxResult.OK;
+            throw new InvalidOperationException("The click did not select exactly the capture to delete.");
+        Gallery.ConfirmDelete = (_, _) => throw new InvalidOperationException("Deleting a selection asked first.");
         LibraryFixture.Wait(Gallery.DeleteCapturesAsync(selected));
-        _deleted = true;
         if (ViewModel.FindTile(_target.Id) is not null || Gallery.StatusActionLabelForTest != UiText.Get("LibraryUndo_Action"))
             throw new InvalidOperationException("The delete did not leave the list with Undo on the status line.");
+    }
+
+    private void Undo()
+    {
+        LibraryFixture.Wait(Gallery.InvokeStatusActionForTest());
+        if (ViewModel.FindTile(_target!.Id) is null) throw new InvalidOperationException("Undo did not bring the capture back.");
     }
 
     // ---- Tray menu ----------------------------------------------------------------------------
@@ -649,10 +640,10 @@ internal sealed class LibraryScene : TutorialScene
                 return segment switch
                 {
                     "open" or "tile-move" or "tile-click" or "selected" => (L("삭제할 항목 선택", "Select the item to delete"), ""),
-                    "key" or "dialog" => (L($"{FeatureKeys}: {recycle} 확인", $"{FeatureKeys}: confirm {recycle}"), FeatureKeys),
-                    "ok-move" or "ok" => (L($"{recycle} 선택", $"Click {recycle}"), ""),
+                    "key" => ($"{FeatureKeys}: {recycle}", FeatureKeys),
                     "removed" => (L("목록에서 바로 사라지고 상태 줄에 결과 표시", "It leaves the list and the status line shows the result"), ""),
-                    _ => (L($"상태 줄의 {undo} 또는 Ctrl+Z로 복원", $"{undo} on the status line or Ctrl+Z brings it back"), ""),
+                    "undo-move" or "undo" or "undo-click" => (L($"상태 줄의 {undo} 또는 Ctrl+Z", $"{undo} on the status line or Ctrl+Z"), ""),
+                    _ => (L("삭제한 항목이 제자리로 복원됨", "The item is back in its place"), ""),
                 };
         }
     }

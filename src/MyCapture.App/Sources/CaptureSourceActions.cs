@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Localization;
+using MyCapture.Platform.Capture;
 
 namespace MyCapture.App.Sources;
 
@@ -17,12 +18,23 @@ internal sealed class CaptureSourceActions
     private readonly Action<string> _copy;
     private readonly string _explorerPath;
     private readonly string _textEditorPath;
+    private readonly Func<CaptureProvenance, IReadOnlyList<SourceAppWindow>> _openWindows;
+    private readonly Action<IntPtr> _bringForward;
+    private readonly Action<string, string> _showPlace;
 
     internal static CaptureSourceActions Default { get; } = new();
 
     internal CaptureSourceActions(Action<ProcessStartInfo>? launch = null, Func<string, bool>? fileExists = null,
-        Func<string, bool>? directoryExists = null, Action<string>? copy = null, string? windowsDirectory = null)
+        Func<string, bool>? directoryExists = null, Action<string>? copy = null, string? windowsDirectory = null,
+        Func<CaptureProvenance, IReadOnlyList<SourceAppWindow>>? openWindows = null, Action<IntPtr>? bringForward = null,
+        Action<string, string>? showPlace = null)
     {
+        // An injected launcher stands for the desktop, so the real windows stay untouched unless they are injected too.
+        _openWindows = openWindows ?? (launch is null
+            ? source => SourceAppWindows.Read(source.AppExecutablePath, source.AppUserModelId) : _ => []);
+        _showPlace = showPlace ?? (launch is null
+            ? static (path, place) => _ = ExcelDocumentPlace.ShowAsync(path, place) : static (_, _) => { });
+        _bringForward = bringForward ?? SourceAppWindows.BringForward;
         _launch = launch ?? (start => Process.Start(start)?.Dispose());
         _fileExists = fileExists ?? File.Exists;
         _directoryExists = directoryExists ?? Directory.Exists;
@@ -46,9 +58,11 @@ internal sealed class CaptureSourceActions
         if (source.Kind == CaptureProvenanceKind.App)
         {
             if (!source.CanOpen) return UiText.Get("Source.AppMissing");
-            // The executable, or a Store app by its ID once an update has replaced the executable's folder.
-            ProcessStartInfo? app = await Task.Run(() => SourceAppLaunch.CreateApp(source.AppExecutablePath,
-                source.AppUserModelId, _explorerPath, _fileExists));
+            // The window the capture came from while it is open. Otherwise the executable, or a Store app by
+            // its ID once an update has replaced the executable's folder.
+            (bool shown, ProcessStartInfo? app) = await Task.Run(() => ShowOpenWindow(source) ? (true, null)
+                : (false, SourceAppLaunch.CreateApp(source.AppExecutablePath, source.AppUserModelId, _explorerPath, _fileExists)));
+            if (shown) return string.Empty;
             return app is null ? UiText.Get("Source.AppMissing") : Launch(app, "Source.AppOpenFailed");
         }
 
@@ -59,9 +73,20 @@ internal sealed class CaptureSourceActions
                 return Launch(SourceDocument.CreateOpenFolderStartInfo(path, _explorerPath, selectFile: false), "Library.Source.OpenFolderFailed");
             if (!FileExists(path)) return UiText.Get("Library.Source.FileMissing");
             // The captured application when it is a known document application; otherwise the safe plan.
-            return Launch(SourceDocument.CreateOpenStartInfo(path, _textEditorPath, _fileExists, source.AppExecutablePath),
+            string failure = Launch(SourceDocument.CreateOpenStartInfo(path, _textEditorPath, _fileExists, source.AppExecutablePath),
                 "Library.Source.OpenFileFailed");
+            // On its own time once the workbook is there; the document is open either way.
+            if (failure.Length == 0 && source.DocumentPlace.Length > 0) _showPlace(path, source.DocumentPlace);
+            return failure;
         });
+    }
+
+    private bool ShowOpenWindow(CaptureProvenance source)
+    {
+        IntPtr window = SourceAppWindows.Choose(_openWindows(source), source.WindowTitle);
+        if (window == IntPtr.Zero) return false;
+        _bringForward(window);
+        return true;
     }
 
     internal Task<string> OpenLocationAsync(CaptureProvenance source, bool allowMissingParent = false) => Task.Run(() =>

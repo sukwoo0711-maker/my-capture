@@ -36,7 +36,9 @@ namespace MyCapture.Platform.Recording;
 /// back to GDI for the rest of the recording without changing the frame contract. The WGC
 /// session (D3D device, capture item, frame pool) opens on a worker thread from
 /// <see cref="Open"/>, so its 70-300 ms setup overlaps encoder initialisation instead of
-/// delaying the first recorded frame. Still captures never come through here and stay on GDI.
+/// delaying the first recorded frame. Opened ahead of a recording, it delivers no frames, and
+/// Windows 10 draws no capture border, until the first <see cref="GrabInto"/>. Still captures never
+/// come through here and stay on GDI.
 /// </para>
 /// </remarks>
 public sealed class RegionFrameGrabber : IDisposable
@@ -55,6 +57,8 @@ public sealed class RegionFrameGrabber : IDisposable
     private WgcRegionCaptureSession? _wgc;
     private Task<WgcRegionCaptureSession>? _wgcOpening;
     private WgcCaptureDiagnostics? _wgcDiagnostics;
+    private bool _hasFrame;
+    private int _failedGdiGrabs;
 
     public RegionFrameGrabber(
         ScreenCaptureEngine engine,
@@ -105,6 +109,12 @@ public sealed class RegionFrameGrabber : IDisposable
     public string? FallbackReason { get; private set; }
 
     /// <summary>
+    /// True when the latest <see cref="GrabInto"/> left the buffer as it was: the screen has not
+    /// changed since the frame before. False when it is not known, as with every GDI copy.
+    /// </summary>
+    public bool FrameRepeated { get; private set; }
+
+    /// <summary>
     /// Time the first <see cref="GrabInto"/> spent creating the backend session, or waiting for
     /// the WGC session that <see cref="Open"/> started.
     /// </summary>
@@ -122,11 +132,15 @@ public sealed class RegionFrameGrabber : IDisposable
     /// <summary>Supplies synthetic pixels to lifecycle tests without opening a desktop capture session.</summary>
     internal Action<byte[]>? CaptureFrameForTest { get; init; }
 
+    /// <summary>Runs before each GDI copy, where a test throws the failure a locked desktop causes.</summary>
+    internal Action? BeforeGdiCopyForTest { get; init; }
+
     /// <summary>
     /// Fixes the capture region and frame size. Width/height are forced even and
     /// clamped to the region.
     /// </summary>
-    public void Open(RectD screenRegion)
+    /// <param name="startNow">False when the first frame may be long in coming: nothing is captured until then.</param>
+    public void Open(RectD screenRegion, bool startNow = true)
     {
         if (_syntheticFrame is not null)
         {
@@ -152,12 +166,14 @@ public sealed class RegionFrameGrabber : IDisposable
         Height = height;
         _region = new RectD(pixels.Left, pixels.Top, width, height);
         _buffer = new byte[Stride * Height];
+        _hasFrame = false;
+        _failedGdiGrabs = 0;
         if (_syntheticFrame is not null) _syntheticOpened = true;
         if (_syntheticFrame is null && CaptureFrameForTest is null && RequestedBackend == RecordingCaptureBackend.WindowsGraphicsCapture)
         {
             RectD region = _region;
             bool includeCursor = _includeCursor;
-            _wgcOpening = Task.Run(() => WgcRegionCaptureSession.Create(region, includeCursor));
+            _wgcOpening = Task.Run(() => WgcRegionCaptureSession.Create(region, includeCursor, start: startNow));
         }
     }
 
@@ -186,7 +202,7 @@ public sealed class RegionFrameGrabber : IDisposable
             return _buffer;
         }
 
-        if (_session is null && _wgc is null)
+        if (_session is null && _wgc is null && !_hasFrame)
         {
             OpenBackend();
         }
@@ -198,26 +214,64 @@ public sealed class RegionFrameGrabber : IDisposable
                 // A quiet WGC session can reuse the destination as-is. Restore
                 // the unmarked pixels before either a reuse or a fresh copy.
                 _cursorPatch?.Restore(_buffer, Stride);
-                _wgc.CaptureInto(_buffer, Stride);
+                bool changed = _wgc.CaptureInto(_buffer, Stride);
                 if (_includeCursor && _cursorHighlight)
                 {
-                    PaintCursorHighlight(_buffer, Stride, Width, Height, (int)_region.Left, (int)_region.Top);
+                    changed |= PaintCursorHighlight(_buffer, Stride, Width, Height, (int)_region.Left, (int)_region.Top);
                 }
+
+                FrameRepeated = !changed;
             }
             catch (Exception ex) when (ex is COMException or InvalidOperationException or TimeoutException
                 or NotSupportedException or ObjectDisposedException)
             {
                 FallBackToGdi($"WGC capture failed: {ex.GetType().Name}: {ex.Message}", ex);
-                _session!.CaptureInto(_buffer, Stride);
+                CaptureWithGdi();
+                FrameRepeated = false; // Even without a copy: the ring has been taken off.
             }
         }
         else
         {
-            _session!.CaptureInto(_buffer, Stride);
+            FrameRepeated = !CaptureWithGdi();
         }
 
+        _hasFrame = true;
         FrameCaptureTimed?.Invoke(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         return _buffer;
+    }
+
+    /// <summary>
+    /// Copies the region with GDI. After the first frame a failed copy keeps the last picture, as
+    /// WGC does when no new frame arrives: the desktop cannot be read while the session is locked
+    /// or an elevation prompt is up, and that must not end the recording.
+    /// </summary>
+    /// <returns>False when the last picture was kept.</returns>
+    private bool CaptureWithGdi()
+    {
+        try
+        {
+            BeforeGdiCopyForTest?.Invoke();
+            (_session ??= CreateSession()).CaptureInto(_buffer, Stride);
+            if (_failedGdiGrabs > 0)
+            {
+                _log?.LogInformation("GDI recording capture resumed after {Failed} repeated frame(s)", _failedGdiGrabs);
+                _failedGdiGrabs = 0;
+            }
+
+            return true;
+        }
+        catch (InvalidOperationException ex) when (_hasFrame)
+        {
+            if (_failedGdiGrabs++ == 0)
+            {
+                _log?.LogWarning(ex, "GDI recording capture failed; repeating the last frame until it works again");
+            }
+
+            // The next frame starts from fresh device contexts.
+            _session?.Dispose();
+            _session = null;
+            return false;
+        }
     }
 
     private void OpenBackend()
@@ -234,10 +288,28 @@ public sealed class RegionFrameGrabber : IDisposable
                     throw new TimeoutException("Windows.Graphics.Capture did not open in time.");
                 }
 
-                _wgc = opening.Result;
+                WgcRegionCaptureSession? session = opening.Result;
+                try
+                {
+                    if (!session.Start())
+                    {
+                        // Opened ahead of time, and the display has changed since.
+                        session.Dispose();
+                        session = null;
+                        session = WgcRegionCaptureSession.Create(_region, _includeCursor);
+                    }
+                }
+                catch
+                {
+                    session?.Dispose();
+                    throw;
+                }
+
+                _wgc = session;
                 ActiveBackend = RecordingCaptureBackend.WindowsGraphicsCapture;
             }
-            catch (Exception ex) when (ex is AggregateException or TimeoutException)
+            catch (Exception ex) when (ex is AggregateException or TimeoutException or COMException
+                or NotSupportedException or InvalidOperationException)
             {
                 Exception cause = ex is AggregateException aggregate ? aggregate.GetBaseException() : ex;
                 FallBackToGdi($"WGC unavailable: {cause.GetType().Name}: {cause.Message}", cause);
@@ -309,7 +381,6 @@ public sealed class RegionFrameGrabber : IDisposable
             _wgc = null;
         }
 
-        _session ??= CreateSession();
         ActiveBackend = RecordingCaptureBackend.Gdi;
     }
 
@@ -325,17 +396,18 @@ public sealed class RegionFrameGrabber : IDisposable
     /// WGC composites the pointer itself, so only the emphasis ring is drawn here, with the
     /// same radius, width and colours as the GDI path's <c>Ellipse</c>.
     /// </summary>
-    private void PaintCursorHighlight(byte[] pixels, int stride, int width, int height, int originX, int originY)
+    /// <returns>True when the ring differs from the one in the frame before.</returns>
+    private bool PaintCursorHighlight(byte[] pixels, int stride, int width, int height, int originX, int originY)
     {
+        (int X, int Y, bool Pressed)? pointer = null;
         var info = new NativeMethods.CURSORINFO { cbSize = Marshal.SizeOf<NativeMethods.CURSORINFO>() };
-        if (!NativeMethods.GetCursorInfo(ref info) || (info.flags & NativeMethods.CURSOR_SHOWING) == 0)
+        if (NativeMethods.GetCursorInfo(ref info) && (info.flags & NativeMethods.CURSOR_SHOWING) != 0)
         {
-            return;
+            pointer = (info.ptScreenPos.X - originX, info.ptScreenPos.Y - originY,
+                (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0);
         }
 
-        bool pressed = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0;
-        (_cursorPatch ??= new()).Paint(pixels, stride, width, height,
-            info.ptScreenPos.X - originX, info.ptScreenPos.Y - originY, pressed);
+        return (_cursorPatch ??= new()).Paint(pixels, stride, width, height, pointer);
     }
 
     private const int PressedRadius = 18, PressedPen = 5;
@@ -346,6 +418,7 @@ public sealed class RegionFrameGrabber : IDisposable
         private const int Side = 2 * Reach + 1;
         private readonly byte[] _original = new byte[Side * Side * 4];
         private int _offset, _rowBytes, _rows;
+        private (int X, int Y, bool Pressed)? _ring;
 
         internal void Restore(byte[] pixels, int stride)
         {
@@ -354,9 +427,15 @@ public sealed class RegionFrameGrabber : IDisposable
             _rows = 0;
         }
 
-        internal void Paint(byte[] pixels, int stride, int width, int height, int x, int y, bool pressed)
+        /// <summary>Draws the ring of one frame, or none when no pointer reaches into the picture.</summary>
+        /// <returns>True when that differs from the frame before.</returns>
+        internal bool Paint(byte[] pixels, int stride, int width, int height, (int X, int Y, bool Pressed)? pointer)
         {
-            if (x < -Reach || y < -Reach || x >= width + Reach || y >= height + Reach) return;
+            if (pointer is { } at && (at.X < -Reach || at.Y < -Reach || at.X >= width + Reach || at.Y >= height + Reach))
+                pointer = null;
+            bool changed = pointer != _ring;
+            _ring = pointer;
+            if (pointer is not (int x, int y, bool pressed)) return changed;
             int left = Math.Max(0, x - Reach), top = Math.Max(0, y - Reach);
             _offset = top * stride + left * 4;
             _rowBytes = (Math.Min(width, x + Reach + 1) - left) * 4;
@@ -364,6 +443,7 @@ public sealed class RegionFrameGrabber : IDisposable
             for (int row = 0; row < _rows; row++)
                 Buffer.BlockCopy(pixels, _offset + row * stride, _original, row * _rowBytes, _rowBytes);
             PaintRing(pixels, stride, width, height, x, y, pressed);
+            return changed;
         }
     }
 

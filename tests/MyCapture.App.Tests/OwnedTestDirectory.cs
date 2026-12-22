@@ -10,9 +10,10 @@ namespace MyCapture.App.Tests;
 /// <summary>Only deletes directories atomically created and registered by this test process.</summary>
 internal static class OwnedTestDirectory
 {
-    // The Shell will not move a folder while something under it is open. It reports 0x80270021 when
-    // the holder shares delete access (as a directory watcher does) and 0x80270028 when it does not.
-    private const int ShellInUseSharingDelete = unchecked((int)0x80270021), ShellInUse = unchecked((int)0x80270028);
+    // Sharing violation, lock violation, access denied (a mapped file) and directory not empty: a file
+    // that is still open refuses each of them, or its folder does.
+    private const int Sharing = unchecked((int)0x80070020), Lock = unchecked((int)0x80070021),
+        Denied = unchecked((int)0x80070005), NotEmpty = unchecked((int)0x80070091);
     private static readonly TimeSpan HeldFileLimit = TimeSpan.FromSeconds(15);
     private static readonly ConcurrentDictionary<string, DirectoryInfo> Owned = new(StringComparer.OrdinalIgnoreCase);
 
@@ -28,7 +29,7 @@ internal static class OwnedTestDirectory
 
     /// <summary>
     /// Native media closure and deferred writes can keep a fixture file open for a moment after the
-    /// test body ends, and the Shell then refuses the recycle. Wait for the holder the way
+    /// test body ends, and that file then refuses to be deleted. Wait for the holder the way
     /// <see cref="WaitForMediaFilesReleased"/> does, and name it if it is still open at the limit.
     /// </summary>
     internal static void Delete(string path, TimeSpan heldFileLimit)
@@ -46,7 +47,7 @@ internal static class OwnedTestDirectory
                     TestRecycleBin.DeleteDirectory(directory.FullName, recursive: true);
                     break;
                 }
-                catch (IOException ex) when (ex.InnerException is COMException { HResult: ShellInUseSharingDelete or ShellInUse })
+                catch (IOException ex) when (ex.HResult is Sharing or Lock or Denied or NotEmpty)
                 {
                     if (elapsed.Elapsed >= heldFileLimit)
                         throw new IOException(
@@ -58,7 +59,7 @@ internal static class OwnedTestDirectory
         Owned.TryRemove(directory.FullName, out _);
     }
 
-    /// <summary>Waits for asynchronous native media closure before the caller recycles its fixture.</summary>
+    /// <summary>Waits for asynchronous native media closure before the caller deletes its fixture.</summary>
     internal static void WaitForMediaFilesReleased(string path)
     {
         DirectoryInfo directory = GetOwnedDirectory(path);

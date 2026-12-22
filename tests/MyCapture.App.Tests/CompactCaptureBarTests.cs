@@ -51,6 +51,8 @@ public sealed class CompactCaptureBarTests
             TextBlock status = Field<TextBlock>(window, "_statusText");
             TextBlock clock = Field<TextBlock>(window, "_timerText");
             SymbolIcon indicator = Field<SymbolIcon>(window, "_recordingIndicator");
+            TextBlock audio = Field<TextBlock>(window, "_audioStatusText");
+            double audioWidth = window.AudioButtonForTest.DesiredSize.Width;
             Arrange(strip);
             var pauseCaption = new TextBlock
             {
@@ -62,8 +64,8 @@ public sealed class CompactCaptureBarTests
             Assert.Equal(pauseWidth, window.PauseButtonForTest.Width);
             Assert.Equal(RoundedWidth(window.PauseButtonForTest, pauseWidth), window.PauseButtonForTest.ActualWidth);
             // The compact pill keeps its clock room plus three 36-DIP targets; only the
-            // assigned pause chord needs additional horizontal room, reserved before Alt.
-            AssertStripWidth(window, strip, 216 + pauseWidth - 36);
+            // assigned pause chord and measured audio label need additional horizontal room.
+            AssertStripWidth(window, strip, 216 + pauseWidth - 36 + audioWidth);
             Assert.Equal(Visibility.Collapsed, status.Visibility);
             Assert.Equal(FontNumeralAlignment.Tabular, Typography.GetNumeralAlignment(clock));
             Assert.Equal("01:23", clock.Text);
@@ -73,7 +75,8 @@ public sealed class CompactCaptureBarTests
             Assert.Equal("Recording.Live", ResourceKey(indicator, SymbolIcon.FillProperty));
             foreach (Button button in new[] { window.PauseButtonForTest, window.PrimaryButtonForTest, window.MoreButtonForTest })
             {
-                Assert.IsType<SymbolIcon>(SurfaceShortcutHintTests.PrimaryContent(button));
+                Rect glyph = Assert.IsType<SymbolIcon>(SurfaceShortcutHintTests.PrimaryContent(button)).Data!.Bounds;
+                Assert.Equal(10, (glyph.Top + glyph.Bottom) / 2, 1); // every symbol sits on the middle of its 20x20 grid
                 double requestedWidth = ReferenceEquals(button, window.PauseButtonForTest) ? pauseWidth : 36;
                 Assert.Equal(requestedWidth, button.Width);
                 Assert.Equal(RoundedWidth(button, requestedWidth), button.ActualWidth);
@@ -85,28 +88,29 @@ public sealed class CompactCaptureBarTests
                 Assert.False(string.IsNullOrWhiteSpace(peer.GetHelpText()));
                 Assert.True(button.Focusable && button.IsTabStop);
             }
-            Assert.Contains("Esc", (string)window.PrimaryButtonForTest.ToolTip);
+            Assert.Contains("Ctrl+Shift+X", (string)window.PrimaryButtonForTest.ToolTip);
             Assert.Equal(UiText.Get("Text_74C6AEBB2B6D"), AutomationProperties.GetName(window.PrimaryButtonForTest));
             Assert.Equal(UiText.Get("Onboard_RecordMore"), AutomationProperties.GetName(window.MoreButtonForTest));
             Assert.Equal(UiText.Get("RecordingPause_PauseName"), AutomationProperties.GetName(window.PauseButtonForTest));
             Assert.Equal("Esc", AutomationProperties.GetAcceleratorKey(window.PrimaryButtonForTest));
-            Assert.Contains("Esc", AutomationProperties.GetHelpText(window.PrimaryButtonForTest));
+            Assert.Contains("Ctrl+Shift+X", AutomationProperties.GetHelpText(window.PrimaryButtonForTest));
             Assert.Contains("Ctrl+Shift+P", (string)window.PauseButtonForTest.ToolTip);
             Assert.Contains("Ctrl+Shift+P", AutomationProperties.GetHelpText(window.PauseButtonForTest));
             AutomationPeer clockPeer = UIElementAutomationPeer.CreatePeerForElement(clock);
             Assert.Contains("01:23", clockPeer.GetName());
             Assert.Contains(status.Text, clockPeer.GetName());
 
+            audioWidth = window.AudioButtonForTest.DesiredSize.Width;
             window.PreviewRecordingForTest(true, TimeSpan.FromSeconds(83));
             Arrange(strip);
-            AssertStripWidth(window, strip, 236 + pauseWidth - 36);
+            AssertStripWidth(window, strip, 236 + pauseWidth - 36 + audioWidth);
             Assert.Equal(pausedLabel, status.Text);
             Assert.Equal(Visibility.Visible, status.Visibility);
             Assert.Equal(Grid.GetColumn(clock), Grid.GetColumn(status));
             Assert.NotSame(recordGlyph, indicator.Data);
             Assert.False(indicator.HasAnimatedProperties);
             Assert.Contains(pausedLabel, clockPeer.GetName());
-            Assert.Contains("Esc", clockPeer.GetHelpText());
+            Assert.Contains("Ctrl+Shift+X", clockPeer.GetHelpText());
             Assert.Equal(UiText.Get("RecordingPause_ResumeName"), new ButtonAutomationPeer(window.PauseButtonForTest).GetName());
             Assert.Equal("Ctrl+Shift+P", AutomationProperties.GetAcceleratorKey(window.PauseButtonForTest));
 
@@ -425,19 +429,21 @@ public sealed class CompactCaptureBarTests
             Assert.Equal(560, strip.Width);
             Assert.Equal(Visibility.Collapsed, indicator.Visibility);
             Geometry pausedGlyph = Assert.IsAssignableFrom<Geometry>(indicator.Data);
-            string pausedHelp = UiText.Get("RecordingPause_StatusHelp");
+            string pausedHelp = UiText.Format("RecordingPause_StatusHelp",
+                UiText.Format("RecordingStatus_StopHelp", window.ReadStopHotkey()));
             Assert.Equal(pausedHelp, AutomationProperties.GetHelpText(status));
 
             releaseFirstCapture.Set();
             WindowDetectOverlayTests.PumpUntil(() => recorder.IsReady && Field<bool>(window, "_readyAnnounced")
                 && !window.IsPauseTransitionPending);
 
+            double audioWidth = window.AudioButtonForTest.DesiredSize.Width;
             Arrange(strip);
             Assert.Equal(1, Volatile.Read(ref captures));
             Assert.Equal(1, sink.Frames);
             Assert.Null(grabber.ActiveBackend); // Neither GDI nor WGC is opened for this lifecycle test.
             Assert.True(window.IsPaused && recorder.IsPaused);
-            AssertStripWidth(window, strip, 236 + Math.Max(0, window.PauseButtonForTest.Width - 36));
+            AssertStripWidth(window, strip, 236 + Math.Max(0, window.PauseButtonForTest.Width - 36) + audioWidth);
             Assert.Equal(Visibility.Visible, indicator.Visibility);
             Assert.Same(pausedGlyph, indicator.Data);
             Assert.False(indicator.HasAnimatedProperties);

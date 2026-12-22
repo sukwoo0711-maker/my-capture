@@ -53,6 +53,9 @@ public sealed class SettingsStore
     /// <summary>True only on the launch that repairs and persists unsafe legacy hotkeys.</summary>
     public bool LastLoadMigratedUnsafeHotkeys { get; private set; }
 
+    /// <summary>True when the last <see cref="Load"/> assigned the reopen shortcut, which the user never chose.</summary>
+    public bool LastLoadAssignedRestoreClosedPin { get; private set; }
+
     /// <summary>Clock for the Store rating first-seen stamp; replaced by tests.</summary>
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
@@ -77,8 +80,10 @@ public sealed class SettingsStore
             _log.LogWarning("Settings path could not be read; using defaults");
             // Do not trigger welcome-card persistence or compatibility writes to an invalid path.
             var defaults = new AppSettings { General = { IsFirstRun = false } };
+            KeepEveryCapture(defaults.Queue);
             Sanitize(defaults, warnings);
             LastLoadMigratedUnsafeHotkeys = false;
+            LastLoadAssignedRestoreClosedPin = defaults.Hotkeys.RestoreClosedPin.IsAssigned;
             LastLoadWarnings = warnings;
             return defaults;
         }
@@ -96,10 +101,9 @@ public sealed class SettingsStore
 
             // A missing file is a new installation and starts from the new-install defaults.
             // An unreadable existing file belongs to an existing user, whose legacy defaults
-            // (and so whose global shortcuts) stay as before, except the library limits: a damaged
-            // file must not turn on the earlier seven-day expiry over captures the user was keeping.
+            // (and so whose global shortcuts) stay as before, except the library limits.
             settings = existed ? new AppSettings() : NewInstallDefaults.Create();
-            if (existed) NewInstallDefaults.ApplyLibraryRetention(settings.Queue);
+            if (existed) KeepEveryCapture(settings.Queue);
             settings.General.IsFirstRun = !existed;
         }
         else if (TryDeserialize(text, out AppSettings? parsed) && parsed is not null)
@@ -113,10 +117,12 @@ public sealed class SettingsStore
             warnings.Add(UiText.Get("Text_1E94B43DC922"));
             _log.LogWarning("Settings text passed validation but failed to deserialize; using defaults");
             settings = new AppSettings();
-            NewInstallDefaults.ApplyLibraryRetention(settings.Queue);
+            KeepEveryCapture(settings.Queue);
         }
 
+        bool reopenKeyUnassigned = !settings.Hotkeys.RestoreClosedPin.IsAssigned;
         LastLoadMigratedUnsafeHotkeys = Sanitize(settings, warnings);
+        LastLoadAssignedRestoreClosedPin = reopenKeyUnassigned && settings.Hotkeys.RestoreClosedPin.IsAssigned;
         LastLoadWarnings = warnings;
 
         // The Store rating first-seen time is stamped at the first load that knows about it (the
@@ -136,6 +142,16 @@ public sealed class SettingsStore
         }
 
         return settings;
+    }
+
+    /// <summary>
+    /// The library limits while the user's own cannot be read: nothing expires, and the library keeps as many items as
+    /// the setting allows. Any lower number could move captures the user was keeping to the Recycle Bin.
+    /// </summary>
+    private static void KeepEveryCapture(QueueSettings queue)
+    {
+        NewInstallDefaults.ApplyLibraryRetention(queue);
+        queue.MaxItems = SettingsRanges.MaxItems.Max;
     }
 
     public void Save(AppSettings settings)
@@ -437,6 +453,9 @@ public sealed class SettingsStore
             s.Annotation.FontSize, SettingsRanges.FontSize.Min, SettingsRanges.FontSize.Max,
             nameof(AnnotationDefaults.FontSize), warnings);
 
+        // The old default was stored as 90 but always painted as 110. A newly
+        // entered 35% converts to 89, so it remains distinct from that old default.
+        if (s.Annotation.HighlighterAlpha == 90) s.Annotation.HighlighterAlpha = 110;
         s.Annotation.MosaicBlockSize = ClampWithWarning(
             s.Annotation.MosaicBlockSize, 2, 128, nameof(AnnotationDefaults.MosaicBlockSize), warnings);
 
@@ -487,6 +506,7 @@ public sealed class SettingsStore
             warnings.Add(UiText.Get("Hotkey.ExclusionsInvalid"));
         }
         bool migratedUnsafeHotkeys = false;
+        bool reopenKeyUnassigned = !s.Hotkeys.RestoreClosedPin.IsAssigned;
         Hotkey Safe(Hotkey value)
         {
             if (value.IsSafeGlobalShortcut) return value;
@@ -535,6 +555,15 @@ public sealed class SettingsStore
             s.Hotkeys.RestoreClosedPin = WithoutCaptureConflict(s.Hotkeys.RestoreClosedPin);
             s.Hotkeys.CaptureText = WithoutCaptureConflict(s.Hotkeys.CaptureText);
             s.Hotkeys.PauseRecording = WithoutCaptureConflict(s.Hotkeys.PauseRecording);
+        }
+        if (s.Hotkeys.RestoreClosedPinRevision < 1)
+        {
+            // Reopening a closed pin got its chord with new installations only. Give it to files written before
+            // that once, unless the user had another key there or uses this chord for something else; Settings
+            // writes the marker with any later choice, so a key cleared after this stays cleared.
+            if (reopenKeyUnassigned && !s.Hotkeys.Uses(NewInstallDefaults.RestoreClosedPin))
+                s.Hotkeys.RestoreClosedPin = NewInstallDefaults.RestoreClosedPin;
+            s.Hotkeys.RestoreClosedPinRevision = 1;
         }
         if (migratedUnsafeHotkeys) warnings.Add(UiText.Get("Hotkey.Migrated"));
 

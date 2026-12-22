@@ -4,6 +4,7 @@ using System.Windows.Media.Imaging;
 using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Capture;
 using MyCapture.Core.Capture;
+using MyCapture.Core.Localization;
 using MyCapture.Core.Primitives;
 using MyCapture.Platform.Capture;
 using Xunit;
@@ -351,9 +352,12 @@ public sealed class AdvancedCaptureServiceTests
         Assert.Equal(0, env.OpenCount);
     });
 
-    [Fact]
-    public void Scrolling_FirstNoOverlap_FailsWithoutEditor() => RunSta(() =>
+    [Theory]
+    [InlineData("ko-KR")]
+    [InlineData("en-US")]
+    public void Scrolling_FirstNoOverlap_OpensOnlyFirstFrameWithMessage(string language) => RunSta(() =>
     {
+        using var culture = UiText.UseLanguage(language);
         var env = new SequenceEnvironment([
             RowCodedBitmap(8, 20, 0),
             RowCodedBitmap(8, 20, 100),
@@ -361,13 +365,21 @@ public sealed class AdvancedCaptureServiceTests
         CaptureOutcome result = NewService(env, new LastRegionStore(() => 10), new FakeScrollSink())
             .CaptureScrollingAsync(new IntPtr(1), new RectD(0, 0, 8, 20), ScrollStitchOptions.Default)
             .GetAwaiter().GetResult();
-        Assert.Equal(CaptureOutcomeKind.Failed, result.Kind);
-        Assert.Equal(0, env.OpenCount);
+        Assert.Equal(CaptureOutcomeKind.Completed, result.Kind);
+        Assert.Equal(UiText.Get("Text_815E84CD61AB"), result.Message);
+        Assert.Equal(1, env.OpenCount);
+        Assert.Equal(20, env.LastSelection!.Region.Height);
+        byte[] pixels = new byte[8 * 20 * 4];
+        env.LastSelection.Frame.Bitmap.CopyPixels(pixels, 8 * 4, 0);
+        byte[] expected = new byte[pixels.Length];
+        RowCodedBitmap(8, 20, 0).CopyPixels(expected, 8 * 4, 0);
+        Assert.Equal(expected, pixels);
     });
 
     [Fact]
     public void Scrolling_LaterNoOverlap_OpensOnlyVerifiedPartialWithMessage() => RunSta(() =>
     {
+        using var culture = UiText.UseLanguage("ko-KR");
         var env = new SequenceEnvironment([
             RowCodedBitmap(8, 20, 0),
             RowCodedBitmap(8, 20, 5),
@@ -378,6 +390,7 @@ public sealed class AdvancedCaptureServiceTests
             .GetAwaiter().GetResult();
         Assert.Equal(CaptureOutcomeKind.Completed, result.Kind);
         Assert.NotEmpty(result.Message);
+        Assert.Equal(UiText.Get("Text_39B10B03FD99"), result.Message);
         Assert.Equal(1, env.OpenCount);
         Assert.Equal(25, env.LastSelection!.Region.Height);
     });

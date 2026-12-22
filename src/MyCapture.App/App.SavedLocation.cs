@@ -31,7 +31,7 @@ public partial class App
 
     private void ShowSavedLocationAfterCard(QuickAccessWindow card, CaptureRecord record)
     {
-        if (!card.ChoseLibraryEditOrPin && !card.WasReplaced && !card.HasCaptureFailed)
+        if (!card.ChoseLibraryEditOrPin && !card.DeletesCapture && !card.WasReplaced && !card.HasCaptureFailed)
             ShowSavedLocationReceipt(record.Id);
     }
 }

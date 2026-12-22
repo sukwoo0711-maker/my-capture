@@ -12,15 +12,16 @@ namespace MyCapture.App.Themes;
 /// </summary>
 public static class KeyboardFocusCue
 {
+    // Not AffectsRender: the value is inherited, so every switch between mouse and keyboard would redraw
+    // every element of every open window. An element that draws from it listens for the change instead.
     private static readonly DependencyPropertyKey IsVisibleKey = DependencyProperty.RegisterAttachedReadOnly(
         "IsVisible", typeof(bool), typeof(KeyboardFocusCue),
-        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits
-            | FrameworkPropertyMetadataOptions.AffectsRender, OnVisibilityChanged));
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits, OnVisibilityChanged));
 
     public static readonly DependencyProperty IsVisibleProperty = IsVisibleKey.DependencyProperty;
 
-    // A direct event lets a control that owns DrawingVisual children redraw them when the inherited
-    // cue changes. Handlers belong to the control, not to a static collection of open windows.
+    // A direct event lets a control that draws the cue itself, or owns DrawingVisual children, redraw when
+    // the inherited cue changes. Handlers belong to the control, not to a static collection of open windows.
     private static readonly RoutedEvent VisibilityChangedEvent = EventManager.RegisterRoutedEvent(
         "VisibilityChanged", RoutingStrategy.Direct, typeof(RoutedEventHandler), typeof(KeyboardFocusCue));
     private static readonly ConditionalWeakTable<HwndSource, object> HookedSources = new();
@@ -56,7 +57,14 @@ public static class KeyboardFocusCue
     internal static void RemoveVisibilityChangedHandler(UIElement element, RoutedEventHandler handler) =>
         element.RemoveHandler(VisibilityChangedEvent, handler);
 
-    private static void OnKeyDown(object sender, KeyEventArgs e) => NotifyKeyboardInput((DependencyObject)sender);
+    private static void OnKeyDown(object sender, KeyEventArgs e)
+    {
+        // Shift, Ctrl and the Windows key alone accompany a drag or a click. Alt stays: it opens key hints and menus.
+        if ((e.Key == Key.System ? e.SystemKey : e.Key) is Key.LeftShift or Key.RightShift
+            or Key.LeftCtrl or Key.RightCtrl or Key.LWin or Key.RWin) return;
+        NotifyKeyboardInput((DependencyObject)sender);
+    }
+
     private static void OnPointerDown(object sender, MouseButtonEventArgs e) => NotifyPointerInput((DependencyObject)sender);
     private static void OnTouchDown(object? sender, TouchEventArgs e) => NotifyPointerInput(sender as DependencyObject);
     private static void OnStylusDown(object sender, StylusDownEventArgs e) => NotifyPointerInput((DependencyObject)sender);

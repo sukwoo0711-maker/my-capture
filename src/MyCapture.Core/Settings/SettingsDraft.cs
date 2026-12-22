@@ -66,6 +66,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     private string _recordingStartDelaySeconds = string.Empty;
     private bool _recordingIncludeCursor;
     private bool _recordingCursorHighlight;
+    private bool _recordSystemAudio;
     private bool _useRecordingFixedSize;
     private string _recordingPresetWidth = "0";
     private string _recordingPresetHeight = "0";
@@ -95,6 +96,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     private string _maxItems = string.Empty;
     private string _thumbnailLongEdge = string.Empty;
     private string _capturesDirectoryOverride = string.Empty;
+    private string _savedCapturesDirectory = string.Empty;
     private string _imageRetentionHours = string.Empty;
     private string _folderFilePrefix = MyCapture.Core.Queue.CaptureFolderNaming.DefaultPrefix;
     private bool _useCurrentFolderForNewCaptures;
@@ -117,6 +119,8 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     private bool _closeOnDoubleClick;
     private bool _restoreOpenPinsOnLaunch;
     private string _initialOpacity = string.Empty;
+    private string _initialOpacityPercent = string.Empty;
+    private string _loadedInitialOpacity = string.Empty;
     private string _zoomStep = string.Empty;
     private string _ctrlClickDebounceMs = string.Empty;
     private string _closedWindowRestoreLimit = string.Empty;
@@ -247,6 +251,12 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     {
         get => _recordingIncludeCursor;
         set => Set(ref _recordingIncludeCursor, value);
+    }
+
+    public bool RecordSystemAudio
+    {
+        get => _recordSystemAudio;
+        set => Set(ref _recordSystemAudio, value);
     }
 
     /// <summary>Draws an emphasis ring around the pointer on recorded frames.</summary>
@@ -413,7 +423,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     public string CapturesDirectoryOverride
     {
         get => _capturesDirectoryOverride;
-        set { if (Set(ref _capturesDirectoryOverride, value)) ValidateOptionalDirectory(value, nameof(CapturesDirectoryOverride)); }
+        set { if (Set(ref _capturesDirectoryOverride, value)) ValidateCapturesDirectory(value); }
     }
 
     public string FolderFilePrefix
@@ -530,11 +540,48 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     public bool RestoreOpenPinsOnLaunch { get => _restoreOpenPinsOnLaunch; set => Set(ref _restoreOpenPinsOnLaunch, value); }
     public bool CacheResults { get => _cacheResults; set => Set(ref _cacheResults, value); }
 
+    /// <summary>The stored 0.2–1.0 opacity of a new pin. The window edits <see cref="InitialOpacityPercent"/>.</summary>
     public string InitialOpacity
     {
         get => _initialOpacity;
-        set { if (Set(ref _initialOpacity, value)) ValidateDouble(value, SettingsRanges.InitialOpacity); }
+        set
+        {
+            if (!Set(ref _initialOpacity, value)) return;
+            ValidateDouble(value, SettingsRanges.InitialOpacity);
+            if (OpacityToPercent(value) is not { } percent || _initialOpacityPercent == percent) return;
+            _initialOpacityPercent = percent;
+            RaisePropertyChanged(nameof(InitialOpacityPercent));
+            ValidateInt(percent, SettingsRanges.InitialOpacityPercent, nameof(InitialOpacityPercent));
+        }
     }
+
+    /// <summary>
+    /// The opacity of a new pin in percent (20–100), converted to the stored fraction at this boundary.
+    /// As for <see cref="HighlighterOpacityPercent"/>, a percentage that the current or the loaded
+    /// fraction already rounds to keeps that fraction.
+    /// </summary>
+    public string InitialOpacityPercent
+    {
+        get => _initialOpacityPercent;
+        set
+        {
+            if (!Set(ref _initialOpacityPercent, value ?? string.Empty)) return;
+            ValidateInt(_initialOpacityPercent, SettingsRanges.InitialOpacityPercent);
+            if (!TryParseInt(_initialOpacityPercent, out int percent)
+                || !SettingsRanges.InitialOpacityPercent.Contains(percent)
+                || OpacityToPercent(_initialOpacity) == Int(percent)) return;
+            _initialOpacity = OpacityToPercent(_loadedInitialOpacity) == Int(percent) ? _loadedInitialOpacity : Dbl(percent / 100.0);
+            RaisePropertyChanged(nameof(InitialOpacity));
+            ValidateDouble(_initialOpacity, SettingsRanges.InitialOpacity, nameof(InitialOpacity));
+        }
+    }
+
+    /// <summary>A stored opacity in range as a whole percent, or null for any other text.</summary>
+    private static string? OpacityToPercent(string value) =>
+        double.TryParse(value?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double opacity)
+        && SettingsRanges.InitialOpacity.Contains(opacity)
+            ? Int((int)Math.Round(opacity * 100, MidpointRounding.AwayFromZero))
+            : null;
 
     public string ZoomStep
     {
@@ -683,7 +730,9 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     /// <summary>Advances the saved baseline without replacing text or moving the editing caret.</summary>
     public void AcceptSaved(AppSettings saved, bool acceptReplacement = true)
     {
-        _baseline = new SettingsDraft(saved).CaptureState();
+        var accepted = new SettingsDraft(saved);
+        _baseline = accepted.CaptureState();
+        _savedCapturesDirectory = accepted._savedCapturesDirectory;
         if (acceptReplacement) ExportOptionsReplaced = false;
         FolderDestinationEdited = UseCurrentFolderForNewCaptures != saved.Queue.UseCurrentFolderForNewCaptures;
         RaisePropertyChanged(nameof(HasUnappliedChanges));
@@ -739,6 +788,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _recordingStartDelaySeconds = Int(s.Recording.StartDelaySeconds);
         _recordingIncludeCursor = s.Recording.IncludeCursor;
         _recordingCursorHighlight = s.Recording.CursorHighlight;
+        _recordSystemAudio = s.Recording.RecordSystemAudio;
         // The recorder applies a preset only when both sides are positive; no preset, the 0 older
         // versions saved, or a single side all record the dragged size. The boxes then offer a
         // common size, ready for when the fixed size is chosen.
@@ -774,6 +824,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _capturesDirectoryOverride = DisplayDirectory(
             s.Queue.CapturesDirectoryOverride,
             AppPaths.CreateDefault().CapturesRoot);
+        _savedCapturesDirectory = _capturesDirectoryOverride;
         _imageRetentionHours = Int(s.Queue.ImageRetentionHours);
         _folderFilePrefix = s.Queue.FolderFilePrefix;
         FolderDestinationEdited = false;
@@ -802,7 +853,8 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _snapWhileDragging = s.Pin.SnapWhileDragging;
         _lightweightImagePins = s.Pin.LightweightImagePins;
         _restoreOpenPinsOnLaunch = s.Pin.RestoreOpenPinsOnLaunch;
-        _initialOpacity = Dbl(s.Pin.InitialOpacity);
+        _initialOpacity = _loadedInitialOpacity = Dbl(s.Pin.InitialOpacity);
+        _initialOpacityPercent = OpacityToPercent(_initialOpacity) ?? _initialOpacity;
         _zoomStep = Dbl(s.Pin.ZoomStep);
         _ctrlClickDebounceMs = Int(s.Pin.CtrlClickDebounceMs);
         _closedWindowRestoreLimit = Int(s.Pin.ClosedWindowRestoreLimit);
@@ -812,6 +864,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _ocrQuality = OcrQualityNames.ToSetting(s.Ocr.Quality);
         _cacheResults = s.Ocr.CacheResults;
         _preservedAccuracySuggestionDismissed = s.Ocr.AccuracySuggestionDismissed;
+        _tableCopyFormat = s.Ocr.TableCopyFormat;
 
         _lastAnnotationTool = s.Annotation.LastTool;
         _annotationStrokeStyle = s.Annotation.StrokeStyle;
@@ -849,6 +902,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _preservedSavedLocationTipCount = s.General.SavedLocationTipCount;
         _preservedRecordingBitrateBitsPerSecond = s.Recording.BitrateBitsPerSecond;
         _preservedRecordingCoarseStepSeconds = s.Recording.CoarseStepSeconds;
+        _preservedPlaybackMuted = s.Recording.PlaybackMuted;
 
         RaiseAllChanged();
         ValidateAll();
@@ -856,9 +910,9 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
 
     /// <summary>
     /// Resets every editable field to the defaults a new installation starts with
-    /// (<see cref="NewInstallDefaults"/>), except the user's answer about the core shortcuts:
-    /// whether it was given and whether those shortcuts take priority over other programs stay
-    /// as they are. Deliberate and fully reversible: nothing is written
+    /// (<see cref="NewInstallDefaults"/>), except the user's answer about the core shortcuts and
+    /// the capture folder: whether it was given, whether those shortcuts take priority over other
+    /// programs, and where the library is stay as they are. Deliberate and fully reversible: nothing is written
     /// to disk until Apply, so a subsequent Cancel or a re-<see cref="LoadFrom"/> restores the
     /// previous values. The baseline is kept, so the reset counts as an unapplied change.
     /// </summary>
@@ -871,6 +925,8 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         defaults.Hotkeys.CoreShortcutsAsked = _preservedCoreShortcutsAsked;
         defaults.Hotkeys.ForceCoreShortcuts = _forceCoreShortcuts;
         defaults.General.PracticeRevisionOffered = _preservedPracticeRevisionOffered;
+        // The library is in this folder; another one would open empty after the restart.
+        defaults.Queue.CapturesDirectoryOverride = _savedCapturesDirectory;
         ReplaceValues(defaults);
     }
 
@@ -887,6 +943,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _preservedColorFormat.ToString(), _delaySeconds, _regionHistoryLimit,
         _recordingFrameRate, B(_useRecordingStartDelay), _recordingStartDelaySeconds, B(_recordingIncludeCursor),
         B(_recordingCursorHighlight), B(_useRecordingFixedSize), _recordingPresetWidth, _recordingPresetHeight, _recordingCaptureMode,
+        B(_recordSystemAudio),
         Int(_preservedRecordingBitrateBitsPerSecond), Dbl(_preservedRecordingCoarseStepSeconds),
         System.Text.Json.JsonSerializer.Serialize(_recordingWatermark),
         _captureHotkey, _openLibraryHotkey, _pasteToScreenHotkey, _hideAllPinsHotkey, _toggleClickThroughHotkey,
@@ -903,7 +960,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _lastImageExport.Format.ToString(), Int(_lastImageExport.LongEdge), Int(_lastImageExport.ReductionPercent),
         B(_lastImageExport.IncludeSourceUrl), Int(_lastImageExport.Margin), Int(_lastImageExport.CornerRadius),
         _lastImageExport.Background.ToString(), B(_lastImageExport.Shadow),
-        B(_closeOnDoubleClick), B(_snapWhileDragging), B(_lightweightImagePins), B(_restoreOpenPinsOnLaunch), _initialOpacity, _zoomStep, _ctrlClickDebounceMs, _closedWindowRestoreLimit,
+        B(_closeOnDoubleClick), B(_snapWhileDragging), B(_lightweightImagePins), B(_restoreOpenPinsOnLaunch), _initialOpacity, _initialOpacityPercent, _zoomStep, _ctrlClickDebounceMs, _closedWindowRestoreLimit,
         _preferredLanguages, _ocrQuality, B(_cacheResults),
         _lastAnnotationTool, _annotationStrokeStyle.ToString(), Dbl(_annotationFillTransparency), _strokeThickness,
         _fontSize, _fontFamily, _mosaicBlockSize, _highlighterAlpha, _highlighterOpacityPercent, _blurRadius,
@@ -977,8 +1034,10 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
                 StartDelaySeconds = ParseInt(_recordingStartDelaySeconds),
                 IncludeCursor = _recordingIncludeCursor,
                 CursorHighlight = _recordingCursorHighlight,
+                RecordSystemAudio = _recordSystemAudio,
                 BitrateBitsPerSecond = _preservedRecordingBitrateBitsPerSecond,
                 CoarseStepSeconds = _preservedRecordingCoarseStepSeconds,
+                PlaybackMuted = _preservedPlaybackMuted,
                 // The dragged size is saved as no preset, which the recorder already reads as free.
                 PresetWidth = _useRecordingFixedSize ? ParseOptionalInt(_recordingPresetWidth) : null,
                 PresetHeight = _useRecordingFixedSize ? ParseOptionalInt(_recordingPresetHeight) : null,
@@ -1000,6 +1059,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
                 DelayedCapture = ParseHotkey(_delayedCaptureHotkey),
                 UploadGitHubImage = ParseHotkey(_uploadGitHubImageHotkey),
                 RestoreClosedPin = ParseHotkey(_restoreClosedPinHotkey),
+                RestoreClosedPinRevision = 1,
                 CaptureText = ParseHotkey(_captureTextHotkey),
                 PauseRecording = ParseHotkey(_pauseRecordingHotkey),
                 ForceCoreShortcuts = _forceCoreShortcuts,
@@ -1058,6 +1118,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
                 UpscaleFactor = OcrQualityProfile.UpscaleFactor(OcrQualityNames.Parse(_ocrQuality)),
                 CacheResults = _cacheResults,
                 AccuracySuggestionDismissed = _preservedAccuracySuggestionDismissed,
+                TableCopyFormat = _tableCopyFormat,
             },
             Annotation =
             {
@@ -1105,6 +1166,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         UploadGitHubImage = ParseHotkey(_uploadGitHubImageHotkey),
         OpenLibrary = ParseHotkey(_openLibraryHotkey),
         RestoreClosedPin = ParseHotkey(_restoreClosedPinHotkey),
+        RestoreClosedPinRevision = 1,
         CaptureText = ParseHotkey(_captureTextHotkey),
         PauseRecording = ParseHotkey(_pauseRecordingHotkey),
         ForceCoreShortcuts = _forceCoreShortcuts,
@@ -1150,11 +1212,12 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         ValidateInt(_thumbnailLongEdge, SettingsRanges.ThumbnailLongEdge, nameof(ThumbnailLongEdge));
         ValidateRetention(_imageRetentionHours);
         ValidateFolderFilePrefix(_folderFilePrefix);
-        ValidateOptionalDirectory(_capturesDirectoryOverride, nameof(CapturesDirectoryOverride));
+        ValidateCapturesDirectory(_capturesDirectoryOverride);
         ValidateOptionalDirectory(_quickSaveDirectoryOverride, nameof(QuickSaveDirectoryOverride));
         ValidateGitHubIssueUrl(_gitHubIssueUrl);
         ValidateFileNamePattern(_fileNamePattern);
         ValidateDouble(_initialOpacity, SettingsRanges.InitialOpacity, nameof(InitialOpacity));
+        ValidateInt(_initialOpacityPercent, SettingsRanges.InitialOpacityPercent, nameof(InitialOpacityPercent));
         ValidateDouble(_zoomStep, SettingsRanges.ZoomStep, nameof(ZoomStep));
         ValidateInt(_ctrlClickDebounceMs, SettingsRanges.CtrlClickDebounceMs, nameof(CtrlClickDebounceMs));
         ValidateInt(_closedWindowRestoreLimit, SettingsRanges.ClosedWindowRestoreLimit, nameof(ClosedWindowRestoreLimit));
@@ -1351,6 +1414,34 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         catch (PathTooLongException) { ok = false; }
 
         SetErrorState(property, ok, UiText.Get("Text_F64AB9FE8BCD"));
+    }
+
+    /// <summary>
+    /// The library moves to this folder at the next start, so an edit must name a full path on a drive
+    /// this PC has. The saved folder passes as it is: its drive may only be unplugged today, and an
+    /// error in a field nobody touched would keep every other setting from being saved.
+    /// </summary>
+    private void ValidateCapturesDirectory(string value)
+    {
+        string trimmed = value?.Trim() ?? string.Empty;
+        if (trimmed.Length > 0 && trimmed != _savedCapturesDirectory)
+        {
+            if (!Path.IsPathFullyQualified(trimmed))
+            {
+                SetError(nameof(CapturesDirectoryOverride), UiText.Get("Storage_FolderNotFullPath"));
+                return;
+            }
+
+            // A network path is not looked up here: an unreachable server would hold the window.
+            if (trimmed[1] == Path.VolumeSeparatorChar
+                && !Environment.GetLogicalDrives().Any(drive => char.ToUpperInvariant(drive[0]) == char.ToUpperInvariant(trimmed[0])))
+            {
+                SetError(nameof(CapturesDirectoryOverride), UiText.Format("Storage_DriveMissing", trimmed[..2].ToUpperInvariant()));
+                return;
+            }
+        }
+
+        ValidateOptionalDirectory(value!, nameof(CapturesDirectoryOverride));
     }
 
     private void ValidateNonEmpty(string value, string property, string message) =>
@@ -1562,9 +1653,11 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     private bool _preservedPinSizeTipShown;
     private int _preservedSavedLocationTipCount;
     private bool _preservedAccuracySuggestionDismissed;
+    private OcrTableCopyFormat _tableCopyFormat;
     private int _preservedClickThroughHintShownCount;
     private int _preservedRecordingBitrateBitsPerSecond;
     private double _preservedRecordingCoarseStepSeconds;
+    private bool _preservedPlaybackMuted;
 
     // The byte cap of earlier versions has no field any more. The exact saved value goes back to the file
     // unchanged, so a rollback still finds it (see QueueSettings.MaxBytes).

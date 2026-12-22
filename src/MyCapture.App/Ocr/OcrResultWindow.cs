@@ -305,7 +305,7 @@ internal sealed partial class OcrResultWindow : Window
     {
         // Positions fetched for the table or code view only add layout, so text edits stay.
         KeyValuePair<OcrExtractionMode, string>[] keptEdits = keepEdits ? [.. _textEdits] : [];
-        ResetEdits();
+        ResetEdits(keepDeliveredText: keepEdits);
         foreach ((OcrExtractionMode mode, string text) in keptEdits) _textEdits[mode] = text;
         _settingEditorText = true;
         _rerunButton.IsEnabled = true;
@@ -406,13 +406,19 @@ internal sealed partial class OcrResultWindow : Window
 
     private void CopyText()
     {
+        if (ExtractionMode == OcrExtractionMode.Table)
+        {
+            CopyTableSelection();
+            return;
+        }
         string selected = ExtractionMode switch
         {
             OcrExtractionMode.Translation => _translationPanel.SelectedText,
             OcrExtractionMode.Text or OcrExtractionMode.Code => _textBox.SelectedText,
             _ => string.Empty,
         };
-        CopyValue(selected.Length > 0 ? selected : ActiveText);
+        CopyValue(selected.Length > 0 ? selected : ActiveText,
+            complete: selected.Length == 0 || selected == ActiveText);
     }
 
     /// <summary>Saves the recognised text to a UTF-8 .txt file the user picks.</summary>
@@ -425,12 +431,15 @@ internal sealed partial class OcrResultWindow : Window
             return;
         }
 
+        var mode = ExtractionMode;
+        long revision = EditRevision;
         string? path = TextExportPathChooser();
         if (path is null) return;
 
         try
         {
             File.WriteAllText(path, text, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            if (revision == EditRevision) _delivered.Add(mode);
             _status.Text = UiText.Get("Ocr_ExportDone") + " " + path;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -461,11 +470,9 @@ internal sealed partial class OcrResultWindow : Window
             return;
         }
         string? command = ShortcutCatalog.Match(ShortcutScope.Ocr, e.Key, Keyboard.Modifiers);
-        if (command == "Copy" && _tableGrid.IsKeyboardFocusWithin && _tableGrid.SelectedCells.Count > 0) return;
-        // Preserve native selected-text copy (the result text or one translation). The button
-        // uses the same selection and falls back to the complete active text when none is selected.
+        // The result editor and grid use the same guarded copy as the buttons.
         if (command == "Copy" && Keyboard.FocusedElement is TextBox { SelectionLength: > 0 } focused
-            && (focused == _textBox || _translationPanel.IsAncestorOf(focused))) return;
+            && _translationPanel.IsAncestorOf(focused)) return;
         e.Handled = ShortcutCatalog.Execute(ShortcutScope.Ocr, e.Key, Keyboard.Modifiers, _shortcutActions);
     }
 
@@ -475,6 +482,7 @@ internal sealed partial class OcrResultWindow : Window
         if (!_allowClose)
         {
             e.Cancel = true;
+            if (!ConfirmReplacement(discard: true)) return;
             ReleaseResult();
             Hide();
             Dismissed?.Invoke(this, EventArgs.Empty);

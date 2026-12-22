@@ -43,7 +43,7 @@ public static class GalleryKeyMap
             case Key.Apps when modifiers == ModifierKeys.None:
             case Key.F10 when modifiers == ModifierKeys.Shift:
                 return GalleryKeyCommand.ContextMenu;
-            case Key.Left or Key.Right or Key.Up or Key.Down
+            case Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown
                 when (modifiers & ~(ModifierKeys.Control | ModifierKeys.Shift)) == ModifierKeys.None:
                 return GalleryKeyCommand.Navigate;
             case Key.Space when modifiers == ModifierKeys.Control || modifiers == ModifierKeys.Shift
@@ -175,6 +175,10 @@ internal sealed partial class GalleryWindow
                 OpenVideoEditor(tile, exportGifWhenReady: true);
                 e.Handled = true;
                 break;
+            case GalleryKeyCommand.Copy when tile is { IsVideo: true }:
+                e.Handled = true;
+                await CopyFilesAsync(tile, source: null);
+                break;
             case GalleryKeyCommand.Copy when tile is { IsImage: true }:
                 e.Handled = true;
                 if (await CopyRenderedAsync(tile)) ConfirmCopy(source: null);
@@ -189,7 +193,8 @@ internal sealed partial class GalleryWindow
                 break;
             case GalleryKeyCommand.Delete when KeyTargets(focused) is { Count: > 0 } delete:
                 e.Handled = true;
-                ConfirmDeleteMany(delete.Select(target => target.Id).ToArray(), false);
+                // Nothing asks before a delete, so a key held down must not go on to the next card.
+                if (!e.IsRepeat) ConfirmDeleteMany(delete.Select(target => target.Id).ToArray(), false);
                 break;
         }
     }
@@ -221,18 +226,23 @@ internal sealed partial class GalleryWindow
         // A heading is the nearest target when it directly precedes this row, even if a folder
         // from an earlier day is the next card returned by the card-only vertical navigation.
         if (key == Key.Up && !control && !shift && TryFocusDayHeadingAbove(tile)) return;
-        // Plain Up/Down can leave the tiles for the folder cards above them; range
+        // A plain key can leave the tiles for the folder cards above them; range
         // selection or focus-only movement with Ctrl or Shift stays on tiles.
-        if (key is Key.Up or Key.Down && !control && !shift
-            && GallerySelectionNavigation.FindVertical(_viewModel.Rows, tile,
-                key == Key.Up ? -1 : 1) is GalleryFolderCardViewModel card)
+        if (!control && !shift && FindKeyTarget(tile, key) is GalleryFolderCardViewModel card)
         {
             FocusFolderCard(card);
             return;
         }
 
-        GalleryItemViewModel? next = GallerySelectionNavigation.FindNeighbor(_viewModel.Rows, tile,
-            key is Key.Up or Key.Down, key is Key.Left or Key.Up ? -1 : 1);
+        GalleryItemViewModel? next = key switch
+        {
+            Key.Home => _viewModel.Rows.OfType<GalleryTileRow>().FirstOrDefault(r => r.Tiles.Count > 0)?.Tiles[0],
+            Key.End => _viewModel.Rows.OfType<GalleryTileRow>().LastOrDefault(r => r.Tiles.Count > 0)?.Tiles[^1],
+            Key.PageUp or Key.PageDown => GallerySelectionNavigation.FindNeighbor(_viewModel.Rows, tile,
+                vertical: true, key == Key.PageUp ? -RowsPerPage() : RowsPerPage()),
+            _ => GallerySelectionNavigation.FindNeighbor(_viewModel.Rows, tile,
+                key is Key.Up or Key.Down, key is Key.Left or Key.Up ? -1 : 1),
+        };
         if (next is null) return;
         if (!control || shift) _viewModel.Select(next.Id, control, shift);
         GalleryTileRow? row = _viewModel.Rows.OfType<GalleryTileRow>().FirstOrDefault(r => r.Tiles.Contains(next));
@@ -243,6 +253,28 @@ internal sealed partial class GalleryWindow
             if (TileFocusForTest is { } focus) focus(next);
             else FocusTile(RowsList, next);
         }));
+    }
+
+    /// <summary>
+    /// The folder card or tile a plain key reaches from <paramref name="card"/>: one row up or down, a page, or an
+    /// end of the list, as in File Explorer.
+    /// </summary>
+    private object? FindKeyTarget(object card, Key key) => key switch
+    {
+        Key.Up => GallerySelectionNavigation.FindVertical(_viewModel.Rows, card, -1),
+        Key.Down => GallerySelectionNavigation.FindVertical(_viewModel.Rows, card, 1),
+        Key.PageUp => GallerySelectionNavigation.FindVertical(_viewModel.Rows, card, -RowsPerPage()),
+        Key.PageDown => GallerySelectionNavigation.FindVertical(_viewModel.Rows, card, RowsPerPage()),
+        Key.Home or Key.End => GallerySelectionNavigation.FindEnd(_viewModel.Rows, last: key == Key.End),
+        _ => null,
+    };
+
+    /// <summary>How many rows of cards fit in the list.</summary>
+    private int RowsPerPage()
+    {
+        double height = RealizedCards().FirstOrDefault()?.ActualHeight
+            ?? (Keyboard.FocusedElement as FrameworkElement)?.ActualHeight ?? 0;
+        return height > 0 ? Math.Max(1, (int)(RowsList.ActualHeight / height)) : 1;
     }
 
     private static bool IsWithin(DependencyObject? source, DependencyObject container)
@@ -276,29 +308,20 @@ internal sealed partial class GalleryWindow
     {
         if (targets.Count == 0 || _keepingSelection) return;
         if (targets.Any(tile => !EnsureRecordReady(tile.Id))) return;
-        GalleryItemViewModel[] changing = (targets.All(tile => tile.IsPinned) ? targets : targets.Where(tile => !tile.IsPinned)).ToArray();
+        bool keep = !targets.All(tile => tile.IsPinned);
+        GalleryItemViewModel[] changing = targets.Where(tile => tile.IsPinned != keep).ToArray();
         _keepingSelection = true;
-        bool changed = false;
-        try
+        int changed;
+        try { changed = await _queue.SetLibraryPinsAsync(changing.Select(tile => tile.Id), keep); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or AggregateException)
         {
-            foreach (GalleryItemViewModel tile in changing)
-            {
-                bool? pinned;
-                try { pinned = await _queue.ToggleLibraryPinAsync(tile.Id); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or AggregateException)
-                {
-                    ShowActionStatus(UiText.Get("Library.Organize.Failed"));
-                    break;
-                }
-
-                if (pinned is null) continue;
-                changed = true;
-                tile.RaiseMetaChanged();
-            }
+            ShowActionStatus(UiText.Get("Library.Organize.Failed"));
+            return;
         }
         finally { _keepingSelection = false; }
 
-        if (!changed) return;
+        if (changed == 0) return;
+        foreach (GalleryItemViewModel tile in changing) tile.RaiseMetaChanged();
         _viewModel.Refresh();
         RaiseCaptureChanged();
     }

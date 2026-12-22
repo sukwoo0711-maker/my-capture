@@ -282,6 +282,8 @@ public sealed class Ocr410WindowTests
         }, root));
         Assert.NotNull(failedPath);
         Assert.True(File.Exists(failedPath));
+        Assert.NotEqual(Path.GetFileName(path), Path.GetFileName(failedPath));
+        Assert.Equal(Path.GetDirectoryName(path), Path.GetDirectoryName(failedPath));
     }
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)

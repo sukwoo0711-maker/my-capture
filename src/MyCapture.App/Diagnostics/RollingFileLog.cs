@@ -220,7 +220,7 @@ internal sealed class RollingFileLog : IDisposable
     private void RotateLocked()
     {
         CloseLocked();
-        global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(FilePath(MaximumFiles - 1));
+        global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(FilePath(MaximumFiles - 1));
         for (int generation = MaximumFiles - 2; generation >= 0; generation--)
         {
             string source = FilePath(generation);
@@ -258,7 +258,7 @@ internal sealed class RollingFileLogProvider(RollingFileLog log, Func<DateTimeOf
         {
             if (!IsEnabled(logLevel)) return;
             log.Append(SafeLogLine.Format(clock(), logLevel, category, eventId.Id,
-                SafeLogLine.TemplateOf(state), exception));
+                SafeLogLine.TemplateOf(state), exception, SafeLogLine.NumbersOf(state)));
         }
     }
 }

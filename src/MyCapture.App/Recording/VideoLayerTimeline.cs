@@ -181,6 +181,7 @@ internal sealed class VideoLayerTimeline : FrameworkElement
         _typeface = new Typeface(uiFont, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
         TimelineVisuals.ObservePalette(this, () => { RefreshPalette(); InvalidateVisual(); });
+        KeyboardFocusCue.AddVisibilityChangedHandler(this, (_, _) => { if (IsKeyboardFocused) InvalidateVisual(); });
         Height = ComputeDesiredHeight();
         MinWidth = 240;
         SnapsToDevicePixels = true;

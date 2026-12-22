@@ -145,8 +145,8 @@ public sealed class EditorObscureToolTests(ITestOutputHelper output)
         EditorMosaicAsyncTests.WaitFor(host.Editor.MosaicOperationsSettledAsync());
         var patch = Assert.IsType<ImageAnnotation>(Assert.Single(Controller(host.Editor).Document.Items));
         Assert.Equal(new RectD(left, top, width, height), patch.Rect);
-        Assert.Equal((int)width, patch.SourceWidth);
-        Assert.Equal((int)height, patch.SourceHeight);
+        // A patch has no picture ratio of its own, so its corners stay free.
+        Assert.Equal((0, 0), (patch.SourceWidth, patch.SourceHeight));
     });
 
     [Theory]

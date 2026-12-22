@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Recording;
@@ -20,7 +21,7 @@ internal static class GalleryImportService
             try
             {
                 // Only the unpublished managed copy reaches this callback; the source is untouched.
-                if (Directory.Exists(directory)) global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(directory, recursive: true);
+                if (Directory.Exists(directory)) global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(directory, recursive: true);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { log.LogWarning(ex, "Incomplete import remains in its managed directory because cleanup failed"); }
@@ -98,10 +99,23 @@ internal static class GalleryImportService
         return new VideoMediaInfo(reader.Width, reader.Height, duration);
     }
 
-    private static BitmapSource OrientJpeg(BitmapFrame frame)
+    /// <summary>The picture turned the way the camera held it.</summary>
+    /// <param name="pixels">The decoded picture to turn; null for the frame itself.</param>
+    internal static BitmapSource OrientJpeg(BitmapFrame frame, BitmapSource? pixels = null)
     {
-        if (frame.Metadata is not BitmapMetadata metadata
-            || metadata.GetQuery("/app1/ifd/{ushort=274}") is not ushort orientation) return frame;
+        pixels ??= frame;
+        ushort orientation;
+        try
+        {
+            if (frame.Metadata is not BitmapMetadata metadata
+                || metadata.GetQuery("/app1/ifd/{ushort=274}") is not ushort value) return pixels;
+            orientation = value;
+        }
+        catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or ArgumentException
+            or FileFormatException or IOException or COMException)
+        {
+            return pixels; // Damaged camera details do not make the picture itself unusable.
+        }
         // EXIF maps stored pixels to display pixels, including the two diagonal reflections.
         Matrix matrix = orientation switch
         {
@@ -114,6 +128,6 @@ internal static class GalleryImportService
             8 => new(0, -1, 1, 0, 0, 0),
             _ => Matrix.Identity,
         };
-        return matrix.IsIdentity ? frame : new TransformedBitmap(frame, new MatrixTransform(matrix));
+        return matrix.IsIdentity ? pixels : new TransformedBitmap(pixels, new MatrixTransform(matrix));
     }
 }

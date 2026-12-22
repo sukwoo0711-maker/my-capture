@@ -33,12 +33,20 @@ internal sealed partial class NativeCaptureOverlay
         if (_closed || _visualFeedback is null) return;
         var pointer = _pointerInitialized ? _effectivePointer.Offset(-_bounds.Left, -_bounds.Top) : (MyCapture.Core.Primitives.PointD?)null;
         bool overBar = _pointerInitialized && _feedbackModeBarBounds?.Contains(_effectivePointer) == true;
+        bool overPlaced = _pointerInitialized && OverPlaced(_effectivePointer);
+        if (overPlaced != _overPlaced)
+        {
+            // An arrow or a command can put the region under a pointer that is not moving.
+            _overPlaced = overPlaced;
+            RefreshSystemCursor();
+        }
         NativePointerStyle style = Mode switch
         {
             CaptureSelectorMode.Color when IsVisible && _visualFeedback.ColorCursor(EffectivePointer) != IntPtr.Zero
                 => NativePointerStyle.None,
             CaptureSelectorMode.Color => NativePointerStyle.Eyedropper,
             CaptureSelectorMode.Scroll => NativePointerStyle.None,
+            _ when overPlaced => NativePointerStyle.None,
             _ => NativePointerStyle.Crosshair,
         };
         var marker = _rewindPointer.HasValue && _freeformPoints is { Count: > 0 } points ? points[^1] : SelectionAnchor;

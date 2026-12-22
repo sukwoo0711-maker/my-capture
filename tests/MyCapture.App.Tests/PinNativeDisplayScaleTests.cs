@@ -160,7 +160,7 @@ public sealed class PinNativeDisplayScaleTests
 
         // After the pointer has moved, the same change is a real crossing and applies at once.
         Press(pin, -19950, -19970);
-        Drag(pin, -19949, -19970);
+        Drag(pin, -19940, -19970);
         SendDpiChanged(pin.Handle, 144, pin.DisplayedBounds);
         Assert.Equal(1.5, pin.DpiScale);
         Assert.Equal(3, pin.DpiChangeCount);

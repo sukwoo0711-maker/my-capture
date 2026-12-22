@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Security;
 using Microsoft.Win32;
 using System.Windows;
@@ -34,6 +35,9 @@ internal static class ThemeService
     internal static AppTheme? IsAppliedForTest => _applied ? Current : null;
     private static bool _applied;
     private static DispatcherOperation? _pendingSystemRefresh;
+
+    /// <summary>What each dictionary was last filled with.</summary>
+    private static readonly ConditionalWeakTable<ResourceDictionary, PaletteSource> AppliedSources = new();
 
     [ThreadStatic]
     private static bool? s_systemHighContrastOverrideForTest;
@@ -121,6 +125,8 @@ internal static class ThemeService
         }
 
         _pendingSystemRefresh = ScheduleSystemThemeRefresh(app.Dispatcher, app.Resources, () => IsSystemHighContrast);
+        // Windows announces its text size the same way. It is read on its own, whatever the palette pass finds.
+        _ = app.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(TextScale.Refresh));
     }
 
     // Read the system palette after WPF has processed its system-color notifications.
@@ -129,7 +135,12 @@ internal static class ThemeService
         dispatcher.BeginInvoke(DispatcherPriority.ContextIdle,
             new Action(() =>
             {
-                ApplyResources(Current, resources, CaptureGuideColor, readHighContrast(), CurrentAccent);
+                bool contrast = readHighContrast();
+                // Windows also announces wallpaper, locale, power and policy changes. Swapping equal brushes
+                // would resolve every resource reference of every open window again.
+                if (AppliedSources.TryGetValue(resources, out PaletteSource? applied)
+                    && applied == PaletteSource.Read(ResolveTheme(Current), CaptureGuideColor, contrast, CurrentAccent)) return;
+                ApplyResources(Current, resources, CaptureGuideColor, contrast, CurrentAccent);
                 if (ReferenceEquals(resources, Application.Current?.Resources))
                 {
                     WorkspaceTheme.Refresh(EffectiveTheme);
@@ -209,7 +220,21 @@ internal static class ThemeService
         ApplyControlLanguageResources(resources, theme, contrast);
         ThemeBrushes.Refresh(resources);
         ShortcutRevealMotion.SettleAll();
+        AppliedSources.AddOrUpdate(resources, PaletteSource.Read(theme, captureGuideColor, contrast, accent));
         Interlocked.Increment(ref _resourceVersion);
+    }
+
+    /// <summary>
+    /// Everything <see cref="ApplyResources"/> derives a palette from. A new input has to be added here too,
+    /// or a Windows change to it would be taken for one that changes no color.
+    /// </summary>
+    private sealed record PaletteSource(AppTheme Theme, bool Contrast, AppAccent Accent, string CaptureGuide, string SystemPalette)
+    {
+        internal static PaletteSource Read(AppTheme resolvedTheme, string? captureGuideColor, bool contrast, AppAccent accent) =>
+            new(resolvedTheme, contrast, accent, captureGuideColor ?? string.Empty,
+                // The app's own high-contrast palette draws the capture guides in system colors as well.
+                contrast || resolvedTheme == AppTheme.HighContrast
+                    ? string.Join(' ', Enum.GetValues<SystemColorRole>().Select(SystemColor)) : string.Empty);
     }
 
     /// <summary>Changes on every <see cref="ApplyResources"/>; layout measured before it may be stale.</summary>

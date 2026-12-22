@@ -1,4 +1,5 @@
 using System.IO;
+using MyCapture.App.Gallery;
 
 namespace MyCapture.App.Editing;
 
@@ -16,6 +17,7 @@ internal sealed class OwnedImageExportStage : IImageExportStage
     private readonly FileInfo _file;
     private readonly DateTimeOffset _created;
     private bool _fileCreated;
+    private bool _finished;
 
     private OwnedImageExportStage(DirectoryInfo directory, FileInfo file, DateTimeOffset created)
     {
@@ -37,6 +39,7 @@ internal sealed class OwnedImageExportStage : IImageExportStage
         {
             ".png" => ".png",
             ".jpg" => ".jpg",
+            ".webp" => ".webp",
             _ => throw new ArgumentException("Unsupported staged image extension.", nameof(result)),
         };
         CleanupRetained(DateTimeOffset.UtcNow);
@@ -46,10 +49,14 @@ internal sealed class OwnedImageExportStage : IImageExportStage
         try
         {
             stage.AssertOwnedPath();
-            using var stream = new FileStream(file.FullName, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-            stage._fileCreated = true;
-            stream.Write(result.Bytes);
-            stream.Flush(true);
+            using (var stream = new FileStream(file.FullName, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            {
+                stage._fileCreated = true;
+                stream.Write(result.Bytes);
+                stream.Flush(true);
+            }
+            HandedOutFile.MarkOwn(file.FullName);
+            stage._finished = true;
             return stage;
         }
         catch
@@ -69,13 +76,25 @@ internal sealed class OwnedImageExportStage : IImageExportStage
         List<OwnedImageExportStage> expired;
         lock (Retained)
         {
-            expired = Retained.Where(stage => stage._created < now.AddDays(-2)).ToList();
+            expired = Retained.Where(stage => stage.LastSaved < now.AddDays(-2)).ToList();
             foreach (OwnedImageExportStage stage in expired) Retained.Remove(stage);
         }
         // Ownership comes from CreateTempSubdirectory in this process. We deliberately do
         // not enumerate another process's temporary directories after an application restart.
         foreach (OwnedImageExportStage stage in expired) stage.Dispose();
     }
+
+    /// <summary>A program that was given the file has saved into it (<see cref="HandedOutFile"/>).</summary>
+    private bool IsSavedInto
+    {
+        get
+        {
+            _file.Refresh();
+            return _finished && _file.Exists && !HandedOutFile.IsOwn(_file.Attributes);
+        }
+    }
+
+    private DateTimeOffset LastSaved => IsSavedInto ? _file.LastWriteTimeUtc : _created;
 
     private void AssertOwnedPath()
     {
@@ -97,9 +116,10 @@ internal sealed class OwnedImageExportStage : IImageExportStage
         try
         {
             AssertOwnedPath();
-            if (_fileCreated) global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(_file.FullName);
+            if (IsSavedInto) HandedOutFile.Recycle(_file.FullName);
+            else if (_fileCreated) global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(_file.FullName);
             // Nonrecursive deletion refuses to remove any unexpected files in the directory.
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(_directory.FullName);
+            global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(_directory.FullName);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }

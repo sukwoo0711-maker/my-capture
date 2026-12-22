@@ -116,7 +116,15 @@ internal sealed class AdvancedCaptureService
     /// position when the shortcut was pressed says nothing about which of them the user meant. A
     /// window title, page link or folder attached by that guess would mislead later, so none is kept.
     /// </summary>
-    public CaptureOutcome CaptureFullScreen()
+    public CaptureOutcome CaptureFullScreen() => CaptureFullScreenAsync(background: false).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// <see cref="CaptureFullScreen"/> with the pixels read on another thread. Called on the dispatcher, where
+    /// everything else runs: a monitor is tens of megabytes to copy, and pins and editors keep answering.
+    /// </summary>
+    public Task<CaptureOutcome> CaptureFullScreenAsync() => CaptureFullScreenAsync(background: true);
+
+    private async Task<CaptureOutcome> CaptureFullScreenAsync(bool background)
     {
         if (BusyOutcome() is { } busy)
         {
@@ -125,7 +133,7 @@ internal sealed class AdvancedCaptureService
 
         try
         {
-            FrozenFrame frame = _environment.CaptureMonitorUnderCursor();
+            FrozenFrame frame = await ReadPixels(background, _environment.CaptureMonitorUnderCursor);
             var region = new RectD(0, 0, frame.PixelWidth, frame.PixelHeight);
             return Open(new AdvancedSelection(frame, region, string.Empty));
         }
@@ -140,7 +148,12 @@ internal sealed class AdvancedCaptureService
     /// Captures the entire visible DWM frame under the cursor in one arbitrary-region freeze.
     /// This preserves a window that straddles monitors instead of clipping it to one display.
     /// </summary>
-    public CaptureOutcome CaptureWindow()
+    public CaptureOutcome CaptureWindow() => CaptureWindowAsync(background: false).GetAwaiter().GetResult();
+
+    /// <summary><see cref="CaptureWindow"/> with the pixels read on another thread, as <see cref="CaptureFullScreenAsync()"/> does.</summary>
+    public Task<CaptureOutcome> CaptureWindowAsync() => CaptureWindowAsync(background: true);
+
+    private async Task<CaptureOutcome> CaptureWindowAsync(bool background)
     {
         if (BusyOutcome() is { } busy)
         {
@@ -157,10 +170,9 @@ internal sealed class AdvancedCaptureService
             }
 
             StillSourceReads? reads = StartSourceReads(window);
-            FrozenFrame frame = _environment.CaptureScreenRegion(window.ScreenBounds);
+            var (frame, source) = await ReadPixels(background, () => CaptureRegionWithSource(window.ScreenBounds, reads));
             var region = new RectD(0, 0, frame.PixelWidth, frame.PixelHeight);
-            return Open(new AdvancedSelection(frame, region, window.Title),
-                reads?.ConfirmAfterPixels(frame.ScreenBounds.Center, frame.ScreenBounds));
+            return Open(new AdvancedSelection(frame, region, window.Title), source);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -208,7 +220,12 @@ internal sealed class AdvancedCaptureService
     }
 
     /// <summary>Replays the last manual region, remapped to the same current monitor/DPI.</summary>
-    public CaptureOutcome RepeatLastRegion()
+    public CaptureOutcome RepeatLastRegion() => RepeatLastRegionAsync(background: false).GetAwaiter().GetResult();
+
+    /// <summary><see cref="RepeatLastRegion"/> with the pixels read on another thread, as <see cref="CaptureFullScreenAsync()"/> does.</summary>
+    public Task<CaptureOutcome> RepeatLastRegionAsync() => RepeatLastRegionAsync(background: true);
+
+    private async Task<CaptureOutcome> RepeatLastRegionAsync(bool background)
     {
         RegionHistoryEntry? entry = _lastRegions.LastEntry;
         if (entry is null)
@@ -232,16 +249,26 @@ internal sealed class AdvancedCaptureService
 
             WindowUnderCursor? window = _environment.WindowAt(resolved.Value.Center);
             StillSourceReads? reads = StartSourceReads(window);
-            FrozenFrame frame = _environment.CaptureScreenRegion(resolved.Value);
+            var (frame, source) = await ReadPixels(background, () => CaptureRegionWithSource(resolved.Value, reads));
             var region = new RectD(0, 0, frame.PixelWidth, frame.PixelHeight);
-            return Open(new AdvancedSelection(frame, region, window?.Title ?? string.Empty),
-                reads?.ConfirmAfterPixels(frame.ScreenBounds.Center, frame.ScreenBounds));
+            return Open(new AdvancedSelection(frame, region, window?.Title ?? string.Empty), source);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             _log.LogError(ex, "Repeat-last-region failed");
             return CaptureOutcome.Failed(MyCapture.App.Themes.ThemedDialog.RecoveryMessage(ex));
         }
+    }
+
+    /// <summary>Reads a still capture's pixels where they are asked for, or on another thread.</summary>
+    private static Task<T> ReadPixels<T>(bool background, Func<T> read) =>
+        background ? Task.Run(read) : Task.FromResult(read());
+
+    /// <summary>One rectangle of the screen, with its window checked right beside the pixels.</summary>
+    private (FrozenFrame Frame, Task<CaptureSelectionSource>? Source) CaptureRegionWithSource(RectD bounds, StillSourceReads? reads)
+    {
+        FrozenFrame frame = _environment.CaptureScreenRegion(bounds);
+        return (frame, reads?.ConfirmAfterPixels(frame.ScreenBounds.Center, frame.ScreenBounds));
     }
 
     /// <summary>
@@ -380,15 +407,11 @@ internal sealed class AdvancedCaptureService
                         break;
 
                     case ScrollAppendKind.NoOverlap:
-                        if (verifiedTransitions == 0)
-                        {
-                            return CaptureOutcome.Failed(
-                                UiText.Get("Text_815E84CD61AB"));
-                        }
-
-                        completionMessage = UiText.Get("Text_39B10B03FD99");
-                        ended = true;
-                        break;
+                        // The seed is a complete capture even when the first movement
+                        // cannot be verified. Never include the unaligned viewport.
+                        return await OpenVerifiedPartialAsync(frames,
+                            UiText.Get(verifiedTransitions == 0 ? "Text_815E84CD61AB" : "Text_39B10B03FD99"),
+                            cancellation, source);
 
                     case ScrollAppendKind.LimitReached:
                         if (verifiedTransitions == 0)

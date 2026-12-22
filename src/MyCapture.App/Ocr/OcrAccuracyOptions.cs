@@ -4,10 +4,13 @@ using MyCapture.Ocr;
 
 namespace MyCapture.App.Ocr;
 
+internal enum OcrModelState { Missing, BundledDetector, Complete }
+
 internal interface IOcrAccuracyModel
 {
     bool IsSupported { get; }
     bool IsReady { get; }
+    OcrModelState State => IsReady ? OcrModelState.Complete : OcrModelState.Missing;
     bool IsMetered { get; }
     long DownloadBytes { get; }
     Task<bool> DownloadAsync(IProgress<double> progress, CancellationToken cancellationToken);
@@ -19,12 +22,17 @@ internal sealed record OcrAccuracyOptions(
 internal sealed class OcrAccuracyModel(OcrModelStore store, IOcrDownloadEnvironment environment) : IOcrAccuracyModel
 {
     public bool IsSupported => AppArchitecture.SupportsNeuralOcr;
-    public bool IsReady
+    public bool IsReady => State == OcrModelState.Complete;
+    public OcrModelState State
     {
         get
         {
-            try { return store.HasRequiredModels; }
-            catch (Exception) { return false; }
+            try
+            {
+                if (!store.HasRequiredModels) return OcrModelState.Missing;
+                return store.HasDetector ? OcrModelState.Complete : OcrModelState.BundledDetector;
+            }
+            catch (Exception) { return OcrModelState.Missing; }
         }
     }
     public bool IsMetered => environment.IsMetered;

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using MyCapture.App.Threading;
 using MyCapture.Core.Queue;
 using MyCapture.Core.Settings;
 
@@ -106,23 +107,13 @@ internal sealed class GalleryFolderExportService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (plan.RootNames.Count == 0) throw new InvalidOperationException("There is no folder or capture to export.");
-        plan = FitStagingPlan(plan);
-        var leases = new List<IDisposable>();
+        List<IDisposable> leases = Protect(ref plan);
         string? batch = null;
         try
         {
-            foreach (GalleryFolderExportEntry entry in plan.Entries)
-            {
-                if (_queue.Find(entry.Record.Id) != entry.Record || entry.Record.ContentRevision != entry.Revision)
-                    throw new InvalidOperationException("A capture changed before export.");
-                leases.Add(_queue.AcquireEvictionLease(entry.Record.Id));
-            }
-            batch = await Task.Run(() => Stage(plan, cancellationToken), cancellationToken);
+            batch = await Task.Run(() => { CleanUpExpired(cancellationToken); return Stage(plan, cancellationToken); }, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            if (plan.Entries.Any(entry => _queue.Find(entry.Record.Id) != entry.Record
-                || entry.Record.ContentRevision != entry.Revision))
-                throw new InvalidOperationException("A capture changed during export.");
+            if (!IsCurrent(plan)) throw new InvalidOperationException("A capture changed during export.");
             return new PreparedFolderExport(batch, plan, leases);
         }
         catch
@@ -133,10 +124,50 @@ internal sealed class GalleryFolderExportService
         }
     }
 
+    /// <summary>The same snapshot for a drag: captures are protected now and copied while the drag runs.</summary>
+    internal GalleryDragExportService.PreparedDrag BeginDrag(GalleryFolderExportPlan plan)
+    {
+        List<IDisposable> leases = Protect(ref plan);
+        GalleryFolderExportPlan staged = plan;
+        string? batch = null;
+        return new(
+            cancellationToken =>
+            {
+                batch = Stage(staged, cancellationToken);
+                return staged.RootNames.Select(name => GalleryExportFiles.RelativeChild(batch, name)).ToArray();
+            },
+            discard: () => { if (batch is not null) GalleryExportFiles.DeleteFolderBatchBestEffort(batch); },
+            isCurrent: () => IsCurrent(staged),
+            leases);
+    }
+
+    /// <summary>Checks the plan against the library and keeps its captures from being evicted.</summary>
+    private List<IDisposable> Protect(ref GalleryFolderExportPlan plan)
+    {
+        if (plan.RootNames.Count == 0) throw new InvalidOperationException("There is no folder or capture to export.");
+        plan = FitStagingPlan(plan);
+        if (!IsCurrent(plan)) throw new InvalidOperationException("A capture changed before export.");
+        var leases = new List<IDisposable>();
+        try
+        {
+            foreach (GalleryFolderExportEntry entry in plan.Entries) leases.Add(_queue.AcquireEvictionLease(entry.Record.Id));
+            return leases;
+        }
+        catch
+        {
+            foreach (IDisposable lease in leases) lease.Dispose();
+            throw;
+        }
+    }
+
+    private bool IsCurrent(GalleryFolderExportPlan plan) => plan.Entries.All(entry =>
+        _queue.Find(entry.Record.Id) == entry.Record && entry.Record.ContentRevision == entry.Revision);
+
     internal string PrepareSingle(CaptureRecord record)
     {
         using IDisposable lease = _queue.AcquireEvictionLease(record.Id);
         GalleryFolderExportPlan plan = FitStagingPlan(BuildCapturePlan([record]));
+        CleanUpExpired(CancellationToken.None);
         string batch = Stage(plan, CancellationToken.None);
         return GalleryExportFiles.RelativeChild(batch, plan.Entries[0].RelativePath);
     }
@@ -146,7 +177,7 @@ internal sealed class GalleryFolderExportService
     {
         using IDisposable lease = _queue.AcquireEvictionLease(record.Id);
         GalleryFolderExportPlan plan = FitStagingPlan(BuildCapturePlan([record]));
-        string batch = await Task.Run(() => Stage(plan, CancellationToken.None));
+        string batch = await Task.Run(() => { CleanUpExpired(CancellationToken.None); return Stage(plan, CancellationToken.None); });
         return GalleryExportFiles.RelativeChild(batch, plan.Entries[0].RelativePath);
     }
 
@@ -154,10 +185,15 @@ internal sealed class GalleryFolderExportService
         GalleryExportPathBudget.Fit(plan, Path.Combine(_stagingRoot,
             GalleryExportFiles.FolderBatchPrefix + new string('0', 32)).Length);
 
-    private string Stage(GalleryFolderExportPlan plan, CancellationToken cancellationToken)
+    private void CleanUpExpired(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         GalleryExportFiles.CleanupFolderBatches(_stagingRoot, _clock() - GalleryDragExportService.DefaultRetention);
+    }
+
+    private string Stage(GalleryFolderExportPlan plan, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         string batch = GalleryExportFiles.Child(_stagingRoot, GalleryExportFiles.FolderBatchPrefix + Guid.NewGuid().ToString("N"));
         if (!GalleryExportFiles.TryCreateNewDirectory(batch)) throw new IOException("Export namespace collision.");
         try
@@ -170,7 +206,9 @@ internal sealed class GalleryFolderExportService
             for (int index = 0; index < plan.Entries.Count; index++)
             {
                 GalleryFolderExportEntry entry = plan.Entries[index];
-                GalleryExportFiles.Copy(entry.Source, GalleryExportFiles.RelativeChild(batch, entry.RelativePath), cancellationToken);
+                string copy = GalleryExportFiles.RelativeChild(batch, entry.RelativePath);
+                GalleryExportFiles.Copy(entry.Source, copy, cancellationToken, durable: false, pageUrl: entry.Record.SourcePageUrl);
+                HandedOutFile.MarkOwn(copy);
                 StagedFileForTest?.Invoke(index + 1);
             }
             cancellationToken.ThrowIfCancellationRequested();
@@ -183,9 +221,10 @@ internal sealed class GalleryFolderExportService
         }
     }
 
+    // Resizing draws with WPF, so one dedicated thread handles the whole batch.
     internal static Task ExportZipAsync(PreparedFolderExport prepared, string destination,
         IProgress<int>? progress = null, CancellationToken cancellationToken = default,
-        ImageExportOptions? options = null) => Task.Run(() =>
+        ImageExportOptions? options = null, bool replace = false) => StaThreadTask.RunAsync(() =>
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (Path.GetFullPath(destination).Length > GalleryExportPathBudget.MaximumPathLength)
@@ -211,12 +250,13 @@ internal sealed class GalleryFolderExportService
                 progress?.Report(++done);
             }
             cancellationToken.ThrowIfCancellationRequested();
-        }, cancellationToken);
-    }, cancellationToken);
+        }, cancellationToken, replace);
+        return true;
+    }, "MyCapture library export");
 
     internal static Task<IReadOnlyList<string>> ExportDirectoryAsync(PreparedFolderExport prepared, string destination,
         IProgress<int>? progress = null, CancellationToken cancellationToken = default,
-        ImageExportOptions? options = null) => Task.Run<IReadOnlyList<string>>(() =>
+        ImageExportOptions? options = null) => StaThreadTask.RunAsync<IReadOnlyList<string>>(() =>
     {
         cancellationToken.ThrowIfCancellationRequested();
         using GalleryExportFiles.DirectoryLease destinationLease = GalleryExportFiles.DirectoryLease.Open(destination, create: false);
@@ -267,7 +307,7 @@ internal sealed class GalleryFolderExportService
             progress?.Report(++done);
         }
         return outputs;
-    }, cancellationToken);
+    }, "MyCapture library export");
 
     internal sealed class PreparedFolderExport : IDisposable
     {
@@ -276,6 +316,7 @@ internal sealed class GalleryFolderExportService
         internal string BatchRoot { get; }
         internal GalleryFolderExportPlan Plan { get; }
         internal IReadOnlyList<string> Paths { get; }
+        internal Task Cleanup { get; private set; } = Task.CompletedTask;
 
         internal PreparedFolderExport(string batchRoot, GalleryFolderExportPlan plan, List<IDisposable> leases)
         {
@@ -287,7 +328,9 @@ internal sealed class GalleryFolderExportService
         {
             if (_disposed) return;
             _disposed = true;
-            GalleryExportFiles.DeleteFolderBatchBestEffort(BatchRoot);
+            // The library window ends an export here: only the leases belong to its thread, and it
+            // must not stand still while the staged copies are deleted.
+            Cleanup = Task.Run(() => GalleryExportFiles.DeleteFolderBatchBestEffort(BatchRoot));
             foreach (IDisposable lease in _leases) lease.Dispose();
             _leases.Clear();
         }

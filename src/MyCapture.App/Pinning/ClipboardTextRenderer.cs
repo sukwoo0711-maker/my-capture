@@ -30,6 +30,8 @@ internal static class ClipboardTextRenderer
     private const int PlainVerticalPadding = 20;
     private const double PlainFontSize = TypeScale.Content.PlainText;
     private const int PlainLineHeight = 24;
+    private const int MaxPreviewPixels = 16_000_000;
+    private const int ContinuationHeight = 32;
     private const int MaxPlainPreviewCharacters = 16_384;
 
     internal const int TableMargin = 16;
@@ -120,6 +122,7 @@ internal static class ClipboardTextRenderer
             PlainMinimumHeight,
             MaxBitmapHeight);
 
+        scale = BoundedScale(width, height, scale);
         var visual = CreateVisual();
         using (DrawingContext drawing = visual.RenderOpen())
         {
@@ -138,15 +141,29 @@ internal static class ClipboardTextRenderer
         return RenderFrozen(visual, width, height, scale);
     }
 
+    internal static bool NeedsTableFooter(string sourceText, double heightDip)
+    {
+        TablePreview preview = ParseTablePreview(sourceText);
+        int gridHeight = 2 * TableMargin + preview.Rows.Count * TableRowHeight;
+        return preview.Continued && heightDip < gridHeight + ContinuationHeight / 2;
+    }
+
     private static BitmapSource RenderTable(string sourceText, double scale)
     {
         TablePreview preview = ParseTablePreview(sourceText);
         int[] columnWidths = MeasureColumnWidths(preview);
         int tableWidth = columnWidths.Sum();
         int width = Math.Min(MaxBitmapWidth, tableWidth + (TableMargin * 2));
-        int height = Math.Min(
-            MaxBitmapHeight,
-            (preview.Rows.Count * TableRowHeight) + (TableMargin * 2));
+        int gridBottom = TableMargin + preview.Rows.Count * TableRowHeight;
+        int height = gridBottom + TableMargin + (preview.Continued ? ContinuationHeight : 0);
+        FormattedText? note = null;
+        if (preview.Continued)
+        {
+            note = new FormattedText(UiText.Get("Pin_MarkdownContinued"), UiText.Culture, FlowDirection.LeftToRight,
+                TextTypeface, TypeScale.Content.MarkdownFallback, Brushes.DimGray, 1);
+            width = Math.Max(width, (int)Math.Ceiling(note.Width) + 2 * TableMargin);
+        }
+        scale = BoundedScale(width, height, scale);
 
         var visual = CreateVisual();
         using (DrawingContext drawing = visual.RenderOpen())
@@ -174,6 +191,8 @@ internal static class ClipboardTextRenderer
             }
 
             DrawGrid(drawing, columnWidths, preview.Rows.Count, tableWidth, scale);
+            if (note is not null)
+                drawing.DrawText(note, new Point(TableMargin, gridBottom + (ContinuationHeight - note.Height) / 2));
         }
 
         return RenderFrozen(visual, width, height, scale);
@@ -389,7 +408,7 @@ internal static class ClipboardTextRenderer
         var rows = new List<IReadOnlyList<string>>(MaxTableRows);
         var row = new List<string>(MaxTableColumns);
         var cell = new StringBuilder(MaxCellPreviewCharacters);
-        bool cellWasTruncated = false;
+        bool cellWasTruncated = false, continued = false;
         int logicalColumn = 0;
         int inspectedCharacters = 0;
         int index = 0;
@@ -405,6 +424,7 @@ internal static class ClipboardTextRenderer
                 cell.Clear();
                 cellWasTruncated = false;
                 logicalColumn++;
+                continued |= logicalColumn >= MaxTableColumns;
                 index++;
                 inspectedCharacters++;
                 continue;
@@ -437,7 +457,7 @@ internal static class ClipboardTextRenderer
                 }
                 else
                 {
-                    cellWasTruncated = true;
+                    cellWasTruncated = continued = true;
                 }
             }
 
@@ -466,7 +486,7 @@ internal static class ClipboardTextRenderer
         }
 
         int columnCount = Math.Clamp(rows.Max(static currentRow => currentRow.Count), 1, MaxTableColumns);
-        return new TablePreview(rows, columnCount);
+        return new TablePreview(rows, columnCount, continued || index < sourceText.Length);
     }
 
     private static void FinishVisibleCell(
@@ -517,6 +537,16 @@ internal static class ClipboardTextRenderer
         return target;
     }
 
+    // Bound both rounded pixel dimensions, including the extra row/column at fractional DPI.
+    internal static double BoundedScale(double width, double height, double scale)
+    {
+        if (Math.Ceiling(width * scale) * Math.Ceiling(height * scale) <= MaxPreviewPixels) return scale;
+        scale = Math.Sqrt(MaxPreviewPixels / (width * height));
+        while (Math.Ceiling(width * scale) * Math.Ceiling(height * scale) > MaxPreviewPixels)
+            scale *= .9999;
+        return scale;
+    }
+
     internal static void ValidateScale(double scale)
     {
         if (!double.IsFinite(scale) || scale <= 0 || scale > 8)
@@ -552,5 +582,6 @@ internal static class ClipboardTextRenderer
 
     internal readonly record struct TablePreview(
         IReadOnlyList<IReadOnlyList<string>> Rows,
-        int ColumnCount);
+        int ColumnCount,
+        bool Continued);
 }

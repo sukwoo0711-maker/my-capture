@@ -191,6 +191,7 @@ internal sealed partial class PinWindow
 
     [ThreadStatic] private static bool t_nativeFeedbackOpened;
     private bool _pendingZoomReadout;
+    private double? _pendingReadoutOpacity;
 
     private void ShowPendingZoomReadout()
     {
@@ -198,7 +199,7 @@ internal sealed partial class PinWindow
         _pendingZoomReadout = false;
         if (!_isClosed && !_state.IsHidden && _native is { Window: { IsVisible: true, IsClosed: false,
                 IsHiding: false, IsExiting: false, IsDragging: false } })
-            ShowZoomReadout(_state.Zoom);
+            ShowZoomReadout(_state.Zoom, _pendingReadoutOpacity);
     }
 
     private void SyncFeedbackSurface()
@@ -226,11 +227,12 @@ internal sealed partial class PinWindow
         if (_feedback.Parent is Panel panel) panel.Children.Remove(_feedback);
         var surface = new PinFeedbackSurface(_feedback)
         {
-            MoveRequested = point =>
+            // The message is part of the pin: a press on it does what the same press on the picture does.
+            PressRequested = press =>
             {
-                OnNativeGestureStarting();
-                _native?.Window.BeginMoveAtScreen(point);
+                if (_native is { } native && !native.Press(press)) native.Window.BeginMoveAtScreen(press.Screen);
             },
+            MiddlePressRequested = OnNativeMiddlePress,
             WheelRequested = (delta, point, control) => _native?.Window.Wheel(delta, point, control),
         };
         new WindowInteropHelper(surface).Owner = host.Window.Handle;
@@ -376,15 +378,14 @@ internal sealed partial class PinWindow
     /// <summary>A key or press reached the native window: the tooltip steps aside, as WPF's does.</summary>
     internal void OnNativeInput() => HideNativeToolTip();
 
-    internal void OnNativeCtrlClick() => StartCtrlClickCopyDebounce();
+    /// <summary>A press that may move or resize the pin ends the zoom under it, so the zoom's readout is not due any more.</summary>
+    internal void OnNativePlainPress() => _pendingZoomReadout = false;
 
-    internal void OnNativeCtrlDoubleClick() => HandleCtrlDoubleClick();
-
-    internal void OnNativeGestureStarting()
+    /// <summary>A middle press on the native window or on the message over it, at a physical screen point.</summary>
+    internal void OnNativeMiddlePress(Point screen)
     {
-        _pendingZoomReadout = false;
-        HideNativeToolTip();
-        HideHoverBar();
+        OnNativeInput();
+        ResetViewAt(screen);
     }
 
     internal void OnNativeBoundsChanged()
@@ -431,14 +432,20 @@ internal sealed partial class PinWindow
     internal void OnNativeZoomShown(double zoom)
     {
         HideNativeToolTip();
+        ShowNativeZoomReadout(zoom);
+    }
+
+    private void ShowNativeZoomReadout(double zoom, double? opacity = null)
+    {
         // A native pin may be the first window to open WPF text on this
         // dispatcher. Keep that one-time cost out of the zoom frames.
         if (!t_nativeFeedbackOpened && !IsHoverBarShown && IsZoomMoving)
         {
             _pendingZoomReadout = true;
+            _pendingReadoutOpacity = opacity;
             return;
         }
-        ShowZoomReadout(zoom);
+        ShowZoomReadout(zoom, opacity);
     }
 
     internal void OnNativeOpacityShown(double opacity)

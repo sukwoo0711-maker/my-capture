@@ -31,6 +31,9 @@ public static class PngSourceUrlMetadata
     private const int ChunkCrcLength = 4;
     private const int IhdrDataLength = 13;
 
+    /// <summary>The signature and IHDR, after which <see cref="WithSourceUrl"/> inserts the page.</summary>
+    public const int HeaderLength = 8 + ChunkHeaderLength + IhdrDataLength + ChunkCrcLength;
+
     /// <summary>
     /// Returns <paramref name="png"/> with a tEXt chunk carrying <paramref name="sourceUrl"/>
     /// inserted directly after IHDR. The original array is returned when the URL is empty,
@@ -105,9 +108,10 @@ public static class PngSourceUrlMetadata
         return ReadSourceUrl(stream);
     }
 
+    /// <summary>Reads the source page URL of the PNG that starts at the stream's position, or an empty string.</summary>
     // Seek past compressed pixels and unrelated metadata, including large text chunks.
     // A normalized URL is bounded by System.Uri even after percent escaping.
-    internal static string ReadSourceUrl(Stream stream)
+    public static string ReadSourceUrl(Stream stream)
     {
         const int maxUrlBytes = 128 * 1024;
         Span<byte> header = stackalloc byte[ChunkHeaderLength];

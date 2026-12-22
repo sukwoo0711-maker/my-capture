@@ -570,7 +570,7 @@ internal sealed class TranslationModelStore
                     _log.LogWarning(error, "Could not remove a partial translation model download");
             }
             if (!Directory.EnumerateFileSystemEntries(ValidateModelDirectory()).Any())
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(ValidateModelDirectory());
+                global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(ValidateModelDirectory());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -615,7 +615,7 @@ internal sealed class TranslationModelStore
         try
         {
             path = ValidateModelPath(path);
-            if (File.Exists(path)) global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);
+            if (File.Exists(path)) global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(path);
             return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

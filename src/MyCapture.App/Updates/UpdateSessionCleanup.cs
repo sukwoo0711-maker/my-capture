@@ -19,10 +19,10 @@ internal static class UpdateSessionCleanup
                 // Revalidate immediately before deleting exact known files. Never recurse into
                 // a session directory; unknown content stays in place.
                 if (!TryGetFiles(session, out string[] files)) continue;
-                foreach (string file in files) global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(file);
+                foreach (string file in files) global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(file);
                 UpdateInstaller.AssertNoReparsePoints(session);
                 if (Directory.EnumerateFileSystemEntries(session).Any()) continue;
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(session, recursive: false);
+                global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(session, recursive: false);
                 removed++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
@@ -53,7 +53,7 @@ internal static class UpdateSessionCleanup
             UpdateInstaller.AssertNoReparsePoints(session);
             string installer = UpdatePaths.InstallerName(version);
             var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                { installer, "SHA256SUMS.txt", "update-session.json", "install-result.json", "update.log" };
+                { installer, installer + UpdatePaths.PartialSuffix, "SHA256SUMS.txt", "update-session.json", "install-result.json", "update.log" };
             string[] entries = Directory.GetFileSystemEntries(session);
             foreach (string entry in entries)
                 if (!known.Contains(Path.GetFileName(entry)) ||

@@ -24,8 +24,9 @@ public sealed class CaptureInputLifetimeTests
         var clean = new byte[stride * height];
         new Random(42).NextBytes(clean);
         byte[] pixels = [.. clean];
-        foreach (var (x, y, pressed) in new[] { (43, 30, true), (43, 30, false), (43, 30, false),
-            (20, 18, false), (1, 1, true), (85, 70, true), (-8, 45, false), (100, 28, true), (120, 200, false) })
+        foreach (var (x, y, pressed, changed) in new[] { (43, 30, true, true), (43, 30, false, true), (43, 30, false, false),
+            (20, 18, false, true), (1, 1, true, true), (85, 70, true, true), (-8, 45, false, true), (100, 28, true, true),
+            (120, 200, false, true), (300, 200, true, false) })
         {
             patch.Restore(pixels, stride);
             Assert.Equal(clean, pixels);
@@ -36,10 +37,14 @@ public sealed class CaptureInputLifetimeTests
             }
             byte[] expected = [.. clean];
             RegionFrameGrabber.PaintRing(expected, stride, width, height, x, y, pressed);
-            patch.Paint(pixels, stride, width, height, x, y, pressed);
+            Assert.Equal(changed, patch.Paint(pixels, stride, width, height, (x, y, pressed)));
             Assert.Equal(expected, pixels);
         }
+        Assert.True(patch.Paint(pixels, stride, width, height, (43, 30, false)));
         patch.Restore(pixels, stride);
+        Assert.Equal(clean, pixels);
+        Assert.True(patch.Paint(pixels, stride, width, height, null)); // Hidden: the ring is gone, once.
+        Assert.False(patch.Paint(pixels, stride, width, height, null));
         Assert.Equal(clean, pixels);
     }
 

@@ -1,5 +1,6 @@
-using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
 using MyCapture.App.Store;
@@ -192,12 +193,79 @@ public sealed class AppUpdateCoordinatorTests
         Assert.False(Assert.Single(busy, item => item.Label == label).IsEnabled);
     });
 
+    [Fact]
+    public void ACancelledDownloadClosesItsNoticeAndTheUpdateStaysOffered() => StaTestHost.Run(() =>
+    {
+        var network = new ReleaseService();
+        var download = new TaskCompletionSource<StagedUpdateResult>();
+        network.Download = token =>
+        {
+            token.Register(() => download.TrySetResult(StagedUpdateResult.Failed(UpdateErrorKind.Cancelled, "cancelled")));
+            return download.Task;
+        };
+        using var updates = Create(UpdateChannel.GitHubInstall, new(), network,
+            prepare: () => throw new InvalidOperationException("Nothing arrived to install."));
+        updates.CheckAsync().GetAwaiter().GetResult();
+        Assert.False(updates.CanCancelDownload);
+
+        Task installation = updates.InstallAsync(new Window());
+        Assert.True(updates.IsBusy && updates.ShowInstallationNotice && updates.CanCancelDownload);
+        updates.CancelDownload();
+        Assert.False(updates.CanCancelDownload);
+        WindowDetectOverlayTests.PumpUntil(() => installation.IsCompleted);
+
+        Assert.Equal(StoreUpdatePhase.Canceled, updates.Snapshot.Phase);
+        Assert.True(updates.HasAvailableUpdate);
+        Assert.False(updates.IsBusy || updates.ShowInstallationNotice || updates.CanCancelDownload);
+    });
+
+    [Theory]
+    [InlineData(UpdateErrorKind.Stalled, "Update_DownloadStalled")]
+    [InlineData(UpdateErrorKind.DiskFull, "Update_DiskFull")]
+    [InlineData(UpdateErrorKind.HashMismatch, "Text_C48278DA0670")]
+    [InlineData(UpdateErrorKind.DownloadFailed, "Text_B0F8B4B6D520")]
+    public void AFailedDownloadSaysWhatHappened(UpdateErrorKind kind, string text) => StaTestHost.Run(() =>
+    {
+        var network = new ReleaseService { Download = _ => Task.FromResult(StagedUpdateResult.Failed(kind, "detail for the log")) };
+        using var updates = Create(UpdateChannel.GitHubInstall, new(), network);
+        updates.CheckAsync().GetAwaiter().GetResult();
+        updates.InstallAsync(new Window()).GetAwaiter().GetResult();
+        Assert.Equal(StoreUpdatePhase.Failed, updates.Snapshot.Phase);
+        Assert.Equal(UiText.Get(text), updates.StatusText);
+        Assert.True(updates.ShowInstallationNotice);
+        Assert.False(updates.CanCancelDownload);
+    });
+
+    [Fact]
+    public void TheCardStopsARunningDownloadWithItsOwnButton() => StaTestHost.Run(() =>
+    {
+        var notice = new EngagementNotice();
+        int installs = 0, cancels = 0;
+        notice.UpdateChosen = () => installs++;
+        Button Action() => notice.Children.OfType<Border>().Select(card => card.Child).OfType<StackPanel>().Single()
+            .Children.OfType<WrapPanel>().Single().Children.OfType<Button>().First();
+
+        notice.ShowUpdateAvailable("4.6.0", busy: true, status: "23%", cancel: () => cancels++);
+        Assert.Equal(UpdateStrings.Cancel, Action().Content);
+        Assert.True(Action().IsEnabled && Action().Visibility == Visibility.Visible);
+        Action().RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Assert.Equal((0, 1), (installs, cancels));
+
+        // Installing cannot be stopped, and a failed attempt offers another one.
+        notice.ShowUpdateAvailable("4.6.0", busy: true, status: "installing");
+        Assert.Equal(Visibility.Collapsed, Action().Visibility);
+        notice.ShowUpdateAvailable("4.6.0", status: "failed", failed: true);
+        Assert.Equal(UiText.Get("Update_RetryAction"), Action().Content);
+        Action().RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Assert.Equal((1, 1), (installs, cancels));
+    });
+
     private static AppUpdateCoordinator Create(UpdateChannel channel, UpdateSettings state, ReleaseService network,
         RecordingLog? log = null, Action? save = null, Func<Task<bool>>? prepare = null, Action? release = null,
         Func<Window?, IStorePackageUpdateService>? store = null, Action<Uri>? open = null) =>
         new(channel, Current, () => state, save ?? (() => { }), prepare ?? (() => Task.FromResult(true)),
             release ?? (() => { }), () => throw new InvalidOperationException("Unexpected exit"), log ?? new(),
-            AppContext.BaseDirectory, Path.GetTempPath(), github: network, store: store,
+            AppContext.BaseDirectory, AppContext.BaseDirectory, github: network, store: store,
             open: open ?? (_ => throw new InvalidOperationException("Unexpected browser")));
 
     private static UpdatePackageInfo Package(string version, string? url = null)
@@ -212,11 +280,12 @@ public sealed class AppUpdateCoordinatorTests
     private sealed class ReleaseService : IUpdateService
     {
         internal Func<Task<UpdateCheckResult>> Check = () => Task.FromResult(UpdateCheckResult.Available(Current, Package("4.6.0")));
+        internal Func<CancellationToken, Task<StagedUpdateResult>>? Download;
         internal int Downloads;
         public Task<UpdateCheckResult> CheckForUpdateAsync(UpdateVersion version, CancellationToken token = default) => Check();
         public Task<UpdateCheckResult> CheckForUpdateAsync(Version version, CancellationToken token = default) => Check();
         public Task<StagedUpdateResult> DownloadAndStageAsync(UpdatePackageInfo package, string root, IProgress<UpdateProgress>? progress = null, CancellationToken token = default)
-        { Downloads++; return Task.FromResult(StagedUpdateResult.Failed(UpdateErrorKind.CheckFailed, "Download not expected")); }
+        { Downloads++; return Download?.Invoke(token) ?? Task.FromResult(StagedUpdateResult.Failed(UpdateErrorKind.CheckFailed, "Download not expected")); }
         public Task<StagedUpdateResult> CheckAndStageAsync(UpdateVersion version, string root, IProgress<UpdateProgress>? progress = null, CancellationToken token = default) => throw new NotSupportedException();
         public Task<StagedUpdateResult> CheckAndStageAsync(Version version, string root, IProgress<UpdateProgress>? progress = null, CancellationToken token = default) => throw new NotSupportedException();
         public void Dispose() { }

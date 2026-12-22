@@ -122,6 +122,55 @@ public sealed class OcrEditingWindowTests
         Assert.False(window.HasEditedText);
     });
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CloseProtectsUndeliveredEditsButNotAFullCopy(bool table) => WithWindow(window =>
+    {
+        var (image, result) = Ocr410Fixture.Table();
+        window.ShowResult(result, "table", image);
+        window.SelectExtractionMode(table ? OcrExtractionMode.Table : OcrExtractionMode.Text);
+        if (table) window.EditTableCell(1, 0, "changed");
+        else window.ResultTextBox.Text = "changed";
+        int prompts = 0, dismissed = 0;
+        window.ConfirmReplaceEditedText = () => { prompts++; return false; };
+        window.Dismissed += (_, _) => dismissed++;
+        window.ShortcutActions["Close"]();
+        Assert.Equal(1, prompts);
+        Assert.Equal(0, dismissed);
+        Assert.Contains("changed", window.ExtractionText);
+        window.TableGrid.SelectedCells.Clear();
+        window.ResultTextBox.Select(0, 0);
+        window.ShortcutActions["Copy"]();
+        window.Close();
+        Assert.Equal(1, prompts);
+        Assert.Equal(1, dismissed);
+        Assert.False(window.HasEditedText);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DecliningReplacementKeepsTheEditedCaptureAndItsOwner(bool cached) => WithWindow(window =>
+    {
+        var (image, result) = Ocr410Fixture.Table();
+        var service = new CountingOcr(result);
+        using var presenter = new OcrResultPresenter(service, Dispatcher.CurrentDispatcher, _ => { },
+            NullLogger.Instance, window: window);
+        presenter.ShowCached(result, "first", () => OcrRequest.FromBitmap(image));
+        window.SelectExtractionMode(OcrExtractionMode.Text);
+        window.ResultTextBox.Text = "keep";
+        int requests = 0, prompts = 0;
+        window.ConfirmReplaceEditedText = () => { prompts++; return false; };
+        OcrRequest Next() { requests++; return OcrRequest.FromBitmap(image); }
+        if (cached) presenter.ShowCached(Text("second"), "second", Next);
+        else presenter.ShowRecognized(Next, "second");
+        Assert.Equal(1, prompts);
+        Assert.Equal("keep", window.ExtractionText);
+        Assert.Equal(0, requests);
+        Assert.Equal(0, service.Calls);
+    });
+
     [Fact]
     public void RerunPromptsForEditsInHiddenTabsAndDeclineKeepsThem() => WithWindow(window =>
     {
@@ -329,7 +378,7 @@ public sealed class OcrEditingWindowTests
         window.ShowResult(result, "table", image);
         window.SelectExtractionMode(OcrExtractionMode.Table);
         window.EditTableCell(2, 1, "123");
-        string expected = OcrTableExport.Tsv(window.CurrentTable());
+        string expected = OcrTableExport.PinTsv(window.CurrentTable());
         string? copied = null;
         int ocrCalls = 0;
         var manager = new PinManager(() => new PinSettings { ClosedWindowRestoreLimit = 0 }, null,

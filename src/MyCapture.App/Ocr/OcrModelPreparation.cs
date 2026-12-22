@@ -5,8 +5,8 @@ namespace MyCapture.App.Ocr;
 /// <summary>
 /// Owns the cancellation of PP-OCR model preparation. Preparations started together share one
 /// token, so a second start never discards the first one's partly downloaded file. Leaving the
-/// neural quality or exiting cancels them; the store's own cleanup removes the partial temp
-/// file while completed, verified files stay. Each token stays valid until every worker that
+/// neural quality or exiting cancels them. The store keeps the resumable detector prefix
+/// and completed, verified files. Each token stays valid until every worker that
 /// received it has finished.
 /// </summary>
 internal sealed class OcrModelPreparation

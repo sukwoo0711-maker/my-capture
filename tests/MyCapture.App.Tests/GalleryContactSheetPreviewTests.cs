@@ -280,6 +280,57 @@ public sealed class GalleryContactSheetPreviewTests
         }
     });
 
+    [Fact]
+    public void ASavedPdfNamesItsFile_AndReplacesOnlyTheOneWindowsAskedAbout() => StaTestHost.Run(() =>
+    {
+        using var language = UiText.UseLanguage("ko-KR");
+        string folder = OwnedTestDirectory.Create("mc-pdf-save-");
+        var opened = new List<System.Diagnostics.ProcessStartInfo>();
+        var dialog = Show(new GalleryContactSheetDialog(GalleryContactSheetOrderTests.Items(folder, Palette[..2]), 0, () => true)
+            { SourceActions = new MyCapture.App.Sources.CaptureSourceActions(opened.Add) });
+        try
+        {
+            WaitForPreview(dialog);
+            Assert.Equal(Visibility.Collapsed, dialog.OpenLocationButton.Visibility);
+            string path = Path.Combine(folder, "captures.pdf");
+            Run(dialog, dialog.SaveToAsync(path, replace: false));
+            Assert.Equal("PDF 저장됨 · captures.pdf", Status(dialog));
+            Assert.Equal(Visibility.Visible, dialog.OpenLocationButton.Visibility);
+            Run(dialog, dialog.OpenSavedAsync());
+            Assert.Contains("/select,\"" + path + "\"", Assert.Single(opened).Arguments, StringComparison.Ordinal);
+
+            byte[] first = File.ReadAllBytes(path);
+            Run(dialog, dialog.SaveToAsync(path, replace: false));
+            Assert.Equal(UiText.Get("ContactSheet.Exists"), Status(dialog));
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read)) Run(dialog, dialog.SaveToAsync(path, replace: true));
+            Assert.Equal(UiText.Get("ContactSheet.Failed") + " " + UiText.Get("Dialog.InUse"), Status(dialog));
+            Assert.Equal(first, File.ReadAllBytes(path));
+            Assert.Empty(Directory.GetFiles(folder, "*.partial"));
+
+            File.WriteAllText(path, "an older file");
+            Run(dialog, dialog.SaveToAsync(path, replace: true));
+            Assert.Equal("PDF 저장됨 · captures.pdf", Status(dialog));
+            Assert.Equal("%PDF"u8.ToArray(), File.ReadAllBytes(path)[..4]);
+        }
+        finally
+        {
+            dialog.Close();
+            OwnedTestDirectory.Delete(folder);
+        }
+
+        static string Status(GalleryContactSheetDialog dialog) => KoreanWordWrap.Strip(Descendants(dialog).OfType<TextBlock>()
+            .Single(text => System.Windows.Automation.AutomationProperties.GetLiveSetting(text)
+                == System.Windows.Automation.AutomationLiveSetting.Polite).Text);
+
+        static void Run(GalleryContactSheetDialog dialog, Task work)
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(30);
+            while (!work.IsCompleted && DateTime.UtcNow < deadline) { Drain(dialog); Thread.Sleep(10); }
+            Assert.True(work.IsCompleted, "The save did not finish.");
+            work.GetAwaiter().GetResult();
+        }
+    });
+
     private static GalleryContactSheetDialog Show(GalleryContactSheetDialog dialog)
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dialog.Dispatcher));

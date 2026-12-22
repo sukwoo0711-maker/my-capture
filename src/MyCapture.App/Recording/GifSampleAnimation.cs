@@ -99,6 +99,12 @@ internal static class GifSampleDecoder
     internal const int MaximumFrames = 400;
     internal const long MaximumDecodedBytes = 128L * 1024 * 1024;
 
+    /// <summary>
+    /// For a canvas above the presets, chosen by hand: a second or more of 10 fps up to 3440 x 1440,
+    /// where the smaller budget holds three frames.
+    /// </summary>
+    internal const long MaximumLargeDecodedBytes = 256L * 1024 * 1024;
+
     /// <summary>Full BGRA snapshots that fit beside the three working canvases.</summary>
     internal static int FrameCapacity(int pixelWidth, int pixelHeight)
     {
@@ -107,13 +113,16 @@ internal static class GifSampleDecoder
             return 0;
         }
 
+        long budget = Math.Max(pixelWidth, pixelHeight) > AnimatedGifExporter.PresetLongEdge
+            ? MaximumLargeDecodedBytes
+            : MaximumDecodedBytes;
         long pixels = (long)pixelWidth * pixelHeight;
-        if (pixels > MaximumDecodedBytes / 4)
+        if (pixels > budget / 4)
         {
             return 0;
         }
 
-        return (int)Math.Clamp((MaximumDecodedBytes / (pixels * 4)) - 3, 0, MaximumFrames);
+        return (int)Math.Clamp((budget / (pixels * 4)) - 3, 0, MaximumFrames);
     }
 
     private const int DisposeToBackground = 2;

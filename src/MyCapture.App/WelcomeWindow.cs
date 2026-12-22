@@ -92,7 +92,7 @@ internal sealed partial class WelcomeWindow : Window
     private readonly Border _previewFrame;
     private readonly FrameworkElement _practiceTable;
     private readonly FrameworkElement _trayDiagram;
-    private readonly FrameworkElement _preferences;
+    private readonly Grid _preferences;
     private readonly ContentControl _recap = new();
     private readonly StackPanel _conflict = new();
     private readonly TextBlock _changeKeyRow = new();
@@ -781,7 +781,8 @@ internal sealed partial class WelcomeWindow : Window
         _changeKeyRow.Visibility = !_showingConsent && CurrentCommand() is not null ? Visibility.Visible : Visibility.Collapsed;
         _practiceTable.Visibility = !_showingConsent && step is PracticeStep.A1 or PracticeStep.A2 or PracticeStep.B0 ? Visibility.Visible : Visibility.Collapsed;
         _trayDiagram.Visibility = Visibility.Collapsed;
-        _preferences.Visibility = finish && !_options.FeaturePractice ? Visibility.Visible : Visibility.Collapsed;
+        if (finish && !_options.FeaturePractice) ShowPreferences(startAtSignInOnly: false);
+        else _preferences.Visibility = Visibility.Collapsed;
         _recap.Visibility = finish ? Visibility.Visible : Visibility.Collapsed;
         if (finish) _recap.Content = MakeRecap();
         string? feature = _showingConsent ? null : FeatureFor(step);

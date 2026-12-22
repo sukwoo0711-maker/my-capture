@@ -36,7 +36,8 @@ public sealed record PinSessionPin(
     bool IsClickThrough = false,
     Guid? CaptureId = null,
     long? CaptureRevision = null,
-    Guid? GroupId = null);
+    Guid? GroupId = null,
+    string? SourceDocumentPlace = null);
 
 /// <param name="PngBytes">Null reuses this content's previously saved PNG.</param>
 /// <param name="ProtectionPending">The saved image could not be decrypted and must be kept for a later retry.</param>
@@ -671,7 +672,7 @@ public sealed class PinSessionStore
             try
             {
                 string path = FilePath(name, Path.GetExtension(name));
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);
+                global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(path);
                 if (image) _knownImages.Remove(Guid.ParseExact(Path.GetFileNameWithoutExtension(name), "N"));
             }
             catch (Exception ex) when (IsStorageFailure(ex))
@@ -772,7 +773,7 @@ public sealed class PinSessionStore
             if (_committedReferences.Contains(id)) continue;
             try
             {
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(ImagePath(id));
+                global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(ImagePath(id));
                 _knownImages.Remove(id);
             }
             catch (Exception ex) when (IsStorageFailure(ex))

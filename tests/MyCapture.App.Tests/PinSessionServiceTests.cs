@@ -44,7 +44,8 @@ public sealed class PinSessionServiceTests
                     manager.RestoreSessionPin(new PinManager.ClosedPin(
                         PinContent.FromImage(Image(), provenance: CaptureProvenance.Create(
                             documentPath: @"C:\specs\사양서.xlsx", appName: "Excel",
-                            appExecutablePath: @"C:\Office\EXCEL.EXE", windowTitle: "사양서 - Excel")), 20, 12, 2, 0.6, null));
+                            appExecutablePath: @"C:\Office\EXCEL.EXE", windowTitle: "사양서 - Excel",
+                            documentPlace: "사양!B4:H30")), 20, 12, 2, 0.6, null));
                     manager.HideOrShowAll();
                     service.SaveNow();
                 }
@@ -83,7 +84,10 @@ public sealed class PinSessionServiceTests
                     Assert.Equal(before[i].Opacity, after[i].Opacity);
                     Assert.True(after[i].Content.Image.IsFrozen);
                 }
-                Assert.Equal(Encoding.UTF8.GetBytes(text), Encoding.UTF8.GetBytes(after[0].Content.OriginalText!));
+                // The order is the stacking order, compared above; a pin that settles late can be on top here.
+                Assert.Equal(2, after.Count(pin => pin.Content.OriginalText is { } kept
+                    && Encoding.UTF8.GetBytes(kept).SequenceEqual(Encoding.UTF8.GetBytes(text))));
+                Assert.Single(after, pin => pin.Content.Provenance.DocumentPlace == "사양!B4:H30");
             }
             finally { manager.CloseAllForExit(); }
         });
@@ -214,11 +218,12 @@ public sealed class PinSessionServiceTests
                 PinContent legacy = restored[1].Content;
                 Assert.True(code.CanRerender);
                 Assert.Equal(PinTextStyle.Code, code.TextStyle);
-                Assert.Equal(192, code.Image.DpiX);
-                Assert.Equal(codeImage.PixelWidth * 2, code.Image.PixelWidth);
+                // A 200% monitor and the 1.25x the pin was left at together.
+                Assert.Equal(240, code.Image.DpiX);
+                Assert.Equal(Math.Ceiling(codeImage.PixelWidth * 2.5), code.Image.PixelWidth);
                 Assert.Equal(document.Background, code.CodeDocument!.Background);
                 Assert.Equal(document.Runs, code.CodeDocument.Runs);
-                Assert.Equal(ImageCodec.EncodePng(ClipboardCodeRenderer.Render(document, 2)), ImageCodec.EncodePng(code.Image));
+                Assert.Equal(ImageCodec.EncodePng(ClipboardCodeRenderer.Render(document, 2.5)), ImageCodec.EncodePng(code.Image));
                 Assert.Equal(codeImage.Width, restored[0].ImageWidthDip);
                 Assert.Equal(codeImage.Height, restored[0].ImageHeightDip);
                 Assert.Equal(1.25, restored[0].Zoom);

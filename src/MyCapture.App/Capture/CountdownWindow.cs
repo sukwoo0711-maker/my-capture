@@ -88,6 +88,9 @@ internal sealed class CountdownWindow : Window
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
         Topmost = true;
+        // The ring reaches past the digit's line box. Rounded to device pixels that box can come out a
+        // fraction smaller than its text, and WPF then clips it, which cut the top off the ring at 150%.
+        StandardWindowTheme.ApplyFloatingText(this, snapLayout: false);
         AllowsTransparency = CaptureWindowExclusion.SupportsLayeredWindows;
         Background = AllowsTransparency ? Brushes.Transparent : CaptureWindowExclusion.OpaqueBackground();
         if (!AllowsTransparency) ModernWindowChrome.SetEnabled(this, false);

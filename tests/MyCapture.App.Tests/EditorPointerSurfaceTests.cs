@@ -195,9 +195,17 @@ public sealed class EditorPointerSurfaceTests
         controller.Tool = EditorTool.Select;
         controller.SetSelected(rect);
         Assert.Equal(8, controller.GetSelectionHandles(surface.DipPerPixel).Count);
+        // The tool that drew it keeps the handles for a quick correction; any other tool draws.
         controller.Tool = EditorTool.Rectangle;
         controller.SetSelected(rect);
-        Assert.Empty(controller.GetSelectionHandles(surface.DipPerPixel));
+        Assert.Equal(8, controller.GetSelectionHandles(surface.DipPerPixel).Count);
+        foreach (EditorTool other in new[] { EditorTool.Ellipse, EditorTool.Arrow, EditorTool.Pen, EditorTool.Highlighter, EditorTool.Blur })
+        {
+            controller.Tool = other;
+            controller.SetSelected(rect);
+            Assert.Empty(controller.GetSelectionHandles(surface.DipPerPixel));
+        }
+
         var step = new TextAnnotation { IsStepNumber = true, Text = "1", Rect = new RectD(60, 40, 36, 36) };
         controller.Document.Add(step);
         controller.Tool = EditorTool.StepNumber;

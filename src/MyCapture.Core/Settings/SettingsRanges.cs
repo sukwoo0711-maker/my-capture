@@ -44,6 +44,12 @@ public static class SettingsRanges
 
     public static readonly Range<int> CtrlClickDebounceMs = new(120, 800);
     public static readonly Range<double> InitialOpacity = new(0.2, 1.0);
+
+    /// <summary>
+    /// The opacity of a new pin as the settings window shows it. The file keeps the fraction of
+    /// <see cref="InitialOpacity"/>; the window converts at the boundary.
+    /// </summary>
+    public static readonly Range<int> InitialOpacityPercent = new(20, 100);
     public static readonly Range<int> ClosedWindowRestoreLimit = new(0, 100);
     public static readonly Range<double> ZoomStep = new(0.02, 0.5);
 

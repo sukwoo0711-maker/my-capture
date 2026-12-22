@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = '6.6.0',
+    [string]$Version = '7.0.0',
     [string]$ArtifactRoot = ''
 )
 

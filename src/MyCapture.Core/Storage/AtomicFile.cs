@@ -100,7 +100,7 @@ public static class AtomicFile
 
     // Only the serialized library writer may wait for a short-lived
     // Windows file lock. Never retry a user export or re-run its approval callback.
-    internal static void WriteCaptureIndex(string path, ReadOnlySpan<byte> contents, Action? onRetry = null) =>
+    internal static void WriteLibraryFile(string path, ReadOnlySpan<byte> contents, Action? onRetry = null) =>
         WriteAllBytesCore(path, contents, keepRecoveryBackup: true, retryLibrarySwap: true, onRetry: onRetry);
 
     // The original journal is private to this save. Its final metadata will replace
@@ -190,7 +190,8 @@ public static class AtomicFile
         {
             // A denied destination or failed volume swap must not leave an opaque .tmp beside
             // the user's chosen file. The temp is this write's own sibling, never user content,
-            // so cleanup recycles it. Settings recovery still uses the separate .bak path.
+            // so it is deleted: a full disk needs its space back. Settings recovery still uses
+            // the separate .bak path.
             TryDelete(tempPath);
         }
     }
@@ -212,11 +213,19 @@ public static class AtomicFile
     /// The recovered text, or <see langword="null"/> when neither the primary nor
     /// the backup is usable.
     /// </returns>
-    public static string? ReadAllTextWithRecovery(string path, Func<string, bool> validate)
+    public static string? ReadAllTextWithRecovery(string path, Func<string, bool> validate) =>
+        ReadAllTextWithRecovery(path, validate, out _);
+
+    /// <param name="fromBackup">
+    /// True when the text is the previous generation, which misses everything the last write added.
+    /// </param>
+    /// <inheritdoc cref="ReadAllTextWithRecovery(string, Func{string, bool})"/>
+    public static string? ReadAllTextWithRecovery(string path, Func<string, bool> validate, out bool fromBackup)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(validate);
 
+        fromBackup = false;
         foreach (string candidate in new[] { path, path + BackupSuffix })
         {
             if (!File.Exists(candidate))
@@ -250,6 +259,7 @@ public static class AtomicFile
 
             if (ok)
             {
+                fromBackup = candidate != path;
                 return text;
             }
         }
@@ -304,11 +314,8 @@ public static class AtomicFile
     {
         try
         {
-            // Recycle the link itself while preserving its target.
-            if (File.Exists(path))
-            {
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);
-            }
+            // Deletes the link itself while preserving its target.
+            OwnedFileRemoval.DeleteFile(path);
         }
         catch (IOException)
         {

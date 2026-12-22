@@ -31,6 +31,9 @@ public enum OcrIndexingOutcome
 
     /// <summary>Nothing needed indexing.</summary>
     NothingToDo,
+
+    /// <summary>Automatic work yielded to capture, recording or battery saver.</summary>
+    Deferred,
 }
 
 /// <summary>
@@ -63,6 +66,8 @@ public sealed class OcrIndexingService
     private const int BatchSize = 8;
     private readonly Dictionary<Guid, (long Revision, long Modified, long Until)> _retry = [];
     private readonly SemaphoreSlim _indexingGate = new(1, 1);
+
+    internal Func<Task<bool>>? ShouldDeferAutomaticPass { get; init; }
 
     /// <summary>Test-only observation point executed immediately before the dispatcher-owned cache mutation.</summary>
     internal Action? BeforeCacheOcrForTest { get; set; }
@@ -113,15 +118,29 @@ public sealed class OcrIndexingService
         }
         try
         {
+            if (!StoresText) return OcrIndexingOutcome.NothingToDo;
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             using var activity = _gallery.Queue.Activities.Start(LibraryActivityKind.Ocr, cancellation.Cancel);
-            return await IndexMissingCoreAsync(new ActivityProgress(activity, progress), cancellation.Token, automatic);
+            _pass = cancellation;
+            try { return await IndexMissingCoreAsync(new ActivityProgress(activity, progress), cancellation.Token, automatic); }
+            finally { _pass = null; }
         }
         finally
         {
             _indexingGate.Release();
         }
     }
+
+    /// <summary>
+    /// Whether recognised text may be kept with the captures. While it may not, no pass recognises
+    /// anything: neither the automatic one, nor the one after an import, nor one the user asks for.
+    /// </summary>
+    internal bool StoresText => _settings().CacheResults;
+
+    private CancellationTokenSource? _pass;
+
+    /// <summary>Ends the running pass, if any, without storing what it recognised since its last write.</summary>
+    internal void StopPass() => _pass?.Cancel();
 
     private sealed class ActivityProgress(LibraryActivityScope activity, IProgress<OcrIndexingProgress>? downstream)
         : IProgress<OcrIndexingProgress>
@@ -211,6 +230,14 @@ public sealed class OcrIndexingService
         {
             foreach (CaptureRecord record in work)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (automatic && ShouldDeferAutomaticPass is { } defer && await defer().ConfigureAwait(false))
+                {
+                    // Publish the completed generation and release the activity and gate.
+                    // A later pass will re-read the queue, including captures made meanwhile.
+                    await FlushAsync().ConfigureAwait(false);
+                    return OcrIndexingOutcome.Deferred;
+                }
                 cancellationToken.ThrowIfCancellationRequested();
                 Guid id = record.Id;
                 long revision = record.ContentRevision;

@@ -20,7 +20,7 @@ internal sealed partial class QuickAccessWindow
     private void InitializeCardMenu(bool excludeFromCapture)
     {
         ContextMenu menu = _cardMenu = excludeFromCapture ? CaptureWindowExclusion.CreateContextMenu() : new ContextMenu();
-        foreach (string action in MenuActionOrder)
+        void Add(string action)
         {
             var item = new MenuItem
             {
@@ -39,10 +39,13 @@ internal sealed partial class QuickAccessWindow
             item.Click += (_, _) => _actions[action]();
             menu.Items.Add(item);
         }
+        foreach (string action in MenuActionOrder) Add(action);
         menu.Items.Add(new Separator());
         var openWith = new CaptureSubmenuItem(excludeFromCapture, () => _keyboardAccess && IsActive) { Tag = "OpenWith" };
         openWith.SetResourceReference(StyleProperty, typeof(MenuItem));
         menu.Items.Add(openWith);
+        menu.Items.Add(new Separator());
+        Add("Delete");
         _openWithMenu = new OpenWithMenu(openWith, menu, () => OpenWithSource, () => ".png", OpenWithAsync,
             () => new WindowInteropHelper(this).Handle);
         ContextMenu = menu;
@@ -70,12 +73,8 @@ internal sealed partial class QuickAccessWindow
         // Mouse actions keep the destination window active, just like the existing buttons. Only
         // explicit keyboard entry enables focusable items; opening a menu never calls Activate.
         menu.Focusable = keyboard;
-        foreach (MenuItem item in menu.Items.OfType<MenuItem>())
-        {
-            string action = (string)item.Tag;
-            item.Focusable = keyboard;
-            item.IsEnabled = _captureActions is not null && !_running.Contains(action);
-        }
+        foreach (MenuItem item in menu.Items.OfType<MenuItem>()) item.Focusable = keyboard;
+        UpdateMenuActions();
         menu.PlacementTarget = placement == PlacementMode.Bottom ? _moreButton : _surface;
         menu.Placement = placement;
         menu.IsOpen = true;
@@ -83,7 +82,7 @@ internal sealed partial class QuickAccessWindow
 
     private async Task OpenWithAsync(Func<string, Task> invoke)
     {
-        if (_captureActions is not { } bound) return;
+        if (ReadyCapture is not { } bound) return;
         await RunCoreAsync("OpenWith", async () =>
         {
             try

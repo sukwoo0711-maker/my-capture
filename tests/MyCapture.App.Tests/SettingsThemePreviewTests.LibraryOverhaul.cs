@@ -35,6 +35,10 @@ public sealed partial class SettingsThemePreviewTests
     [InlineData(Key.F10, ModifierKeys.Shift, GalleryKeyCommand.ContextMenu)]
     [InlineData(Key.Apps, ModifierKeys.None, GalleryKeyCommand.ContextMenu)]
     [InlineData(Key.Left, ModifierKeys.Shift, GalleryKeyCommand.Navigate)]
+    [InlineData(Key.Home, ModifierKeys.None, GalleryKeyCommand.Navigate)]
+    [InlineData(Key.End, ModifierKeys.Shift, GalleryKeyCommand.Navigate)]
+    [InlineData(Key.PageUp, ModifierKeys.None, GalleryKeyCommand.Navigate)]
+    [InlineData(Key.PageDown, ModifierKeys.Control, GalleryKeyCommand.Navigate)]
     // A modifier that is not the key's own turns the command off.
     [InlineData(Key.T, ModifierKeys.Control, GalleryKeyCommand.None)]
     [InlineData(Key.G, ModifierKeys.Shift, GalleryKeyCommand.None)]
@@ -142,6 +146,14 @@ public sealed partial class SettingsThemePreviewTests
                 Assert.False(PressLibraryKey(imageCard, Key.P, ime: true).Handled);
                 Assert.False(PressLibraryKey(imageCard, Key.K, ime: false).Handled);
                 Assert.Empty(commands);
+
+                // The folder list moves the open folder with the same letter. Busy folders keep its dialog away.
+                f.ViewModel.SelectScope(CaptureFolderScope.ForFolder(f.Design.Id));
+                SettleGalleryLayout(window);
+                typeof(GalleryWindow).GetField("_foldersBusy", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, true);
+                var folders = (TreeView)window.FindName("FolderTree");
+                Assert.True(PressLibraryKey(folders, Key.M, ime: true).Handled);
+                Assert.False(PressLibraryKey(folders, Key.K, ime: true).Handled);
             }
             finally
             {

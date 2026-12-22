@@ -1,11 +1,13 @@
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Capture;
+using MyCapture.Core.Localization;
 using MyCapture.Core.Primitives;
 using MyCapture.Platform.Capture;
 using Xunit;
@@ -47,6 +49,93 @@ public sealed class BatchCaptureTests
         }
         finally { window.Close(); }
     });
+
+    [Fact]
+    public void SeveralRegionsAreDroppedOnlyByASecondEscape() => StaTestHost.Run(() =>
+    {
+        using var language = UiText.UseLanguage("ko-KR");
+        var window = new BatchSelectionWindow(WindowDetectOverlayTests.Frame(), single: false, abortOnFocusLoss: false);
+        try
+        {
+            var root = Assert.IsType<Grid>(window.Content);
+            var toolbar = Assert.Single(root.Children.OfType<Viewbox>());
+            var hint = Assert.IsType<TextBlock>(Assert.IsType<StackPanel>(Assert.IsType<Border>(toolbar.Child).Child).Children[1]);
+            bool closed = false;
+            window.Closed += (_, _) => closed = true;
+            void Layout()
+            {
+                root.Measure(new Size(1280, 720));
+                root.Arrange(new Rect(0, 0, 1280, 720));
+                root.UpdateLayout();
+            }
+            void Add(double left)
+            {
+                window.Regions.Begin(new PointD(left, 40), 4, false);
+                window.Regions.Update(new PointD(left + 60, 90));
+                window.Regions.End();
+                window.Redraw();
+            }
+            string Text() => AutomationProperties.GetName(hint);
+            Layout();
+            string guide = Text();
+            Assert.Contains("Enter 각각 저장", guide);
+            Assert.Contains("Ctrl+Enter 합치기", guide);
+            Add(20);
+            Add(120);
+            Add(220);
+            Layout();
+            Thickness place = toolbar.Margin;
+
+            Escape(window);
+            Layout();
+            Assert.False(closed);
+            Assert.Equal(3, window.Areas.Count);
+            Assert.Equal(-1, window.Regions.Selected);
+            Assert.Equal("Esc 한 번 더: 취소", Text());
+            Assert.Equal(place, toolbar.Margin);
+            // The key held down is one press.
+            Escape(window, repeat: true);
+            Assert.False(closed);
+
+            // Another region takes the pending cancel back.
+            Add(320);
+            Assert.Equal(guide, Text());
+            Escape(window);
+            Assert.False(closed);
+            Escape(window);
+            Assert.True(closed);
+        }
+        finally { window.Close(); }
+    });
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void OneRegionOrNoneIsLeftWithOneEscape(bool single, bool region) => StaTestHost.Run(() =>
+    {
+        using var language = UiText.UseLanguage("ko-KR");
+        var window = new BatchSelectionWindow(WindowDetectOverlayTests.Frame(), single, abortOnFocusLoss: false);
+        bool closed = false;
+        window.Closed += (_, _) => closed = true;
+        if (region)
+        {
+            window.Regions.Begin(new PointD(20, 40), 4, false);
+            window.Regions.Update(new PointD(80, 90));
+            window.Regions.End();
+        }
+        Escape(window);
+        Assert.True(closed);
+    });
+
+    private static void Escape(Window window, bool repeat = false)
+    {
+        var args = new KeyEventArgs(Keyboard.PrimaryDevice, new WindowDetectOverlayTests.TestPresentationSource(), 0, Key.Escape)
+            { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        if (repeat) typeof(KeyEventArgs).GetMethod("SetRepeat", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(args, [true]);
+        window.RaiseEvent(args);
+        Assert.True(args.Handled);
+    }
 
     [Fact]
     public void RegionsRememberPhysicalPixelsOrderAndHistory()

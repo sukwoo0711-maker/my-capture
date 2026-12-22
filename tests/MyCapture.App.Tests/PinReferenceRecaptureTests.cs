@@ -117,6 +117,46 @@ public sealed class PinReferenceRecaptureTests
         finally { manager.CloseAllForExit(); }
     });
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void ASourceReadAfterTheRefreshBelongsToTheCaptureUndoBringsBack(bool lightweight, bool duringTheRefresh) => Run(() =>
+    {
+        var old = PinCollapseTests.Image();
+        var current = PinNativeTestImages.Picture(320, 180);
+        var source = CaptureProvenance.Create(url: "https://example.com/spec");
+        var read = new TaskCompletionSource<CaptureProvenance>(TaskCreationOptions.RunContinuationsAsynchronously);
+        PinWindow? pin = null;
+        var manager = Manager(lightweight, _ =>
+        {
+            if (duringTheRefresh)
+            {
+                // The screen is read on a worker, so the pin takes its source meanwhile.
+                read.SetResult(source);
+                Assert.True(pin!.PendingProvenanceUpdateForTest.Wait(TimeSpan.FromSeconds(10)));
+            }
+            return current;
+        });
+        try
+        {
+            pin = manager.PinImageAtRegion(old, CaptureProvenance.None, Area, source: Entry, pendingProvenance: read.Task);
+            Assert.True(pin.HandleKey(Key.F5, ModifierKeys.None));
+            PinNativeSpeedTestWait.Complete(pin.RecaptureWork);
+            read.TrySetResult(source);
+            PinNativeSpeedTestWait.Complete(pin.PendingProvenanceUpdateForTest);
+            // The screen was captured again: the page read for the first capture is not this picture's.
+            Assert.Equal(Pixels(current), Pixels(pin.PinnedContent.Image));
+            Assert.False(pin.Provenance.HasSource);
+
+            Assert.True(pin.HandleKey(Key.Z, ModifierKeys.Control));
+            PinNativeSpeedTestWait.Complete(pin.RecaptureWork);
+            Assert.Equal(Pixels(old), Pixels(pin.PinnedContent.Image));
+            Assert.Equal(source, pin.Provenance);
+        }
+        finally { manager.CloseAllForExit(); }
+    });
+
     [Fact]
     public void NoReplayForClipboardTableMissingDeviceMovedScreenDpiChangeOrFailedCapture() => Run(() =>
     {

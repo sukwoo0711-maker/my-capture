@@ -158,6 +158,7 @@ internal static class ClipboardCodeRenderer
         double textWidth = Math.Max(formatted.WidthIncludingTrailingWhitespace, continuation?.Width ?? 0);
         int width = Math.Clamp((int)Math.Ceiling(textWidth) + (2 * HorizontalPaddingDip), 240, 1200);
         int height = Math.Clamp((int)Math.Ceiling(formatted.Height) + (2 * VerticalPaddingDip) + (continuation is null ? 0 : 32), 80, 900);
+        scale = ClipboardTextRenderer.BoundedScale(width, height, scale);
         var visual = new DrawingVisual();
         using (DrawingContext drawing = visual.RenderOpen())
         {

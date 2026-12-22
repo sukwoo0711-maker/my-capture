@@ -167,9 +167,11 @@ public sealed class PinTextSelectionTests
             Assert.False(pin.IsClosed);
             Assert.Equal(0, input.Captures);
             Assert.Equal(left, pin.Left);
-            pin.SimulateCtrlSingleClickForTest();
+            input.Modifiers = ModifierKeys.Control;
+            InvokeMouseDown(pin);
+            InvokeMouseDown(pin, doubleClick: true);
             pin.SimulateCtrlDoubleClickForTest();
-            Assert.False(pin.IsCtrlClickTimerRunning);
+            input.Modifiers = ModifierKeys.None;
             Assert.Equal(0, copies);
             Press(pin, Key.Left);
             Assert.Equal(left, pin.Left);
@@ -299,6 +301,95 @@ public sealed class PinTextSelectionTests
             Assert.Equal(table, copied);
         }
         finally { pin.Close(); }
+    });
+
+    [Theory]
+    [InlineData(ModifierKeys.Control)]
+    [InlineData(ModifierKeys.None)] // Ctrl let go just before the second press.
+    public void CtrlDoubleClickOnACellCopiesOnlyThatCellAndReturnsToThePin(ModifierKeys secondPress) => StaTestHost.Run(() =>
+    {
+        using var language = UiText.UseLanguage("en-US");
+        const string table = "Name\tMeaning\r\nCTRL\t\"line 1\r\nsay \"\"hi\"\"\"\r\n";
+        var input = new DragInput { Modifiers = ModifierKeys.Control };
+        var pin = new PinWindow(PinContent.FromText(Image(), table, true), State(), 200, 150,
+            () => new PinSettings { CloseOnDoubleClick = true }, input) { ShowActivated = false, SelectionFocus = new SelectionFocus() };
+        var copied = new List<string>();
+        pin.OriginalTextCopyRequested += (_, text) => copied.Add(text);
+        try
+        {
+            pin.Show();
+            Press(pin, Key.F2);
+            pin.UpdateLayout();
+            Assert.Equal(UiText.Get("Pin_SelectTextTableStarted"), pin.FeedbackForTest.Text);
+            PinTextSelectionView view = pin.TextSelectionForTest!;
+            var row = (DataGridRow)view.TableGrid!.ItemContainerGenerator.ContainerFromIndex(1);
+            FrameworkElement cell = view.TableGrid.Columns[1].GetCellContent(row);
+            Point point = cell.TranslatePoint(new Point(cell.ActualWidth / 2, cell.ActualHeight / 2), view.TableGrid);
+
+            Assert.True(view.PressCellAt(point, MouseDown(1)));
+            Assert.False(view.TableGrid.IsFocused); // The window in use keeps the keys, as with Ctrl on any pin.
+            view.TableGrid.ReleaseMouseCapture();
+            Assert.Empty(copied);
+            input.Modifiers = secondPress;
+            Assert.True(view.PressCellAt(point, MouseDown(2)));
+            Assert.Equal(["line 1\r\nsay \"hi\""], copied);
+            Assert.False(pin.IsTextSelectionMode);
+            pin.ReportOriginalTextCopyResult(copied: true);
+            Assert.Equal("‘line 1 say \"hi\"’ copied", pin.FeedbackForTest.Text);
+
+            // A third quick press belongs to the same gesture; it neither copies the whole table nor closes the pin.
+            InvokeMouseDown(pin, clicks: 3);
+            Assert.Single(copied);
+            Assert.False(pin.IsClosed);
+
+            // Outside text selection the gesture still copies everything.
+            input.Modifiers = ModifierKeys.Control;
+            InvokeMouseDown(pin);
+            InvokeMouseDown(pin, clicks: 2);
+            Assert.Equal(table, copied[^1]);
+            pin.ReportOriginalTextCopyResult(copied: true);
+            Assert.Equal(UiText.Get("Text_5C9B3C62EC41"), pin.FeedbackForTest.Text);
+        }
+        finally { pin.Close(); }
+    });
+
+    [Fact]
+    public void CopyingInATableSaysWhichCellRowOrColumnItTook() => StaTestHost.Run(() =>
+    {
+        using var language = UiText.UseLanguage("ko-KR");
+        const string table = "레지스터\t주소\t\r\n제어 상태를 나타내는 아주 긴 이름의 레지스터입니다\t0x4000_1000\t";
+        var pin = new PinWindow(PinContent.FromTablePicture(Image(), table), State(), 200, 150)
+            { ShowActivated = false, SelectionFocus = new SelectionFocus() };
+        var copied = new List<string>();
+        pin.OriginalTextCopyRequested += (_, text) =>
+        {
+            copied.Add(text);
+            pin.ReportOriginalTextCopyResult(copied: true);
+        };
+        try
+        {
+            pin.Show();
+            Press(pin, Key.F2);
+            PinTextSelectionView view = pin.TextSelectionForTest!;
+            view.SelectCells(1, 1, 1, 1);
+            Assert.Equal(("0x4000_1000", "‘0x4000_1000’ 복사됨"), Copy());
+            Assert.True(view.HandleTableNavigationKey(Key.Space, ModifierKeys.Control));
+            Assert.Equal(("주소\r\n0x4000_1000", "‘주소’ 열 복사됨"), Copy());
+            view.SelectCells(1, 1, 1, 1);
+            Assert.True(view.HandleTableNavigationKey(Key.Space, ModifierKeys.Shift));
+            Assert.Equal(("제어 상태를 나타내는 아주 긴 이름의 레지스터입니다\t0x4000_1000\t", "‘제어 상태를 나타내는 아주 긴 이름의 레지스…’ 행 복사됨"), Copy());
+            view.SelectCells(1, 2, 1, 2);
+            Assert.Equal((string.Empty, "빈 칸 복사됨"), Copy());
+            view.SelectCells(0, 0, 0, 1);
+            Assert.Equal(("레지스터\t주소", "텍스트 복사됨"), Copy());
+        }
+        finally { pin.Close(); }
+
+        (string, string) Copy()
+        {
+            Press(pin, Key.C, ModifierKeys.Control);
+            return (copied[^1], pin.FeedbackForTest.Text);
+        }
     });
 
     [Fact]
@@ -458,24 +549,23 @@ public sealed class PinTextSelectionTests
         Assert.True(args.Handled);
     }
 
-    private static void InvokeMouseDown(PinWindow pin, bool doubleClick = false)
+    private static void InvokeMouseDown(PinWindow pin, bool doubleClick = false, int clicks = 1) =>
+        typeof(PinWindow).GetMethod("OnMouseLeftButtonDown", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(pin, [MouseDown(doubleClick ? 2 : clicks)]);
+
+    private static MouseButtonEventArgs MouseDown(int clicks)
     {
         var args = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
             { RoutedEvent = UIElement.MouseLeftButtonDownEvent };
-        if (doubleClick)
-        {
-            typeof(MouseButtonEventArgs).GetProperty(nameof(MouseButtonEventArgs.ClickCount))!
-                .SetValue(args, 2);
-        }
-        typeof(PinWindow).GetMethod("OnMouseLeftButtonDown", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(pin, [args]);
+        typeof(MouseButtonEventArgs).GetProperty(nameof(MouseButtonEventArgs.ClickCount))!.SetValue(args, clicks);
+        return args;
     }
 
     private sealed class DragInput : IPinDragInput
     {
         internal int Captures { get; private set; }
         internal bool Captured { get; private set; }
-        public ModifierKeys Modifiers => ModifierKeys.None;
+        public ModifierKeys Modifiers { get; set; }
         public (int X, int Y) CursorPosition => (300, 200);
         public Point LocalAnchor(MouseButtonEventArgs args, PinWindow owner) => new(10, 10);
         public bool LeftButtonPressed(MouseEventArgs args) => true;

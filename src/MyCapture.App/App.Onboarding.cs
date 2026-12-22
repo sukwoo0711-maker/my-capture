@@ -39,13 +39,14 @@ public partial class App
                 MonitorProvider = PracticeMonitorProviderForTest,
                 StartAtSignIn = replay ? settings.General.LaunchAtLogin : null,
                 UseAccurateOcr = replay ? OcrQualityProfile.UseNeuralModel(settings.Ocr.Quality) : null,
+                TextScale = Themes.TextScale.Current,
             });
         _onboardingWindow = welcome;
         void RefreshShortcuts()
         {
             welcome.UpdateHotkeys(_settings!.Hotkeys);
-            bool Available(GlobalHotkeyCommand command, Hotkey key) => key.IsAssigned
-                && _hotkeys?.GetAssigned(command) == key && !_hotkeys.Failures.Any(failure => failure.Command == command);
+            bool Available(GlobalHotkeyCommand command, Hotkey key) => key.IsAssigned && _hotkeys is { IsPaused: false }
+                && _hotkeys.GetAssigned(command) == key && !_hotkeys.Failures.Any(failure => failure.Command == command);
             welcome.UpdateShortcutAvailability(Available(GlobalHotkeyCommand.CaptureRegion, _settings.Hotkeys.Capture),
                 Available(GlobalHotkeyCommand.PasteToScreen, _settings.Hotkeys.PasteToScreen),
                 Available(GlobalHotkeyCommand.OpenLibrary, _settings.Hotkeys.OpenLibrary));

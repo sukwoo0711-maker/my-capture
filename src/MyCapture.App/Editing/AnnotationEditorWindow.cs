@@ -557,6 +557,8 @@ internal partial class AnnotationEditorWindow : Window
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
 
+    internal bool PartiallyRecovered { get; init; }
+
     internal Func<AnnotationEditingResult, Task<bool>>? CommitRequested
     {
         get => _editor.CommitRequested;
@@ -570,6 +572,10 @@ internal partial class AnnotationEditorWindow : Window
             try
             {
                 AnnotationEditingResult still = FrameStillImage is null ? result : await FrameStillImage.CreateResultAsync(result);
+                if (still.Action == EditorCommitAction.Done && FrameStillImage is null
+                    && !PartiallyRecovered && !_editor.RepairedCaption && !NeedsUnsavedProtection
+                    && DraftRecordSource?.Invoke() is { } target)
+                    still.UnchangedSavedCapture = new ClipboardCapture(target.Id, target.ContentRevision);
                 if (outOfSight) still.CopiedToClipboard = LeaveScreenWhileFinishing;
                 bool saved;
                 try { saved = await value(still); }
@@ -784,10 +790,12 @@ internal partial class AnnotationEditorWindow : Window
             // A picked picture still being read is added first and the close then goes ahead,
             // as it did while the picture was decoded on the UI thread; other work drops it.
             if (_editor.IsOnlyReadingPictures && !IsCloseInProgress) _ = CloseAfterPicturesAsync(_closeAsked);
+            else if (_editor.RedactionBusy) _editor.ShowCaptureBlocked(UiText.Get("Editor.CloseDuringSearch"));
             _closeAsked = false;
             return;
         }
 
+        _editor.CommitActiveText();
         bool ask = _closeAsked && !_committed && NeedsUnsavedProtection;
         _closeAsked = false;
         if (ask)
@@ -865,6 +873,7 @@ internal partial class AnnotationEditorWindow : Window
         _editor.BeginWorkspaceEntrance();
         if (DraftRecordSource?.Invoke() is { } record) PracticeSignals.Ready(record.Id, _editor);
         _ = Activate();
+        if (_editor.HasLiveText) return;
         _ = _editor.Focus();
         _ = Keyboard.Focus(_editor);
     }

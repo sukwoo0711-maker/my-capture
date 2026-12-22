@@ -113,19 +113,9 @@ internal sealed partial class AnnotationEditorControl
 
     private void ApplyTextOutline(bool enabled)
     {
-        if (_controller.Selected is not TextAnnotation { IsStepNumber: false } text)
-        {
+        if (!_controller.SelectedItems.Any(item => item is TextAnnotation { IsStepNumber: false }))
             _defaultTextOutline = enabled;
-            return;
-        }
-        if (text.HasOutline == enabled) return;
-        _controller.Undo.Execute(new PropertyChangeCommand<TextAnnotation, (bool Enabled, TextOutlineStyle Style)>(
-            text, UiText.Get("EditorText_Outline"), static (target, value) =>
-            {
-                target.HasOutline = value.Enabled;
-                target.OutlineStyle = value.Style;
-            }, (text.HasOutline, text.OutlineStyle), (enabled, TextOutlineStyle.Consistent)));
-        _surface.InvalidateVisual();
+        else _controller.ApplyTextOutline(enabled);
     }
 
     private static void AttachEditorShortcut(ButtonBase button, ShortcutScope scope, string command, bool corner = false)

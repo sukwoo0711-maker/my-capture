@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using MyCapture.App.Sources;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Localization;
+using MyCapture.Platform.Capture;
 using Xunit;
 
 namespace MyCapture.App.Tests;
@@ -40,6 +41,25 @@ public sealed class CaptureSourceActionsTests
         Assert.Equal(shell, start.UseShellExecute);
         Assert.Equal(shell ? path : @"C:\Windows\System32\notepad.exe", start.FileName);
         if (!shell) Assert.Equal(path, Assert.Single(start.ArgumentList));
+    }
+
+    [Fact]
+    public async Task AWorkbookIsAskedForItsCellsOnlyAfterItWasOpened()
+    {
+        const string path = @"C:\Work\budget.xlsx";
+        var shown = new List<(string, string)>();
+        bool refused = false;
+        var actions = new CaptureSourceActions(_ => { if (refused) throw new Win32Exception(5); }, name => name == path, _ => false,
+            windowsDirectory: @"C:\Windows", showPlace: (file, place) => shown.Add((file, place)));
+        CaptureProvenance source = CaptureProvenance.Create(documentPath: path, documentPlace: "Costs!B4:H30");
+        Assert.Empty(await actions.OpenAsync(source));
+        Assert.Equal([(path, "Costs!B4:H30")], shown);
+
+        Assert.Empty(await actions.OpenAsync(CaptureProvenance.Create(documentPath: path)));
+        Assert.NotEmpty(await actions.OpenAsync(CaptureProvenance.Create(documentPath: @"C:\Work\gone.xlsx", documentPlace: "Costs!B4:H30")));
+        refused = true;
+        Assert.NotEmpty(await actions.OpenAsync(source));
+        Assert.Single(shown);
     }
 
     [Fact]
@@ -82,6 +102,50 @@ public sealed class CaptureSourceActionsTests
         Assert.Equal(UiText.Get("Source.AppMissing"), await actions.OpenAsync(CaptureProvenance.Create(appName: "Missing")));
         Assert.Equal(UiText.Get("Source.AppMissing"), await actions.OpenAsync(CaptureProvenance.Create(appExecutablePath: @"C:\Apps\script.cmd")));
         Assert.Single(launched);
+    }
+
+    [Theory]
+    [InlineData("Build - Console", 12)]
+    [InlineData("Closed since - Console", 11)]
+    [InlineData("", 11)]
+    public async Task AnAppOnlySourceReturnsToItsOpenWindowInsteadOfStartingTheAppAgain(string captured, int expected)
+    {
+        var launched = new List<ProcessStartInfo>();
+        var shown = new List<IntPtr>();
+        SourceAppWindow[] open = [new(11, "Logs - Console"), new(12, "Build - Console"), new(13, "Build - Console")];
+        CaptureProvenance source = CaptureProvenance.Create(appName: "Console", appExecutablePath: @"C:\Apps\console.exe", windowTitle: captured);
+        var actions = Create(launched, files: [@"C:\Apps\console.exe"], open: asked =>
+        {
+            Assert.Same(source, asked);
+            return open;
+        }, shown: shown);
+
+        Assert.Empty(await actions.OpenAsync(source));
+        Assert.Equal([(IntPtr)expected], shown);
+        Assert.Empty(launched);
+
+        // Nothing open any more: the application starts.
+        open = [];
+        Assert.Empty(await actions.OpenAsync(source));
+        Assert.Equal(@"C:\Apps\console.exe", Assert.Single(launched).FileName);
+        Assert.Single(shown);
+    }
+
+    [Fact]
+    public async Task AnUninstalledAppStillReturnsToAWindowThatIsOpen_AndPagesAndFilesNeverLookForOne()
+    {
+        var launched = new List<ProcessStartInfo>();
+        var shown = new List<IntPtr>();
+        var actions = Create(launched, open: _ => [new SourceAppWindow(7, "Console")], shown: shown);
+        Assert.Empty(await actions.OpenAsync(CaptureProvenance.Create(appName: "Console", appExecutablePath: @"C:\Apps\console.exe")));
+        Assert.Equal([(IntPtr)7], shown);
+        Assert.Empty(launched);
+
+        const string file = @"C:\Work\spec.pdf";
+        var exact = Create(launched, files: [file], open: _ => throw new InvalidOperationException("A window list for an exact source."));
+        Assert.Empty(await exact.OpenAsync(CaptureProvenance.Create(url: "https://example.com/a", appExecutablePath: @"C:\Edge\msedge.exe")));
+        Assert.Empty(await exact.OpenAsync(CaptureProvenance.Create(documentPath: file, appExecutablePath: @"C:\Reader\acrobat.exe")));
+        Assert.Equal(2, launched.Count);
     }
 
     [Fact]
@@ -178,7 +242,9 @@ public sealed class CaptureSourceActionsTests
         Assert.Single(launched);
     }
 
-    private static CaptureSourceActions Create(List<ProcessStartInfo> launched, string[]? files = null, string[]? directories = null) =>
+    private static CaptureSourceActions Create(List<ProcessStartInfo> launched, string[]? files = null, string[]? directories = null,
+        Func<CaptureProvenance, IReadOnlyList<SourceAppWindow>>? open = null, List<IntPtr>? shown = null) =>
         new(launched.Add, path => files?.Contains(path, StringComparer.OrdinalIgnoreCase) == true,
-            path => directories?.Contains(path, StringComparer.OrdinalIgnoreCase) == true, _ => { }, @"C:\Windows");
+            path => directories?.Contains(path, StringComparer.OrdinalIgnoreCase) == true, _ => { }, @"C:\Windows",
+            open, window => (shown ?? throw new InvalidOperationException("Unexpected window.")).Add(window));
 }

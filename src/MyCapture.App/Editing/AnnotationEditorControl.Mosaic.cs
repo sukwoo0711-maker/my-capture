@@ -57,8 +57,9 @@ internal sealed partial class AnnotationEditorControl
         internal ImageAnnotation Image { get; } = new()
         {
             AssetFileName = string.Empty,
-            SourceWidth = (int)input.Region.Width,
-            SourceHeight = (int)input.Region.Height,
+            // A mosaic patch has no intrinsic picture ratio. Keep all handles free.
+            SourceWidth = 0,
+            SourceHeight = 0,
             Rect = input.Region,
         };
         internal PendingMosaicAnnotation Placeholder { get; } = new();
@@ -419,7 +420,7 @@ internal sealed partial class AnnotationEditorControl
         double right = Math.Min(_canvasWidth, gesture.Right), bottom = Math.Min(_canvasHeight, gesture.Bottom);
         _surface.MosaicGestureRegion = _mosaicDragging && right > left && bottom > top
             ? new RectD(left, top, right - left, bottom - top) : null;
-        _surface.InvalidateVisual();
+        _surface.RequestDocumentPaint(_mosaicDragging);
     }
 
     private static BitmapSource BuildMosaicBitmap(MosaicInput input, CancellationToken token)

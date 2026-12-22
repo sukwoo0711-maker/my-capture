@@ -1160,6 +1160,7 @@ public sealed class EditorStampTests
             AnnotationEditorPreferences.Write = value => Defaults = value;
             AnnotationEditorPreferences.ReadShowSourceWindowTitle = () => false;
             AnnotationEditorPreferences.StampFolder = () => { FolderCalls++; return Folder; };
+            StampStore.RecycleForTest = path => File.Move(path, Folder + "-recycled-" + Guid.NewGuid().ToString("N"));
         }
 
         internal string Folder { get; }
@@ -1183,6 +1184,7 @@ public sealed class EditorStampTests
             AnnotationEditorPreferences.Write = _write;
             AnnotationEditorPreferences.ReadShowSourceWindowTitle = _sourceTitle;
             AnnotationEditorPreferences.StampFolder = _folder;
+            StampStore.RecycleForTest = null;
         }
     }
 }

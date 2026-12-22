@@ -100,7 +100,8 @@ internal sealed class AnnotationRenderer
         BitmapSource? blurSource = null,
         TextAnnotation? liveText = null,
         LiveCaptionScroll? liveScroll = null,
-        bool movingSelection = false)
+        bool movingSelection = false,
+        bool highQualityImages = false)
     {
         ArgumentNullException.ThrowIfNull(dc);
         ArgumentNullException.ThrowIfNull(document);
@@ -114,7 +115,7 @@ internal sealed class AnnotationRenderer
         _pass++;
         try
         {
-            RenderItems(dc, document, pixelsPerDip, suppress, blurSource, liveText, liveScroll, movingSelection);
+            RenderItems(dc, document, pixelsPerDip, suppress, blurSource, liveText, liveScroll, movingSelection, highQualityImages);
         }
         finally
         {
@@ -135,7 +136,8 @@ internal sealed class AnnotationRenderer
         BitmapSource? blurSource,
         TextAnnotation? liveText,
         LiveCaptionScroll? liveScroll,
-        bool movingSelection)
+        bool movingSelection,
+        bool highQualityImages)
     {
         foreach (AnnotationItem documentItem in document.Items)
         {
@@ -177,7 +179,7 @@ internal sealed class AnnotationRenderer
                     DrawText(dc, text, pixelsPerDip, glyphs, glyphs ? null : liveScroll, movingSelection);
                     break;
                 case ImageAnnotation image:
-                    DrawImage(dc, image, blurSource);
+                    DrawImage(dc, image, blurSource, highQualityImages);
                     break;
                 case BlurAnnotation blur:
                     DrawBlur(dc, blur, blurSource);
@@ -188,6 +190,19 @@ internal sealed class AnnotationRenderer
             {
                 dc.Pop();
             }
+        }
+    }
+
+    // Newly drawn ink and shapes use the same geometry and brushes as the final pass.
+    internal void RenderDraft(DrawingContext dc, AnnotationItem draft)
+    {
+        switch (draft)
+        {
+            case RectangleAnnotation rect: DrawRectangle(dc, rect); break;
+            case EllipseAnnotation ellipse: DrawEllipse(dc, ellipse); break;
+            case PolylineAnnotation line: DrawPolyline(dc, line); break;
+            case PenAnnotation pen: DrawPen(dc, pen); break;
+            default: throw new ArgumentException("Unsupported draft", nameof(draft));
         }
     }
 
@@ -405,12 +420,11 @@ internal sealed class AnnotationRenderer
         return geometry;
     }
 
-    /// <summary>The most opaque a highlighter stroke is painted, whatever colour is picked.</summary>
+    /// <summary>The opacity used by old layers with a fully opaque stroke colour.</summary>
     internal const byte HighlighterMaxAlpha = 110;
 
     /// <summary>
-    /// The colour a pen or highlighter stroke is painted with. The brush preview calls this too,
-    /// so what the pointer shows is what the stroke will look like.
+    /// Interpret legacy highlighter ink without capping the opacity of newer layers.
     /// </summary>
     internal static ColorRgba PenInk(ColorRgba stroke, bool isHighlighter) =>
         isHighlighter ? stroke.WithAlpha((byte)Math.Min((int)stroke.A, HighlighterMaxAlpha)) : stroke;
@@ -423,7 +437,7 @@ internal sealed class AnnotationRenderer
             return;
         }
 
-        ColorRgba color = PenInk(pen.Stroke, pen.IsHighlighter);
+        ColorRgba color = PenInk(pen.Stroke, pen.IsHighlighter && !pen.UseStrokeAlpha);
 
         if (points.Count == 1)
         {
@@ -611,7 +625,7 @@ internal sealed class AnnotationRenderer
     /// The unannotated capture, whose brightness decides how a watermark blended into the page
     /// is inked (see <see cref="WatermarkOverlay"/>).
     /// </param>
-    private void DrawImage(DrawingContext dc, ImageAnnotation image, BitmapSource? page)
+    private void DrawImage(DrawingContext dc, ImageAnnotation image, BitmapSource? page, bool highQuality)
     {
         BitmapSource? bitmap = _images.Get(image.AssetFileName);
         Rect box = ToRect(image.Rect);
@@ -625,13 +639,21 @@ internal sealed class AnnotationRenderer
                 box.Top + (box.Height / 2)));
         }
 
-        if (bitmap is not null && image.Blend == ImageBlend.IntoPage)
+        if (bitmap is not null)
         {
-            dc.DrawImage(CacheFor<ImageCache>(image).Overlay(bitmap, box, image.RotationDegrees, page), box);
-        }
-        else if (bitmap is not null)
-        {
-            dc.DrawImage(bitmap, box);
+            if (image.Blend == ImageBlend.IntoPage)
+                bitmap = CacheFor<ImageCache>(image).Overlay(bitmap, box, image.RotationDegrees, page);
+
+            // A bare DrawingVisual ignores the scaling option. Scope the group to
+            // the reduced image, leaving native pixels, text and shapes untouched.
+            if (highQuality && (box.Width < bitmap.PixelWidth || box.Height < bitmap.PixelHeight))
+            {
+                var group = new DrawingGroup();
+                RenderOptions.SetBitmapScalingMode(group, BitmapScalingMode.HighQuality);
+                group.Children.Add(new ImageDrawing(bitmap, box));
+                dc.DrawDrawing(group);
+            }
+            else dc.DrawImage(bitmap, box);
         }
         else
         {

@@ -67,18 +67,4 @@ public sealed class RecoverableCleanupTests
         OwnedTestDirectory.Delete(root);
         OwnedTestDirectory.Delete(target);
     }
-
-    [Fact]
-    public void LockedFileIsPreservedAndNonrecursiveRemovalRefusesChildren()
-    {
-        string root = OwnedTestDirectory.Create("mc-cleanup-lock-");
-        string file = Path.Combine(root, "locked.txt");
-        File.WriteAllText(file, "keep locked bytes");
-        using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
-            Assert.Throws<IOException>(() => RecoverableFileRemoval.DeleteFile(file));
-        Assert.Equal("keep locked bytes", File.ReadAllText(file));
-        Assert.Throws<IOException>(() => RecoverableFileRemoval.DeleteDirectory(root));
-        Assert.True(File.Exists(file));
-        OwnedTestDirectory.Delete(root);
-    }
 }

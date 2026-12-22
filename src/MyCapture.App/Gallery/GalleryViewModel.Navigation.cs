@@ -103,6 +103,32 @@ public sealed partial class GalleryViewModel
         return record.Id;
     }
 
+    /// <summary>
+    /// Moves to where <paramref name="record"/> is listed. A search that hides it there is cleared, and the view left
+    /// behind stays one step back with its search and position. False when the current view already lists it.
+    /// </summary>
+    internal bool Reveal(CaptureRecord record, double offset)
+    {
+        bool listed = ListsLocation(record);
+        bool hidden = HasSearchQuery && !_controller.MatchesSearch(record, _preparedQuery);
+        if (IsRefreshingFolderTree || (listed && !hidden)) return false;
+        NavigationLocation target = listed ? CurrentLocation
+            : new(record.FolderId is Guid id ? CaptureFolderScope.ForFolder(id) : CaptureFolderScope.All,
+                GalleryFilter.All, null);
+        if (!hidden)
+        {
+            ChangeLocation(target);
+            return true;
+        }
+        _backHistory.Push(SnapshotVisit(offset, returning: false));
+        _forwardHistory.Clear();
+        _searchQuery = string.Empty;
+        PrepareSearch();
+        Raise(nameof(SearchQuery));
+        ChangeLocation(target, remember: false, force: true);
+        return true;
+    }
+
     private bool NavigateHistory(Stack<NavigationLocation> source, Stack<NavigationLocation> destination, double offset)
     {
         RestoredClipboardOffset = null;
@@ -204,7 +230,7 @@ public sealed partial class GalleryViewModel
             .Contains(_selectedTag, StringComparer.OrdinalIgnoreCase)) return false;
         return _filter == GalleryFilter.All && _selectedTag is null
             ? GalleryController.IsDirectlyIn(record, _scope)
-            : _controller.RecordsInView(_scope, browsing: false).Contains(record);
+            : MatchesMediaFilter(record) && _controller.RecordsInView(_scope, browsing: false).Contains(record);
     }
 
     /// <summary>Highlights the library root while captures dragged over it would leave their folder.</summary>

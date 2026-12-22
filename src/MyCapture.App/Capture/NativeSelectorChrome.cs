@@ -241,8 +241,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
         CachePointerAreas(owner);
         if (_magnifierAdornment is { } magnifier && owner.Frame is { } frame)
         {
-            _magnifierSource = frame.Bitmap.Format == PixelFormats.Bgr32 ? frame.Bitmap
-                : new FormatConvertedBitmap(frame.Bitmap, PixelFormats.Bgr32, null, 0);
+            MagnifyFrame(frame);
             magnifier.Bind(frame.PixelWidth, frame.PixelHeight, _pointerAreas, _scale);
         }
         SelectorTimeline.Mark?.Invoke("native-chrome-bind-magnifier-ready");
@@ -282,6 +281,14 @@ internal sealed partial class NativeSelectorChrome : IDisposable
         SelectorTimeline.Mark?.Invoke("native-chrome-bind-layout-complete");
         Update(owner.ReadCursor(), Int32Rect.Empty);
         SelectorTimeline.Mark?.Invoke("native-chrome-bind-complete");
+    }
+
+    /// <summary>The magnifier and the colour readout read this picture from now on.</summary>
+    internal void MagnifyFrame(FrozenFrame frame)
+    {
+        if (_magnifierAdornment is null) return;
+        _magnifierSource = frame.Bitmap.Format == PixelFormats.Bgr32 ? frame.Bitmap
+            : new FormatConvertedBitmap(frame.Bitmap, PixelFormats.Bgr32, null, 0);
     }
 
     private Size MeasureBar()

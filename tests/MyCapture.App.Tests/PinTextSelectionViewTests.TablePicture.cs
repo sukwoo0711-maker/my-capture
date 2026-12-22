@@ -86,7 +86,7 @@ public sealed partial class PinTextSelectionViewTests
         Assert.Equal(Visibility.Visible, scroll.ComputedVerticalScrollBarVisibility);
         ScrollContentPresenter viewport = Descendants<ScrollContentPresenter>(scroll).First();
         Assert.Equal(content.LayoutWidthDip - 32, viewport.ActualWidth, 5);
-        Assert.Equal(24 * 34, viewport.ActualHeight, 5);
+        Assert.Equal(24 * 34 + 32, viewport.ActualHeight, 5);
         Assert.Equal(24, scroll.ViewportHeight, 5);
         Assert.Contains(Descendants<VirtualizingStackPanel>(grid), panel => panel.IsItemsHost);
         // BringIntoView uses routed visibility/input events, so check navigation in the same

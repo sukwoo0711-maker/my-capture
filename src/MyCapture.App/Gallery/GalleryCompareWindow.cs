@@ -36,7 +36,7 @@ internal sealed class GalleryCompareWindow : Window
         var count = new TextBlock
         {
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0),
-            TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220,
+            TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 280,
         };
         AutomationProperties.SetLiveSetting(count, AutomationLiveSetting.Polite);
         var lifetime = new CancellationTokenSource();
@@ -60,7 +60,7 @@ internal sealed class GalleryCompareWindow : Window
                 if (token.IsCancellationRequested || change != current) return;
                 viewer.SetDifference(difference);
                 count.Text = difference.Count == 0 ? UiText.Get("Gallery.Compare.Same")
-                    : UiText.Format("Gallery.Compare.Count", difference.Count);
+                    : UiText.Format("Gallery.Compare.Count", difference.Count, difference.Share);
                 AutomationProperties.SetName(viewer, UiText.Get("Gallery.Compare.View") + " · " + count.Text);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -104,7 +104,11 @@ internal sealed class GalleryCompareWindow : Window
         root.Children.Add(viewer);
         Content = root;
         Loaded += (_, _) => viewer.Focus();
-        InputBindings.Add(new KeyBinding(SwapSidesCommand, Key.S, ModifierKeys.Control | ModifierKeys.Shift));
+        // A key of its own: Ctrl+Shift+S saves a file everywhere else. Nothing is typed in this window, and an
+        // input method would take the letter in Hangul mode; WPF asks the focused element only.
+        foreach (UIElement target in toolbar.Children.Cast<UIElement>().Append(viewer))
+            InputMethod.SetIsInputMethodEnabled(target, false);
+        InputBindings.Add(new KeyBinding { Command = SwapSidesCommand, Key = Key.X });
         CommandBindings.Add(new CommandBinding(SwapSidesCommand, (_, e) =>
         {
             viewer.Swap();
@@ -126,7 +130,8 @@ internal sealed class GalleryCompareWindow : Window
             Text = title, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
             ToolTip = title,
         });
-        var timestamp = new TextBlock { Text = time.ToString("yyyy-MM-dd HH:mm:ss zzz") };
+        // The card's own clock, with seconds: two captures are often a moment apart.
+        var timestamp = new TextBlock { Text = time.DateTime.ToString("G", UiText.Culture) };
         timestamp.SetResourceReference(TextBlock.ForegroundProperty, "Text.Secondary");
         panel.Children.Add(timestamp);
         return panel;

@@ -58,6 +58,52 @@ public sealed class NativeShellLifecycleTests
     });
 
     [Fact]
+    public void TrayPointer_IsReportedOncePerVisitAndNotWhenItOnlyCrossesTheIcon() => StaTestHost.Run(() =>
+    {
+        using var window = new NativeMessageWindow();
+        string root = Path.Combine(AppContext.BaseDirectory, "Assets");
+        using var tray = new TrayIconService(window,
+            new TrayIconAssets(Path.Combine(root, "tray-idle.ico"), Path.Combine(root, "tray-capturing.ico"),
+                Path.Combine(root, "tray-busy.ico"), Path.Combine(root, "tray-error.ico")),
+            NullLogger<TrayIconService>.Instance);
+        int visits = 0;
+        tray.PointerSettled += (_, _) => visits++;
+        void Move(params long[] times)
+        {
+            foreach (long time in times) tray.NotePointer(time);
+            Pump();
+        }
+
+        Move(1_000, 1_020, 1_059);
+        Assert.Equal(0, visits);
+        Move(5_000, 5_030);
+        Assert.Equal(0, visits);
+        Move(5_060, 5_100);
+        Assert.Equal(1, visits);
+        // Resting on the icon sends nothing, so a short silence is still the same visit.
+        Move(5_600);
+        Assert.Equal(1, visits);
+        Move(7_000, 7_080);
+        Assert.Equal(2, visits);
+        // A quick click presses before the pointer has rested.
+        tray.NotePointer(9_000);
+        tray.NotePointer(9_010, pressed: true);
+        tray.NotePointer(9_200);
+        Pump();
+        Assert.Equal(3, visits);
+
+        // The taskbar's own message leads there too.
+        Thread.Sleep(TrayIconService.PointerLeftMs + 20);
+        Assert.True(window.Post(NativeMethods.NOTIFYICON_CALLBACK_MESSAGE, IntPtr.Zero, new IntPtr(NativeMethods.WM_MOUSEMOVE)));
+        Pump();
+        Assert.Equal(3, visits);
+        Thread.Sleep(TrayIconService.PointerSettledMs + 20);
+        Assert.True(window.Post(NativeMethods.NOTIFYICON_CALLBACK_MESSAGE, IntPtr.Zero, new IntPtr(NativeMethods.WM_MOUSEMOVE)));
+        Pump();
+        Assert.Equal(4, visits);
+    });
+
+    [Fact]
     public void TrayBeforeInitialize_ReportsItSoStartupWorkCanSkipIconUpdates() => StaTestHost.Run(() =>
     {
         // Startup expires history before the icon is added; App.MaintainHistory checks this

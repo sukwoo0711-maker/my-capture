@@ -192,8 +192,8 @@ public sealed partial class PinTextSelectionViewTests
             Assert.False(KeyboardFocusCue.GetIsVisible(grid));
             AssertNoRing(1, 1, Color.FromRgb(0x00, 0x78, 0xD7), "programmatic focus after pointer input");
             // A real routed keyboard event enters the foundation's keyboard-only cue mode.
-            // Shift alone does not move the current cell or alter the selected range.
-            grid.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, Key.LeftShift)
+            // F6 does not move the current cell or alter the selected range.
+            grid.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window), 0, Key.F6)
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent });
             Settle(window);
             Assert.True(KeyboardFocusCue.GetIsVisible(grid));

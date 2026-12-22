@@ -1,5 +1,7 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
+using MyCapture.Core.Recording;
 
 namespace MyCapture.Platform.Recording;
 
@@ -28,7 +30,7 @@ namespace MyCapture.Platform.Recording;
 /// top-down in Media Foundation, so NV12 rows are copied in order.
 /// </para>
 /// </remarks>
-public sealed partial class MediaFoundationVideoEncoder : IVideoEncoder
+public sealed partial class MediaFoundationVideoEncoder : IAudioVideoEncoder
 {
     private static readonly Guid MFMediaType_Video = new("73646976-0000-0010-8000-00AA00389B71");
     private static readonly Guid MFVideoFormat_H264 = new("34363248-0000-0010-8000-00AA00389B71");
@@ -44,6 +46,8 @@ public sealed partial class MediaFoundationVideoEncoder : IVideoEncoder
     private static readonly Guid MF_MT_PIXEL_ASPECT_RATIO = new("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6");
     private static readonly Guid MF_MT_ALL_SAMPLES_INDEPENDENT = new("c9173739-5e56-461c-b713-46fb995cb95f");
     private static readonly Guid MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS = new("a634a91c-822b-41b9-a494-4de4643612b0");
+    private static readonly Guid MF_TRANSCODE_CONTAINERTYPE = new("150ff23f-4abc-478b-ac4f-e1916fba1cca");
+    private static readonly Guid MFTranscodeContainerType_FMPEG4 = new("9ba876f1-419f-4b77-a1e0-35959d9d4004");
     private static readonly Guid MF_MT_MPEG2_PROFILE = new("ad76a80b-2d5c-4e0b-b375-64e520137036");
     private static readonly Guid CODECAPI_AVEncCommonRateControlMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
     private static readonly Guid CODECAPI_AVEncCommonQuality = new("fcbf57a3-7ea5-4b0c-9644-69b40c39c391");
@@ -62,6 +66,7 @@ public sealed partial class MediaFoundationVideoEncoder : IVideoEncoder
     private IMFSinkWriter? _writer;
     private int _streamIndex;
     private long _sampleDurationTicks; // 100ns units
+    private bool _hasFrames;
     private bool _finalized;
     private bool _disposed;
 
@@ -73,10 +78,13 @@ public sealed partial class MediaFoundationVideoEncoder : IVideoEncoder
     {
     }
 
-    internal MediaFoundationVideoEncoder(VideoEncoderOptions options, ILogger log, uint? diagnosticQualityVsSpeed)
+    internal MediaFoundationVideoEncoder(VideoEncoderOptions options, ILogger log, uint? diagnosticQualityVsSpeed,
+        Action<AudioEncoderSetupStage>? audioSetupForTest = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _log = log ?? throw new ArgumentNullException(nameof(log));
+        _audioSetupForTest = audioSetupForTest;
+        _audioOwnerThread = options.Audio is null ? 0 : Environment.CurrentManagedThreadId;
         if (diagnosticQualityVsSpeed is > 100)
             throw new ArgumentOutOfRangeException(nameof(diagnosticQualityVsSpeed));
         if (diagnosticQualityVsSpeed.HasValue && (options.ConstantQuality.HasValue || options.QualityVsSpeed.HasValue))
@@ -96,7 +104,22 @@ public sealed partial class MediaFoundationVideoEncoder : IVideoEncoder
 
         try
         {
-            Initialize();
+            try
+            {
+                Initialize(options.Audio is not null);
+            }
+            catch (AudioSetupException ex)
+            {
+                // No sample has been accepted. Release the incomplete sink before reopening
+                // the same output URL; the MF file sink replaces its incomplete container.
+                Marshal.ReleaseComObject(_writer!);
+                _writer = null;
+                _audioStreamIndex = -1;
+                AudioState = AudioEncoderState.Unavailable;
+                AudioUnavailableReason = ex.InnerException!.Message;
+                _log.LogWarning(ex.InnerException, "Audio setup failed; starting a video-only recording");
+                Initialize(withAudio: false);
+            }
         }
         catch
         {
@@ -292,19 +315,25 @@ public sealed partial class MediaFoundationVideoEncoder : IVideoEncoder
     }
 #pragma warning restore CS0649
 
-    private void Initialize()
+    private void Initialize(bool withAudio)
     {
         int fps = Math.Max(1, _options.Fps);
         _sampleDurationTicks = 10_000_000L / fps;
 
         // Attributes: enable hardware transforms so the OS uses a GPU H.264 MFT when present.
-        Check(MFCreateAttributes(out IMFAttributes attributes, 1), nameof(MFCreateAttributes));
+        Check(MFCreateAttributes(out IMFAttributes attributes, 2), nameof(MFCreateAttributes));
         try
         {
             Guid hwKey = MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS;
             Check(
                 attributes.SetUINT32(ref hwKey, _options.AllowHardwareEncoder && !ForceSoftwareForTest ? 1u : 0u),
                 "IMFAttributes.SetUINT32(hardware transforms)");
+            if (_options.SurvivesInterruption)
+            {
+                Guid container = MF_TRANSCODE_CONTAINERTYPE;
+                Guid fragmented = MFTranscodeContainerType_FMPEG4;
+                Check(attributes.SetGUID(ref container, ref fragmented), "IMFAttributes.SetGUID(container type)");
+            }
 
             Check(
                 MFCreateSinkWriterFromURL(_options.OutputPath, IntPtr.Zero, attributes, out _writer),
@@ -372,7 +401,22 @@ public sealed partial class MediaFoundationVideoEncoder : IVideoEncoder
             Marshal.ReleaseComObject(inType);
         }
 
-        Check(_writer!.BeginWriting(), nameof(IMFSinkWriter.BeginWriting));
+        if (withAudio)
+        {
+            try
+            {
+                _audioSetupForTest?.Invoke(AudioEncoderSetupStage.AudioStream);
+                InitializeAudio();
+                _audioSetupForTest?.Invoke(AudioEncoderSetupStage.BeginWriting);
+                Check(_writer!.BeginWriting(), nameof(IMFSinkWriter.BeginWriting));
+                AudioState = AudioEncoderState.Available;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                throw new AudioSetupException(ex);
+            }
+        }
+        else Check(_writer!.BeginWriting(), nameof(IMFSinkWriter.BeginWriting));
     }
 
     /// <summary>
@@ -429,6 +473,7 @@ public sealed partial class MediaFoundationVideoEncoder : IVideoEncoder
 
     public void WriteFrame(in EncoderFrame frame)
     {
+        if (_options.Audio is not null) RequireAudioOwnerThread();
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_writer is null || _finalized)
         {
@@ -453,10 +498,11 @@ public sealed partial class MediaFoundationVideoEncoder : IVideoEncoder
                 nameof(frame));
         }
 
-        Check(MFCreateMemoryBuffer((uint)bufferBytes, out IMFMediaBuffer buffer), nameof(MFCreateMemoryBuffer));
-        try
+        if (!frame.RepeatsPrevious || _lastInput is null)
         {
-            Check(buffer.Lock(out IntPtr dest, out _, out _), nameof(IMFMediaBuffer.Lock));
+            _lastInput = null;
+            InputBuffer input = TakeInput((uint)bufferBytes);
+            Check(input.Buffer.Lock(out IntPtr dest, out _, out _), nameof(IMFMediaBuffer.Lock));
             try
             {
                 // Our grabber produces a TOP-DOWN BGRA frame (row 0 = top of the screen).
@@ -486,49 +532,85 @@ public sealed partial class MediaFoundationVideoEncoder : IVideoEncoder
             }
             finally
             {
-                Check(buffer.Unlock(), nameof(IMFMediaBuffer.Unlock));
+                Check(input.Buffer.Unlock(), nameof(IMFMediaBuffer.Unlock));
             }
 
-            Check(buffer.SetCurrentLength((uint)bufferBytes), nameof(IMFMediaBuffer.SetCurrentLength));
+            _lastInput = input;
+        }
 
-            Check(MFCreateSample(out IMFSample sample), nameof(MFCreateSample));
-            try
-            {
-                Check(sample.AddBuffer(buffer), nameof(IMFSample.AddBuffer));
+        Check(MFCreateSample(out IMFSample sample), nameof(MFCreateSample));
+        try
+        {
+            Check(sample.AddBuffer(_lastInput.Buffer), nameof(IMFSample.AddBuffer));
 
-                // RGB32 input reaches the encoder through the Sink Writer's colour converter,
-                // which delivers sample times rounded to the nearest 100 ns tick. NV12 skips
-                // that converter, so it is rounded here: the same timestamps then give the same
-                // sample table and container duration through either input (truncating loses a
-                // tick at 30 fps whenever the frame index is a multiple of three).
-                long timeTicks = nv12
-                    ? (long)Math.Round(frame.TimestampMs * 10_000.0)
-                    : (long)(frame.TimestampMs * 10_000.0);
-                Check(sample.SetSampleTime(timeTicks), nameof(IMFSample.SetSampleTime));
-                Check(sample.SetSampleDuration(_sampleDurationTicks), nameof(IMFSample.SetSampleDuration));
+            // RGB32 input reaches the encoder through the Sink Writer's colour converter,
+            // which delivers sample times rounded to the nearest 100 ns tick. NV12 skips
+            // that converter, so it is rounded here: the same timestamps then give the same
+            // sample table and container duration through either input (truncating loses a
+            // tick at 30 fps whenever the frame index is a multiple of three).
+            long timeTicks = nv12
+                ? (long)Math.Round(frame.TimestampMs * 10_000.0)
+                : (long)(frame.TimestampMs * 10_000.0);
+            Check(sample.SetSampleTime(timeTicks), nameof(IMFSample.SetSampleTime));
+            Check(sample.SetSampleDuration(_sampleDurationTicks), nameof(IMFSample.SetSampleDuration));
 
-                Check(_writer.WriteSample(_streamIndex, sample), nameof(IMFSinkWriter.WriteSample));
-            }
-            finally
-            {
-                Marshal.ReleaseComObject(sample);
-            }
+            Check(_writer.WriteSample(_streamIndex, sample), nameof(IMFSinkWriter.WriteSample));
+            _hasFrames = true;
         }
         finally
         {
-            Marshal.ReleaseComObject(buffer);
+            Marshal.ReleaseComObject(sample);
         }
     }
 
     public void Complete()
     {
+        if (_options.Audio is not null) RequireAudioOwnerThread();
         if (_finalized || _writer is null)
         {
             return;
         }
 
         _finalized = true;
-        Check(_writer.FinalizeWriting(), nameof(IMFSinkWriter.FinalizeWriting));
+        try
+        {
+            Check(_writer.FinalizeWriting(), nameof(IMFSinkWriter.FinalizeWriting));
+        }
+        finally
+        {
+            if (_options.SurvivesInterruption)
+            {
+                // The writer holds the file open. A failed finalise (a full disk, a lost GPU) still
+                // leaves the fragments written before it.
+                ReleaseMediaFoundation();
+                MakeOrdinary();
+            }
+        }
+    }
+
+    /// <summary>Gives the finished fragmented file the single index ordinary MP4 files have.</summary>
+    private void MakeOrdinary()
+    {
+        const int SharingViolation = unchecked((int)0x80070020);
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                _ = FragmentedMp4.MakeOrdinary(_options.OutputPath);
+                return;
+            }
+            catch (IOException ex) when (ex.HResult == SharingViolation && attempt < 40)
+            {
+                // The file is new: a virus scanner or an indexer may be reading it just now.
+                Thread.Sleep(25);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                // Every frame is in the file. The library tries again before it publishes it.
+                _log.LogWarning(ex, "Could not index the finished recording; it stays a fragmented MP4");
+                return;
+            }
+        }
     }
 
     private static void SetGuidAttr(IMFMediaType type, Guid key, Guid value)
@@ -566,6 +648,8 @@ public sealed partial class MediaFoundationVideoEncoder : IVideoEncoder
             _writer = null;
         }
 
+        ReleaseInputs();
+
         // Last, so the platform outlives the writer and the transforms it owns.
         _platform?.Dispose();
         _platform = null;
@@ -573,6 +657,7 @@ public sealed partial class MediaFoundationVideoEncoder : IVideoEncoder
 
     public void Dispose()
     {
+        if (_options.Audio is not null) RequireAudioOwnerThread();
         if (_disposed)
         {
             return;
@@ -583,8 +668,12 @@ public sealed partial class MediaFoundationVideoEncoder : IVideoEncoder
         try
         {
             // A recording that is disposed without an explicit Complete (e.g. on a crash
-            // path) still gets a best-effort finalise so the MP4 is playable.
-            Complete();
+            // path) still gets a best-effort finalise so the MP4 is playable. One that was
+            // opened ahead of time and never started has nothing to finalise.
+            if (_hasFrames)
+            {
+                Complete();
+            }
         }
         catch (Exception ex)
         {

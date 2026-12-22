@@ -13,6 +13,23 @@ public sealed class TextCaptureServiceTests
     private const string SensitiveText = "계좌 110-123-456789\r\nSecret token";
 
     [Fact]
+    public async Task CodeCopyKeepsIndentationInTextCaptureAndImagePins()
+    {
+        const string source = "def square(x):\n    if x:\n        return x * x\n    else:\n        return 0\nprint(square(3))";
+        var ocr = new FakeOcr(Ocr410ExtractionTests.CodeResult(source));
+        string? copied = null;
+        Task<bool> Copy(string text) { copied = text; return Task.FromResult(true); }
+        var service = new TextCaptureService(ocr, () => new OcrSettings(), Copy, new RecordingLogger());
+        TextCaptureOutcome outcome = await service.RecognizeAndCopyAsync(Image(), CancellationToken.None);
+        Assert.Equal(source, copied);
+        Assert.NotNull(outcome.Result);
+        Assert.Equal(ocr.Result.Text, outcome.Result.Text);
+        copied = null;
+        Assert.True(await Pinning.PinTextCopyService.CopyAsync(Image(), ocr, Copy, new OcrSettings()));
+        Assert.Equal(source, copied);
+    }
+
+    [Fact]
     public async Task RecognizedTextIsCopiedWithCharacterCountAndNeverLogged()
     {
         var ocr = new FakeOcr(OcrResult.Success(SensitiveText, "ko-KR", [], TimeSpan.FromMilliseconds(12)));

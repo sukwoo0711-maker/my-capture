@@ -44,10 +44,53 @@ public sealed class EditDraftStoreTests
         await store.WriteAsync(id, 1, "image", "edit", [], new Dictionary<string, byte[]> { ["base.png"] = [1, 2] }, () => true);
         Assert.Single(store.ReadAvailable());
         await store.RetireAsync(id);
-        // Drafts are app-owned: the retired session leaves the disk, it is not moved anywhere.
+        // Drafts are app-owned: the retired session leaves the disk, it is not moved to the Recycle Bin.
         Assert.False(Directory.Exists(Path.Combine(root, id.ToString("N"))));
-        Assert.Empty(Directory.EnumerateFileSystemEntries(root));
         Assert.Empty(store.ReadAvailable());
+        // Its files are deleted in the background, so the save that retired it did not wait for them.
+        Assert.True(SpinWait.SpinUntil(() => !Directory.EnumerateFileSystemEntries(root).Any(), TimeSpan.FromSeconds(10)));
+    }
+    [Fact]
+    public async Task DeleteRetired_RemovesWhatEarlierRunsLeftAndNothingElse()
+    {
+        string root = Root(); Guid inUse = Guid.NewGuid(), live = Guid.NewGuid();
+        var earlier = new EditDraftStore(root, _ => throw new IOException("In use"));
+        foreach (Guid id in new[] { inUse, live })
+            await earlier.WriteAsync(id, 1, "image", "edit", [], new Dictionary<string, byte[]> { ["original.png"] = [1, 2] }, () => true);
+        await Assert.ThrowsAsync<IOException>(() => earlier.RetireAsync(inUse));
+        // The app ended between the rename and the deletion.
+        string cutShort = Path.Combine(root, ".removed-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(cutShort, "blobs"));
+        File.WriteAllText(Path.Combine(cutShort, "blobs", "x.blob"), "original pixels");
+        string[] kept = [Path.Combine(root, ".removed-notes"), Path.Combine(root, "notes"), Path.Combine(root, live.ToString("N"))];
+        foreach (string directory in kept) Directory.CreateDirectory(directory);
+
+        var store = new EditDraftStore(root);
+        store.DeleteRetired();
+
+        Assert.Equal(kept.Order(StringComparer.Ordinal), Directory.GetFileSystemEntries(root).Order(StringComparer.Ordinal));
+        Assert.Equal(live, Assert.Single(store.ReadAvailable()).Draft.SessionId);
+        new EditDraftStore(Path.Combine(root, "missing")).DeleteRetired();
+    }
+    [Fact]
+    public async Task DeleteRetired_TriesEverySessionBeforeItReportsOneStillInUse()
+    {
+        string root = Root(); Guid[] sessions = [.. Enumerable.Range(0, 3).Select(_ => Guid.NewGuid())];
+        var earlier = new EditDraftStore(root, _ => throw new IOException("In use"));
+        foreach (Guid id in sessions)
+        {
+            await earlier.WriteAsync(id, 1, "image", "edit", [], new Dictionary<string, byte[]>(), () => true);
+            await Assert.ThrowsAsync<IOException>(() => earlier.RetireAsync(id));
+        }
+        var store = new EditDraftStore(root);
+        string held = Path.Combine(root, sessions[1].ToString("N"));
+        using (new FileStream(Path.Combine(held, "retired"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.ThrowsAny<IOException>(store.DeleteRetired);
+        // It keeps its tombstone, so it stays finished until a later start can delete it.
+        Assert.Equal([held], Directory.GetFileSystemEntries(root));
+        Assert.True(store.IsRetired(sessions[1]));
+        store.DeleteRetired();
+        Assert.Empty(Directory.GetFileSystemEntries(root));
     }
     [Fact]
     public async Task Retire_InterruptedDeletionKeepsTheTombstoneSoNothingReappears()

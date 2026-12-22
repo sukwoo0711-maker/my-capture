@@ -203,6 +203,8 @@ public sealed class AdvancedCaptureLateSourceTests
         Assert.Equal(Url, record.SourcePageUrl);
         Assert.Equal(Edge, record.SourceDetails);
         Assert.Equal(MyCapture.Core.Localization.UiText.Get("Capture.WebpageTag"), record.Tags);
+        // The image files take the page once the app is quiet, or here before it exits.
+        shell.Wait(shell.FinishLateSources());
         Assert.Equal(Url, PngSourceUrlMetadata.TryReadSourceUrl(
             File.ReadAllBytes(Path.Combine(directory, CaptureFileNames.Original))));
         CaptureRecord reloaded = Assert.Single(shell.Reload().Records);
@@ -378,7 +380,7 @@ public sealed class AdvancedCaptureLateSourceTests
             Queue.Evicted += (_, e) =>
             {
                 string directory = Queue.GetDirectory(e.Record);
-                if (Directory.Exists(directory)) global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(directory, recursive: true);
+                if (Directory.Exists(directory)) global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(directory, recursive: true);
             };
             var persistence = new CapturePersistenceService(Queue, _paths, () => _settings.Queue,
                 NullLogger<CapturePersistenceService>.Instance);
@@ -403,6 +405,8 @@ public sealed class AdvancedCaptureLateSourceTests
         internal CaptureOverlayCoordinator Coordinator { get; }
 
         internal Task SourceBackfill => (Task)typeof(App).GetField("_sourceBackfillTask", Flags)!.GetValue(_app)!;
+
+        internal Task FinishLateSources() => (Task)typeof(App).GetMethod("FinishLateSourcesAsync", Flags)!.Invoke(_app, null)!;
 
         internal bool Open(AdvancedSelection selection) => Coordinator.StartWithSelection(selection.Frame,
             selection.Region, selection.SourceTitle, selection.RecordForRepeat, selection.SourcePageUrl,

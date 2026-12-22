@@ -145,10 +145,14 @@ public sealed class HotkeySettings
 
     /// <summary>Reopens the most recently closed pinned window.</summary>
     /// <remarks>
-    /// Unassigned by default, like the other optional commands: a missing property in an
-    /// older settings file keeps this value, so upgrading never claims a chord silently.
+    /// New installations start with Ctrl+Shift+F3 (<see cref="NewInstallDefaults"/>). A settings file
+    /// without <see cref="RestoreClosedPinRevision"/> predates that, and the settings store assigns the same
+    /// chord once when this is unassigned and no other command uses it; a later choice in Settings is kept.
     /// </remarks>
     public Hotkey RestoreClosedPin { get; set; } = Hotkey.None;
+
+    /// <summary>One records that <see cref="RestoreClosedPin"/> was offered its default chord or holds a later choice.</summary>
+    public int RestoreClosedPinRevision { get; set; }
 
     /// <summary>
     /// Selects a region, recognises its text locally and copies only the text.
@@ -164,6 +168,13 @@ public sealed class HotkeySettings
     /// pressing it while nothing is recording does nothing.
     /// </remarks>
     public Hotkey PauseRecording { get; set; } = Hotkey.None;
+
+    /// <summary>Whether a command already uses the chord.</summary>
+    internal bool Uses(Hotkey chord) => new[]
+    {
+        Capture, OpenLibrary, PasteToScreen, HideAllPins, ToggleClickThrough, RepeatLastRegion, CaptureWindow, CaptureFullScreen,
+        RecordRegion, UploadGitHubImage, ScrollingCapture, DelayedCapture, RestoreClosedPin, CaptureText, PauseRecording,
+    }.Contains(chord);
 }
 
 public sealed class QueueSettings
@@ -382,7 +393,7 @@ public sealed class AnnotationDefaults
     public int MosaicBlockSize { get; set; } = 12;
 
     /// <summary>Alpha applied by the highlighter (0..255).</summary>
-    public byte HighlighterAlpha { get; set; } = 90;
+    public byte HighlighterAlpha { get; set; } = 110;
 
     /// <summary>
     /// Recently used colours, most recent first. Surfaced in the toolbar swatches.
@@ -488,6 +499,8 @@ public sealed class StampSettings
         double.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
 }
 
+public enum OcrTableCopyFormat { Tsv, Csv, Markdown }
+
 public sealed class OcrSettings
 {
     /// <summary>
@@ -501,6 +514,8 @@ public sealed class OcrSettings
     /// are derived from this value on load and save.
     /// </summary>
     public OcrQuality Quality { get; set; } = OcrQuality.Fast;
+
+    public OcrTableCopyFormat TableCopyFormat { get; set; }
 
     /// <summary>The result-window accuracy suggestion was dismissed or accepted.</summary>
     public bool AccuracySuggestionDismissed { get; set; }
@@ -518,6 +533,10 @@ public sealed class OcrSettings
 
     /// <summary>Cache the recognised text on the capture record.</summary>
     public bool CacheResults { get; set; } = true;
+
+    /// <summary>The user had the text kept with captures deleted, and an exit left some of it to the next launch.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool StoredTextDeletionPending { get; set; }
 }
 
 public enum AfterCaptureAction { Editor, QuickAccess, ClipboardOnly }

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -202,36 +203,95 @@ public static class ImageCodec
     }
 
     /// <summary>
-    /// Scales up with nearest-neighbour sampling.
+    /// Matches the off-screen bilinear render used for OCR without creating a WPF
+    /// MediaContext on the worker thread. Keep both axes unrounded until the final blend.
     /// </summary>
-    /// <remarks>
-    /// Used before OCR. Smooth interpolation invents intermediate greys along glyph
-    /// edges and measurably lowers recognition accuracy on small UI text, whereas
-    /// nearest-neighbour keeps the strokes hard.
-    /// </remarks>
     public static BitmapSource UpscaleForRecognition(BitmapSource bitmap, double factor)
     {
         ArgumentNullException.ThrowIfNull(bitmap);
+        if (factor <= 1.0) return bitmap;
 
-        if (factor <= 1.0)
+        int sourceWidth = bitmap.PixelWidth, sourceHeight = bitmap.PixelHeight;
+        int width = (int)Math.Round(sourceWidth * factor), height = (int)Math.Round(sourceHeight * factor);
+        BitmapSource source = bitmap.Format == PixelFormats.Pbgra32
+            ? bitmap : new FormatConvertedBitmap(bitmap, PixelFormats.Pbgra32, null, 0);
+        var pixels = new uint[sourceWidth];
+        var output = GC.AllocateUninitializedArray<byte>(checked(width * height * 4));
+        // Match the renderer's single-precision inverse transform, including its
+        // rounding when the scaled dimensions are not an exact multiple.
+        float scaleX = (float)width / sourceWidth, scaleY = (float)height / sourceHeight;
+        float inverse = 1f / (scaleX * scaleY);
+        int[] xs = SamplePositions(sourceWidth, width, scaleY * inverse);
+        int[] ys = SamplePositions(sourceHeight, height, scaleX * inverse);
+
+        // Each horizontal sample holds four 8.8 channels. Only two rows are live at once.
+        var top = new ulong[width];
+        var bottom = new ulong[width];
+        int previous = -1;
+        for (int y = 0; y < height; y++)
         {
-            return bitmap;
+            int row = ys[y] >> 8;
+            if (row != previous)
+            {
+                if (previous == -1) ExpandRow(row, top);
+                else (top, bottom) = (bottom, top);
+                ExpandRow(Math.Min(row + 1, sourceHeight - 1), bottom);
+                previous = row;
+            }
+            BlendRows(MemoryMarshal.Cast<ulong, ushort>(top), MemoryMarshal.Cast<ulong, ushort>(bottom),
+                output.AsSpan(y * width * 4, width * 4), (uint)ys[y] & 255);
         }
 
-        int width = (int)Math.Round(bitmap.PixelWidth * factor);
-        int height = (int)Math.Round(bitmap.PixelHeight * factor);
+        var result = BitmapSource.Create(width, height, 96, 96, PixelFormats.Pbgra32, null, output, width * 4);
+        result.Freeze();
+        return result;
 
-        var visual = new System.Windows.Media.DrawingVisual();
-        using (System.Windows.Media.DrawingContext dc = visual.RenderOpen())
+        void ExpandRow(int y, ulong[] target)
         {
-            RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.NearestNeighbor);
-            dc.DrawImage(bitmap, new System.Windows.Rect(0, 0, width, height));
+            source.CopyPixels(new System.Windows.Int32Rect(0, y, sourceWidth, 1), pixels, sourceWidth * 4, 0);
+            for (int x = 0; x < width; x++)
+            {
+                int left = xs[x] >> 8, right = Math.Min(left + 1, sourceWidth - 1);
+                uint fraction = (uint)xs[x] & 255;
+                target[x] = Expand(pixels[left]) * (256 - fraction) + Expand(pixels[right]) * fraction;
+            }
         }
 
-        var target = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-        target.Render(visual);
-        target.Freeze();
-        return target;
+        // Unpack BGRA into four independent 16-bit lanes for the weighted sum.
+        static ulong Expand(uint p) =>
+            (p & 255) | ((ulong)(p & 0xff00) << 8) | ((ulong)(p & 0xff0000) << 16) | ((ulong)(p & 0xff000000) << 24);
+    }
+
+    private static int[] SamplePositions(int source, int target, float step)
+    {
+        // WPF uses 16.16 source coordinates, then the high eight fractional bits as weights.
+        int delta = (int)MathF.Floor(step * 65536 + .5f);
+        long position = (int)MathF.Floor((step - 1) * 32768 + .5f);
+        var positions = new int[target];
+        for (int i = 0; i < target; i++, position += delta)
+            positions[i] = Math.Clamp((int)(position >> 8), 0, (source - 1) << 8);
+        return positions;
+    }
+
+    private static void BlendRows(ReadOnlySpan<ushort> a, ReadOnlySpan<ushort> b, Span<byte> output, uint fraction)
+    {
+        int i = 0;
+        for (; i <= output.Length - Vector<byte>.Count; i += Vector<byte>.Count)
+        {
+            var first = Blend(new Vector<ushort>(a[i..]), new Vector<ushort>(b[i..]), fraction);
+            int next = i + Vector<ushort>.Count;
+            var second = Blend(new Vector<ushort>(a[next..]), new Vector<ushort>(b[next..]), fraction);
+            Vector.Narrow(first, second).CopyTo(output[i..]);
+        }
+        for (; i < output.Length; i++)
+            output[i] = (byte)((a[i] * (256 - fraction) + b[i] * fraction + 32768) >> 16);
+
+        static Vector<ushort> Blend(Vector<ushort> a, Vector<ushort> b, uint f)
+        {
+            var low = Vector.WidenLower(a) * (256 - f) + Vector.WidenLower(b) * f + new Vector<uint>(32768);
+            var high = Vector.WidenUpper(a) * (256 - f) + Vector.WidenUpper(b) * f + new Vector<uint>(32768);
+            return Vector.Narrow(low >> 16, high >> 16);
+        }
     }
 
     /// <summary>
@@ -564,9 +624,14 @@ public static class ImageCodec
     /// <summary>
     /// Composites <paramref name="bitmap"/> over a solid colour.
     /// </summary>
+    /// <remarks>
+    /// Draws with WPF, which keeps resources for every thread that has drawn. Call it on a thread
+    /// that shuts its dispatcher down, never on the thread pool.
+    /// </remarks>
     public static BitmapSource FlattenOnto(BitmapSource bitmap, Color background)
     {
         ArgumentNullException.ThrowIfNull(bitmap);
+        System.Diagnostics.Debug.Assert(!Thread.CurrentThread.IsThreadPoolThread, "WPF drawing on the thread pool is never released.");
 
         int width = bitmap.PixelWidth;
         int height = bitmap.PixelHeight;

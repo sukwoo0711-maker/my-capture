@@ -39,6 +39,20 @@ internal static class SettingsUxText
     }
 
     /// <summary>
+    /// Asks before lower library limits move captures to the Recycle Bin: the new item limit, the
+    /// new retention period, or both, and how many captures go.
+    /// </summary>
+    internal static string LibraryRemovalQuestion(QueueSettings next, CaptureRemovalPreview removal, bool fewerItems, bool shorterRetention)
+    {
+        string Period() => CaptureRetention.PresetHours.Contains(next.ImageRetentionHours)
+            ? PresetLabel(next.ImageRetentionHours) : Duration(next.ImageRetentionHours);
+        if (!shorterRetention) return UiText.Format("Settings_LibraryRemovalItems", next.MaxItems, removal.OverItemLimit);
+        return fewerItems
+            ? UiText.Format("Settings_LibraryRemovalBoth", next.MaxItems, Period(), removal.Total)
+            : UiText.Format("Settings_LibraryRemovalRetention", Period(), removal.PastRetention);
+    }
+
+    /// <summary>
     /// The automatic-deletion choices: 1, 7, 30 and 90 days, one year and never. An hour count
     /// that is none of them (an earlier version let users type any) is offered first as a custom
     /// choice while it is the current or the saved value, so opening the window never changes it.

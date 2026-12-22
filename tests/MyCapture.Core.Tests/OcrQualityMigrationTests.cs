@@ -127,7 +127,7 @@ public sealed class OcrQualityMigrationTests
     private static AppPaths CreateRetainedPaths()
     {
         // Keep this synthetic fixture: the existing shared cleanup helper permanently deletes it.
-        var paths = AppPaths.CreateForRoot(Path.Combine(Path.GetTempPath(), "ocr-quality-migration-" + Guid.NewGuid().ToString("N")));
+        var paths = AppPaths.CreateForRoot(Directory.CreateTempSubdirectory("ocr-quality-migration-").FullName);
         paths.EnsureCreated();
         return paths;
     }

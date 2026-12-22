@@ -13,6 +13,7 @@ using MyCapture.Core.Storage;
 using MyCapture.Platform.Capture;
 using MyCapture.Platform.Display;
 using MyCapture.Platform.Recording;
+using MyCapture.Platform.Shell;
 
 namespace MyCapture.App.Recording;
 
@@ -123,6 +124,12 @@ internal sealed class RegionRecordingCoordinator
     internal VideoFrameCaptureService? FrameCaptureService { get; set; }
     internal Action<Guid>? ShowFrameInLibrary { get; set; }
     internal Action<RecordingWatermarkSettings>? PersistWatermarkSettings { get; set; }
+    internal Action<bool>? PersistSystemAudio { get; set; }
+
+    internal void RefreshSystemAudio(bool enabled) => _controls?.RefreshSystemAudio(enabled);
+
+    /// <summary>Where a discarded recording goes; tests use a folder of their own.</summary>
+    internal IRecoverableTrash RecycleBin { get; set; } = new WindowsRecycleBin();
 
     /// <summary>Called with true once a finished recording is in the library, false when the recording or its save failed.</summary>
     internal Action<bool>? RecordingSaved { get; set; }
@@ -130,6 +137,9 @@ internal sealed class RegionRecordingCoordinator
     // Installed only by the explicit isolated resident long-run diagnostic before Toggle.
     // The grabber snapshots the delegate for the lifetime of that recording.
     internal Action<byte[], int, int, int>? SyntheticRecordingFrame { get; set; }
+
+    // Internal test seam: a fake sound source in place of the playback device.
+    internal RecordingAudioSourceFactory? RecordingAudioSourceFactory { get; set; }
 
     internal bool IsWatermarkLocked => _controls is { CanEditWatermark: false };
 
@@ -634,7 +644,7 @@ internal sealed class RegionRecordingCoordinator
                     options => new MediaFoundationVideoEncoder(
                         options,
                         _loggerFactory.CreateLogger<MediaFoundationVideoEncoder>()),
-                    _loggerFactory.CreateLogger<RegionRecorder>());
+                    _loggerFactory.CreateLogger<RegionRecorder>(), audioSourceFactory: RecordingAudioSourceFactory);
             }
 
             controls = new RecordingControlWindow(
@@ -646,8 +656,10 @@ internal sealed class RegionRecordingCoordinator
                 _loggerFactory.CreateLogger<RecordingControlWindow>());
             controls.WatermarkImageFolder = Path.Combine(_paths.DataRoot, StampStore.FolderName);
             controls.WatermarkSettingsChanged += OnWatermarkSettingsChanged;
+            controls.SystemAudioChanged += OnSystemAudioChanged;
             _controls = controls;
             controls.RecordingFinished += OnRecordingFinished;
+            controls.RecordingDiscarded += OnRecordingDiscarded;
             controls.Cancelled += OnControlsCancelled;
             controls.Failed += OnControlsFailed;
             controls.Stopping += OnControlsStopping;
@@ -660,7 +672,9 @@ internal sealed class RegionRecordingCoordinator
             if (controls is not null)
             {
                 controls.RecordingFinished -= OnRecordingFinished;
+                controls.RecordingDiscarded -= OnRecordingDiscarded;
                 controls.WatermarkSettingsChanged -= OnWatermarkSettingsChanged;
+                controls.SystemAudioChanged -= OnSystemAudioChanged;
                 controls.Cancelled -= OnControlsCancelled;
                 controls.Failed -= OnControlsFailed;
                 controls.Stopping -= OnControlsStopping;
@@ -689,13 +703,27 @@ internal sealed class RegionRecordingCoordinator
     private void OnWatermarkSettingsChanged(RecordingWatermarkSettings settings) =>
         PersistWatermarkSettings?.Invoke(settings);
 
+    private void OnSystemAudioChanged(bool enabled) => PersistSystemAudio?.Invoke(enabled);
+
     private void OnControlsCancelled(object? sender, EventArgs e)
     {
         _log.LogInformation("Recording cancelled before or during capture");
         _openLatency = null;
-        _writeSession?.Dispose();
-        _writeSession = null;
+        AbandonWriteSession(sender as RecordingControlWindow);
         _completionInProgress = false;
+    }
+
+    /// <summary>
+    /// Removes the pending files of a recording that will not be made. The recorder may have opened
+    /// the video file ahead of the start; it lets go of it in the background.
+    /// </summary>
+    private void AbandonWriteSession(RecordingControlWindow? controls)
+    {
+        if (_writeSession is not { } session) return;
+        _writeSession = null;
+        Task released = controls?.PreparationReleased ?? Task.CompletedTask;
+        if (released.IsCompleted) session.Dispose();
+        else _ = released.ContinueWith(_ => session.Dispose(), TaskScheduler.Default);
     }
 
     private void OnControlsFailed(object? sender, RecordingFailedEventArgs e)
@@ -720,7 +748,9 @@ internal sealed class RegionRecordingCoordinator
         if (controls is not null)
         {
             controls.RecordingFinished -= OnRecordingFinished;
+            controls.RecordingDiscarded -= OnRecordingDiscarded;
             controls.WatermarkSettingsChanged -= OnWatermarkSettingsChanged;
+            controls.SystemAudioChanged -= OnSystemAudioChanged;
             controls.Cancelled -= OnControlsCancelled;
             controls.Failed -= OnControlsFailed;
             controls.Stopping -= OnControlsStopping;
@@ -746,7 +776,7 @@ internal sealed class RegionRecordingCoordinator
             }
             else
             {
-                _writeSession.Dispose();
+                AbandonWriteSession(controls);
             }
 
             _writeSession = null;
@@ -762,7 +792,7 @@ internal sealed class RegionRecordingCoordinator
         EndSessionIfIdle();
     }
 
-    /// <summary>Tells the observer whether the finished recording reached the library; it never interrupts the flow.</summary>
+    /// <summary>Tells the observer whether the whole recording reached the library; it never interrupts the flow.</summary>
     private void ReportRecordingSaved(bool saved)
     {
         try { RecordingSaved?.Invoke(saved); }
@@ -772,6 +802,50 @@ internal sealed class RegionRecordingCoordinator
         }
     }
 
+    /// <summary>
+    /// Moves a recording the user threw away to the Recycle Bin. When that is not possible, or the
+    /// user does not want it deleted for good, it is saved like any other recording rather than left
+    /// where nobody sees it.
+    /// </summary>
+    private async void OnRecordingDiscarded(object? sender, RecordingResult result)
+    {
+        var controls = sender as RecordingControlWindow;
+        bool removed = false;
+        if (_writeSession is { } writeSession)
+        {
+            // As while saving: the bar and the session stay until the file is gone.
+            _finishing = true;
+            _completionInProgress = true;
+            try
+            {
+                removed = await _videoLibrary.DiscardCaptureAsync(
+                    writeSession, RecycleBin, count => RecordingRemoval.ConfirmPermanent(controls, count));
+            }
+            catch (Exception ex)
+            {
+                _log.LogError(ex, "Could not remove a discarded recording; saving it instead");
+                MyCapture.App.Themes.ThemedDialog.Error(controls, UiText.Get("RecordingUnopenable_DeleteFailed"), ex);
+            }
+        }
+
+        if (!removed)
+        {
+            controls?.ShowCompletionStatus(UiText.Get("Text_528544494302"));
+            OnRecordingFinished(sender, result);
+            return;
+        }
+
+        _log.LogInformation(
+            "Recording discarded by the user ({Frames} frames, {Duration:0}ms)", result.EmittedFrames, result.DurationMs);
+        _openLatency = null;
+        _writeSession = null;
+        _completionInProgress = false;
+        _finishing = false;
+        // Closing the bar ends the session.
+        if (controls is not null) controls.CompleteAndClose();
+        else EndSessionIfIdle();
+    }
+
     private async void OnRecordingFinished(object? sender, RecordingResult result)
     {
         RecordingOpenLatency openLatency = _openLatency ?? new RecordingOpenLatency(Stopwatch.GetTimestamp());
@@ -779,13 +853,14 @@ internal sealed class RegionRecordingCoordinator
         openLatency.Mark(RecordingOpenStage.Finalize);
         _log.LogInformation(
             "Recording produced {Path} ({Frames}/{ExpectedFrames} frames, {Duration:0}ms, " +
-            "dropped {DroppedFrames}, effective {EffectiveFps:0.0}fps)",
+            "dropped {DroppedFrames}, effective {EffectiveFps:0.0}fps, interrupted {Interrupted})",
             result.OutputPath,
             result.EmittedFrames,
             result.ExpectedFrames,
             result.DurationMs,
             result.DroppedFrames,
-            result.EffectiveFps);
+            result.EffectiveFps,
+            result.Interrupted);
 
         VideoCaptureWriteSession? writeSession = _writeSession;
         if (writeSession is null)
@@ -833,7 +908,8 @@ internal sealed class RegionRecordingCoordinator
             return;
         }
 
-        ReportRecordingSaved(true);
+        // A recording that lost its end is saved, but it is no moment to ask for a rating.
+        ReportRecordingSaved(!result.Interrupted);
 
         if (controls is not null && ReferenceEquals(_controls, controls))
         {

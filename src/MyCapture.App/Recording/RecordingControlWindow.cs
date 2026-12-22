@@ -41,7 +41,7 @@ namespace MyCapture.App.Recording;
 /// are never inside the recorded region anyway (they live in the strip, outside it).
 /// </para>
 /// </remarks>
-internal sealed class RecordingControlWindow : Window
+internal sealed partial class RecordingControlWindow : Window
 {
     // Six DIPs stay visible on dense/high-DPI displays and provide a forgiving visual target
     // while the transparent interior remains draggable before recording starts.
@@ -65,9 +65,10 @@ internal sealed class RecordingControlWindow : Window
     private const double MinStripWidth = 560.0;
     private double CurrentStripWidth => CompactSession
         ? (_paused || _timerText.Text.Length > 5 ? 236 : 216) + Math.Max(0, _pauseButton.Width - 36)
-        : MinStripWidth;
+            + _audioButton.DesiredSize.Width
+        : Math.Max(MinStripWidth, AudioMessageStripWidth);
     private bool CompactSession => (_previewRecording || IsRecording) && _readyAnnounced
-        && !_stopping && !_completionPending && !_finished;
+        && !_stopping && !_completionPending && !_finished && _audioMessage is null;
 
     // Wait for the in-flight frame to finish before marking the in-region clock as paused.
     private static readonly TimeSpan PauseParkTimeout = TimeSpan.FromSeconds(2);
@@ -75,6 +76,9 @@ internal sealed class RecordingControlWindow : Window
     // The restored clock must reach the screen before frames flow again. One dispatcher pass at
     // Loaded priority runs after layout/render; this covers the following DWM presentation.
     private static readonly TimeSpan ResumePresentationDelay = TimeSpan.FromMilliseconds(50);
+
+    // How long the region stays where it is before its recording is opened ahead of the start.
+    private static readonly TimeSpan PreparationQuiet = TimeSpan.FromMilliseconds(300);
 
     // Diagonal stripe period (DIPs) of the paused outline, a non-colour cue that remains
     // distinguishable in the high-contrast theme where accent and warning share one colour.
@@ -92,7 +96,7 @@ internal sealed class RecordingControlWindow : Window
     private static readonly Geometry StopGlyph = Frozen(new RectangleGeometry(new Rect(4.5, 4.5, 11, 11), 1.5, 1.5));
     private static readonly Geometry PauseGlyph = Geometry.Parse("M5,4 L8.5,4 L8.5,16 L5,16 Z M11.5,4 L15,4 L15,16 L11.5,16 Z");
     private static readonly Geometry ResumeGlyph = Geometry.Parse("M6,3.75 L16,10 L6,16.25 Z");
-    private static readonly Geometry MoreGlyph = Geometry.Parse("M5,9 A1,1 0 1 0 4.99,9 M10,9 A1,1 0 1 0 9.99,9 M15,9 A1,1 0 1 0 14.99,9");
+    private static readonly Geometry MoreGlyph = Geometry.Parse("M5,9 A1,1 0 1 1 4.99,9 M10,9 A1,1 0 1 1 9.99,9 M15,9 A1,1 0 1 1 14.99,9");
     private static readonly Geometry CheckGlyph = Geometry.Parse("M3.75,10.25 L8.15,14.65 L16.25,5.35");
 
     private static Geometry Frozen(Geometry geometry)
@@ -107,6 +111,7 @@ internal sealed class RecordingControlWindow : Window
     private readonly Button _cancelButton;
     private readonly TextBlock _statusText;
     private readonly TextBlock _timerText;
+    private readonly TextBlock _audioStatusText = new();
     private readonly SymbolIcon _recordingIndicator = new()
     {
         Size = 16,
@@ -131,6 +136,8 @@ internal sealed class RecordingControlWindow : Window
     private bool _watermarkLocked;
 
     private RegionRecorder? _recorder;
+    private RegionRecorder? _preparedRecorder;
+    private DispatcherTimer? _preparationTimer;
     private DispatcherTimer? _elapsedTimer;
     private bool _readyAnnounced;
     private DispatcherTimer? _countdownTimer;
@@ -144,6 +151,8 @@ internal sealed class RecordingControlWindow : Window
     private bool _paletteOverlapsRegion;
     private bool _paused;
     private bool _pauseTransition;
+    private bool _askingToDiscard;
+    private long _countdownStartedAt;
 
     internal RecordingControlWindow(
         RectD screenRegion,
@@ -199,6 +208,9 @@ internal sealed class RecordingControlWindow : Window
 
     internal event EventHandler<RecordingResult>? RecordingFinished;
 
+    /// <summary>The user threw the recording away. It is complete; the owner removes it instead of saving it.</summary>
+    internal event EventHandler<RecordingResult>? RecordingDiscarded;
+
     internal event EventHandler? Cancelled;
 
     internal event EventHandler<RecordingFailedEventArgs>? Failed;
@@ -233,11 +245,32 @@ internal sealed class RecordingControlWindow : Window
     internal Func<Hotkey> ReadPauseHotkey { get; set; } = static () => ShortcutHelpWindow.ReadHotkeys().PauseRecording;
 
     /// <summary>
-    /// Set when the window closed (application exit, session end or a forced close) while
-    /// recording and the recorder still finalised a playable private MP4 without the normal
-    /// completion handshake. The owner keeps that clip for startup recovery.
+    /// The global chord that finishes the recording, shown in the stop guidance. It works while the
+    /// recorded app has the keyboard; Esc reaches the bar only when the bar itself has it.
+    /// </summary>
+    internal Func<Hotkey> ReadStopHotkey { get; set; } = static () => ShortcutHelpWindow.ReadHotkeys().RecordRegion;
+
+    /// <summary>Asks whether to throw away what was recorded in the given time.</summary>
+    internal Func<TimeSpan, bool>? ConfirmDiscard { get; set; }
+
+    /// <summary>
+    /// How long the countdown runs before "start now" answers, so the second click of a double-click
+    /// on the start button does not skip the delay.
+    /// </summary>
+    internal TimeSpan StartNowAfter { get; set; } = TimeSpan.FromMilliseconds(GetDoubleClickTime());
+
+    /// <summary>
+    /// Set when the window closed (application exit, session end or a forced close) after frames
+    /// were recorded but without the normal completion handshake. The owner keeps that private
+    /// MP4 for startup recovery, which decodes it before it reaches the library.
     /// </summary>
     internal bool FinalizedOnClose { get; private set; }
+
+    /// <summary>
+    /// Completes once a recording that was opened ahead of the start, and is no longer wanted, has
+    /// let go of the output file.
+    /// </summary>
+    internal Task PreparationReleased { get; private set; } = Task.CompletedTask;
 
     /// <summary>External stop request (e.g. pressing Ctrl+Shift+X again).</summary>
     /// <remarks>Works the same while paused: the paused span is simply not part of the clip.</remarks>
@@ -252,6 +285,7 @@ internal sealed class RecordingControlWindow : Window
         _statusText.Text = text;
         SetButtonContent(_primaryButton, glyph: null, UiText.Get("Text_88DAAEEDFE4C"));
         _primaryButton.IsEnabled = false;
+        _primaryButton.Visibility = Visibility.Visible;
         _completionProgress.Visibility = Visibility.Visible;
         UpdateSessionButtons();
         AnnounceStatus();
@@ -295,8 +329,9 @@ internal sealed class RecordingControlWindow : Window
         ? face.Children[0] : button.Content;
 
     /// <summary>
-    /// The ⋯ menu: "show time" as a checked entry. It opens below the button and, like the bar, is
-    /// kept out of the recording.
+    /// The ⋯ menu: "show time" as a checked entry, the watermark, and while recording the one
+    /// command that throws the recording away. It opens below the button and, like the bar, is kept
+    /// out of the recording.
     /// </summary>
     internal ContextMenu CreateMoreMenu()
     {
@@ -342,6 +377,15 @@ internal sealed class RecordingControlWindow : Window
         AutomationProperties.SetName(watermarkSettings, UiText.Get("RecordingWatermark_Settings"));
         watermarkSettings.Click += (_, _) => { menu.IsOpen = false; OpenWatermarkSettings(); };
         menu.Items.Add(watermarkSettings);
+        if (IsRecording || _previewRecording)
+        {
+            menu.Items.Add(new Separator());
+            var discard = new MenuItem
+            { Header = UiText.Get("RecordingDiscard_Command"), IsEnabled = !_stopping && !_finished, MinHeight = 36 };
+            AutomationProperties.SetName(discard, UiText.Get("RecordingDiscard_Command"));
+            discard.Click += (_, _) => { menu.IsOpen = false; DiscardRecording(); };
+            menu.Items.Add(discard);
+        }
         menu.Opened += (_, _) =>
         {
             // The popup is its own window; exclude it from capture like this bar.
@@ -424,6 +468,14 @@ internal sealed class RecordingControlWindow : Window
         CommandButtonPresentation.RefreshHint(_primaryButton);
     }
 
+    /// <summary>How to finish the recording from wherever the keyboard is.</summary>
+    private string StopHelp() => ReadStopHotkey() is { IsAssigned: true } stop
+        ? UiText.Format("RecordingStatus_StopHelp", stop)
+        : UiText.Get("RecordingStatus_StopButtonHelp");
+
+    /// <summary>What the running or paused recording can do next.</summary>
+    private string SessionHelp() => _paused ? UiText.Format("RecordingPause_StatusHelp", StopHelp()) : StopHelp();
+
     /// <summary>Cancel exists only before recording: once recording runs, stop is the way out.</summary>
     /// <summary>While recording: icon-only stop and pause; cancel leaves the bar.</summary>
     private void ShowRecordingControls()
@@ -431,8 +483,9 @@ internal sealed class RecordingControlWindow : Window
         SetIconContent(_primaryButton, StopGlyph);
         AutomationProperties.SetName(_primaryButton, UiText.Get("Text_74C6AEBB2B6D"));
         _primaryButton.Style = TryStyle("Button.Ghost");
-        _primaryButton.ToolTip = $"{UiText.Get("Text_74C6AEBB2B6D")}  Esc\n{UiText.Get("RecordingStatus_StopHelp")}";
-        AutomationProperties.SetHelpText(_primaryButton, UiText.Get("RecordingStatus_StopHelp"));
+        _primaryButton.ToolTip = $"{UiText.Get("Text_74C6AEBB2B6D")}\n{StopHelp()}";
+        AutomationProperties.SetHelpText(_primaryButton, StopHelp());
+        // The key a focused bar takes; the Alt hint and a screen reader name it there.
         AutomationProperties.SetAcceleratorKey(_primaryButton, "Esc");
         CommandButtonPresentation.RefreshHint(_primaryButton);
         _pauseButton.Visibility = Visibility.Visible;
@@ -455,7 +508,7 @@ internal sealed class RecordingControlWindow : Window
         ShowRecordingControls();
         _statusText.Text = UiText.Get(paused ? "RecordingPause_Status" : "Text_38B12BA58C48");
         _statusText.Foreground = paused ? TryBrush("Text.Primary", Colors.White) : TryBrush("State.Danger", Colors.OrangeRed);
-        AnnounceStatus(UiText.Get(paused ? "RecordingPause_StatusHelp" : "RecordingStatus_StopHelp"));
+        AnnounceStatus(SessionHelp());
         _timerText.Text = elapsed.ToString(@"mm\:ss", CultureInfo.InvariantCulture);
         UpdateTimerAutomation();
         UpdateRegionFrameBrush(_regionFrame);
@@ -483,6 +536,7 @@ internal sealed class RecordingControlWindow : Window
         bool beforeRecording = !IsRecording && !_previewRecording && !_stopping && !_completionPending && !_finished;
         _cancelButton.Visibility = beforeRecording ? Visibility.Visible : Visibility.Collapsed;
         _moreButton.IsEnabled = !_stopping && !_completionPending && !_finished;
+        _audioButton.IsEnabled = CanChangeAudio;
     }
 
     private bool _completionPending;
@@ -599,7 +653,7 @@ internal sealed class RecordingControlWindow : Window
         out Button cancel)
     {
         var panel = new Grid { Margin = new Thickness(10, 8, 10, 8) };
-        for (int column = 0; column < 7; column++)
+        for (int column = 0; column < 8; column++)
             panel.ColumnDefinitions.Add(new ColumnDefinition
             {
                 Width = column == 2 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto,
@@ -613,7 +667,10 @@ internal sealed class RecordingControlWindow : Window
             Style = TryStyle("Button.Primary"),
         };
         primary.Click += (_, _) => OnPrimaryClicked();
-        Grid.SetColumn(primary, 4);
+        // A held Enter or Space presses a focused button over and over: once to start the
+        // countdown, then to skip it.
+        primary.PreviewKeyDown += (_, e) => e.Handled |= e.IsRepeat && e.Key is Key.Enter or Key.Space;
+        Grid.SetColumn(primary, 5);
 
         // Shown only while recording. A regular themed button keeps the theme's focus visual,
         // high-contrast colours and Space/Enter activation after Tab.
@@ -626,7 +683,7 @@ internal sealed class RecordingControlWindow : Window
             Visibility = Visibility.Collapsed,
         };
         pause.Click += (_, _) => _ = TogglePause();
-        Grid.SetColumn(pause, 3);
+        Grid.SetColumn(pause, 4);
 
         // Results only: empty before recording, then the recording state. The cell gets whatever
         // width the buttons leave, so it shows the state alone; how to resume or finish is in its
@@ -640,6 +697,17 @@ internal sealed class RecordingControlWindow : Window
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
         Grid.SetColumn(status, 2);
+
+        _audioStatusText.Text = UiText.Get("Recording_NoAudio");
+        _audioStatusText.VerticalAlignment = VerticalAlignment.Center;
+        _audioStatusText.Margin = new Thickness(0);
+        _audioStatusText.Foreground = TryBrush("Text.Secondary", Colors.LightGray);
+        _audioStatusText.FontSize = TypeScale.Caption;
+        _audioStatusText.TextWrapping = TextWrapping.NoWrap;
+        AutomationProperties.SetName(_audioStatusText, _audioStatusText.Text);
+        ConfigureAudioButton();
+        Grid.SetColumn(_audioButton, 3);
+        panel.Children.Add(_audioButton);
 
         timer = new TextBlock
         {
@@ -683,7 +751,7 @@ internal sealed class RecordingControlWindow : Window
         more.Click += (_, _) => OpenMoreMenu();
         AutomationProperties.SetName(more, UiText.Get("Onboard_RecordMore"));
         AutomationProperties.SetHelpText(more, UiText.Get("Onboard_RecordMoreHelp"));
-        Grid.SetColumn(more, 5);
+        Grid.SetColumn(more, 6);
         panel.Children.Add(more);
 
         // Before recording only; while recording, stop is the way out.
@@ -708,9 +776,9 @@ internal sealed class RecordingControlWindow : Window
         cancel.ToolTip = $"{UiText.Get("Text_E1C96EF1EA0F")}  Esc";
         AutomationProperties.SetHelpText(cancel, (string)cancel.ToolTip);
         AutomationProperties.SetAcceleratorKey(cancel, "Esc");
-        Grid.SetColumn(cancel, 6);
+        Grid.SetColumn(cancel, 7);
         panel.Children.Add(cancel);
-        Grid.SetColumnSpan(_completionProgress, 7);
+        Grid.SetColumnSpan(_completionProgress, 8);
         AutomationProperties.SetName(_completionProgress, UiText.Get("Text_C1767C4F1218"));
         panel.Children.Add(_completionProgress);
 
@@ -751,6 +819,67 @@ internal sealed class RecordingControlWindow : Window
     {
         ApplyPhysicalLayout(positionHwnd: true);
         if (CanEditWatermark) RefreshWatermark();
+        SchedulePreparation(TimeSpan.Zero);
+    }
+
+    /// <summary>
+    /// Opens the capture session and the encoder on the recorder's own thread while the user looks at
+    /// the region. That takes about half a second, which the start then does not have to wait for.
+    /// </summary>
+    private void SchedulePreparation(TimeSpan quiet)
+    {
+        _preparationTimer?.Stop();
+        var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = quiet };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            PrepareRecording();
+        };
+        _preparationTimer = timer;
+        timer.Start();
+    }
+
+    private async void PrepareRecording()
+    {
+        // The one prepared before writes to the same file.
+        await PreparationReleased;
+        if (_windowClosed || _watermarkLocked || _previewRecording || _recorder is not null || _preparedRecorder is not null)
+        {
+            return;
+        }
+
+        RegionRecorder? recorder = null;
+        try
+        {
+            recorder = _recorderFactory();
+            recorder.Prepare(_screenRegion, _outputPathFactory(), _settings);
+            _preparedRecorder = recorder;
+        }
+        catch (Exception ex)
+        {
+            // The start tries again and reports what is wrong.
+            _log.LogWarning(ex, "Could not open the recording ahead of time");
+            recorder?.Dispose();
+        }
+    }
+
+    /// <summary>Closes what was opened ahead of the start, away from the UI thread.</summary>
+    private void ReleasePreparation()
+    {
+        _preparationTimer?.Stop();
+        if (_preparedRecorder is { } recorder)
+        {
+            _preparedRecorder = null;
+            PreparationReleased = Task.Run(recorder.Dispose);
+        }
+    }
+
+    private void OnRegionMoved()
+    {
+        ReleasePreparation();
+        SchedulePreparation(PreparationQuiet);
+        ShowReadyPrimary();
+        ApplyPhysicalLayout(positionHwnd: true);
     }
 
     private void OnDpiChanged(object? sender, DpiChangedEventArgs e)
@@ -911,8 +1040,7 @@ internal sealed class RecordingControlWindow : Window
                     _screenRegion.Height)
                 .ClampTo(MonitorEnumerator.GetVirtualDesktopBounds())
                 .ToPixelBounds();
-            ShowReadyPrimary();
-            ApplyPhysicalLayout(positionHwnd: true);
+            OnRegionMoved();
         }
         catch (InvalidOperationException ex)
         {
@@ -950,7 +1078,13 @@ internal sealed class RecordingControlWindow : Window
 
         if (_countdownTimer is not null)
         {
-            return; // Already counting down.
+            if (TimeSpan.FromMilliseconds(Environment.TickCount64 - _countdownStartedAt) >= StartNowAfter)
+            {
+                StopCountdown();
+                BeginRecording();
+            }
+
+            return;
         }
 
         if (_settings.UseStartDelay && _settings.StartDelaySeconds > 0)
@@ -966,7 +1100,10 @@ internal sealed class RecordingControlWindow : Window
     private void BeginCountdown(int seconds)
     {
         _countdownRemaining = seconds;
-        _primaryButton.IsEnabled = false;
+        _countdownStartedAt = Environment.TickCount64;
+        string startNow = UiText.Get("RecordingCountdown_StartNow");
+        SetButtonContent(_primaryButton, RecordGlyph, startNow);
+        AutomationProperties.SetName(_primaryButton, startNow);
         _statusText.Text = UiText.Format("Text_35114A85CCCE", _countdownRemaining);
         AnnounceStatus();
 
@@ -996,9 +1133,8 @@ internal sealed class RecordingControlWindow : Window
         {
             _countdownTimer.Stop();
             _countdownTimer = null;
+            ShowReadyPrimary();
         }
-
-        _primaryButton.IsEnabled = true;
     }
 
     private async void BeginRecording()
@@ -1010,6 +1146,13 @@ internal sealed class RecordingControlWindow : Window
             await Task.Delay(ResumePresentationDelay);
             if (_windowClosed) return;
         }
+        _preparationTimer?.Stop();
+        if (_preparedRecorder is null)
+        {
+            // The region was moved just now: what was opened for the old one still has the file.
+            await PreparationReleased;
+            if (_windowClosed) return;
+        }
         try
         {
             ApplyPhysicalLayout(positionHwnd: true);
@@ -1017,9 +1160,11 @@ internal sealed class RecordingControlWindow : Window
                 throw new InvalidOperationException(UiText.Get("Text_D1F0DAEAA780"));
             // Windows 10 shows tooltips unexcluded before recording; none may stay into the video.
             CaptureWindowExclusion.CloseUnexcludedToolTip(this);
-            _recorder = _recorderFactory();
+            _recorder = _preparedRecorder ?? _recorderFactory();
+            _preparedRecorder = null;
             string output = _outputPathFactory();
             _recorder.Start(_screenRegion, output, _settings);
+            BeginAudioSession();
         }
         catch (Exception ex)
         {
@@ -1043,7 +1188,7 @@ internal sealed class RecordingControlWindow : Window
         ShowRecordingControls();
         _statusText.Text = UiText.Get("Text_72A13C33A79E");
         _statusText.Foreground = TryBrush("State.Danger", Colors.OrangeRed);
-        AnnounceStatus(UiText.Get("RecordingStatus_StopHelp"));
+        AnnounceStatus(StopHelp());
 
         // Make the region interior click-through so the recorded app stays usable.
         SetRegionClickThrough(true);
@@ -1054,10 +1199,12 @@ internal sealed class RecordingControlWindow : Window
 
         _elapsedTimer = new DispatcherTimer(DispatcherPriority.Normal)
         {
-            Interval = TimeSpan.FromMilliseconds(250),
+            // Until the first frame, which usually is there at once; then UpdateTimer slows it down.
+            Interval = TimeSpan.FromMilliseconds(30),
         };
         _elapsedTimer.Tick += (_, _) => UpdateTimer();
         _elapsedTimer.Start();
+        RefreshAudioState();
     }
 
     private void UpdateTimer()
@@ -1070,21 +1217,23 @@ internal sealed class RecordingControlWindow : Window
         if (!_readyAnnounced && _recorder?.IsReady == true)
         {
             _readyAnnounced = true;
+            if (_elapsedTimer is not null) _elapsedTimer.Interval = TimeSpan.FromMilliseconds(250);
             if (!_paused)
             {
                 _statusText.Text = UiText.Get("Text_38B12BA58C48");
             }
             // The first frame may arrive after Pause. Readiness still changes the compact layout,
             // while the paused status and resume/stop guidance remain in place.
-            AnnounceStatus(UiText.Get(_paused ? "RecordingPause_StatusHelp" : "RecordingStatus_StopHelp"));
+            AnnounceStatus(SessionHelp());
         }
         // Recorded time only: the timer holds still while paused, matching the clip length.
         TimeSpan elapsed = _recorder?.RecordedElapsed ?? TimeSpan.Zero;
-        string clock = elapsed.ToString(elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss", CultureInfo.InvariantCulture);
+        string clock = FormatClock(elapsed);
         bool widthChanged = _timerText.Text.Length != clock.Length;
         _timerText.Text = clock;
         UpdateTimerAutomation();
         if (widthChanged) ApplyPhysicalLayout(positionHwnd: IsLoaded);
+        RefreshAudioState();
     }
 
     /// <summary>
@@ -1207,7 +1356,7 @@ internal sealed class RecordingControlWindow : Window
             _statusText.Foreground = TryBrush("State.Danger", Colors.OrangeRed);
         }
 
-        AnnounceStatus(UiText.Get(_paused ? "RecordingPause_StatusHelp" : "RecordingStatus_StopHelp"));
+        AnnounceStatus(SessionHelp());
         AutomationProperties.SetItemStatus(
             _regionFrame,
             _paused ? UiText.Get("RecordingPause_State") : string.Empty);
@@ -1281,7 +1430,75 @@ internal sealed class RecordingControlWindow : Window
         return brush;
     }
 
-    private async void StopRecording()
+    /// <summary>
+    /// The ⋯ menu's discard. Cancel and Esc keep a running recording, because losing one by accident
+    /// is worse than keeping it; this command says what it does, asks once and throws it away.
+    /// </summary>
+    private async void DiscardRecording()
+    {
+        if (_askingToDiscard || _stopping || _recorder is not { IsRecording: true } recorder)
+        {
+            return;
+        }
+
+        _askingToDiscard = true;
+        try
+        {
+            // The question is not part of the recording if the answer is to go on.
+            bool pausedToAsk = !_paused && !_pauseTransition;
+            if (pausedToAsk)
+            {
+                _pauseTransition = true;
+                _pauseButton.IsEnabled = false;
+                await PauseAsync(recorder);
+            }
+
+            if (_stopping)
+            {
+                return;
+            }
+
+            bool discard = (ConfirmDiscard ?? AskToDiscard)(recorder.RecordedElapsed);
+            // The stop shortcut works while the question is open; it finishes and saves.
+            if (_stopping)
+            {
+                return;
+            }
+
+            if (discard)
+            {
+                StopRecording(discard: true);
+            }
+            else if (pausedToAsk && _paused)
+            {
+                await Task.Delay(ResumePresentationDelay);
+                _ = TogglePause();
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.LogError(ex, "Could not ask whether to discard the recording");
+        }
+        finally
+        {
+            _askingToDiscard = false;
+        }
+    }
+
+    private bool AskToDiscard(TimeSpan recorded) => ThemedDialog.Show(
+        this,
+        UiText.Format("RecordingDiscard_Message", FormatClock(recorded)),
+        UiText.Get("RecordingDiscard_Title"),
+        MessageBoxButton.OKCancel,
+        MessageBoxImage.Warning,
+        MessageBoxResult.Cancel,
+        okLabel: UiText.Get("RecordingDiscard_Confirm"),
+        destructive: true) == MessageBoxResult.OK;
+
+    private static string FormatClock(TimeSpan elapsed) =>
+        elapsed.ToString(elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss", CultureInfo.InvariantCulture);
+
+    private async void StopRecording(bool discard = false)
     {
         if (_stopping || _recorder is null)
         {
@@ -1289,6 +1506,8 @@ internal sealed class RecordingControlWindow : Window
         }
 
         _stopping = true;
+        // A question whether to discard has its answer: the recording is finished now.
+        OwnedWindows.OfType<ThemedDialog>().FirstOrDefault()?.Close();
         Opacity = 1;
         _controlStrip.Visibility = Visibility.Visible;
         _showTimeAvailable = false;
@@ -1297,9 +1516,10 @@ internal sealed class RecordingControlWindow : Window
         _elapsedTimer?.Stop();
         _primaryButton.IsEnabled = false;
         SetButtonContent(_primaryButton, glyph: null, UiText.Get("Text_4E7752D53B90"));
+        if (discard) _primaryButton.Visibility = Visibility.Collapsed;
         UpdateSessionButtons();
         _completionProgress.Visibility = Visibility.Visible;
-        _statusText.Text = UiText.Get("Text_542965B456C7");
+        _statusText.Text = UiText.Get(discard ? "RecordingDiscard_Status" : "Text_542965B456C7");
         AnnounceStatus();
 
         RegionRecorder recorder = _recorder;
@@ -1336,11 +1556,21 @@ internal sealed class RecordingControlWindow : Window
             }
 
             _finished = true;
-            if (result is not null)
+            if (result is not null && discard)
+            {
+                _completionPending = true;
+                RecordingDiscarded?.Invoke(this, result);
+            }
+            else if (result is not null)
             {
                 _completionPending = true;
                 ShowCompletionStatus(UiText.Get("Text_528544494302"));
                 RecordingFinished?.Invoke(this, result);
+            }
+            else if (discard)
+            {
+                // Nothing was recorded, so there is nothing to remove either.
+                Cancelled?.Invoke(this, EventArgs.Empty);
             }
             else
             {
@@ -1368,13 +1598,15 @@ internal sealed class RecordingControlWindow : Window
         if (IsRecording)
         {
             // Treat an explicit cancel during recording as a stop that still yields the clip;
-            // discarding a recording the user made is worse than keeping it.
+            // discarding a recording the user made is worse than keeping it. The ⋯ menu's discard
+            // is the way to throw it away.
             StopRecording();
             return;
         }
 
         CloseWallClock();
         CloseWatermark();
+        ReleasePreparation();
         Cancelled?.Invoke(this, EventArgs.Empty);
         Close();
     }
@@ -1401,14 +1633,18 @@ internal sealed class RecordingControlWindow : Window
                 }
 
                 break;
-            case Key.Enter or Key.Space when !IsRecording && _countdownTimer is null:
-                if (_moreButton.IsKeyboardFocusWithin || _cancelButton.IsKeyboardFocusWithin)
+            case Key.Enter or Key.Space when !IsRecording:
+                if (_moreButton.IsKeyboardFocusWithin || _cancelButton.IsKeyboardFocusWithin || _audioButton.IsKeyboardFocusWithin)
                 {
                     break;
                 }
 
                 e.Handled = true;
-                OnPrimaryClicked();
+                if (!e.IsRepeat)
+                {
+                    OnPrimaryClicked();
+                }
+
                 break;
             case Key.Left or Key.Right or Key.Up or Key.Down
                 when !IsRecording && _countdownTimer is null && _regionFrame.IsKeyboardFocusWithin:
@@ -1441,8 +1677,7 @@ internal sealed class RecordingControlWindow : Window
                 _screenRegion.Height)
             .ClampTo(virtualPixels)
             .ToPixelBounds();
-        ShowReadyPrimary();
-        ApplyPhysicalLayout(positionHwnd: true);
+        OnRegionMoved();
     }
 
     private void SetRegionClickThrough(bool enabled)
@@ -1479,6 +1714,9 @@ internal sealed class RecordingControlWindow : Window
     /// </summary>
     private void AnnounceStatus(string? help = null)
     {
+        if (_audioMessage is not null && !_stopping && !_completionPending && !_finished)
+            _statusText.Text = _audioMessage;
+        else if (_stopping || _completionPending || _finished) _audioMessage = null;
         AutomationProperties.SetName(_statusText, _statusText.Text);
         AutomationProperties.SetHelpText(_statusText, help ?? string.Empty);
         _statusText.ToolTip = help;
@@ -1584,6 +1822,7 @@ internal sealed class RecordingControlWindow : Window
         _dpiLayoutOperation?.Abort();
         _countdownTimer?.Stop();
         _elapsedTimer?.Stop();
+        ReleasePreparation();
         _savedHold?.Stop();
         _savedHold = null;
         // A direct close while Saved is leaving (app exit) ends the exit; its close is then moot.
@@ -1599,7 +1838,6 @@ internal sealed class RecordingControlWindow : Window
                     // finalises the private MP4 (a paused span is simply not part of it); the
                     // owner keeps that file for startup recovery instead of discarding it.
                     _ = _recorder.Stop();
-                    FinalizedOnClose = true;
                 }
             }
             catch (Exception ex)
@@ -1608,6 +1846,9 @@ internal sealed class RecordingControlWindow : Window
             }
             finally
             {
+                // Also when the recording had just stopped by itself and its result was not
+                // collected yet: whatever was recorded cannot be recorded again.
+                FinalizedOnClose = !_finished && _recorder.HasRecordedFrames;
                 _recorder.Dispose();
                 _recorder = null;
             }
@@ -1803,6 +2044,9 @@ internal sealed class RecordingControlWindow : Window
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
 }
 
 internal sealed class RecordingFailedEventArgs(Exception exception) : EventArgs

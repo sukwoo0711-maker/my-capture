@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using MyCapture.Platform.Imaging;
 
 namespace MyCapture.App.Gallery;
 
@@ -35,7 +36,10 @@ internal static partial class GalleryExportFiles
         return full;
     }
 
-    internal static void Copy(string sourcePath, string destination, CancellationToken cancellationToken)
+    /// <param name="durable">False for a temporary copy: after a power failure it is simply made again.</param>
+    /// <param name="pageUrl">The capture's page, which its PNG may not carry yet (<see cref="StartWithPage"/>).</param>
+    internal static void Copy(string sourcePath, string destination, CancellationToken cancellationToken, bool durable = true,
+        string? pageUrl = null)
     {
         // Pin every existing directory without sharing writes or deletes. This blocks both
         // parent replacement and an in-place reparse change while the copy is in progress.
@@ -49,6 +53,7 @@ internal static partial class GalleryExportFiles
             using SafeFileHandle destinationHandle = OpenRegularFile(destination, 0x40000000, CreateNew);
             created = true;
             using var target = new FileStream(destinationHandle, FileAccess.Write);
+            if (!string.IsNullOrEmpty(pageUrl)) StartWithPage(source, target, pageUrl);
             byte[] buffer = new byte[81920];
             int count;
             while ((count = source.Read(buffer)) > 0)
@@ -57,13 +62,28 @@ internal static partial class GalleryExportFiles
                 target.Write(buffer, 0, count);
             }
             cancellationToken.ThrowIfCancellationRequested();
-            target.Flush(flushToDisk: true);
+            target.Flush(flushToDisk: durable);
         }
         catch
         {
             if (created) DeleteBestEffort(destination);
             throw;
         }
+    }
+
+    /// <summary>
+    /// A page read after its capture was saved reaches the library's PNG only once the app is quiet
+    /// (CapturePersistenceService.LinkImagesAsync). A copy made before that starts with the PNG header and the
+    /// page, so it is the file the library will hold. A PNG that has a page, and any other file, is copied as it is.
+    /// </summary>
+    private static void StartWithPage(FileStream source, FileStream target, string pageUrl)
+    {
+        bool linked = PngSourceUrlMetadata.ReadSourceUrl(source).Length > 0;
+        source.Position = 0;
+        if (linked) return;
+        byte[] header = new byte[PngSourceUrlMetadata.HeaderLength];
+        int length = source.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+        target.Write(PngSourceUrlMetadata.WithSourceUrl(header[..length], pageUrl));
     }
 
     internal static void Write(string destination, byte[] bytes)
@@ -91,7 +111,26 @@ internal static partial class GalleryExportFiles
         using SafeFileHandle file = OpenRegularFile(path, ReadAttributes, OpenExisting);
     }
 
-    internal static void DeleteBestEffort(string path, DateTimeOffset? cutoff = null)
+    /// <summary>Deletes a file that never left the app.</summary>
+    internal static void DeleteBestEffort(string path, DateTimeOffset? cutoff = null) =>
+        RemoveBestEffort(path, (_, saved) => cutoff is null || saved < cutoff.Value.UtcDateTime ? Removal.Delete : Removal.Keep);
+
+    /// <summary>
+    /// Removes a copy made for another program. One the app still knows as its own is deleted: at once without
+    /// <paramref name="cutoff"/>, or when it or its whole batch is older than that. One that something was saved
+    /// into (<see cref="HandedOutFile"/>) is recycled, and only when nothing was saved since the cutoff.
+    /// </summary>
+    internal static void RemoveCopyBestEffort(string path, DateTimeOffset? cutoff = null, bool batchExpired = false) =>
+        RemoveBestEffort(path, (attributes, saved) =>
+        {
+            bool expired = cutoff is { } limit && saved < limit.UtcDateTime;
+            if (!HandedOutFile.IsOwn(attributes)) return expired ? Removal.Recycle : Removal.Keep;
+            return cutoff is null || batchExpired || expired ? Removal.Delete : Removal.Keep;
+        });
+
+    private enum Removal { Keep, Delete, Recycle }
+
+    private static void RemoveBestEffort(string path, Func<FileAttributes, DateTime, Removal> decide)
     {
         try
         {
@@ -99,10 +138,12 @@ internal static partial class GalleryExportFiles
             using SafeFileHandle file = OpenRegularFile(path, ReadAttributes | DeleteAccess, OpenExisting);
             FileInformation info = Information(file);
             long timestamp = ((long)info.LastWriteTimeHigh << 32) | info.LastWriteTimeLow;
-            if (cutoff is not null && DateTime.FromFileTimeUtc(timestamp) >= cutoff.Value.UtcDateTime) return;
+            Removal removal = decide((FileAttributes)info.Attributes, DateTime.FromFileTimeUtc(timestamp));
+            if (removal == Removal.Keep) return;
             string identity = $"{info.VolumeSerialNumber:X8}:{info.FileIndexHigh:X8}{info.FileIndexLow:X8}";
             file.Dispose();
-            MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path, identity);
+            if (removal == Removal.Recycle) HandedOutFile.Recycle(path);
+            else MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(path, identity);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -114,17 +155,18 @@ internal static partial class GalleryExportFiles
         try
         {
             using DirectoryLease parents = DirectoryLease.Open(root, create: false);
-            foreach (string file in Directory.EnumerateFiles(root, "MyCapture_*.*"))
-            {
-                string extension = Path.GetExtension(file);
-                if (extension.Equals(".png", StringComparison.OrdinalIgnoreCase)
-                    || extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase))
-                    DeleteBestEffort(WithinRoot(root, file), cutoff);
-            }
+            foreach (string file in Directory.EnumerateFiles(root, "MyCapture_*.*").Where(IsMedia))
+                RemoveCopyBestEffort(WithinRoot(root, file), cutoff);
+            // The unfinished file of an export that was made here to be copied.
+            foreach (string file in Directory.EnumerateFiles(root, ".export-*.*").Where(IsMedia))
+                DeleteBestEffort(WithinRoot(root, file), cutoff);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
+
+    private static bool IsMedia(string file) =>
+        Path.GetExtension(file).ToLowerInvariant() is ".png" or ".mp4" or ".gif";
 
     private static SafeFileHandle OpenRegularFile(string path, uint access, uint disposition)
     {

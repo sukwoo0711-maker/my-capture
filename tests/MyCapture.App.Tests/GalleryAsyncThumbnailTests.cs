@@ -306,6 +306,21 @@ public sealed class GalleryAsyncThumbnailTests
         finally { release.Set(); await Task.WhenAll(one, two); }
     }
 
+    [Fact]
+    public void ACardDecodesItsPictureAtTheSizeSetWhenItIsLoadedNotWhenTheCardWasMade() => StaTestHost.Run(() =>
+    {
+        // The library is prepared before its first open, and the setting can change in between.
+        int size = 32;
+        var decodedAt = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        var loader = new GalleryThumbnailLoader((_, width) => { decodedAt.Enqueue(width); return Bitmap(width); });
+        var tile = new GalleryItemViewModel(new CaptureRecord(), _ => "fixture", () => size, null, null, null);
+        tile.ConfigureAsyncLoading(loader, Dispatcher.CurrentDispatcher);
+        size = 64;
+        Assert.Null(tile.Thumbnail); // The first read starts the load.
+        PumpUntil(() => tile.Thumbnail is not null);
+        Assert.Equal([64], decodedAt.ToArray());
+    });
+
     private static GalleryItemViewModel Tile(GalleryThumbnailLoader loader)
     {
         var tile = new GalleryItemViewModel(new CaptureRecord(), _ => "fixture", 32);

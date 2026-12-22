@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
+using MyCapture.App.Themes;
 using MyCapture.Core.Primitives;
 using MyCapture.Platform.Display;
 
@@ -92,6 +93,7 @@ internal sealed class ContinuousCaptureWindow : Window
         ShowInTaskbar = false;
         Topmost = true;
         ShowActivated = false;
+        StandardWindowTheme.ApplyFloatingText(this);
         SizeToContent = SizeToContent.WidthAndHeight;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         var panel = new StackPanel { Orientation = Orientation.Horizontal };

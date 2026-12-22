@@ -241,6 +241,39 @@ public sealed class PinSessionKeepTests(ITestOutputHelper output)
     });
 
     [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void RestoredTextKeepsItsPngAndIdentityAtSavedZoom(double zoom) => StaTestHost.Run(() =>
+    {
+        using var workspace = new TempWorkspace();
+        var settings = new PinSettings { RestoreOpenPinsOnLaunch = true };
+        var store = new PinSessionStore(workspace.Paths.PinSessionRoot, NullLogger.Instance);
+        var manager = Manager(settings);
+        manager.ShowPinForTest = (_, _) => { };
+        var work = new RectD(0, 0, 1024, 728);
+        manager.ReadPlacementMonitorForTest = () => new MonitorInfo("screen", work, work, 96, true);
+        const string source = "A saved text pin";
+        BitmapSource image = ClipboardTextRenderer.Render(source, false, zoom);
+        Guid id = Guid.NewGuid();
+        Assert.True(store.Save([new PinSessionSnapshot(new PinSessionPin(id, PinSessionContentKind.Text, source,
+            "", true, image.Width, image.Height, zoom, 1, null, TextStyle: PinTextStyle.PlainText), ImageCodec.EncodePng(image))]));
+        int encodes = 0;
+        using var service = new PinSessionService(manager, store, () => settings, Dispatcher.CurrentDispatcher, NullLogger.Instance,
+            encode: bitmap => { encodes++; return ImageCodec.EncodePng(bitmap); });
+        try
+        {
+            Wait(service.RestoreAsync());
+            PinWindow pin = Assert.Single(manager.SnapshotOpenPinWindows());
+            Assert.InRange(Math.Abs(pin.PinnedContent.RasterDpiX - zoom * 96), 0, .02);
+            Assert.Equal(zoom, pin.MermaidDisplayScale);
+            Assert.Equal(PinSessionSaveOutcome.Committed, service.SaveNow().Outcome);
+            Assert.Equal(0, encodes);
+            Assert.Equal(id, Assert.Single(store.Load()).Pin.Id);
+        }
+        finally { manager.CloseAllForExit(); }
+    });
+
+    [Theory]
     [InlineData("removed")]
     [InlineData("smaller")]
     public void DisplayChange_ReopensThePinInsideTheCurrentWorkArea(string change) => StaTestHost.Run(() =>
@@ -270,6 +303,9 @@ public sealed class PinSessionKeepTests(ITestOutputHelper output)
             Assert.InRange(top, 0, 728);
             Assert.InRange(right, left + 1, 1024);
             Assert.InRange(bottom, top + 1, 728);
+            Assert.Equal(saved, Assert.Single(manager.SnapshotOpenPins()).Placement);
+            Assert.Equal(PinSessionSaveOutcome.Committed, service.SaveNow().Outcome);
+            Assert.Equal(saved, Assert.Single(store.Load()).Pin.Placement);
         }
         finally { manager.CloseAllForExit(); }
     });

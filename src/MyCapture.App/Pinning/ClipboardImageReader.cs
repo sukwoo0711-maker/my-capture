@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -55,6 +56,9 @@ internal static class ClipboardImageReader
         ClipboardImageOutcome Outcome,
         PinContent? Content, uint ClipboardSequence = 0)
     {
+        /// <summary>The address the copied HTML names as its source, not yet validated (<see cref="PinCopySource"/>).</summary>
+        internal string HtmlSourceUrl { get; init; } = string.Empty;
+
         internal static PinReadAttempt Busy() =>
             new(ClipboardImageOutcome.Busy(), null);
 
@@ -93,6 +97,11 @@ internal static class ClipboardImageReader
         internal CaptureProvenance? Provenance { get; init; }
 
         internal Task<CaptureProvenance>? PendingProvenance { get; init; }
+
+        internal string? HtmlSourceUrl { get; init; }
+
+        /// <summary>The image file a copy in Explorer names, when it names one and holds nothing else to show.</summary>
+        internal string? ImageFile { get; init; }
 
         internal static CapturedAttempt Retry() =>
             new(
@@ -180,8 +189,37 @@ internal static class ClipboardImageReader
             sequence => StaThreadTask.RunAsync(
                 () => CaptureFallbackOnce(sequence),
                 "MyCapture clipboard fallback reader")).ConfigureAwait(false);
-        return result with { ClipboardSequence = captured.ClipboardSequence };
+        return result with
+        {
+            ClipboardSequence = captured.ClipboardSequence,
+            HtmlSourceUrl = captured.HtmlSourceUrl ?? string.Empty,
+        };
     }
+
+    /// <summary>
+    /// The workbook a copied cell range names in its <c>Link</c> format, or empty once the clipboard holds another copy.
+    /// Only for a copy of Excel's: Word marks its document with a bookmark when it is asked for this format.
+    /// </summary>
+    internal static Task<string> ReadLinkedWorkbookAsync(uint clipboardSequence) => StaThreadTask.RunAsync(() =>
+    {
+        try
+        {
+            if (GetClipboardSequenceNumber() != clipboardSequence || Clipboard.GetDataObject() is not { } data) return string.Empty;
+            string workbook = ReadLinkedWorkbook(data);
+            return GetClipboardSequenceNumber() == clipboardSequence ? workbook : string.Empty;
+        }
+        catch (ExternalException)
+        {
+            return string.Empty;
+        }
+    }, "MyCapture clipboard link reader");
+
+    // The format holds bytes in the code page of Windows.
+    internal static string ReadLinkedWorkbook(IDataObject data) =>
+        data.GetDataPresent("Link", autoConvert: false)
+        && TryMaterializePngPayload(data.GetData("Link", autoConvert: false)) is { } link
+            ? CopiedSource.ReadLinkedWorkbook(CodePagesEncodingProvider.Instance.GetEncoding(0)?.GetString(link))
+            : string.Empty;
 
     internal static async Task<PinReadAttempt> CompletePinAttemptAsync(
         CapturedAttempt captured,
@@ -197,6 +235,12 @@ internal static class ClipboardImageReader
         if (captured.ShouldRetry || captured.Outcome.Status == ClipboardImageStatus.Busy)
         {
             return PinReadAttempt.Busy();
+        }
+
+        if (captured.ImageFile is { } file)
+        {
+            BitmapSource picture = await PinImageFile.ReadAsync(file).ConfigureAwait(false);
+            return PinReadAttempt.Success(PinContent.FromImage(picture, provenance: CaptureProvenance.Create(documentPath: file)));
         }
 
         if (captured.HasExplicitMarkdown && !captured.IsTabularText && HasSourceText(captured))
@@ -273,11 +317,26 @@ internal static class ClipboardImageReader
             : PinReadAttempt.NoContent();
     }
 
-    private static CapturedAttempt CaptureOnce()
+    private static CapturedAttempt CaptureOnce() => CaptureOneCopy(GetClipboardSequenceNumber, CaptureNow);
+
+    /// <summary>
+    /// Captures again when another copy arrives during the capture, which could give the text of one and the picture of
+    /// the other. Reading the clipboard never advances its version. An application that keeps writing ends the attempts.
+    /// </summary>
+    internal static CapturedAttempt CaptureOneCopy(Func<uint> readVersion, Func<uint, CapturedAttempt> capture)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            uint version = readVersion();
+            CapturedAttempt captured = capture(version);
+            if (attempt == 3 || readVersion() == version) return captured;
+        }
+    }
+
+    private static CapturedAttempt CaptureNow(uint clipboardSequence)
     {
         try
         {
-            uint clipboardSequence = GetClipboardSequenceNumber();
             IDataObject? data = Clipboard.GetDataObject();
             return data is null
                 ? CapturedAttempt.NoImage()
@@ -348,6 +407,8 @@ internal static class ClipboardImageReader
                 isTabularText,
                 clipboardSequence,
                 systemImageFallback);
+        if (originalText is null && pngBytes is null && result.FallbackImage is null && FindImageFile(data) is { } imageFile)
+            result = result with { ImageFile = imageFile, ClipboardSequence = clipboardSequence };
         string? html = TryGetClipboardString(data, DataFormats.Html, false);
         bool hasCodeHtml = ClipboardCodeRenderer.IsCodeHtml(html);
         // VS Code's code HTML names no language; the editor language it copies alongside does.
@@ -380,11 +441,27 @@ internal static class ClipboardImageReader
             HasExplicitMarkdown = hasExplicitMarkdown,
             Provenance = provenance.Source,
             PendingProvenance = provenance.Pending,
+            HtmlSourceUrl = CopiedSource.ReadHtmlSourceUrl(html),
         };
     }
 
     private static BitmapSource? ReadSystemClipboardImage() =>
         Clipboard.ContainsImage() ? Clipboard.GetImage() : null;
+
+    // Several files do not say which one to look at.
+    private static string? FindImageFile(IDataObject data)
+    {
+        try
+        {
+            return data.GetDataPresent(DataFormats.FileDrop, autoConvert: false)
+                && data.GetData(DataFormats.FileDrop, autoConvert: false) is string[] { Length: 1 } files
+                && PinImageFile.IsSupported(files[0]) ? files[0] : null;
+        }
+        catch (Exception ex) when (IsRecoverableTextFormatException(ex))
+        {
+            return null;
+        }
+    }
 
     private static CapturedAttempt CaptureFallbackOnce(uint expectedClipboardSequence)
     {
@@ -766,7 +843,7 @@ internal static class ClipboardImageReader
         return flattened;
     }
 
-    private static bool CanCarryAlpha(PixelFormat format) =>
+    internal static bool CanCarryAlpha(PixelFormat format) =>
         format == PixelFormats.Bgra32
         || format == PixelFormats.Pbgra32
         || format == PixelFormats.Rgba64

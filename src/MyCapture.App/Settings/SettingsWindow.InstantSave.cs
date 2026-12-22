@@ -9,8 +9,11 @@ namespace MyCapture.App.Settings;
 
 internal sealed partial class SettingsWindow
 {
+    // An opacity is edited and saved in percent. Its stored value changes with every digit typed, so it is
+    // left to the draft: 35 must not be saved as 3 on the way.
     private static readonly PropertyInfo[] EditableProperties = typeof(SettingsDraft).GetProperties()
-        .Where(property => property.SetMethod?.IsPublic == true && property.GetIndexParameters().Length == 0).ToArray();
+        .Where(property => property.SetMethod?.IsPublic == true && property.GetIndexParameters().Length == 0
+            && property.Name is not (nameof(SettingsDraft.HighlighterAlpha) or nameof(SettingsDraft.InitialOpacity))).ToArray();
     private static readonly TimeSpan TextSaveDelay = TimeSpan.FromMilliseconds(400);
     private static readonly TimeSpan SavedNoticeDelay = TimeSpan.FromSeconds(2);
     private readonly HashSet<string> _pendingText = [];
@@ -43,6 +46,7 @@ internal sealed partial class SettingsWindow
             _acceptedValues[nameof(SettingsDraft.OcrQuality)] = _draft.OcrQuality;
         }
         finally { _draft.PropertyChanged += OnDraftPropertyChanged; }
+        RefreshRecognitionLanguages();
     }
 
     private void ScheduleSave(string? propertyName)
@@ -60,11 +64,17 @@ internal sealed partial class SettingsWindow
         // Even toggles and choices must therefore wait until the dispatcher regains control.
         bool isText = property?.PropertyType == typeof(string) && propertyName is not
             (nameof(SettingsDraft.Theme) or nameof(SettingsDraft.AccentColor) or nameof(SettingsDraft.Language)
-            or nameof(SettingsDraft.OcrQuality) or nameof(SettingsDraft.RecordingCaptureMode)
-            or nameof(SettingsDraft.CaptureGuideColorMode));
+            or nameof(SettingsDraft.OcrQuality) or nameof(SettingsDraft.RecordingCaptureMode) or nameof(SettingsDraft.RecordingFrameRate)
+            or nameof(SettingsDraft.PreferredLanguages) or nameof(SettingsDraft.CaptureGuideColorMode));
         if (isText)
         {
             _pendingText.Add(propertyName!);
+            if (propertyName == _focusedNumber)
+            {
+                _unfinished.Add(propertyName!);
+                return;
+            }
+            _unfinished.Remove(propertyName!);
             // Each keystroke restarts the pause.
             CancelTextSave();
             _textSave = ScheduleDelay(TextSaveDelay, () =>
@@ -82,6 +92,7 @@ internal sealed partial class SettingsWindow
             if (!_saveQueued) return;
             bool all = _saveAllQueued;
             _saveQueued = _saveAllQueued = false;
+            if (all) _unfinished.Clear();
             SavePending(includeText: all);
         }));
     }
@@ -91,15 +102,21 @@ internal sealed partial class SettingsWindow
     {
         CancelTextSave();
         _saveQueued = _saveAllQueued = false;
+        _unfinished.Clear();
         return SavePending(includeText: true);
     }
 
-    private bool SavePending(bool includeText, bool revalidateCandidateErrors = true)
+    private bool SavePending(bool includeText, bool revalidateCandidateErrors = true, bool mayAsk = true)
     {
         if (_saving) return false;
+        if (_askingAboutRemoval)
+        {
+            _saveAfterAnswer = includeText || _saveAfterAnswer == true;
+            return false;
+        }
         PreserveLockedWatermark();
         if (revalidateCandidateErrors) _draft.ClearCandidateErrors();
-        if (includeText) _pendingText.Clear();
+        if (includeText) _pendingText.IntersectWith(_unfinished);
         bool Changed(PropertyInfo property) => !Equals(property.GetValue(_draft), _acceptedValues[property.Name]);
         if (!EditableProperties.Any(Changed) && !_draft.ExportOptionsReplaced)
         {
@@ -159,7 +176,7 @@ internal sealed partial class SettingsWindow
             RefreshErrorSummary();
             // Rebuild once the rejected fields are excluded, so an unrelated valid toggle
             // still persists even when merging a hotkey with its saved partner conflicts.
-            if (rejected) return SavePending(includeText: false, revalidateCandidateErrors: false);
+            if (rejected) return SavePending(includeText: false, revalidateCandidateErrors: false, mayAsk);
             return false;
         }
         if (!candidate.HasUnappliedChanges)
@@ -174,12 +191,17 @@ internal sealed partial class SettingsWindow
             return !_draft.HasErrors && !_saveFailed;
         }
 
+        // Values without a field, such as the byte cap kept for earlier versions, are saved exactly: from the
+        // current settings the candidate started from, or from the import or defaults that replace them all.
+        AppSettings next = LegacyApplyCandidate(candidate.ToAppSettings());
+        // Without its lower limit, everything else that changed is still saved.
+        if (AskBeforeRemoval(next.Queue, mayAsk) != RemovalAnswer.Save)
+            return SavePending(includeText: false, revalidateCandidateErrors: false, mayAsk: false);
+
+        bool storedText = _currentSettings().Ocr.CacheResults;
         _saving = true;
         try
         {
-            // Values without a field, such as the byte cap kept for earlier versions, are saved exactly: from the
-            // current settings the candidate started from, or from the import or defaults that replace them all.
-            AppSettings next = LegacyApplyCandidate(candidate.ToAppSettings());
             var attemptedValues = appliedProperties.ToDictionary(property => property.Name, property => property.GetValue(_draft));
             // The apply service can roll back an entire settings group, including future boolean
             // members. Capture its requested projection before it mutates the candidate.
@@ -217,10 +239,22 @@ internal sealed partial class SettingsWindow
                     // A later import or storage failure owns the status line now.
                     if (KoreanWordWrap.Strip(SettingsStatus.Text) == UiText.Get("Settings_Saved")) SetStatusMessage(string.Empty);
                 });
+            _ = ShowLibraryNoticeAsync(result.LibraryNotice);
             RefreshErrorSummary();
-            return !_draft.HasErrors;
         }
         finally { _saving = false; }
+        bool storesText = _currentSettings().Ocr.CacheResults;
+        if (storedText && !storesText) OnStoredTextTurnedOff();
+        else if (storesText) RefreshStoredText();
+        return !_draft.HasErrors;
+    }
+
+    /// <summary>The library index is written after the settings; only a failure replaces the line above.</summary>
+    private async Task ShowLibraryNoticeAsync(Task<string?> written)
+    {
+        if (await written is not { } notice) return;
+        CancelSavedNotice();
+        SetStatusMessage(notice);
     }
 
     private void StopInstantSave()
@@ -229,6 +263,7 @@ internal sealed partial class SettingsWindow
         CancelTextSave();
         CancelSavedNotice();
         _pendingText.Clear();
+        _unfinished.Clear();
     }
 
     private void CancelTextSave()

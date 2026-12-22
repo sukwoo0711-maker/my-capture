@@ -1,4 +1,5 @@
 using System.Windows;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using MyCapture.App.Capture;
 using MyCapture.Platform.Shell;
@@ -12,22 +13,24 @@ namespace MyCapture.App;
 /// <remarks>
 /// A capture command that cannot start answers where the user is looking: the editor, selector,
 /// countdown or progress window that holds it comes forward, and a one-line reason appears in the
-/// editor's status line or as a notice. A capture already on its way to the screen (a frame being
-/// taken, an editor opening) answers by appearing.
+/// editor's status line or as a notice. A command given while the last capture is still being saved
+/// runs once it is saved. Any other capture on its way to the screen (a frame being taken, an editor
+/// opening) answers by appearing.
 /// </remarks>
 public partial class App
 {
     /// <summary>What stands in the way of a capture command right now. Reads state only.</summary>
     private CaptureGuardState ReadCaptureGuardState()
     {
+        AppActivity now = ReadActivity(HeldBackBy.CaptureCommand);
         var state = new CaptureGuardState
         {
-            AppUpdating = _storeInstallationPending,
-            AppExiting = _preparingExit,
-            CaptureStarting = _preparingAdvancedCapture,
-            Countdown = _overlay?.IsCountingDown == true,
-            ScrollingCapture = _scrollCancellation is not null,
-            RecordingActive = _recorder?.HasRecordingSession == true,
+            AppUpdating = now.HasFlag(AppActivity.HeldForInstallation),
+            AppExiting = now.HasFlag(AppActivity.PreparingExit),
+            CaptureStarting = now.HasFlag(AppActivity.TakingFrame),
+            Countdown = now.HasFlag(AppActivity.Countdown),
+            ScrollingCapture = now.HasFlag(AppActivity.ScrollingCapture),
+            RecordingActive = now.HasFlag(AppActivity.RecordingSession),
             RecordingCanCaptureStill = _recorder?.CanCaptureStill == true,
         };
         return CaptureEditorRegistry.WithEditors(_overlay?.WithSession(state) ?? state);
@@ -52,10 +55,12 @@ public partial class App
     /// <summary>
     /// True when a still capture may start; otherwise the user is shown why it did not. A capture
     /// editor whose save finishes out of sight is waited for first: the user already sees it closed.
+    /// So is the save of the capture just made, which would otherwise swallow the command.
     /// </summary>
     private async Task<bool> GuardStillCaptureAsync(GlobalHotkeyCommand command)
     {
         await WaitForEditorFinishedAsync();
+        if (!await WaitForCaptureSavedAsync()) return false;
         CaptureBlock block = CheckStillCapture(command);
         if (block == CaptureBlock.None) return true;
         ReportCaptureBlock(block, CaptureCommandTitle(command) ?? "MyCapture");
@@ -67,6 +72,21 @@ public partial class App
     /// finishes; then once the editor has closed, or has come back because the save failed.
     /// </summary>
     private Task WaitForEditorFinishedAsync() => _overlay?.WaitForEditorFinishedAsync() ?? Task.CompletedTask;
+
+    /// <summary>
+    /// Takes the one place behind the capture being saved, as the region command does, and completes
+    /// with whether the command goes on: not when the save failed (its recovery is the answer), when
+    /// Esc gave the command up, or when the app is leaving. Completes at once with nothing to wait for,
+    /// or with another command already in that place.
+    /// </summary>
+    private async Task<bool> WaitForCaptureSavedAsync()
+    {
+        if (_preparingExit || _storeInstallationPending || _overlay is not { IsPersistingSelection: true } overlay
+            || overlay.QueueAfterPersistence() is not { } saved) return true;
+        DismissPendingReceiptForQueuedRegion();
+        using var escape = ScrollCaptureEscape.TryClaim(_services?.GetService<NativeMessageWindow>(), overlay.CancelQueuedRegion);
+        return await saved && !_preparingExit && !Dispatcher.HasShutdownStarted;
+    }
 
     private bool CanSwitchToRecording()
     {
@@ -113,6 +133,9 @@ public partial class App
         {
             switch (block)
             {
+                case CaptureBlock.CaptureStarting when _series is not null:
+                    ShowCommandNotice(mode, UiText.Get("CaptureBlocked_Series"));
+                    return;
                 case CaptureBlock.None:
                 case CaptureBlock.CaptureStarting:
                 case CaptureBlock.EditorOpening:

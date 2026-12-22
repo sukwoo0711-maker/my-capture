@@ -37,6 +37,10 @@ public sealed class SetupStrings
     public string Finish => Text("마침", "Finish");
     public string Close => Text("닫기", "Close");
     public string Launch => Text("MyCapture 실행", "Launch MyCapture");
+    public string Cancel => Text("취소", "Cancel");
+    public string ForceClose => Text("강제 종료", "Force close");
+    public string AppStillRunning => Text("MyCapture가 아직 종료되지 않았습니다. 저장 여부를 묻는 창이 있으면 먼저 답하십시오. 강제로 종료하면 저장하지 않은 내용을 잃을 수 있습니다.",
+        "MyCapture has not closed yet. If it asks whether to save, answer that first. Force closing it can lose unsaved work.");
     public string OpenLog => Text("로그 열기", "Open log");
     public string Files(int done, int total) => Text("파일 복사 중 (" + done + "/" + total + ")", "Copying files (" + done + "/" + total + ")");
     public string Stage(SetupStage stage)
@@ -66,8 +70,8 @@ public sealed class SetupStrings
             case ExitCodes.Architecture: return Text("PC의 시스템 종류에 맞는 32비트 또는 64비트 설치 파일을 사용하십시오.", "Use the 32-bit or 64-bit installer that matches this PC.");
             case ExitCodes.UnsafePath: return Text("설치 폴더에 접근할 수 없습니다. 폴더 위치와 접근 권한을 확인하십시오.", "The installation folder is unavailable. Check its location and your access permissions.");
             case ExitCodes.Disk: return Text("디스크 여유 공간을 확인한 뒤 다시 실행하십시오.", "Check the available disk space, then run setup again.");
-            case ExitCodes.Integrity: return Text("설치 파일이 손상되었거나 누락되었습니다. 다시 다운로드하십시오.", "Setup files are damaged or missing. Download the installer again.");
-            case ExitCodes.ProcessStop: return Text("실행 중인 다른 MyCapture를 트레이 메뉴에서 종료한 뒤 다시 실행하십시오.", "Exit other running copies of MyCapture from the tray menu, then run setup again.");
+            case ExitCodes.Integrity: return Text("설치 파일이 손상되었거나 누락되었습니다. 다시 내려받으십시오.", "Setup files are damaged or missing. Download the installer again.");
+            case ExitCodes.ProcessStop: return Text("실행 중인 MyCapture를 트레이 메뉴에서 종료한 뒤 다시 실행하십시오.", "Exit MyCapture from the tray menu, then run setup again.");
             case ExitCodes.Staging: return Text("파일을 복사하지 못했습니다. 디스크 공간과 폴더 접근 권한을 확인하십시오.", "Files could not be copied. Check disk space and folder access permissions.");
             case ExitCodes.Commit: return Text("설치 파일을 교체하지 못했습니다. 로그를 확인한 뒤 다시 실행하십시오.", "Installed files could not be replaced. Check the log, then run setup again.");
             case ExitCodes.Concurrent: case ExitCodes.UninstallConcurrent: return Text("다른 설치 또는 제거 작업이 끝난 뒤 다시 실행하십시오.", "Wait for the other setup or uninstall operation to finish, then try again.");

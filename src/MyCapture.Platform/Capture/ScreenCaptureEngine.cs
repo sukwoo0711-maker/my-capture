@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Extensions.Logging;
+using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
 using MyCapture.Platform.Display;
 using MyCapture.Platform.Interop;
@@ -28,6 +29,23 @@ public sealed record FrozenFrame(
     MonitorInfo? Monitor,
     double ElapsedMilliseconds)
 {
+    /// <summary>The mouse pointer when the frame was taken; null when none was visible or it was not kept.</summary>
+    public CapturedCursor? Cursor { get; init; }
+
+    /// <summary>Whether the bitmap shows <see cref="Cursor"/>.</summary>
+    public bool ShowsCursor { get; init; }
+
+    /// <summary>The memory the screen was drawn into, kept only by a grab that is about to be shown.</summary>
+    public FrameSection? Section { private get; init; }
+
+    /// <summary>Hands that memory over once; null when it was not kept or somebody has it already.</summary>
+    public FrameSection? TakeSection() => Section is { } kept && kept.TryTake() ? kept : null;
+
+    /// <summary>The same moment with the pointer in the picture if it was out of it, and the other way round.</summary>
+    public FrozenFrame WithCursorToggled() => Cursor is { } cursor
+        ? this with { Bitmap = cursor.Apply(Bitmap, !ShowsCursor), ShowsCursor = !ShowsCursor, Section = null }
+        : throw new InvalidOperationException("The frame holds no pointer.");
+
     public int PixelWidth => Bitmap.PixelWidth;
 
     public int PixelHeight => Bitmap.PixelHeight;
@@ -75,6 +93,12 @@ public sealed record FrozenFrame(
 /// code.
 /// </para>
 /// <para>
+/// A display in HDR mode is the exception to "GDI only": its 8-bit GDI picture cannot hold what
+/// the display shows, so a still capture reads that display once more in scRGB through Desktop
+/// Duplication and writes the converted pixels over the GDI copy (<see cref="HdrStillCapture"/>).
+/// Displays without HDR, recording, and any HDR read that fails or is late keep the GDI copy.
+/// </para>
+/// <para>
 /// Every returned bitmap is frozen. The capture overlay is created after the frame is
 /// acquired and the frame is handed across threads to be encoded; an unfrozen
 /// <see cref="BitmapSource"/> would be bound to the acquiring thread and throw on
@@ -85,12 +109,45 @@ public sealed class ScreenCaptureEngine
 {
     private static readonly IntPtr HgdiError = new(-1);
 
+    // Read once: the switch is a diagnostic for a whole run, and the capture path stays free of it.
+    private static readonly HdrCaptureMode EnvironmentHdrMode = HdrCaptureModeSelection.FromEnvironment();
+
     private readonly ILogger<ScreenCaptureEngine> _log;
+    private int _hdrReadLogged;
+    private int _hdrProblemLogged;
 
     public ScreenCaptureEngine(ILogger<ScreenCaptureEngine> log)
     {
         _log = log ?? throw new ArgumentNullException(nameof(log));
     }
+
+    /// <summary>
+    /// Diagnostic override of the HDR correction for this engine; <see langword="null"/> follows
+    /// <see cref="HdrCaptureModeSelection.EnvironmentVariable"/>, which defaults to
+    /// <see cref="HdrCaptureMode.Auto"/>.
+    /// </summary>
+    public HdrCaptureMode? HdrMode { get; set; }
+
+    /// <summary>
+    /// Treatment of pixels brighter than SDR white. Captures use the default; diagnostics set the
+    /// soft knee to render the comparison picture.
+    /// </summary>
+    public HdrToneOperator HdrToneOperator { get; set; }
+
+    /// <summary>The D3D device an HDR read keeps for the next one is alive. It is shared by every engine.</summary>
+    public static bool HoldsHdrDevice => HdrDesktopReader.HasKeptDevice;
+
+    /// <summary>
+    /// Releases the D3D device kept between HDR reads now instead of after its idle period; the next
+    /// HDR capture creates one again. Returns false when a read still uses it.
+    /// </summary>
+    public static bool ReleaseHdrDevice() => HdrDesktopReader.ReleaseKeptDevice();
+
+    /// <summary>
+    /// Step timings of the last HDR read that ended after its capture had stopped waiting for it,
+    /// returned once; <see langword="null"/> when there is none. Diagnostic: they show which step was slow.
+    /// </summary>
+    public static IReadOnlyList<HdrOutputRead>? TakeLateHdrRead() => HdrDesktopReader.TakeLateRead();
 
     private static bool IsInvalidGdiHandle(IntPtr handle) =>
         handle == IntPtr.Zero || handle == HgdiError;
@@ -105,6 +162,9 @@ public sealed class ScreenCaptureEngine
     /// first 3440x1440 capture take 827ms while subsequent captures took 21-51ms.
     /// A one-pixel capture performs the same initialisation without allocating a
     /// full frame, and is started in the background as soon as the tray app launches.
+    /// A display in HDR mode gets a one-pixel capture of its own, so the D3D device and the
+    /// conversion table its captures need exist before the first hotkey; a system without
+    /// HDR pays one more display-configuration query here and nothing else.
     /// </remarks>
     public double Prewarm()
     {
@@ -113,6 +173,25 @@ public sealed class ScreenCaptureEngine
         _ = CaptureRegion(
             new RectD(monitor.Bounds.Left, monitor.Bounds.Top, 1, 1),
             includeCursor: false);
+        if ((HdrMode ?? EnvironmentHdrMode) == HdrCaptureMode.Auto)
+        {
+            foreach (HdrDisplayState display in HdrDisplayDetector.Detect())
+            {
+                if (!display.IsHdrActive || string.Equals(display.DeviceName, monitor.DeviceName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                foreach (MonitorInfo other in MonitorEnumerator.GetAll())
+                {
+                    if (string.Equals(other.DeviceName, display.DeviceName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _ = CaptureRegion(new RectD(other.Bounds.Left, other.Bounds.Top, 1, 1), includeCursor: false);
+                    }
+                }
+            }
+        }
+
         stopwatch.Stop();
 
         _log.LogDebug("Capture pipeline prewarmed in {Elapsed:0.0}ms", stopwatch.Elapsed.TotalMilliseconds);
@@ -144,26 +223,51 @@ public sealed class ScreenCaptureEngine
     /// <remarks>
     /// Used by free-region selection, recording, pin and scrolling features. The bitmap is a
     /// physical-pixel plane, so mixed-DPI monitors remain unscaled and a selection can cross
-    /// their boundary without being split or clipped.
+    /// their boundary without being split or clipped. The pointer is kept with the frame either
+    /// way: the selector can put it into the picture or take it out.
     /// </remarks>
-    public FrozenFrame CaptureVirtualDesktop(bool includeCursor)
+    public FrozenFrame CaptureVirtualDesktop(bool includeCursor) => CaptureVirtualDesktop(includeCursor, forDisplay: false);
+
+    /// <summary>
+    /// The same grab for a selector that shows it: the frame also keeps the memory it was drawn into
+    /// (<see cref="FrozenFrame.TakeSection"/>), and whoever asked for it frees that memory.
+    /// </summary>
+    public FrozenFrame CaptureVirtualDesktopForDisplay(bool includeCursor) =>
+        CaptureVirtualDesktop(includeCursor, forDisplay: true);
+
+    private FrozenFrame CaptureVirtualDesktop(bool includeCursor, bool forDisplay)
     {
         var stopwatch = Stopwatch.StartNew();
         RectD bounds = MonitorEnumerator.GetVirtualDesktopBounds();
-        BitmapSource bitmap = CaptureRegion(bounds, includeCursor);
+        BitmapSource bitmap = CaptureRegionToDibSection(bounds, includeCursor, keepCursor: true, out CapturedCursor? cursor,
+                forDisplay, out FrameSection? section, out _)
+            ?? CaptureRegionCore(bounds, includeCursor, ToBitmapSource);
         stopwatch.Stop();
 
-        return new FrozenFrame(bitmap, bounds, null, stopwatch.Elapsed.TotalMilliseconds);
+        return new FrozenFrame(bitmap, bounds, null, stopwatch.Elapsed.TotalMilliseconds)
+        {
+            Cursor = cursor, ShowsCursor = includeCursor, Section = section,
+        };
     }
 
     /// <summary>
     /// Captures an arbitrary virtual-desktop rectangle.
     /// </summary>
-    public BitmapSource CaptureRegion(RectD screenBounds, bool includeCursor)
+    public BitmapSource CaptureRegion(RectD screenBounds, bool includeCursor) =>
+        CaptureRegion(screenBounds, includeCursor, out _);
+
+    /// <summary>
+    /// Captures an arbitrary virtual-desktop rectangle and reports what the HDR correction did.
+    /// </summary>
+    /// <param name="hdr">
+    /// <see langword="null"/> when the capture touched no display that needed the correction, which
+    /// is every capture on a system without HDR.
+    /// </param>
+    public BitmapSource CaptureRegion(RectD screenBounds, bool includeCursor, out HdrCaptureReport? hdr)
     {
         // BitBlt straight into a DIB section: its memory already holds top-down BGRX rows, so the
         // frame is copied once into the frozen bitmap instead of read back with GetDIBits first.
-        return CaptureRegionToDibSection(screenBounds, includeCursor)
+        return CaptureRegionToDibSection(screenBounds, includeCursor, keepCursor: false, out _, keepSection: false, out _, out hdr)
             ?? CaptureRegionCore(screenBounds, includeCursor, ToBitmapSource);
     }
 
@@ -171,8 +275,12 @@ public sealed class ScreenCaptureEngine
     /// The still-capture path. Returns null only when GDI cannot create the DIB section, and the
     /// caller then uses the compatible-bitmap readback.
     /// </summary>
-    private BitmapSource? CaptureRegionToDibSection(RectD screenBounds, bool includeCursor)
+    private BitmapSource? CaptureRegionToDibSection(RectD screenBounds, bool includeCursor, bool keepCursor,
+        out CapturedCursor? cursor, bool keepSection, out FrameSection? kept, out HdrCaptureReport? hdr)
     {
+        cursor = null;
+        kept = null;
+        hdr = null;
         RectD pixels = screenBounds.ToPixelBounds();
         int width = Math.Max(1, (int)pixels.Width);
         int height = Math.Max(1, (int)pixels.Height);
@@ -221,14 +329,28 @@ public sealed class ScreenCaptureEngine
                     $"BitBlt failed with Win32 error {Marshal.GetLastWin32Error()}.");
             }
 
-            if (includeCursor)
+            // Before the cursor, which is drawn over the corrected pixels as it is over the others.
+            hdr = CorrectHdrDisplays(bits, width, height, originX, originY);
+
+            if (keepCursor)
+            {
+                cursor = DrawAndKeepCursor(memoryDc, bits, stride, originX, originY, width, height, includeCursor);
+            }
+            else if (includeCursor)
             {
                 DrawCursor(memoryDc, originX, originY, width, height);
             }
 
             // GDI batches per thread; the section memory is complete only after a flush.
             _ = NativeMethods.GdiFlush();
-            return FromTopDownBgrx(bits, width, height);
+            BitmapSource bitmap = FromTopDownBgrx(bits, width, height);
+            if (keepSection)
+            {
+                kept = new FrameSection(section, bits, width, height);
+                section = IntPtr.Zero;
+            }
+
+            return bitmap;
         }
         finally
         {
@@ -248,6 +370,79 @@ public sealed class ScreenCaptureEngine
             }
 
             NativeMethods.ReleaseDC(desktopWindow, screenDc);
+        }
+    }
+
+    /// <summary>
+    /// Writes the converted scRGB read of HDR displays over their part of the GDI copy. Never
+    /// throws: whatever goes wrong, the section still holds the GDI copy and the capture goes on.
+    /// </summary>
+    private HdrCaptureReport? CorrectHdrDisplays(IntPtr bits, int width, int height, int originX, int originY)
+    {
+        HdrCaptureMode mode = HdrMode ?? EnvironmentHdrMode;
+        if (mode == HdrCaptureMode.Off)
+        {
+            return null;
+        }
+
+        try
+        {
+            HdrCaptureReport? report = HdrStillCapture.Apply(bits, width, height, originX, originY, mode, HdrToneOperator);
+            if (report is not null)
+            {
+                LogHdrReport(report);
+            }
+
+            return report;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (Interlocked.Exchange(ref _hdrProblemLogged, 1) == 0)
+            {
+                _log.LogWarning(ex, "HDR colour correction failed; the capture keeps the GDI copy");
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>The first corrected capture and the first failed or late read are logged; later ones only at debug level.</summary>
+    private void LogHdrReport(HdrCaptureReport report)
+    {
+        foreach (HdrOutputRead output in report.Outputs)
+        {
+            if (output.Applied)
+            {
+                if (Interlocked.Exchange(ref _hdrReadLogged, 1) == 0)
+                {
+                    _log.LogInformation(
+                        "HDR display {Device} read in scRGB and converted (SDR white {WhiteNits:0} nits, read {ReadMs:0.0}ms)",
+                        output.DeviceName, output.SdrWhiteNits, report.ReadMs);
+                }
+            }
+            else if (output.Outcome is HdrReadOutcome.Failed or HdrReadOutcome.TimedOut
+                && Interlocked.Exchange(ref _hdrProblemLogged, 1) == 0)
+            {
+                _log.LogWarning(
+                    "HDR display {Device} kept the GDI copy: {Reason} (waited {ReadMs:0.0}ms)",
+                    output.DeviceName, output.Detail, report.ReadMs);
+            }
+            else
+            {
+                _log.LogDebug("HDR display {Device} kept the GDI copy: {Reason}", output.DeviceName, output.Detail);
+            }
+        }
+
+        // A read that was too late for its capture still ended; its timings name the slow step.
+        if (HdrDesktopReader.TakeLateRead() is { } late)
+        {
+            foreach (HdrOutputRead output in late)
+            {
+                _log.LogInformation(
+                    "An HDR read of {Device} ended after its capture stopped waiting ({Outcome}): output {FindMs:0.0}ms, device {DeviceMs:0.0}ms, duplicate {DuplicateMs:0.0}ms, frame {FrameMs:0.0}ms, copy {CopyMs:0.0}ms, convert {ConvertMs:0.0}ms",
+                    output.DeviceName, output.Outcome, output.FindOutputMs, output.DeviceMs, output.DuplicateMs,
+                    output.AcquireMs, output.CopyMs, output.ConvertMs);
+            }
         }
     }
 
@@ -537,6 +732,10 @@ public sealed class ScreenCaptureEngine
         int w = Math.Max(1, (int)clamped.Width);
         int h = Math.Max(1, (int)clamped.Height);
 
+        // The whole frame is already one picture of exactly these pixels.
+        if (w == frame.PixelWidth && h == frame.PixelHeight && frame.Bitmap is CachedBitmap { IsFrozen: true })
+            return frame.Bitmap;
+
         var cropped = new CroppedBitmap(frame.Bitmap, new Int32Rect(x, y, w, h));
         // CroppedBitmap retains its Source, including every unselected desktop pixel.
         // Materialize only the selection so a small pin cannot keep an entire desktop alive.
@@ -549,7 +748,34 @@ public sealed class ScreenCaptureEngine
         return detached;
     }
 
-    private void DrawCursor(IntPtr targetDc, int originX, int originY, int width, int height)
+    /// <summary>
+    /// Draws the pointer into the section and keeps its spot with and without it. A picture that must not
+    /// show it gets its own pixels back.
+    /// </summary>
+    private CapturedCursor? DrawAndKeepCursor(IntPtr sectionDc, IntPtr bits, int stride, int originX, int originY,
+        int width, int height, bool include)
+    {
+        Int32Rect spot = default;
+        byte[]? hidden = null;
+        DrawCursor(sectionDc, originX, originY, width, height, drawing: area =>
+        {
+            int left = Math.Max(0, area.X), top = Math.Max(0, area.Y);
+            int right = Math.Min(width, area.X + area.Width), bottom = Math.Min(height, area.Y + area.Height);
+            if (right <= left || bottom <= top) return;
+            spot = new Int32Rect(left, top, right - left, bottom - top);
+            _ = NativeMethods.GdiFlush();
+            hidden = CapturedCursor.Read(bits, stride, spot);
+        });
+        if (hidden is null) return null;
+        _ = NativeMethods.GdiFlush();
+        byte[] shown = CapturedCursor.Read(bits, stride, spot);
+        if (!include) CapturedCursor.Write(bits, stride, spot, hidden);
+        return new CapturedCursor(spot, shown, hidden);
+    }
+
+    /// <param name="drawing">Told where the pointer is about to be drawn, in target pixels.</param>
+    private void DrawCursor(IntPtr targetDc, int originX, int originY, int width, int height,
+        Action<Int32Rect>? drawing = null)
     {
         var info = new NativeMethods.CURSORINFO
         {
@@ -576,6 +802,7 @@ public sealed class ScreenCaptureEngine
                 return;
             }
 
+            Size size = drawing is null ? default : ReadCursorSize(iconInfo);
             // Bitmaps returned by GetIconInfo are caller-owned.
             if (iconInfo.hbmMask != IntPtr.Zero)
             {
@@ -597,6 +824,7 @@ public sealed class ScreenCaptureEngine
                 return;
             }
 
+            drawing?.Invoke(new Int32Rect(drawX, drawY, (int)size.Width, (int)size.Height));
             NativeMethods.DrawIconEx(
                 targetDc, drawX, drawY, cursor, 0, 0, 0, IntPtr.Zero, NativeMethods.DI_NORMAL);
         }
@@ -609,6 +837,17 @@ public sealed class ScreenCaptureEngine
         {
             NativeMethods.DestroyIcon(cursor);
         }
+    }
+
+    /// <summary>The pixels <c>DrawIconEx</c> covers for a cursor at its own size.</summary>
+    private static Size ReadCursorSize(NativeMethods.ICONINFO icon)
+    {
+        bool color = icon.hbmColor != IntPtr.Zero;
+        // A cursor without a colour bitmap stacks its two masks in one of twice the height.
+        return NativeMethods.GetObject(color ? icon.hbmColor : icon.hbmMask, Marshal.SizeOf<NativeMethods.BITMAP>(),
+            out NativeMethods.BITMAP bitmap) == 0
+            ? default
+            : new Size(bitmap.bmWidth, color ? bitmap.bmHeight : bitmap.bmHeight / 2);
     }
 
     /// <summary>

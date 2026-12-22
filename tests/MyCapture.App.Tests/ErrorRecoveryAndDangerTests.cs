@@ -65,7 +65,7 @@ public sealed class ErrorRecoveryAndDangerTests
             Assert.Equal(path, UserFacingError.FindPath(error));
             Assert.Equal(folder, ThemedDialog.SaveLocationFor(error));
         }
-        finally { global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(folder, recursive: true); }
+        finally { global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(folder, recursive: true); }
     }
 
     [Fact]
@@ -82,7 +82,7 @@ public sealed class ErrorRecoveryAndDangerTests
             Assert.Null(ThemedDialog.SaveLocationFor(new IOException("x"), Path.Combine(folder, "missing", "a.png")));
             Assert.Null(ThemedDialog.SaveLocationFor(new IOException("no path")));
         }
-        finally { global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(folder, recursive: true); }
+        finally { global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(folder, recursive: true); }
     }
 
     [Theory]
@@ -126,7 +126,7 @@ public sealed class ErrorRecoveryAndDangerTests
         finally
         {
             ThemedDialog.OpenFolder = previous;
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(folder, recursive: true);
+            global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(folder, recursive: true);
         }
     });
 
@@ -228,8 +228,7 @@ public sealed class ErrorRecoveryAndDangerTests
         SaveEvidence(recycle, $"delete-confirm-{language}");
         recycle.Close();
 
-        var permanent = new ThemedDialog(UiText.Format("LibrarySelection_RecycleUnavailableMessage", 2), UiText.Get("LibrarySelection_RecycleUnavailableTitle"),
-            MessageBoxButton.OKCancel, MessageBoxResult.Cancel, okLabel: UiText.Get("LibrarySelection_PermanentDelete"), destructive: true);
+        ThemedDialog permanent = LibraryPermanentDeletion.CreatePermanentConfirmation(2);
         Show(permanent);
         Assert.Same(permanent.FindResource("Button.Danger"), ActionButtons(permanent)[0].Style);
         Assert.Same(permanent.FindResource("Button.Secondary"), ActionButtons(permanent)[1].Style);

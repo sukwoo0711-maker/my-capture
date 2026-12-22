@@ -13,6 +13,9 @@ internal static class CaptureSelectionProvenance
     internal static Task<CaptureProvenance>? Pending(CaptureSelectionCompletedEventArgs selection) =>
         selection.PendingSource is { } pending ? ResolveAsync(pending, Current(selection)) : null;
 
+    internal static Task<CaptureProvenance>? Pending(CaptureRegionSource region) =>
+        region.Late is { } late ? ResolveAsync(late, FromSource(region.Current)) : null;
+
     private static async Task<CaptureProvenance> ResolveAsync(Task<CaptureSelectionSource> pending, CaptureProvenance fallback)
     {
         try

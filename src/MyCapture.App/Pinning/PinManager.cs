@@ -23,6 +23,9 @@ internal enum PasteResult
     Pinned,
     NoSupportedContent,
     ClipboardBusy,
+
+    /// <summary>The key was pressed again while this copy's pin was opening; there is nothing else to pin.</summary>
+    AlreadyPinned,
 }
 
 /// <summary>
@@ -49,10 +52,10 @@ internal enum PasteResult
 /// Every pin that closes (Esc, Delete, double-click, its menu, or close all) is remembered
 /// in a <see cref="ClosedPinHistory{T}"/> bounded by
 /// <see cref="PinSettings.ClosedWindowRestoreLimit"/> and a byte budget, and
-/// <see cref="RestoreLastClosedAsync"/> reopens the newest one with its original content and last
-/// placement. Hiding with Shift+F3 is not a close and is never recorded. The history is
-/// memory-only and is discarded when the app exits. The separate opt-in session store saves
-/// only pins that are still open, to reopen them at the next launch.
+/// <see cref="RestoreLastClosedAsync"/> reopens the newest one, or every pin one "Close all" closed,
+/// with its original content and last placement. Hiding with Shift+F3 is not a close and is never
+/// recorded. The history is memory-only and is discarded when the app exits. The separate opt-in session
+/// store saves only pins that are still open, to reopen them at the next launch.
 /// </para>
 /// </remarks>
 internal sealed partial class PinManager
@@ -273,6 +276,12 @@ internal sealed partial class PinManager
     /// </summary>
     internal TimeSpan SpreadsheetViewWait { get; set; } = ExcelSelectionReader.Budget;
 
+    /// <summary>
+    /// Finds where a pasted copy came from. Null (only a copy of this application's own has a source) until the app
+    /// shell sets it; tests set one with stand-ins.
+    /// </summary>
+    internal PinCopySource? CopySource { get; set; }
+
     /// <summary>Open pins in opening order, newest first, including hidden pins.</summary>
     internal IReadOnlyList<PinWindow> SnapshotOpenPinWindows()
     {
@@ -306,15 +315,7 @@ internal sealed partial class PinManager
             .ThenBy(pin => _openedOrders[pin])
             .Select((pin, index) => (Pin: pin, Order: (long)index + 1))
             .ToDictionary(item => item.Pin, item => item.Order);
-        Dictionary<IntPtr, PinWindow> byHandle = _pins.Where(pin => pin.Handle != IntPtr.Zero)
-            .ToDictionary(pin => pin.Handle);
-        IntPtr[] handles = byHandle.Keys.ToArray();
-        IReadOnlyList<IntPtr> order = ReadPinOrderForTest?.Invoke(handles) ?? PinWindowOrder.BottomToTop(handles);
-        var ordered = new List<PinWindow>(_pins.Count);
-        foreach (IntPtr handle in order)
-            if (byHandle.Remove(handle, out PinWindow? pin)) ordered.Add(pin);
-        ordered.InsertRange(0, _pins.Where(pin => pin.Handle == IntPtr.Zero || byHandle.ContainsKey(pin.Handle)));
-        return ordered.Select(pin => new ClosedPin(
+        return OpenPinsBottomToTop().Select(pin => new ClosedPin(
             pin.PinnedContent,
             pin.TranslationSourceView.Width,
             pin.TranslationSourceView.Height,
@@ -324,6 +325,19 @@ internal sealed partial class PinManager
             openingAge[pin], IsCollapsed: pin.State.IsCollapsed,
             CollapsedOpacity: pin.State.IsCollapsed ? pin.State.Opacity : null,
             IsClickThrough: pin.State.IsClickThrough, GroupId: pin.GroupId)).ToArray();
+    }
+
+    private List<PinWindow> OpenPinsBottomToTop()
+    {
+        Dictionary<IntPtr, PinWindow> byHandle = _pins.Where(pin => pin.Handle != IntPtr.Zero)
+            .ToDictionary(pin => pin.Handle);
+        IntPtr[] handles = byHandle.Keys.ToArray();
+        IReadOnlyList<IntPtr> order = ReadPinOrderForTest?.Invoke(handles) ?? PinWindowOrder.BottomToTop(handles);
+        var ordered = new List<PinWindow>(_pins.Count);
+        foreach (IntPtr handle in order)
+            if (byHandle.Remove(handle, out PinWindow? pin)) ordered.Add(pin);
+        ordered.InsertRange(0, _pins.Where(pin => pin.Handle == IntPtr.Zero || byHandle.ContainsKey(pin.Handle)));
+        return ordered;
     }
 
     /// <summary>Number of open pins.</summary>
@@ -374,11 +388,16 @@ internal sealed partial class PinManager
     /// <summary>
     /// Reads supported clipboard content and, if present, opens a new independent pin for it.
     /// </summary>
-    internal async Task<PasteResult> PasteFromClipboardAsync(Func<Task<ClipboardImageReader.PinReadAttempt>>? readClipboard = null)
+    /// <param name="pressedWhileOpening">The key was pressed while the last pin was opening (<see cref="PinPasteQueue"/>).</param>
+    internal async Task<PasteResult> PasteFromClipboardAsync(Func<Task<ClipboardImageReader.PinReadAttempt>>? readClipboard = null,
+        bool pressedWhileOpening = false)
     {
         long sheetViewStarted = Stopwatch.GetTimestamp();
         Task<SpreadsheetSelectionView?>? sheetView = StartSpreadsheetViewRead();
-        ClipboardImageReader.PinReadAttempt read = await (readClipboard ?? ClipboardImageReader.ReadPinAsync)();
+        ClipboardCopyOrigin? origin = CopySource?.FindOrigin();
+        if (!await HasAnotherCopyAsync(sheetViewStarted) && pressedWhileOpening) return PasteResult.AlreadyPinned;
+        ClipboardImageReader.PinReadAttempt read =
+            await ReadLatestCopyAsync(readClipboard ?? ClipboardImageReader.ReadPinAsync, sheetViewStarted);
 
         switch (read.Outcome.Status)
         {
@@ -390,8 +409,8 @@ internal sealed partial class PinManager
                         : null;
                 // Waiting for the view may resume on a pool thread; windows open on the manager's thread.
                 if (!_dispatcher.CheckAccess())
-                    return await _dispatcher.InvokeAsync(() => OpenPastedPin(read, view));
-                return OpenPastedPin(read, view);
+                    return await _dispatcher.InvokeAsync(() => OpenPastedPin(read, view, origin));
+                return OpenPastedPin(read, view, origin);
 
             case ClipboardImageStatus.Busy:
                 _log.LogInformation("Paste-to-screen: clipboard was busy");
@@ -403,9 +422,12 @@ internal sealed partial class PinManager
         }
     }
 
-    private PasteResult OpenPastedPin(ClipboardImageReader.PinReadAttempt read, SpreadsheetSelectionView? view)
+    private PasteResult OpenPastedPin(ClipboardImageReader.PinReadAttempt read, SpreadsheetSelectionView? view,
+        ClipboardCopyOrigin? origin)
     {
-        PinWindow clipboardPin = OpenPin(read.Content!, activate: false, spreadsheetView: view);
+        PinContent content = CopySource?.Attach(read, origin) ?? read.Content!;
+        PinWindow clipboardPin = OpenPin(content, activate: false, spreadsheetView: view);
+        _pasted = (read.ClipboardSequence, clipboardPin.PracticeId);
         PracticeSignals.Publish(new(PracticeEventKind.PinOpened, Guid.Empty, LogicalPinId: clipboardPin.LogicalPracticeId,
             WindowPinId: clipboardPin.PracticeId, ClipboardSequence: read.ClipboardSequence));
         return PasteResult.Pinned;
@@ -452,14 +474,15 @@ internal sealed partial class PinManager
     }
 
     /// <summary>Places the captured pixels back at their physical screen origin, at 100%.</summary>
+    /// <param name="pendingProvenance">The source while it is still being read; the pin takes it once read.</param>
     internal PinWindow PinImageAtRegion(BitmapSource image, CaptureProvenance provenance, RectD region, PinCaptureLink? link = null,
-        RegionHistoryEntry? source = null)
+        RegionHistoryEntry? source = null, Task<CaptureProvenance>? pendingProvenance = null)
     {
         MonitorInfo monitor = MonitorWindowPlacement.MonitorFor(
             ReadRestoreMonitorsForTest?.Invoke() ?? MonitorEnumerator.GetAll(), region)
             ?? ReadPlacementMonitorForTest?.Invoke() ?? MonitorEnumerator.GetFromCursor();
-        return OpenPin(PinContent.FromImage(image, provenance: provenance) with { CaptureLink = link }, activate: true,
-            screenOrigin: region, captureMonitor: monitor,
+        return OpenPin(PinContent.FromImage(image, provenance: provenance) with { CaptureLink = link, PendingProvenance = pendingProvenance },
+            activate: true, screenOrigin: region, captureMonitor: monitor,
             refreshTarget: source is not null && CaptureOriginalArea is not null && source.ScreenRegion == region
                 && region.Width == image.PixelWidth && region.Height == image.PixelHeight
                 ? new PinRefreshTarget(this, source) : null);
@@ -525,7 +548,7 @@ internal sealed partial class PinManager
             settings.ZoomStep);
 
         var pin = new PinWindow(content, state, placement.Left, placement.Top, _settings, dragInput: CreateDragInputForTest?.Invoke(), recognizeSelection: RecognizeSelection,
-            refreshTarget: refreshTarget);
+            refreshTarget: refreshTarget, monitorScale: scale, deferMenu: true);
         TryUseNativeHost(pin, content, settings, state,
             screenOrigin?.Left ?? placement.Left * scale, screenOrigin?.Top ?? placement.Top * scale, scale);
         if (screenOrigin is { } origin)
@@ -566,13 +589,14 @@ internal sealed partial class PinManager
     /// <summary>
     /// Reopens the most recently closed pin with its original content, zoom and opacity, at
     /// its last position, moved into a visible work area only when the display layout no
-    /// longer shows that position.
+    /// longer shows that position. Pins one "Close all" closed come back together.
     /// </summary>
-    /// <returns>The reopened pin, or <see langword="null"/> when nothing can be restored.</returns>
+    /// <returns>The reopened pin (of several, the top one), or <see langword="null"/> when nothing can be restored.</returns>
     internal async Task<PinWindow?> RestoreLastClosedAsync(Guid? expectedPracticeId = null)
     {
         _dispatcher.VerifyAccess();
         if (expectedPracticeId is { } expected && (!_closed.TryPeek(out var candidate) || candidate.LogicalPracticeId != expected)) return null;
+        if (expectedPracticeId is null && ReopenClosedTogether() is { } reopening) return await reopening;
         if (!_closed.TryPop(out EncodedClosedPin? closed))
         {
             _log.LogInformation("Restore closed pin: nothing to restore");
@@ -585,24 +609,7 @@ internal sealed partial class PinManager
         await _restoreGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            EncodedPinContent encoded = await closed.Content.ConfigureAwait(false);
-            var decode = Stopwatch.StartNew();
-            PinContent content = await Task.Run(() => DecodeClosedForTest?.Invoke(encoded) ?? encoded.Decode()).ConfigureAwait(false);
-            decode.Stop();
-            return await _dispatcher.InvokeAsync(() =>
-            {
-                if (generation != _restoreGeneration) return null;
-                var snapshot = new ClosedPin(content, closed.ImageWidthDip, closed.ImageHeightDip,
-                    closed.Zoom, closed.Opacity, closed.Placement, LogicalPracticeId: closed.LogicalPracticeId,
-                    GroupId: closed.GroupId);
-                PinWindow pin = RestorePin(snapshot, activate: true);
-                pin.NotifyPractice(PracticeEventKind.PinRestored);
-                _log.LogInformation(
-                    "Restored a closed {Kind} pin: decode {DecodeMs:0.##} ms, reopen {ReopenMs:0.##} ms, encoded {Bytes} bytes ({Remaining} more restorable)",
-                    encoded.Kind, decode.Elapsed.TotalMilliseconds, total.Elapsed.TotalMilliseconds,
-                    encoded.Png.LongLength, _closed.Count);
-                return pin;
-            });
+            return await ReopenAsync(closed, () => generation == _restoreGeneration, activate: true, total).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -659,9 +666,23 @@ internal sealed partial class PinManager
 
         state.SetCollapsed(closed.IsCollapsed);
         if (closed.IsCollapsed && closed.CollapsedOpacity is { } opacity) state.SetOpacity(opacity);
-        (double leftDip, double topDip, RectD? physical, double scale) = ResolveRestorePosition(closed, state);
-        PinContent content = closed.Content.RenderedAt(scale);
-        var pin = new PinWindow(content, state, leftDip, topDip, _settings, dragInput: CreateDragInputForTest?.Invoke(), recognizeSelection: RecognizeSelection);
+        var (leftDip, topDip, physical, scale, adjusted) = ResolveRestorePosition(closed, state);
+        double rasterScale = PinWindow.ZoomRasterScale(scale, state.Zoom);
+        PinContent content = closed.Content;
+        // Older saved grids ended at the bottom margin. Upgrade only clipped previews once,
+        // including their natural size, before positioning the new window.
+        if (content.TextStyle == PinTextStyle.Grid && content.CanRerender
+            && ClipboardTextRenderer.NeedsTableFooter(content.OriginalText!, closed.ImageHeightDip))
+        {
+            BitmapSource image = ClipboardTextRenderer.Render(content.OriginalText!, true, rasterScale);
+            content = PinContent.FromText(image, content.OriginalText!, true, content.Provenance);
+            state.ReplaceImageSize(content.LayoutWidthDip, content.LayoutHeightDip);
+            (leftDip, topDip, physical, scale, adjusted) = ResolveRestorePosition(closed, state);
+        }
+        else content = content.RenderedAt(rasterScale);
+        var pin = new PinWindow(content, state, leftDip, topDip, _settings, dragInput: CreateDragInputForTest?.Invoke(),
+            recognizeSelection: RecognizeSelection, monitorScale: scale, deferMenu: true);
+        if (adjusted) pin.PreferredPlacement = closed.Placement;
         // A reopened or restored pin goes through the policy again (design 4.4).
         TryUseNativeHost(pin, content, _settings(), state,
             physical?.Left ?? leftDip * scale, physical?.Top ?? topDip * scale, scale);
@@ -710,7 +731,7 @@ internal sealed partial class PinManager
         }
     }
 
-    private (double LeftDip, double TopDip, RectD? Physical, double Scale) ResolveRestorePosition(
+    private (double LeftDip, double TopDip, RectD? Physical, double Scale, bool Adjusted) ResolveRestorePosition(
         ClosedPin closed,
         PinViewState state)
     {
@@ -738,7 +759,9 @@ internal sealed partial class PinManager
                 result.Left / displayScale,
                 result.Top / displayScale,
                 new RectD(result.Left, result.Top, result.Width, result.Height),
-                displayScale);
+                displayScale,
+                result.Adjusted || result.DisplayIndex >= 0 && !string.Equals(
+                    displays[result.DisplayIndex].DeviceName, placement.DeviceName, StringComparison.OrdinalIgnoreCase));
         }
 
         // The pin closed before it had a native window: reopen it centred on the cursor.
@@ -755,7 +778,7 @@ internal sealed partial class PinManager
             work.Top / scale,
             work.Width / scale,
             work.Height / scale);
-        return (left, top, null, scale);
+        return (left, top, null, scale, false);
     }
 
     internal Func<IPinDragInput>? CreateDragInputForTest { get; set; }
@@ -764,7 +787,7 @@ internal sealed partial class PinManager
 
     private void AttachAndShow(PinWindow pin, bool activate, bool landing = true)
     {
-        pin.CloseAllRequested += (_, _) => CloseAll();
+        pin.CloseAllRequested += (_, _) => CloseAllTogether();
         pin.HideRequested += (_, _) => pin.HidePin();
         pin.ShowOnlyRequested += (_, _) => ShowOnlyPin(pin);
         pin.GroupManager = this;
@@ -796,6 +819,8 @@ internal sealed partial class PinManager
         pin.NativeHostFailed += error => LogNativeFailureOnce(error, pin.PinnedContent);
         pin.NativeInteractionEnded += OnPinInteractionEnded;
         AttachTranslation(pin);
+        OpeningStepForProbe?.Invoke("AttachTranslation");
+        if (pin.ContextMenu is null) pin.BuildContextMenu();
 
         _pins.Add(pin);
         _openedOrders.Add(pin, ++_nextOpenedOrder);
@@ -887,7 +912,7 @@ internal sealed partial class PinManager
             state.Opacity,
             pin.ClosedPlacement, pin.LogicalPracticeId, pin.PracticeId, pin.GroupId);
         long initialBytes = cached is not null ? encoding.Result.RetainedBytes : content.EstimatedRetainedBytes;
-        if (_closed.Push(entry, initialBytes))
+        if (_closed.Push(entry, initialBytes, _closingTogether))
         {
             _log.LogInformation("Remembered a closed {Kind} pin ({Count} restorable)", pin.PinnedContent.Kind, _closed.Count);
         }
@@ -1088,8 +1113,9 @@ internal sealed partial class PinManager
     private void CloseAll(bool releaseBuffers)
     {
         _restoreGeneration++;
-        // Copy first: closing raises CloseStarted, which mutates _pins.
-        PinWindow[] leaving = _leaving.ToArray(), open = _pins.ToArray();
+        // Copy first: closing raises CloseStarted, which mutates _pins. Pins closed together leave bottom to top, the
+        // order they come back in.
+        PinWindow[] leaving = _leaving.ToArray(), open = _closingTogether is null ? _pins.ToArray() : OpenPinsBottomToTop().ToArray();
         // One frame, presented by the last visible pin after the others have gone, releases the buffers of
         // every pin this call closes. The presenter's close still starts in its turn, so the history order holds.
         PinWindow? presenter = !releaseBuffers ? null

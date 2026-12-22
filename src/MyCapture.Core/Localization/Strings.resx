@@ -505,7 +505,7 @@
     <comment>src\MyCapture.App\Recording\VideoLayerResourceBudget.cs</comment>
   </data>
   <data name="Text_2D7399F90B4F" xml:space="preserve">
-    <value>쉼표로 구분해 우선순위대로 입력합니다. 예: ko-KR, en-US.</value>
+    <value>첫 번째 언어를 우선하고 두 번째 언어로 보완합니다. Windows 언어 설정에서 언어를 추가한 뒤 MyCapture를 다시 시작하면 목록에 표시됩니다.</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_2D8B0244F4F4" xml:space="preserve">
@@ -565,7 +565,7 @@
     <comment>src\MyCapture.App\Editing\AnnotationEditorControl.cs</comment>
   </data>
   <data name="Text_337B5BC36C27" xml:space="preserve">
-    <value>영역 기록 개수</value>
+    <value>기억할 이전 영역 수</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_338C1B26A06A" xml:space="preserve">
@@ -653,7 +653,7 @@
     <comment>src\MyCapture.Platform\Shell\TrayIconService.cs</comment>
   </data>
   <data name="Text_39B10B03FD99" xml:space="preserve">
-    <value>화면 정합을 확인할 수 없어 검증된 부분까지만 열었습니다.</value>
+    <value>겹치는 부분을 찾지 못해 이어 붙인 부분까지만 열었습니다.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_39E626945336" xml:space="preserve">
@@ -912,6 +912,9 @@
     <value>클립보드에 이미지, 텍스트 또는 표가 없습니다.</value>
     <comment>src\MyCapture.App\App.xaml.cs</comment>
   </data>
+  <data name="Pin_ImageFileFailed" xml:space="preserve">
+    <value>이미지 파일을 열 수 없습니다. 파일이 없거나, 손상되었거나, 너무 크거나, 지원하지 않는 형식입니다.</value>
+  </data>
   <data name="Text_528544494302" xml:space="preserve">
     <value>동영상 저장 중… 라이브러리 등록 준비 중</value>
     <comment>src\MyCapture.App\Recording\RecordingControlWindow.cs</comment>
@@ -925,7 +928,7 @@
     <comment>src\MyCapture.App\Recording\VideoEditorWindow.cs</comment>
   </data>
   <data name="Text_53DCBAF22F42" xml:space="preserve">
-    <value>이미지 편집 창</value>
+    <value>이미지 편집기</value>
     <comment>src\MyCapture.App\Editing\AnnotationEditorWindow.cs</comment>
   </data>
   <data name="Text_541F62E38579" xml:space="preserve">
@@ -1202,6 +1205,15 @@
     <value>인식 결과를 캡처에 저장</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
+  <data name="Settings_StoredTextHint" xml:space="preserve"><value>끄면 캡처의 글자를 저장하지 않으므로 라이브러리에서 글자로 찾을 수 없습니다.</value></data>
+  <data name="Settings_StoredText" xml:space="preserve"><value>저장된 글자</value></data>
+  <data name="Settings_StoredTextCount" xml:space="preserve"><value>캡처 {0:N0}개</value></data>
+  <data name="Settings_StoredTextDelete" xml:space="preserve"><value>글자 삭제</value></data>
+  <data name="Settings_StoredTextDeleteConfirm" xml:space="preserve"><value>캡처 {0:N0}개에 저장된 글자를 삭제하시겠습니까? 삭제하면 이 캡처를 글자로 찾을 수 없습니다.</value></data>
+  <data name="Settings_StoredTextKeep" xml:space="preserve"><value>유지</value></data>
+  <data name="Settings_StoredTextDeleting" xml:space="preserve"><value>삭제하는 중</value></data>
+  <data name="Settings_StoredTextDeleted" xml:space="preserve"><value>저장된 글자 삭제됨</value></data>
+  <data name="Settings_StoredTextDeleteFailed" xml:space="preserve"><value>일부 캡처의 글자를 삭제하지 못했습니다.</value></data>
   <data name="Text_69D1C5307298" xml:space="preserve">
     <value>축소</value>
     <comment>src\MyCapture.App\Recording\VideoEditorWindow.cs</comment>
@@ -1281,7 +1293,7 @@
     <comment>src\MyCapture.App\App.xaml.cs</comment>
   </data>
   <data name="Text_6F025107D313" xml:space="preserve">
-    <value>반복할 이전 영역이 없습니다.</value>
+    <value>다시 캡처할 이전 영역이 없습니다.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_6F1D1FE90E37" xml:space="preserve">
@@ -1329,6 +1341,8 @@
     <value>파일명 패턴</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
+  <data name="Settings_FileNamePreview" xml:space="preserve"><value>결과: {0}</value></data>
+  <data name="Settings_FileNamePreviewTitle" xml:space="preserve"><value>창 제목</value></data>
   <data name="Text_7245B7D87A08" xml:space="preserve">
     <value>다시 인식</value>
     <comment>src\MyCapture.App\Ocr\OcrResultWindow.cs</comment>
@@ -1438,7 +1452,7 @@
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_7A4FE9D482AD" xml:space="preserve">
-    <value>마지막 영역 다시 캡처</value>
+    <value>이전 영역 다시 캡처</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_7AF81E702151" xml:space="preserve">
@@ -1470,7 +1484,7 @@
     <comment>src\MyCapture.App\Editing\AnnotationEditorControl.cs</comment>
   </data>
   <data name="Text_7F2ED132EA3B" xml:space="preserve">
-    <value>마지막 영역 다시 캡처 단축키</value>
+    <value>이전 영역 다시 캡처 단축키</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_7F7A6F648B25" xml:space="preserve">
@@ -1486,7 +1500,7 @@
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_815E84CD61AB" xml:space="preserve">
-    <value>스크롤 전후 화면의 겹치는 영역을 확인할 수 없어 캡처를 중단했습니다.</value>
+    <value>겹치는 부분을 찾지 못해 첫 화면만 열었습니다. 본문만 드래그해 다시 캡처할 수 있습니다.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_82B423E5AFB8" xml:space="preserve">
@@ -1548,7 +1562,7 @@
     <comment>src\MyCapture.App\Gallery\GalleryWindow.xaml</comment>
   </data>
   <data name="Text_878A28AF568C" xml:space="preserve">
-    <value>이전 영역 반복</value>
+    <value>이전 영역 다시 캡처</value>
     <comment>src\MyCapture.Platform\Shell\TrayIconService.cs</comment>
   </data>
   <data name="Text_87B0ACEF85A7" xml:space="preserve">
@@ -1652,7 +1666,7 @@
     <comment>src\MyCapture.App\Gallery\GalleryWindow.xaml.cs</comment>
   </data>
   <data name="Text_92E815063265" xml:space="preserve">
-    <value>이전 영역 반복 캡처</value>
+    <value>이전 영역 다시 캡처</value>
     <comment>src\MyCapture.App\App.xaml.cs</comment>
   </data>
   <data name="Text_92EBA2788912" xml:space="preserve">
@@ -1707,18 +1721,46 @@
     <value>원문 텍스트 복사</value>
     <comment>src\MyCapture.App\Pinning\PinWindow.cs</comment>
   </data>
+  <data name="Pin_CopyAllText" xml:space="preserve"><value>모든 텍스트 복사</value></data>
+  <data name="Pin_CopyAllTextHelp" xml:space="preserve"><value>이미지에서 읽은 텍스트를 모두 복사합니다.</value></data>
   <data name="Pin_SelectText" xml:space="preserve">
     <value>글자 선택</value>
   </data>
+  <data name="Pin_SelectTextHelp" xml:space="preserve"><value>필요한 부분만 끌어서 선택한 뒤 Ctrl+C로 복사합니다.</value></data>
   <data name="Pin_SelectTextRecognizing" xml:space="preserve">
     <value>글자 인식 중…</value>
   </data>
   <data name="Pin_SelectTextStarted" xml:space="preserve">
     <value>글자 선택: 드래그해 고른 뒤 Ctrl+C를 누르십시오. Esc를 누르면 끝납니다.</value>
   </data>
+  <data name="Pin_SelectTextTableStarted" xml:space="preserve">
+    <value>글자 선택: 칸을 Ctrl+더블클릭하면 그 칸을 복사합니다. Shift+Space는 행, Ctrl+Space는 열을 선택합니다. Esc를 누르면 끝납니다.</value>
+  </data>
   <data name="Pin_SelectTextEnded" xml:space="preserve">
     <value>글자 선택 종료</value>
   </data>
+  <data name="Pin_CopyCellDone" xml:space="preserve">
+    <value>‘{0}’ 복사됨</value>
+  </data>
+  <data name="Pin_CopyEmptyCellDone" xml:space="preserve">
+    <value>빈 칸 복사됨</value>
+  </data>
+  <data name="Pin_CopyRowDone" xml:space="preserve">
+    <value>‘{0}’ 행 복사됨</value>
+  </data>
+  <data name="Pin_CopyRowsDone" xml:space="preserve">
+    <value>행 {0}개 복사됨</value>
+  </data>
+  <data name="Pin_CopyColumnDone" xml:space="preserve">
+    <value>‘{0}’ 열 복사됨</value>
+  </data>
+  <data name="Pin_CopyColumnsDone" xml:space="preserve">
+    <value>열 {0}개 복사됨</value>
+  </data>
+  <data name="Pin_SelectTextCell" xml:space="preserve"><value>글자 선택: 칸 복사</value></data>
+  <data name="Pin_SelectTextRows" xml:space="preserve"><value>글자 선택: 행 선택</value></data>
+  <data name="Pin_SelectTextColumns" xml:space="preserve"><value>글자 선택: 열 선택</value></data>
+  <data name="Pin_SelectTextAll" xml:space="preserve"><value>글자 선택: 모두 선택</value></data>
   <data name="Pin_SelectTextTableLimit" xml:space="preserve">
     <value>처음 {0}개 행과 {1}개 열까지 표시합니다. 긴 셀은 줄여 표시하지만 복사하면 전체 값이 복사됩니다. Ctrl+A를 누른 뒤 Ctrl+C를 누르면 전체 원문을 그대로 복사합니다.</value>
   </data>
@@ -1988,7 +2030,7 @@
     <comment>src\MyCapture.App\Gallery\GalleryWindow.xaml.cs</comment>
   </data>
   <data name="Text_AE6C1447BA99" xml:space="preserve">
-    <value>지원 값: 10, 15, 24, 30, 60. 기본값은 30fps입니다.</value>
+    <value>기본값은 30fps입니다.</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_AE94EC51B2C2" xml:space="preserve">
@@ -2064,7 +2106,7 @@
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_B62C5C65821E" xml:space="preserve">
-    <value>비워 두면 기본 위치를 사용합니다. 폴더를 바꾸면 다시 시작한 후에 적용되며, 기존 파일은 이동하거나 삭제하지 않습니다.</value>
+    <value>비워 두면 기본 위치를 사용합니다. 폴더를 바꾸면 다시 시작한 후에 적용되며, 기존 파일은 이동하거나 삭제하지 않습니다. 라이브러리에는 새 폴더의 캡처만 표시합니다. 기존 캡처를 계속 보려면 바꾸기 전에 새 폴더로 복사하십시오.</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_B64A6FFA1008" xml:space="preserve">
@@ -2158,7 +2200,7 @@
     <comment>src\MyCapture.App\Recording\RegionRecordingCoordinator.cs</comment>
   </data>
   <data name="Text_BB7798D87E07" xml:space="preserve">
-    <value>핀을 만들 때 보존한 원문 텍스트를 복사합니다.</value>
+    <value>핀을 만들 때 보존한 원문 텍스트를 모두 복사합니다.</value>
     <comment>src\MyCapture.App\Pinning\PinWindow.cs</comment>
   </data>
   <data name="Text_BBA2EFF5675C" xml:space="preserve">
@@ -2297,6 +2339,11 @@
   <data name="Storage_OpenCaptureFolderName" xml:space="preserve"><value>캡처 저장 폴더 열기</value></data>
   <data name="Storage_OpenFolderFailed" xml:space="preserve"><value>폴더를 열지 못했습니다. 폴더가 있는지 확인하십시오.</value></data>
   <data name="Storage_DefaultRemovedOnUninstall" xml:space="preserve"><value>기본 위치는 앱을 제거하면 함께 삭제됩니다.</value></data>
+  <data name="Storage_FolderNotFullPath" xml:space="preserve"><value>드라이브 문자로 시작하는 전체 경로를 입력하십시오.</value></data>
+  <data name="Storage_DriveMissing" xml:space="preserve"><value>{0} 드라이브를 찾을 수 없습니다. 연결된 드라이브의 폴더를 선택하십시오.</value></data>
+  <data name="Storage_FolderUnavailableTitle" xml:space="preserve"><value>캡처 저장 폴더를 열 수 없습니다</value></data>
+  <data name="Storage_FolderUnavailable" xml:space="preserve"><value>{0} 폴더를 열 수 없어 기본 폴더로 시작했습니다. 드라이브를 연결하고 MyCapture를 다시 시작하면 기존 캡처가 다시 표시됩니다. 그동안 저장한 캡처는 기본 폴더에 남습니다.</value></data>
+  <data name="Storage_FolderUnavailableAction" xml:space="preserve"><value>설정 열기</value></data>
   <data name="Text_C5AC44062ACA" xml:space="preserve">
     <value>녹화 파일은 복구 표식과 함께 보존했지만 라이브러리 등록을 완료하지 못했습니다. MyCapture를 다시 시작하면 복구를 시도합니다.
 
@@ -2506,7 +2553,7 @@
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_D8538A946A6C" xml:space="preserve">
-    <value>캡처 저장 폴더 변경은 다시 시작한 후에 적용됩니다. 기존 파일은 이동하거나 삭제하지 않습니다.</value>
+    <value>캡처 저장 폴더 변경은 다시 시작한 후에 적용됩니다. 기존 파일은 이동하거나 삭제하지 않습니다. 라이브러리에는 새 폴더의 캡처만 표시합니다. 기존 캡처를 계속 보려면 다시 시작하기 전에 새 폴더로 복사하십시오.</value>
     <comment>src\MyCapture.App\Settings\SettingsApplyService.cs</comment>
   </data>
   <data name="Text_D8A09D5BCDCB" xml:space="preserve">
@@ -2947,7 +2994,7 @@
   <data name="SettingsRange_Mosaic" xml:space="preserve"><value>2–128 px</value></data>
   <data name="SettingsRange_Percent" xml:space="preserve"><value>0–100%</value></data>
   <data name="SettingsRange_Blur" xml:space="preserve"><value>2–64 px</value></data>
-  <data name="SettingsRange_InitialOpacity" xml:space="preserve"><value>0.2–1.0 (1은 불투명)</value></data>
+  <data name="SettingsRange_InitialOpacity" xml:space="preserve"><value>20–100%</value></data>
   <data name="SettingsRange_ClosedPins" xml:space="preserve"><value>0–100개</value></data>
   <data name="SettingsRange_ZoomStep" xml:space="preserve"><value>0.02–0.5</value></data>
   <data name="Settings_ZoomStepNote" xml:space="preserve"><value>마우스 휠 한 칸에 바뀌는 배율입니다.</value></data>
@@ -3006,7 +3053,7 @@
   <data name="ExportReduction_Save" xml:space="preserve"><value>다른 이름으로 저장…</value></data>
   <data name="ExportReduction_Drag" xml:space="preserve"><value>폴더로 드래그</value></data>
   <data name="ExportReduction_Cancel" xml:space="preserve"><value>닫기</value></data>
-  <data name="ExportReduction_Description" xml:space="preserve"><value>기준 용량은 현재 편집한 이미지의 PNG 용량입니다. 자동 형식은 투명도를 유지하고, JPEG는 투명 영역을 흰색으로 저장합니다.</value></data>
+  <data name="ExportReduction_Description" xml:space="preserve"><value>기준 용량은 현재 편집한 이미지의 PNG 용량입니다. 자동 형식과 WebP는 투명도를 유지하고, JPEG는 투명 영역을 흰색으로 저장합니다.</value></data>
   <data name="ExportReduction_TargetLabel" xml:space="preserve"><value>파일 크기 감소 목표</value></data>
   <data name="ExportReduction_Original" xml:space="preserve"><value>원본 품질 · 줄이지 않음</value></data>
   <data name="ExportReduction_Target" xml:space="preserve"><value>목표: 원본 PNG보다 {0}% 작게</value></data>
@@ -3062,7 +3109,7 @@
   <data name="LibraryUndo_Restored" xml:space="preserve"><value>라이브러리에 {0}개 복원됨</value></data>
   <data name="LibraryUndo_PartlyRestored" xml:space="preserve"><value>라이브러리에 {0}개 복원됨 · {1}개는 휴지통에 남아 있습니다.</value></data>
   <data name="LibrarySelection_DeleteFailed" xml:space="preserve"><value>삭제를 저장하지 못했습니다. 라이브러리를 확인한 후 다시 시도하십시오.</value></data>
-  <data name="LibrarySelection_CleanupPending" xml:space="preserve"><value>삭제된 {0}개 항목의 파일 정리가 아직 완료되지 않았습니다. 해당 항목의 디스크 공간 확보는 확인되지 않았습니다.</value></data>
+  <data name="LibrarySelection_CleanupPending" xml:space="preserve"><value>삭제한 항목 {0}개의 파일 일부가 저장 폴더에 남아 있습니다. 다른 프로그램이 사용 중일 수 있습니다.</value></data>
   <data name="LibrarySelection_Moving" xml:space="preserve"><value>{0}개를 휴지통으로 옮기는 중…</value></data>
   <data name="LibrarySelection_MovingProgress" xml:space="preserve"><value>{1}개 중 {0}개를 휴지통으로 옮기는 중…</value></data>
   <data name="LibrarySelection_RecycleUnavailableTitle" xml:space="preserve"><value>휴지통 사용 불가</value></data>
@@ -3078,7 +3125,7 @@
   <data name="MediaExport_Baseline" xml:space="preserve"><value>기준 크기는 현재 편집과 선택 구간을 표준 MP4로 인코딩한 크기입니다. 원본 파일 크기와 다를 수 있습니다.</value></data>
   <data name="MediaExport_TargetLabel" xml:space="preserve"><value>파일 크기 감소 목표</value></data>
   <data name="MediaExport_DimensionsKept" xml:space="preserve"><value>해상도와 프레임 속도는 유지합니다. 감소율은 목표이며, 실제 크기는 계산 후 확인하십시오. 화질이 낮아질 수 있습니다.</value></data>
-  <data name="MediaExport_GifLimits" xml:space="preserve"><value>GIF는 프레임이 많아질수록 파일이 커집니다. 긴 변과 프레임 속도를 선택하십시오. 소리는 포함되지 않습니다.</value></data>
+  <data name="MediaExport_GifLimits" xml:space="preserve"><value>크기가 크고 프레임이 많을수록 파일이 커집니다. 작은 글자는 큰 크기에서 잘 읽힙니다. 소리는 포함되지 않습니다.</value></data>
   <data name="Recording.FinishingBusy" xml:space="preserve"><value>녹화 저장을 마무리하는 중입니다. 잠시 후 다시 시도하십시오.</value></data>
   <data name="RecordingWatermark_Title" xml:space="preserve"><value>워터마크</value></data>
   <data name="RecordingWatermark_Show" xml:space="preserve"><value>워터마크 표시</value></data>
@@ -3136,10 +3183,11 @@
   <data name="MediaExport_SizeOriginal" xml:space="preserve"><value>원본 화질</value></data>
   <data name="MediaExport_SizeSmaller" xml:space="preserve"><value>작게</value></data>
   <data name="MediaExport_SizeSmallest" xml:space="preserve"><value>더 작게</value></data>
-  <data name="MediaExport_SizeOriginalHelp" xml:space="preserve"><value>표준 비트레이트로 인코딩합니다. 해상도와 프레임 속도는 유지합니다.</value></data>
+  <data name="MediaExport_SizeOriginalHelp" xml:space="preserve"><value>해상도와 프레임 속도를 유지합니다. 편집하지 않은 녹화는 다시 인코딩하지 않고 그대로 복사합니다.</value></data>
   <data name="MediaExport_SizePresetHelp" xml:space="preserve"><value>비트레이트를 약 {0}% 낮춥니다. 해상도와 프레임 속도는 유지하며 화질이 낮아질 수 있습니다.</value></data>
   <data name="MediaExport_Advanced" xml:space="preserve"><value>고급</value></data>
   <data name="MediaExport_Mp4Summary" xml:space="preserve"><value>예상 크기 약 {0} · {1} · {2} × {3}</value></data>
+  <data name="MediaExport_CopySummary" xml:space="preserve"><value>크기 {0} · {1} · {2} × {3}</value></data>
   <data name="MediaExport_GifSummary" xml:space="preserve"><value>예상 크기 {0} · {1:N0}프레임 · 재생 {2:N1}초</value></data>
   <data name="MediaExport_SizeMb" xml:space="preserve"><value>{0:0.0}MB</value></data>
   <data name="MediaExport_SizeKb" xml:space="preserve"><value>{0:N0}KB</value></data>
@@ -3147,6 +3195,9 @@
   <data name="MediaExport_Percent" xml:space="preserve"><value>{0}%</value></data>
   <data name="MediaExport_Remaining" xml:space="preserve"><value>남은 시간 약 {0:N0}초</value></data>
   <data name="MediaExport_OpenFolder" xml:space="preserve"><value>폴더 열기</value></data>
+  <data name="MediaExport_CopyHelp" xml:space="preserve"><value>저장 위치를 고르지 않고 파일을 만들어 클립보드에 넣습니다. 파일은 2일 동안 보관합니다.</value></data>
+  <data name="MediaExport_Copied" xml:space="preserve"><value>복사됨 · {0} · {1}</value></data>
+  <data name="MediaExport_CopiedAdjusted" xml:space="preserve"><value>복사됨 · {0} · {1} · 공유 목표 {2} 미만에 맞추려고 가로 {3}px, 초당 {4}프레임으로 낮췄습니다.</value></data>
   <data name="MediaExport_EditedSuffix" xml:space="preserve"><value>_편집</value></data>
   <data name="MediaExport_Hint" xml:space="preserve"><value>원본 동영상은 변경되지 않습니다.</value></data>
   <data name="MediaExport_AdviceCurrentShort" xml:space="preserve"><value>권장 설정 · 목표 {0} 미만</value></data>
@@ -3192,11 +3243,15 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Gallery.RetentionExpired" xml:space="preserve"><value>자동 삭제 대기 중</value></data>
   <data name="Gallery.RetentionNever" xml:space="preserve"><value>보관 기간 제한 없음</value></data>
   <data name="Gallery.FloatFailed" xml:space="preserve"><value>이 이미지를 핀으로 띄우지 못했습니다.</value></data>
-  <data name="GitHub.NeedImage" xml:space="preserve"><value>먼저 이미지를 복사한 뒤 F9를 누르십시오.</value></data>
+  <data name="GitHub.NeedImage" xml:space="preserve"><value>먼저 이미지를 복사한 뒤 다시 시도하십시오.</value></data>
+  <data name="GitHub.NeedImageKey" xml:space="preserve"><value>먼저 이미지를 복사한 뒤 {0} 키를 누르십시오.</value></data>
+  <data name="GitHub.Uploading" xml:space="preserve"><value>GitHub에 이미지 업로드 중…</value></data>
   <data name="GitHub.Opening" xml:space="preserve"><value>GitHub 이슈를 열고 이미지를 붙이는 중…</value></data>
   <data name="GitHub.Done" xml:space="preserve"><value>첨부 URL을 클립보드에 복사했습니다.</value></data>
-  <data name="GitHub.Failed" xml:space="preserve"><value>이미지 주소를 가져오지 못했습니다. GitHub에 로그인하고 설정한 이슈의 댓글·설명 입력란을 표시한 뒤, 이미지를 복사하고 F9를 누르십시오. 업로드 중에는 해당 탭과 클립보드를 유지하십시오.</value></data>
-  <data name="GitHub.InvalidUrl" xml:space="preserve"><value>설정에 올바른 GitHub 이슈 URL이 필요합니다.</value></data>
+  <data name="GitHub.Failed" xml:space="preserve"><value>이미지 주소를 가져오지 못했습니다. GitHub에 로그인하고 설정한 이슈의 댓글·설명 입력란을 표시한 뒤, 이미지를 복사하고 다시 시도하십시오. 업로드 중에는 해당 탭과 클립보드를 유지하십시오.</value></data>
+  <data name="GitHub.FailedKey" xml:space="preserve"><value>이미지 주소를 가져오지 못했습니다. GitHub에 로그인하고 설정한 이슈의 댓글·설명 입력란을 표시한 뒤, 이미지를 복사하고 {0} 키를 누르십시오. 업로드 중에는 해당 탭과 클립보드를 유지하십시오.</value></data>
+  <data name="GitHub.InvalidUrl" xml:space="preserve"><value>설정의 GitHub 이슈 URL이 이슈 주소가 아닙니다. https://호스트/소유자/저장소/issues/번호 또는 /issues/new 형식으로 입력하십시오.</value></data>
+  <data name="GitHub.TooLarge" xml:space="preserve"><value>이미지가 GitHub 첨부 한도인 10 MB를 넘어 업로드하지 않았습니다. 이미지를 줄인 뒤 다시 시도하십시오.</value></data>
   <data name="GitHub.Busy" xml:space="preserve"><value>이미 GitHub 업로드가 진행 중입니다.</value></data>
   <data name="Video.MarkIn" xml:space="preserve"><value>시작</value></data>
   <data name="Video.MarkOut" xml:space="preserve"><value>끝</value></data>
@@ -3248,18 +3303,24 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Settings_Export" xml:space="preserve"><value>설정 내보내기</value></data>
   <data name="Settings_Import" xml:space="preserve"><value>설정 가져오기</value></data>
   <data name="Settings_ImportDone" xml:space="preserve"><value>설정 불러옴</value></data>
+  <data name="Settings_ImportConfirm" xml:space="preserve"><value>모든 설정을 선택한 파일의 값으로 바꾸시겠습니까?</value></data>
   <data name="Settings_Saved" xml:space="preserve"><value>저장됨</value></data>
-  <data name="Settings_Search" xml:space="preserve"><value>설정 검색</value></data>
+  <data name="Settings_Search" xml:space="preserve"><value>설정 찾기</value></data>
   <data name="Settings_SearchHint" xml:space="preserve"><value>설정 이름과 설명 검색 · Esc: 검색 지우기</value></data>
   <data name="Settings_SearchEmpty" xml:space="preserve"><value>검색 결과 없음</value></data>
   <data name="Settings_SearchNoMatch" xml:space="preserve"><value>일치하는 설정이 없습니다.</value></data>
   <data name="Settings_SearchNoMatchQuery" xml:space="preserve"><value>검색어: {0}</value></data>
   <data name="Settings_ResetConfirm" xml:space="preserve"><value>모든 설정을 기본값으로 재설정하시겠습니까?</value></data>
+  <data name="Settings_CaptureFolderKept" xml:space="preserve"><value>캡처 저장 폴더는 지금 위치를 유지합니다. 바꾸려면 따로 지정하십시오.</value></data>
+  <data name="Settings_LibraryRemovalTitle" xml:space="preserve"><value>라이브러리 정리</value></data>
+  <data name="Settings_LibraryRemovalItems" xml:space="preserve"><value>최대 항목 수를 {0:N0}개로 낮추면 캡처 {1:N0}개가 휴지통으로 이동합니다. 적용하시겠습니까?</value></data>
+  <data name="Settings_LibraryRemovalRetention" xml:space="preserve"><value>보관 기간 {0}이 지난 이미지 {1:N0}개가 휴지통으로 이동합니다. 적용하시겠습니까?</value></data>
+  <data name="Settings_LibraryRemovalBoth" xml:space="preserve"><value>최대 항목 수 {0:N0}개를 넘거나 보관 기간 {1}이 지난 캡처 {2:N0}개가 휴지통으로 이동합니다. 적용하시겠습니까?</value></data>
   <data name="Settings_ImportFailed" xml:space="preserve"><value>설정 파일을 읽을 수 없습니다.</value></data>
   <data name="Settings_ExportDone" xml:space="preserve"><value>설정 내보내기 완료</value></data>
   <data name="GitHub_TokenMode" xml:space="preserve"><value>토큰으로 업로드(실험)</value></data>
-  <data name="GitHub_TokenLabel" xml:space="preserve"><value>개인 액세스 토큰(repo 권한)</value></data>
-  <data name="GitHub_TokenHint" xml:space="preserve"><value>토큰 사용 시 브라우저를 열지 않고 이미지를 업로드합니다. 토큰은 이 PC에만 저장됩니다.</value></data>
+  <data name="GitHub_TokenLabel" xml:space="preserve"><value>개인 액세스 토큰(classic, repo 권한)</value></data>
+  <data name="GitHub_TokenHint" xml:space="preserve"><value>classic 토큰(repo 권한)을 저장하면 브라우저를 열지 않고 업로드합니다. github.com에서 쓰기 권한이 있는 저장소와 10 MB 이하 이미지만 지원합니다. 토큰은 이 PC에만 저장됩니다.</value></data>
   <data name="Recording_SizePreset" xml:space="preserve"><value>녹화 크기</value></data>
   <data name="Recording_SizeDragged" xml:space="preserve"><value>드래그한 크기</value></data>
   <data name="Recording_SizeFixed" xml:space="preserve"><value>고정 크기</value></data>
@@ -3270,10 +3331,14 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Recording_Free" xml:space="preserve"><value>자유</value></data>
   <data name="Recording_Fixed720" xml:space="preserve"><value>1280 × 720</value></data>
   <data name="Recording_Fixed1080" xml:space="preserve"><value>1920 × 1080</value></data>
-  <data name="Ocr_Accuracy" xml:space="preserve"><value>인식 정확도</value></data>
+  <data name="Ocr_Accuracy" xml:space="preserve"><value>인식 품질</value></data>
   <data name="Ocr_QualityFast" xml:space="preserve"><value>빠름</value></data>
-  <data name="Ocr_QualityBalanced" xml:space="preserve"><value>균형</value></data>
+  <data name="Ocr_QualityBalanced" xml:space="preserve"><value>보통</value></data>
   <data name="Ocr_QualityAccurate" xml:space="preserve"><value>정확</value></data>
+  <data name="Ocr_BundledDetector" xml:space="preserve"><value>추가 모델을 받기 전까지 내장 모델로 글자를 찾습니다.</value></data>
+  <data name="Ocr_DiscardChanges" xml:space="preserve"><value>복사하거나 저장하지 않은 수정 내용을 지우시겠습니까?</value></data>
+  <data name="Ocr_Discard" xml:space="preserve"><value>지우기</value></data>
+  <data name="Ocr_KeepEditing" xml:space="preserve"><value>계속 고치기</value></data>
   <data name="Ocr_AccuracySuggestion" xml:space="preserve"><value>정확 모델을 쓰면 작은 글자와 한글을 더 정확하게 인식합니다.</value></data>
   <data name="Ocr_AccurateAgain" xml:space="preserve"><value>정확하게 다시 인식</value></data>
   <data name="Ocr_DownloadAccurateAgain" xml:space="preserve"><value>정확 모델 내려받고 다시 인식</value></data>
@@ -3286,7 +3351,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Ocr_CancelRecognition" xml:space="preserve"><value>인식 취소</value></data>
   <data name="Ocr_DismissAccuracy" xml:space="preserve"><value>안내 닫기</value></data>
   <data name="Ocr_ReplaceEditedText" xml:space="preserve"><value>수정한 텍스트를 새 인식 결과로 바꾸시겠습니까?</value></data>
-  <data name="Ocr_AccuracySaveFailed" xml:space="preserve"><value>인식 정확도를 저장하지 못했습니다.</value></data>
+  <data name="Ocr_AccuracySaveFailed" xml:space="preserve"><value>인식 품질을 저장하지 못했습니다.</value></data>
   <data name="Ocr_ExportText" xml:space="preserve"><value>텍스트 내보내기</value></data>
   <data name="Ocr_Pin" xml:space="preserve"><value>핀으로 띄우기</value></data>
   <data name="Ocr_Pinned" xml:space="preserve"><value>핀으로 띄웠습니다.</value></data>
@@ -3296,6 +3361,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Ocr_ExportDone" xml:space="preserve"><value>텍스트 저장됨:</value></data>
   <data name="Ocr_ExportNone" xml:space="preserve"><value>내보낼 인식 텍스트가 없습니다.</value></data>
   <data name="GitHub.TokenFailed" xml:space="preserve"><value>토큰 업로드 실패 — 브라우저 방식으로 전환합니다.</value></data>
+  <data name="GitHub.TokenNoAccess" xml:space="preserve"><value>토큰으로 이 저장소에 쓸 수 없음 — 브라우저 방식으로 전환합니다.</value></data>
   <data name="Recording_PresetWidth" xml:space="preserve"><value>고정 크기 가로(픽셀)</value></data>
   <data name="Recording_PresetHeight" xml:space="preserve"><value>고정 크기 세로(픽셀)</value></data>
   <data name="Recording_CursorHighlight" xml:space="preserve"><value>녹화 화면에 커서 강조 표시 (클릭 중에는 빨간색)</value></data>
@@ -3311,7 +3377,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Library.Organize.Failed" xml:space="preserve"><value>저장하지 못했습니다. 디스크 공간과 폴더 권한을 확인하고 다시 시도하십시오. 입력 내용은 유지됩니다.</value></data>
   <data name="Library.Action.Cancel" xml:space="preserve"><value>취소</value></data>
   <data name="Library.Action.Save" xml:space="preserve"><value>저장</value></data>
-  <data name="Library.Archive.Title" xml:space="preserve"><value>선택한 캡처를 새 ZIP으로 내보내기</value></data>
+  <data name="Library.Archive.Title" xml:space="preserve"><value>선택한 캡처를 ZIP으로 내보내기</value></data>
   <data name="Library.Archive.Action" xml:space="preserve"><value>ZIP 내보내기</value></data>
   <data name="Library.Archive.Hint" xml:space="preserve"><value>편집한 PNG·현재 MP4와 폴더 구조를 포함하며, 파일명에는 캡처 제목이 사용됩니다. PNG의 출처 주소는 '출처 주소 포함' 선택 시 포함됩니다. 별도 원본 이미지·인식 텍스트·태그·설정 파일은 제외합니다. 이미지에 보이는 내용은 유지됩니다.</value></data>
   <data name="Library.Archive.Preparing" xml:space="preserve"><value>선택한 캡처의 안전한 복사본을 준비하고 있습니다…</value></data>
@@ -3326,7 +3392,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Library.Empty.ShortcutHint" xml:space="preserve"><value>{0}로 캡처하면 여기에 표시됩니다.</value></data>
   <data name="Library.Empty.Hint" xml:space="preserve"><value>캡처하면 여기에 표시됩니다.</value></data>
   <data name="Library.Empty.NoResults" xml:space="preserve"><value>일치하는 캡처가 없습니다</value></data>
-  <data name="Capture.LibrarySaveFailed" xml:space="preserve"><value>라이브러리에 저장하지 못했습니다. 편집창에서 저장을 눌러 다시 시도하십시오. {0}</value></data>
+  <data name="Capture.LibrarySaveFailed" xml:space="preserve"><value>라이브러리에 저장하지 못했습니다. 이미지 편집기에서 저장을 눌러 다시 시도하십시오. {0}</value></data>
   <data name="Settings.ShowSelectionGrid" xml:space="preserve"><value>드래그 전 커서 보조선 표시</value></data>
   <data name="Settings.AlwaysShowKeyPanel" xml:space="preserve"><value>선택 화면에 단축키 안내판 항상 표시</value></data>
   <data name="Library.SourcePage.Label" xml:space="preserve"><value>원본 웹페이지</value></data>
@@ -3355,6 +3421,11 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Library.Source.ShowLess" xml:space="preserve"><value>접기</value></data>
   <data name="Library.Source.PathCopied" xml:space="preserve"><value>경로 복사됨</value></data>
   <data name="Library.Image.Copied" xml:space="preserve"><value>이미지 복사됨</value></data>
+  <data name="Library.File.Copy" xml:space="preserve"><value>파일 복사</value></data>
+  <data name="Library.File.CopyHint" xml:space="preserve"><value>파일 복사 (Ctrl+C)</value></data>
+  <data name="Library.File.Copying" xml:space="preserve"><value>파일 복사 중</value></data>
+  <data name="Library.File.Copied" xml:space="preserve"><value>파일 {0}개 복사됨</value></data>
+  <data name="Library.File.CopyFailed" xml:space="preserve"><value>파일을 복사하지 못했습니다. 다시 시도하십시오.</value></data>
   <data name="Library.Source.CopyPathFailed" xml:space="preserve"><value>경로를 복사하지 못했습니다. 다시 시도하십시오.</value></data>
   <data name="Library.Source.OpenFolderFailed" xml:space="preserve"><value>폴더를 열지 못했습니다.</value></data>
   <data name="Library.Source.FolderMissing" xml:space="preserve"><value>폴더를 찾을 수 없습니다. 옮겨졌거나 삭제되었을 수 있습니다.</value></data>
@@ -3373,6 +3444,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Pin.Group.Join" xml:space="preserve"><value>핀 {0}의 그룹에 참여 · {1}</value></data>
   <data name="Pin.Group.Row" xml:space="preserve"><value>가로로 정렬</value></data>
   <data name="Pin.Group.Column" xml:space="preserve"><value>세로로 정렬</value></data>
+  <data name="Pin.Group.Grid" xml:space="preserve"><value>격자로 정렬</value></data>
   <data name="Pin.Group.SpaceAcross" xml:space="preserve"><value>가로 간격 균등 배분</value></data>
   <data name="Pin.Group.SpaceDown" xml:space="preserve"><value>세로 간격 균등 배분</value></data>
   <data name="Pin.Group.SameWidth" xml:space="preserve"><value>이 핀에 너비 맞추기</value></data>
@@ -3395,17 +3467,26 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="QuickAccess.Sound" xml:space="preserve"><value>캡처 완료 소리</value></data>
   <data name="QuickAccess.NotifyOnQuickSave" xml:space="preserve"><value>빠른 저장 뒤 알림</value></data>
   <data name="QuickAccess.OpenFolder" xml:space="preserve"><value>폴더 열기</value></data>
-  <data name="QuickAccess.Title" xml:space="preserve"><value>캡처 빠른 작업</value></data>
+  <data name="QuickAccess.Title" xml:space="preserve"><value>빠른 작업 카드</value></data>
   <data name="QuickAccess.CopyText" xml:space="preserve"><value>텍스트 복사</value></data>
   <data name="QuickAccess.TextLabel" xml:space="preserve"><value>텍스트</value></data>
   <data name="QuickAccess.CopyingText" xml:space="preserve"><value>텍스트 인식 중…</value></data>
   <data name="QuickAccess.TextCopied" xml:space="preserve"><value>텍스트 복사됨</value></data>
   <data name="QuickAccess.CopyFailed" xml:space="preserve"><value>복사하지 못했습니다 · {0}로 다시 시도</value></data>
+  <data name="QuickAccess.CopyKept" xml:space="preserve"><value>새로 복사한 내용을 유지했습니다</value></data>
   <data name="QuickAccess.EditFailed" xml:space="preserve"><value>편집기를 열지 못했습니다 · {0}로 다시 시도</value></data>
   <data name="QuickAccess.PinFailed" xml:space="preserve"><value>핀으로 띄우지 못했습니다 · {0}로 다시 시도</value></data>
   <data name="QuickAccess.SaveFailed" xml:space="preserve"><value>저장하지 못했습니다 · {0}로 다시 시도</value></data>
   <data name="QuickAccess.CopyTextFailed" xml:space="preserve"><value>텍스트를 복사하지 못했습니다 · {0}로 다시 시도</value></data>
   <data name="QuickAccess.DragFailed" xml:space="preserve"><value>파일을 준비하지 못했습니다 · 다시 끌어서 시도</value></data>
+  <data name="QuickAccess.DragAgain" xml:space="preserve"><value>파일이 준비되었습니다 · 다시 끌어서 놓기</value></data>
+  <data name="QuickAccess.Delete" xml:space="preserve"><value>삭제</value></data>
+  <data name="QuickAccess.Deleting" xml:space="preserve"><value>삭제 중…</value></data>
+  <data name="QuickAccess.DeleteFailed" xml:space="preserve"><value>삭제하지 못했습니다 · {0}로 다시 시도</value></data>
+  <data name="QuickAccess.DeleteInUse" xml:space="preserve"><value>사용 중인 캡처는 삭제할 수 없습니다 · {0}로 다시 시도</value></data>
+  <data name="QuickAccess.DeleteKept" xml:space="preserve"><value>캡처를 삭제하지 못했습니다. 라이브러리에서 다시 시도하십시오.</value></data>
+  <data name="QuickAccess.Deleted" xml:space="preserve"><value>휴지통으로 옮김</value></data>
+  <data name="QuickAccess.DeletedDetail" xml:space="preserve"><value>라이브러리의 최근 삭제 복원에서도 되돌릴 수 있습니다.</value></data>
   <data name="QuickAccess.KeepLabel" xml:space="preserve"><value>자동으로 닫지 않음</value></data>
   <data name="QuickAccess.KeepName" xml:space="preserve"><value>자동으로 닫지 않음</value></data>
   <data name="Hotkey.Clear" xml:space="preserve"><value>지우기</value></data>
@@ -3446,6 +3527,8 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Tools.StepNumber" xml:space="preserve"><value>단계 번호</value></data>
   <data name="Dialog.Access" xml:space="preserve"><value>선택한 파일이나 폴더에 접근할 수 없습니다. 접근 권한을 확인하거나 다른 위치를 선택하십시오.</value></data>
   <data name="Dialog.AppFailure" xml:space="preserve"><value>작업을 완료할 수 없습니다</value></data>
+  <data name="Dialog.RenderingLost" xml:space="preserve"><value>그래픽 장치 오류로 MyCapture 창을 더 표시할 수 없습니다. 확인을 누르면 MyCapture를 다시 시작하고, 취소를 누르면 종료합니다. 저장하지 않은 편집 내용은 다음에 시작할 때 편집 초안에서 복구할 수 있습니다.</value></data>
+  <data name="Dialog.Repeated" xml:space="preserve"><value>같은 오류가 {0}번 더 발생했습니다.</value></data>
   <data name="Dialog.Cancel" xml:space="preserve"><value>취소</value></data>
   <data name="Dialog.Close" xml:space="preserve"><value>닫기</value></data>
   <data name="Feedback.Dismiss" xml:space="preserve"><value>알림 닫기</value></data>
@@ -3463,7 +3546,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Dialog.InUse" xml:space="preserve"><value>다른 프로그램이 파일을 사용하고 있습니다. 그 프로그램을 닫은 뒤 다시 시도하십시오.</value></data>
   <data name="Dialog.OpenSaveLocation" xml:space="preserve"><value>저장 위치 열기</value></data>
   <data name="Dialog.OpenSaveLocationFailed" xml:space="preserve"><value>저장 위치를 열 수 없습니다. 파일 탐색기에서 직접 여십시오.</value></data>
-  <data name="Dialog.ReportProblem" xml:space="preserve"><value>문제 신고</value></data>
+  <data name="Dialog.ReportProblem" xml:space="preserve"><value>오류 보고</value></data>
   <data name="Help.Annotation" xml:space="preserve"><value>이미지 편집기</value></data>
   <data name="Help.Capture" xml:space="preserve"><value>캡처</value></data>
   <data name="Help.Frame" xml:space="preserve"><value>이전·다음 프레임</value></data>
@@ -3508,9 +3591,9 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
 <data name="SettingsGuide.G11.Title" xml:space="preserve"><value>라이브러리 보관 한도</value></data>
 <data name="SettingsGuide.G12.Title" xml:space="preserve"><value>캡처 보관과 빠른 저장</value></data>
 <data name="SettingsGuide.G13.Title" xml:space="preserve"><value>캡처한 창 제목</value></data>
-<data name="SettingsGuide.G01.card.Title" xml:space="preserve"><value>빠른 카드</value></data>
+<data name="SettingsGuide.G01.card.Title" xml:space="preserve"><value>빠른 작업 카드</value></data>
 <data name="SettingsGuide.G01.card.Before" xml:space="preserve"><value>캡처 이미지</value></data>
-<data name="SettingsGuide.G01.card.After" xml:space="preserve"><value>빠른 카드 표시</value></data>
+<data name="SettingsGuide.G01.card.After" xml:space="preserve"><value>빠른 작업 카드 표시</value></data>
 <data name="SettingsGuide.G01.card.Description" xml:space="preserve"><value>같은 캡처를 작은 카드에서 확인하고 편집·핀·저장을 선택합니다.</value></data>
 <data name="SettingsGuide.G01.editor.Title" xml:space="preserve"><value>편집기</value></data>
 <data name="SettingsGuide.G01.editor.Before" xml:space="preserve"><value>캡처 이미지</value></data>
@@ -3622,10 +3705,12 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Capture.AfterClipboard" xml:space="preserve"><value>클립보드에만 복사</value></data>
   <data name="Capture.CopiedAndSaved" xml:space="preserve"><value>클립보드에 복사됨 · 라이브러리에 저장됨</value></data>
   <data name="Capture.Saved" xml:space="preserve"><value>라이브러리에 저장됨</value></data>
+  <data name="Capture.SavedCopyKept" xml:space="preserve"><value>라이브러리에 저장됨 · 새로 복사한 내용 유지</value></data>
   <data name="SavedLocation.Title" xml:space="preserve"><value>라이브러리에 저장됨</value></data>
   <data name="SavedLocation.Hotkey" xml:space="preserve"><value>{0} 키로 라이브러리를 엽니다.</value></data>
   <data name="SavedLocation.NotificationArea" xml:space="preserve"><value>알림 영역의 MyCapture 아이콘에서 라이브러리를 엽니다.</value></data>
   <data name="Capture.CopyFailedRecapture" xml:space="preserve"><value>캡처를 복사하지 못했습니다. 다시 캡처하십시오.</value></data>
+  <data name="Capture.CopyFailedLibrary" xml:space="preserve"><value>캡처는 라이브러리에 저장했지만 클립보드에 복사하지 못했습니다. 라이브러리에서 다시 복사하십시오.</value></data>
   <data name="Shortcuts.ShowHints" xml:space="preserve"><value>버튼에 단축키 표시</value></data>
   <data name="Crop.Ratio" xml:space="preserve"><value>비율</value></data>
   <data name="Crop.Free" xml:space="preserve"><value>자유</value></data>
@@ -3694,12 +3779,13 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Library453.SavedSearchHint" xml:space="preserve"><value>검색한 뒤 저장할 수 있습니다.</value></data>
   <data name="Folder410.Name" xml:space="preserve"><value>폴더 이름</value></data>
   <data name="Folder410.Create" xml:space="preserve"><value>만들기</value></data>
-  <data name="Folder410.Rename" xml:space="preserve"><value>이름 변경</value></data>
+  <data name="Folder410.Rename" xml:space="preserve"><value>이름 바꾸기</value></data>
   <data name="Folder410.MoveCaptures" xml:space="preserve"><value>폴더로 이동</value></data>
   <data name="Folder410.MoveFolder" xml:space="preserve"><value>폴더 이동</value></data>
   <data name="Folder410.Destination" xml:space="preserve"><value>이동 위치</value></data>
   <data name="Folder410.Unassigned" xml:space="preserve"><value>폴더 미지정 (캡처 날짜)</value></data>
   <data name="Folder410.RootLocation" xml:space="preserve"><value>최상위 (폴더 생성일)</value></data>
+  <data name="Folder410.Returned" xml:space="preserve"><value>되찾은 캡처</value></data>
   <data name="Folder410.CurrentFolderOption" xml:space="preserve"><value>새 캡처를 현재 폴더에 저장</value></data>
   <data name="Folder410.DestinationHeader" xml:space="preserve"><value>새 캡처 저장 위치: {0}</value></data>
   <data name="Folder410.DefaultDestination" xml:space="preserve"><value>날짜별 라이브러리</value></data>
@@ -3755,12 +3841,30 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="RecordingPause_PauseHelp" xml:space="preserve"><value>녹화를 일시 정지합니다. 일시 정지한 구간은 동영상에 포함되지 않습니다.</value></data>
   <data name="RecordingPause_ResumeHelp" xml:space="preserve"><value>녹화를 다시 시작합니다. 동영상은 일시 정지한 지점에서 이어집니다.</value></data>
   <data name="RecordingPause_Status" xml:space="preserve"><value>일시 정지됨</value></data>
-  <data name="RecordingPause_StatusHelp" xml:space="preserve"><value>재개를 누르면 이어서 녹화하고, Esc 키나 중지를 누르면 녹화를 끝냅니다.</value></data>
-  <data name="RecordingStatus_StopHelp" xml:space="preserve"><value>Esc 키나 중지를 누르면 녹화를 끝냅니다.</value></data>
+  <data name="RecordingPause_StatusHelp" xml:space="preserve"><value>재개를 누르면 이어서 녹화합니다. {0}</value></data>
+  <data name="RecordingStatus_StopHelp" xml:space="preserve"><value>중지 단추나 {0} 키를 누르면 녹화를 끝냅니다.</value></data>
+  <data name="RecordingStatus_StopButtonHelp" xml:space="preserve"><value>중지 단추를 누르면 녹화를 끝냅니다.</value></data>
+  <data name="RecordingCountdown_StartNow" xml:space="preserve"><value>바로 시작</value></data>
+  <data name="RecordingDiscard_Command" xml:space="preserve"><value>녹화 버리기</value></data>
+  <data name="RecordingDiscard_Title" xml:space="preserve"><value>녹화를 버리시겠습니까?</value></data>
+  <data name="RecordingDiscard_Message" xml:space="preserve"><value>지금까지 녹화한 내용({0})을 저장하지 않고 휴지통으로 보냅니다.</value></data>
+  <data name="RecordingDiscard_Confirm" xml:space="preserve"><value>버리기</value></data>
+  <data name="RecordingDiscard_Status" xml:space="preserve"><value>녹화를 버리는 중</value></data>
   <data name="RecordingStatus_Saved" xml:space="preserve"><value>저장됨</value></data>
+  <data name="RecordingStatus_Interrupted" xml:space="preserve"><value>녹화가 중간에 멈춰 앞부분만 저장했습니다.</value></data>
+  <data name="RecordingStatus_CaptureFellBack" xml:space="preserve"><value>호환 모드로 바뀌어 녹화됨</value></data>
+  <data name="RecordingRecovered_Title" xml:space="preserve"><value>끊긴 녹화를 되살렸습니다</value></data>
+  <data name="RecordingRecovered_Body" xml:space="preserve"><value>지난번에 끝나지 않은 녹화 {0}개를 라이브러리에 저장했습니다.</value></data>
+  <data name="RecordingUnopenable_Title" xml:space="preserve"><value>열 수 없는 녹화가 {0}개 있습니다</value></data>
+  <data name="RecordingUnopenable_Body" xml:space="preserve"><value>녹화하는 동안 MyCapture나 PC가 갑자기 꺼져 파일이 끝까지 저장되지 않았습니다.
+
+{0}
+
+파일은 그대로 두었습니다. 필요하지 않으면 삭제하십시오.</value></data>
+  <data name="RecordingUnopenable_DeleteFailed" xml:space="preserve"><value>녹화를 삭제하지 못했습니다</value></data>
   <data name="RecordingPause_State" xml:space="preserve"><value>일시 정지됨</value></data>
   <data name="PinRestore_Command" xml:space="preserve"><value>닫은 핀 다시 열기</value></data>
-  <data name="PinRestore_CommandHelp" xml:space="preserve"><value>가장 최근에 닫은 핀을 마지막 위치, 배율, 불투명도로 다시 엽니다.</value></data>
+  <data name="PinRestore_CommandHelp" xml:space="preserve"><value>가장 최근에 닫은 핀을 마지막 위치, 배율, 불투명도로 다시 엽니다. ‘모두 닫기’로 닫은 핀은 한 번에 모두 엽니다.</value></data>
   <data name="PinRestore_HotkeyName" xml:space="preserve"><value>닫은 핀 다시 열기 단축키</value></data>
   <data name="PinRestore_LimitLabel" xml:space="preserve"><value>닫은 핀 기록 개수</value></data>
   <data name="PinRestore_LimitDescription" xml:space="preserve"><value>다시 열 수 있게 기억할 닫은 핀 개수. 0 ~ 100 (0은 끔). 앱을 종료하면 지워지며 디스크에 저장하지 않습니다.</value></data>
@@ -3768,6 +3872,9 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="PinRestore_NothingMessage" xml:space="preserve"><value>다시 열 수 있는 닫은 핀이 없습니다.</value></data>
   <data name="PinRestore_DisabledMessage" xml:space="preserve"><value>닫은 핀 기록이 꺼져 있습니다. 설정의 핀 항목에서 기록 개수를 1 이상으로 지정하십시오.</value></data>
   <data name="PinRestore_FailedTitle" xml:space="preserve"><value>닫은 핀을 다시 열 수 없습니다</value></data>
+  <data name="PinRestore_AllClosedTitle" xml:space="preserve"><value>핀 {0}개 닫음</value></data>
+  <data name="PinRestore_AllClosedMessage" xml:space="preserve"><value>다시 열기: {0}</value></data>
+  <data name="PinRestore_FromTray" xml:space="preserve"><value>트레이 메뉴의 닫은 핀 다시 열기</value></data>
   <data name="StoreRating_Button" xml:space="preserve"><value>Microsoft Store에서 평가</value></data>
   <data name="StoreRating_ButtonHelp" xml:space="preserve"><value>Microsoft Store 앱에서 MyCapture 평가 페이지를 엽니다.</value></data>
   <data name="StoreRating_OpenFailed" xml:space="preserve"><value>Microsoft Store를 열 수 없습니다. Microsoft Store 앱이 설치되어 있는지 확인하십시오.</value></data>
@@ -3851,6 +3958,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="GifPreview_AdviceCurrent" xml:space="preserve"><value>현재 설정이 권장 설정입니다. 예상 크기 {0}로 목표 {1} 미만입니다.</value></data>
   <data name="GifPreview_AdviceSwitch" xml:space="preserve"><value>권장 설정: {0}. 목표 {1} 미만에서 가장 알맞은 설정이며 예상 크기는 {2}입니다.</value></data>
   <data name="GifPreview_AdviceCurrentOver" xml:space="preserve"><value>현재 설정은 예상 크기 {0}로 목표 {1}를 넘을 수 있습니다.</value></data>
+  <data name="GifPreview_AdviceCurrentCanvas" xml:space="preserve"><value>현재 크기는 공유 대상이 받는 크기({0} × {1}px)를 넘습니다.</value></data>
   <data name="GifPreview_AdviceMp4" xml:space="preserve"><value>가장 작은 GIF 설정도 예상 크기 {0}로 목표 {1}를 넘습니다. MP4로 내보내거나 구간을 약 {2:N0}초 이하로 줄이십시오.</value></data>
   <data name="GifPreview_AdviceSpeed" xml:space="preserve"><value>재생 시간이 {0:N1}초입니다. {1:0.#}배속이면 {2:N1}초로 줄어듭니다. 배속은 파일 크기를 거의 줄이지 않습니다.</value></data>
   <data name="GifPreview_ApplyAdvice" xml:space="preserve"><value>권장 설정 적용</value></data>
@@ -3911,7 +4019,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="LegacyImport.Counts" xml:space="preserve"><value>이미지 {0}개 · 동영상 {1}개 · 폴더 {2}개</value></data>
   <data name="LegacyImport.IncludeSettings" xml:space="preserve"><value>설정도 불러오기</value></data>
   <data name="LegacyImport.KeepLibrary" xml:space="preserve"><value>저장 위치와 현재 라이브러리 설정은 유지합니다.</value></data>
-  <data name="LegacyImport.SettingsDraft" xml:space="preserve"><value>불러온 설정은 적용을 눌러야 저장합니다.</value></data>
+  <data name="LegacyImport.SettingsDraft" xml:space="preserve"><value>불러온 설정은 바로 저장합니다.</value></data>
   <data name="LegacyImport.Copy" xml:space="preserve"><value>가져오기</value></data>
   <data name="LegacyImport.Scanning" xml:space="preserve"><value>기존 데이터 확인 중</value></data>
   <data name="LegacyImport.Ready" xml:space="preserve"><value>가져오기 준비됨</value></data>
@@ -3960,13 +4068,13 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="LegacyImport.StartupReasonDamaged" xml:space="preserve"><value>가져오던 파일이나 기록 일부가 손상되었습니다.</value></data>
   <data name="LegacyImport.StartupReasonAccess" xml:space="preserve"><value>라이브러리 파일에 접근할 수 없습니다. 잠시 후 다시 시도하십시오.</value></data>
   <data name="LegacyImport.StartupChoice" xml:space="preserve"><value>가져오기를 취소하면 현재 라이브러리와 기존 데이터 폴더를 그대로 두고 MyCapture를 시작합니다.</value></data>
-  <data name="Support_Heading" xml:space="preserve"><value>문제 신고</value></data>
-  <data name="Support_Report" xml:space="preserve"><value>문제 신고 페이지 열기</value></data>
+  <data name="Support_Heading" xml:space="preserve"><value>오류 보고</value></data>
+  <data name="Support_Report" xml:space="preserve"><value>GitHub 이슈 작성 페이지 열기</value></data>
   <data name="Support_Preview" xml:space="preserve"><value>진단 정보 미리보기</value></data>
   <data name="Support_Copy" xml:space="preserve"><value>진단 정보 복사</value></data>
   <data name="Support_Copied" xml:space="preserve"><value>진단 정보 복사됨</value></data>
   <data name="Support_CopyFailed" xml:space="preserve"><value>진단 정보를 복사할 수 없습니다. 미리보기에서 직접 복사하십시오.</value></data>
-  <data name="Support_OpenFailed" xml:space="preserve"><value>문제 신고 페이지를 열 수 없습니다.</value></data>
+  <data name="Support_OpenFailed" xml:space="preserve"><value>GitHub 이슈 작성 페이지를 열 수 없습니다.</value></data>
   <data name="LibraryFolder_CardCount" xml:space="preserve"><value>캡처 {0}개</value></data>
   <data name="LibraryFolder_CardCountWithFolders" xml:space="preserve"><value>폴더 {1}개 · 캡처 {0}개</value></data>
   <data name="LibraryFolder_CardAccessibleName" xml:space="preserve"><value>폴더 {0}, {1}</value></data>
@@ -3981,6 +4089,11 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="CaptureKeyPanel.Window" xml:space="preserve"><value>창 선택</value></data>
   <data name="CaptureKeyPanel.Move" xml:space="preserve"><value>1픽셀 이동 · Ctrl과 함께 10픽셀</value></data>
   <data name="CaptureKeyPanel.Resize" xml:space="preserve"><value>크기 1픽셀 조정 · Ctrl과 함께 10픽셀</value></data>
+  <data name="CaptureKeyPanel.Inflate" xml:space="preserve"><value>사방 1픽셀 줄이기 · 늘리기</value></data>
+  <data name="CaptureKeyPanel.ArrowKeys" xml:space="preserve"><value>방향키</value></data>
+  <data name="CaptureKeyPanel.PointerMove" xml:space="preserve"><value>포인터 이동 · Shift와 함께 영역 시작</value></data>
+  <data name="CaptureKeyPanel.Recent" xml:space="preserve"><value>이전 · 다음 최근 영역</value></data>
+  <data name="CaptureKeyPanel.Pointer" xml:space="preserve"><value>마우스 커서 포함 · 제외</value></data>
   <data name="CaptureKeyPanel.All" xml:space="preserve"><value>화면 전체 선택</value></data>
   <data name="CaptureKeyPanel.Ratio" xml:space="preserve"><value>비율 바꾸기</value></data>
   <data name="CaptureKeyPanel.Delay" xml:space="preserve"><value>지연 시간 바꾸기</value></data>
@@ -3988,10 +4101,12 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="CaptureKeyPanel.Color" xml:space="preserve"><value>색상 복사로 전환</value></data>
   <data name="CaptureKeyPanel.ColorCopy" xml:space="preserve"><value>색상 복사</value></data>
   <data name="CaptureKeyPanel.Text" xml:space="preserve"><value>텍스트 복사로 전환</value></data>
+  <data name="CaptureKeyPanel.ColorText" xml:space="preserve"><value>색상 복사 · 텍스트 복사로 전환</value></data>
   <data name="CaptureKeyPanel.Scroll" xml:space="preserve"><value>스크롤 캡처로 전환</value></data>
   <data name="CaptureKeyPanel.ScrollWindow" xml:space="preserve"><value>이 창 스크롤 캡처</value></data>
   <data name="CaptureKeyPanel.Image" xml:space="preserve"><value>이미지 캡처로 전환</value></data>
   <data name="CaptureKeyPanel.Pin" xml:space="preserve"><value>고른 영역을 핀으로</value></data>
+  <data name="CaptureKeyPanel.PinWindow" xml:space="preserve"><value>이 창을 핀으로</value></data>
   <data name="CaptureKeyPanel.ConfirmCancel" xml:space="preserve"><value>확정 · 취소</value></data>
   <data name="CaptureKeyPanel.Cancel" xml:space="preserve"><value>취소</value></data>
   <data name="CaptureKeyPanel.Hide" xml:space="preserve"><value>안내판 숨기기</value></data>
@@ -4171,7 +4286,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="About_PrivacyGitHub" xml:space="preserve"><value>GitHub 업로드는 실행할 때만 공개 이슈에 올립니다.</value></data>
   <data name="About_PrivacyUpdates" xml:space="preserve"><value>새 버전 자동 확인이 켜져 있으면 하루에 한 번 새 버전 정보를 확인합니다.</value></data>
   <data name="About_HelpHeading" xml:space="preserve"><value>도움말</value></data>
-  <data name="About_FeedbackHeading" xml:space="preserve"><value>피드백</value></data>
+  <data name="About_FeedbackHeading" xml:space="preserve"><value>문의·오류 보고</value></data>
   <data name="About_ReportProblem" xml:space="preserve"><value>문의하기</value></data>
   <data name="Support_Title" xml:space="preserve"><value>문의하기</value></data>
   <data name="Support_Diagnostics" xml:space="preserve"><value>진단 정보</value></data>
@@ -4242,6 +4357,9 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Retention_Notice" xml:space="preserve"><value>보관 기간이 지난 이미지 {0}개를 삭제했습니다</value></data>
   <data name="Retention_NoticeAction" xml:space="preserve"><value>기간 변경</value></data>
   <data name="Retention_NoticeActionName" xml:space="preserve"><value>이미지 자동 삭제 기간 변경</value></data>
+  <data name="Capacity_Notice" xml:space="preserve"><value>최대 항목 수를 넘은 캡처 {0:N0}개를 휴지통으로 이동했습니다</value></data>
+  <data name="Capacity_NoticeAction" xml:space="preserve"><value>설정 열기</value></data>
+  <data name="Capacity_NoticeActionName" xml:space="preserve"><value>최대 항목 수 설정 열기</value></data>
   <data name="SettingsUx_RetentionSummary" xml:space="preserve"><value>만든 지 {0}이 지난 라이브러리 이미지를 오래된 것부터 자동으로 지웁니다. 보관한 이미지, 편집 중인 이미지, 동영상, 따로 저장하거나 내보낸 파일은 지우지 않습니다.</value></data>
   <data name="SettingsUx_RetentionRange" xml:space="preserve"><value>1 ~ 8760시간(365일) 사이로 입력하십시오.</value></data>
   <data name="SettingsUx_DurationDay" xml:space="preserve"><value>{0}일</value></data>
@@ -4258,6 +4376,9 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="SettingsUx_PinCopyHint" xml:space="preserve"><value>Ctrl+C는 원문이 있는 핀(텍스트·표·코드)에서는 원문 텍스트와 이미지를 함께, 이미지 핀에서는 이미지만 복사합니다. Ctrl+더블클릭은 원문 텍스트만 복사하고, 원문이 없는 이미지는 이 PC에서 인식한 텍스트를 복사합니다.</value></data>
   <data name="SettingsUx_OcrHeading" xml:space="preserve"><value>텍스트 인식</value></data>
   <data name="SettingsUx_OcrLanguages" xml:space="preserve"><value>인식 언어</value></data>
+  <data name="Settings_SecondLanguage" xml:space="preserve"><value>두 번째 인식 언어</value></data>
+  <data name="Settings_SecondLanguageNone" xml:space="preserve"><value>없음</value></data>
+  <data name="Settings_LanguageNotInstalled" xml:space="preserve"><value>{0}(설치 안 됨)</value></data>
   <data name="SettingsUx_OcrQualityHint" xml:space="preserve"><value>빠름과 보통은 Windows 기본 인식 기능을 사용합니다. 정확은 작고 흐린 글자와 코드를 더 잘 읽습니다. Windows 인식 결과와 줄별로 비교합니다. 처음 사용할 때 약 {0} MB를 내려받습니다.</value></data>
   <data name="SettingsUx_OcrFast" xml:space="preserve"><value>빠름</value></data>
   <data name="SettingsUx_OcrBalanced" xml:space="preserve"><value>보통</value></data>
@@ -4317,17 +4438,21 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Combine.Columns" xml:space="preserve"><value>열 개수</value></data>
   <data name="Editor.Eyedropper" xml:space="preserve"><value>스포이드</value></data>
   <data name="Editor.EyedropperHint" xml:space="preserve"><value>캔버스에서 사용할 색을 선택합니다. Esc로 취소합니다.</value></data>
-  <data name="Editor.ZoomHint" xml:space="preserve"><value>Ctrl+휠로 확대하거나 축소합니다. Ctrl+0으로 화면에 맞추고 Ctrl+1로 원본 크기를 봅니다.</value></data>
+  <data name="Editor.CanvasNavigation" xml:space="preserve"><value>휠 세로 이동 · Shift+휠 가로 이동 · Ctrl+휠 확대·축소 · Space+드래그 이동</value></data>
+  <data name="Editor.CanvasMouse" xml:space="preserve"><value>마우스</value></data>
+  <data name="Editor.PasteDuringCrop" xml:space="preserve"><value>자르기를 적용하거나 취소한 뒤 붙여넣으십시오.</value></data>
+  <data name="Editor.CloseDuringSearch" xml:space="preserve"><value>개인정보 검색 중 · Esc로 검색 취소 후 닫기</value></data>
+  <data name="Editor.ObjectPosition" xml:space="preserve"><value>{0} · {2}개 중 {1}번째</value></data>
+  <data name="Editor.ZoomHint" xml:space="preserve"><value>휠로 세로 이동, Shift+휠로 가로 이동, Ctrl+휠로 확대·축소합니다. Space를 누르고 끌어 이동합니다. Ctrl+0으로 화면에 맞추고 Ctrl+1로 원본 크기를 봅니다.</value></data>
   <data name="Editor.PasteUnavailable" xml:space="preserve"><value>클립보드에서 이미지나 텍스트를 가져올 수 없습니다.</value></data>
   <data name="Editor.Paste" xml:space="preserve"><value>이미지 또는 텍스트 붙여넣기</value></data>
   <data name="Combine.Height" xml:space="preserve"><value>높이 맞춤 (px)</value></data>
   <data name="Combine.InvalidHeight" xml:space="preserve"><value>높이는 1~{0}px 사이의 정수로 입력합니다.</value></data>
   <data name="Gallery.Preview.Hint" xml:space="preserve"><value>← → 이미지 이동    F3 핀    E 편집    Esc 닫기</value></data>
-  <data name="GifExport.CopyFile" xml:space="preserve"><value>GIF 파일 복사</value></data>
-  <data name="GifExport.CopiedFile" xml:space="preserve"><value>GIF 파일을 복사했습니다.</value></data>
-  <data name="GifExport.CopyFailed" xml:space="preserve"><value>GIF 파일을 복사하지 못했습니다.</value></data>
   <data name="Gallery.Compare.Diff" xml:space="preserve"><value>차이 강조</value></data>
-  <data name="Gallery.Compare.Count" xml:space="preserve"><value>다른 픽셀 {0:N0}개</value></data>
+  <data name="Gallery.Compare.Count" xml:space="preserve"><value>다른 픽셀 {0:N0}개 · {1}</value></data>
+  <data name="Gallery.Compare.Share" xml:space="preserve"><value>{0:0.#}%</value></data>
+  <data name="Gallery.Compare.ShareTrace" xml:space="preserve"><value>0.1% 미만</value></data>
   <data name="Gallery.Compare.Same" xml:space="preserve"><value>일치</value></data>
   <data name="Gallery.Compare.Calculating" xml:space="preserve"><value>비교 중</value></data>
   <data name="Combine.Width" xml:space="preserve"><value>너비 맞춤 (px)</value></data>
@@ -4398,6 +4523,8 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="EditRecovery_Message" xml:space="preserve"><value>지난번 저장하지 못한 편집 내용을 복구하시겠습니까?</value></data>
   <data name="EditRecovery_Restore" xml:space="preserve"><value>복구</value></data>
   <data name="EditRecovery_Discard" xml:space="preserve"><value>초안 버리기</value></data>
+  <data name="EditRecovery_Discarded" xml:space="preserve"><value>버림</value></data>
+  <data name="EditRecovery_UndoDiscard" xml:space="preserve"><value>되돌리기</value></data>
   <data name="EditRecovery_SaveFailed" xml:space="preserve"><value>편집 초안을 저장하지 못했습니다. 편집 내용을 파일로 저장하십시오.</value></data>
   <data name="EditRecovery_OpenFailed" xml:space="preserve"><value>편집 초안을 열지 못했습니다.</value></data>
   <data name="EditRecovery_DiscardFailed" xml:space="preserve"><value>편집 초안을 버리지 못했습니다.</value></data>
@@ -4757,9 +4884,14 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Onboard_StartAtSignInTitle" xml:space="preserve"><value>로그인 시 실행</value></data>
   <data name="Tray_PinClipboard" xml:space="preserve"><value>클립보드를 핀으로 띄우기</value></data>
   <data name="Tray_ClipboardEmpty" xml:space="preserve"><value>클립보드가 비어 있습니다</value></data>
+  <data name="Tray_LastCaptureCard" xml:space="preserve"><value>마지막 캡처 카드</value></data>
+  <data name="Tray_NoLastCapture" xml:space="preserve"><value>마지막 캡처가 없습니다</value></data>
+  <data name="Tray_LastCaptureFailed" xml:space="preserve"><value>마지막 캡처를 열지 못했습니다. 라이브러리에서 확인하십시오.</value></data>
   <data name="Tray_HideAllPins" xml:space="preserve"><value>핀 모두 숨기기</value></data>
   <data name="Tray_ShowAllPins" xml:space="preserve"><value>핀 모두 보이기</value></data>
   <data name="Tray_ClearClickThrough" xml:space="preserve"><value>모든 핀 클릭 허용 해제</value></data>
+  <data name="Tray_PauseHotkeys" xml:space="preserve"><value>단축키 잠시 끄기</value></data>
+  <data name="Tray_HotkeysPaused" xml:space="preserve"><value>단축키 꺼짐</value></data>
   <data name="Tray_Help" xml:space="preserve"><value>도움말</value></data>
 <data name="Tray_OpenPins" xml:space="preserve"><value>열린 핀</value></data>
   <data name="Tray_PinHidden" xml:space="preserve"><value>숨김</value></data>
@@ -4782,7 +4914,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Onboard_RecordSelectInstruction" xml:space="preserve"><value>녹화할 영역을 드래그하십시오</value></data>
   <data name="Onboard_RecordSelectTitle" xml:space="preserve"><value>MyCapture — 녹화 영역 선택</value></data>
   <data name="Onboard_RecordMore" xml:space="preserve"><value>녹화 옵션</value></data>
-  <data name="Onboard_RecordMoreHelp" xml:space="preserve"><value>녹화 영역에 현재 시각을 표시할지 고릅니다.</value></data>
+  <data name="Onboard_RecordMoreHelp" xml:space="preserve"><value>현재 시각과 워터마크를 넣을지 고르고, 녹화 중에는 녹화를 버릴 수 있습니다.</value></data>
   <data name="Onboard_RecordShowTime" xml:space="preserve"><value>시각 표시</value></data>
   <data name="Onboard_RecordAreaTip" xml:space="preserve"><value>녹화 영역 {0}</value></data>
   <data name="Onboard_PinTip" xml:space="preserve"><value>드래그: 이동 · 휠·테두리: 크기 · 오른쪽 클릭: 메뉴</value></data>
@@ -4810,7 +4942,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Onboard_QuickCardKeysTip" xml:space="preserve"><value>{0}: 키보드 조작</value></data>
   <data name="Onboard_ErrorNextStep" xml:space="preserve"><value>같은 문제가 계속되면 트레이 메뉴에서 MyCapture를 종료한 뒤 다시 실행하십시오. 그래도 반복되면 오류 보고를 눌러 보낼 내용을 확인한 뒤 보내십시오.</value></data>
   <data name="Onboard_StartFailureTitle" xml:space="preserve"><value>MyCapture를 시작할 수 없습니다</value></data>
-  <data name="Onboard_StartFailureBody" xml:space="preserve"><value>MyCapture를 다시 실행하십시오. 계속 실패하면 컴퓨터를 다시 시작한 뒤 실행하십시오. 그래도 시작되지 않으면 자세히의 내용을 복사해 문제 신고에 첨부하십시오.</value></data>
+  <data name="Onboard_StartFailureBody" xml:space="preserve"><value>MyCapture를 다시 실행하십시오. 계속 실패하면 컴퓨터를 다시 시작한 뒤 실행하십시오. 그래도 시작되지 않으면 자세히의 내용을 복사해 오류 보고에 첨부하십시오.</value></data>
   <data name="CopyTerms_SizeMb" xml:space="preserve"><value>{0:0.#}MB</value></data>
   <data name="CopyTerms_SizeKb" xml:space="preserve"><value>{0:N0}KB</value></data>
   <data name="Tutorial.Select" xml:space="preserve"><value>기능 선택</value></data>
@@ -4909,7 +5041,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Tutorial.library-move.Step2" xml:space="preserve"><value>2. M을 누르고 대상 폴더를 선택합니다.</value></data>
   <data name="Tutorial.library-move.Step3" xml:space="preserve"><value>3. 폴더로 이동을 선택한 뒤 대상 폴더에서 캡처를 확인합니다.</value></data>
   <data name="Tutorial.library-delete.Step1" xml:space="preserve"><value>1. 라이브러리에서 삭제할 항목을 선택합니다.</value></data>
-  <data name="Tutorial.library-delete.Step2" xml:space="preserve"><value>2. Del을 누른 뒤 확인 창에서 휴지통으로 이동을 선택합니다.</value></data>
+  <data name="Tutorial.library-delete.Step2" xml:space="preserve"><value>2. Del을 누르면 바로 휴지통으로 이동합니다.</value></data>
   <data name="Tutorial.library-delete.Step3" xml:space="preserve"><value>3. 상태 줄의 되돌리기나 Ctrl+Z로 방금 삭제한 항목을 복원합니다. 이전에 삭제한 항목은 최근 삭제 복원에서 되돌립니다.</value></data>
   <data name="Tutorial.video-play.Step1" xml:space="preserve"><value>1. 라이브러리에서 녹화를 선택하고 동영상 편집을 누릅니다.</value></data>
   <data name="Tutorial.video-play.Step2" xml:space="preserve"><value>2. 동영상 편집기에서 Space를 눌러 녹화를 재생합니다.</value></data>
@@ -5011,6 +5143,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="ExportOptions.Format.Automatic" xml:space="preserve"><value>자동 · PNG/JPEG</value></data>
   <data name="ExportOptions.Format.Png" xml:space="preserve"><value>PNG</value></data>
   <data name="ExportOptions.Format.Jpeg" xml:space="preserve"><value>JPEG</value></data>
+  <data name="ExportOptions.Format.Webp" xml:space="preserve"><value>WebP</value></data>
   <data name="ExportOptions.LongEdge" xml:space="preserve"><value>이미지 긴 변</value></data>
   <data name="ExportOptions.OriginalSize" xml:space="preserve"><value>원본 크기</value></data>
   <data name="ExportOptions.Pixels" xml:space="preserve"><value>{0}px</value></data>
@@ -5026,8 +5159,10 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="ExportOptions.Background.DarkGray" xml:space="preserve"><value>어두운 회색</value></data>
   <data name="ExportOptions.Background.Accent" xml:space="preserve"><value>강조색</value></data>
   <data name="ExportOptions.JpegFilter" xml:space="preserve"><value>JPEG 이미지 (*.jpg)|*.jpg</value></data>
-  <data name="EditorText_Entering" xml:space="preserve"><value>텍스트 입력 중 · Ctrl+Enter 완료 · Enter 줄바꿈 · Esc 취소</value></data>
-  <data name="EditorText_Editing" xml:space="preserve"><value>텍스트 수정 중 · Ctrl+Enter 완료 · Enter 줄바꿈 · Esc 취소</value></data>
+  <data name="ExportOptions.WebpFilter" xml:space="preserve"><value>WebP 이미지 (*.webp)|*.webp</value></data>
+  <data name="ExportOptions.WebpTooLarge" xml:space="preserve"><value>WebP는 한 변이 16,383px를 넘는 이미지를 저장할 수 없습니다. 이미지 긴 변을 줄이거나 PNG 또는 JPEG를 선택하십시오.</value></data>
+  <data name="EditorText_Entering" xml:space="preserve"><value>텍스트 입력 중 · Ctrl+Enter 복사하고 닫기 · Enter 줄바꿈 · Esc 입력 끝내기</value></data>
+  <data name="EditorText_Editing" xml:space="preserve"><value>텍스트 수정 중 · Ctrl+Enter 복사하고 닫기 · Enter 줄바꿈 · Esc 수정 취소</value></data>
   <data name="EditorText_Cancelled" xml:space="preserve"><value>텍스트 편집 취소됨</value></data>
   <data name="EditorText_Updated" xml:space="preserve"><value>텍스트 수정됨</value></data>
   <data name="EditorText_Bold" xml:space="preserve"><value>굵게</value></data>
@@ -5193,7 +5328,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Gallery.Compare.Sync" xml:space="preserve"><value>확대·이동 함께</value></data>
   <data name="Gallery.Compare.Mode" xml:space="preserve"><value>비교 방식</value></data>
   <data name="Gallery.Compare.View" xml:space="preserve"><value>캡처 비교 화면</value></data>
-  <data name="Gallery.Compare.Controls" xml:space="preserve"><value>마우스 휠: 확대·축소 · 드래그: 이동 · Ctrl+Shift+S: 좌우 교환 · Esc: 닫기 · 겹쳐 보기에서 방향키: 구분선 이동</value></data>
+  <data name="Gallery.Compare.Controls" xml:space="preserve"><value>마우스 휠: 확대·축소 · 드래그: 이동 · X: 좌우 교환 · Esc: 닫기 · 겹쳐 보기에서 방향키: 구분선 이동</value></data>
   <data name="Gallery.Compare.LoadFailed" xml:space="preserve"><value>비교할 이미지를 불러올 수 없습니다.</value></data>
   <data name="VideoMulticut_Split" xml:space="preserve">
     <value>분할</value>
@@ -5232,7 +5367,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
     <value>검색 이름</value>
   </data>
   <data name="Library.SavedSearch.Rename" xml:space="preserve">
-    <value>이름 변경</value>
+    <value>이름 바꾸기</value>
   </data>
   <data name="Library.SavedSearch.Delete" xml:space="preserve">
     <value>삭제</value>
@@ -5253,22 +5388,25 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
     <value>변경 저장됨</value>
   </data>
   <data name="Library.Undo.Move" xml:space="preserve">
-    <value>폴더 이동 실행 취소됨</value>
+    <value>폴더 이동 되돌림</value>
   </data>
   <data name="Library.Undo.Tags" xml:space="preserve">
-    <value>태그 변경 실행 취소됨</value>
+    <value>태그 변경 되돌림</value>
   </data>
   <data name="Library.Undo.Pin" xml:space="preserve">
-    <value>보관 변경 실행 취소됨</value>
+    <value>보관 변경 되돌림</value>
   </data>
   <data name="Library.Undo.Title" xml:space="preserve">
-    <value>제목 변경 실행 취소됨</value>
+    <value>제목 변경 되돌림</value>
+  </data>
+  <data name="Library.Undo.SavedSearch" xml:space="preserve">
+    <value>저장된 검색 삭제 되돌림</value>
   </data>
   <data name="Library.Undo.Unavailable" xml:space="preserve">
-    <value>항목이 변경되어 실행 취소를 완료하지 못했습니다.</value>
+    <value>항목이 변경되어 되돌리지 못했습니다.</value>
   </data>
   <data name="Library.Undo.Failed" xml:space="preserve">
-    <value>실행 취소를 저장하지 못했습니다. 다시 시도하십시오.</value>
+    <value>되돌린 내용을 저장하지 못했습니다. 다시 시도하십시오.</value>
   </data>
   <data name="Library.Activity.Title" xml:space="preserve">
     <value>진행 중인 작업</value>
@@ -5301,6 +5439,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="CaptureBlocked_EditorRecording" xml:space="preserve"><value>편집기의 확인이나 작업이 끝난 뒤 녹화를 시작할 수 있습니다.</value></data>
   <data name="CaptureBlocked_EditorSaveFailed" xml:space="preserve"><value>편집 중인 캡처를 저장하지 못해 새 캡처를 시작하지 않았습니다.</value></data>
   <data name="CaptureBlocked_Scrolling" xml:space="preserve"><value>스크롤 캡처가 끝날 때까지 시작할 수 없습니다.</value></data>
+  <data name="CaptureBlocked_Series" xml:space="preserve"><value>연속 캡처가 끝날 때까지 시작할 수 없습니다.</value></data>
   <data name="CaptureBlocked_Updating" xml:space="preserve"><value>업데이트나 가져오기가 끝날 때까지 시작할 수 없습니다.</value></data>
   <data name="CaptureBlocked_Exiting" xml:space="preserve"><value>앱을 종료하는 중이라 시작하지 않았습니다.</value></data>
   <data name="CoreShortcuts.Title" xml:space="preserve"><value>핵심 단축키 지정</value></data>
@@ -5318,7 +5457,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="CoreShortcuts.Overwrite" xml:space="preserve"><value>덮어쓰기</value></data>
   <data name="CoreShortcuts.KeepCurrent" xml:space="preserve"><value>그대로 두기</value></data>
   <data name="CoreShortcuts.Force" xml:space="preserve"><value>Ctrl+Shift+C·X·Z와 F3을 다른 프로그램보다 먼저 처리</value></data>
-  <data name="CoreShortcuts.ForceDescription" xml:space="preserve"><value>다른 프로그램이 같은 단축키를 먼저 등록했어도 MyCapture가 받습니다. 끄면 먼저 등록한 프로그램이 사용합니다.</value></data>
+  <data name="CoreShortcuts.ForceDescription" xml:space="preserve"><value>다른 프로그램이 같은 단축키를 먼저 등록했어도 MyCapture가 받습니다. 관리자 권한으로 실행한 프로그램이 앞에 있는 동안에는 받지 못합니다. 끄면 먼저 등록한 프로그램이 사용합니다.</value></data>
   <data name="Update_AutoCheck" xml:space="preserve"><value>새 버전 자동 확인</value></data>
   <data name="Update_UnpackagedDescription" xml:space="preserve"><value>Microsoft Store 설치를 권장합니다.</value></data>
   <data name="Update_AvailableVersion" xml:space="preserve"><value>MyCapture {0} 버전을 설치할 수 있습니다.</value></data>
@@ -5330,6 +5469,8 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Update_Verifying" xml:space="preserve"><value>업데이트 확인 중</value></data>
   <data name="Update_Preparing" xml:space="preserve"><value>설치 준비 중</value></data>
   <data name="Update_InstallFailed" xml:space="preserve"><value>업데이트를 설치하지 못했습니다.</value></data>
+  <data name="Update_DownloadStalled" xml:space="preserve"><value>받은 데이터가 없어 내려받기를 멈췄습니다. 네트워크를 확인한 뒤 다시 시도하면 이어서 받습니다.</value></data>
+  <data name="Update_DiskFull" xml:space="preserve"><value>저장 공간이 부족해 업데이트를 내려받지 못했습니다. 공간을 확보한 뒤 다시 시도하십시오.</value></data>
   <data name="Update_RetryAction" xml:space="preserve"><value>다시 시도</value></data>
   <data name="Update_CheckHelp" xml:space="preserve"><value>GitHub에서 이 앱의 새 버전을 확인합니다.</value></data>
   <data name="Update_InstallHelp" xml:space="preserve"><value>작업을 저장한 뒤 새 버전을 설치합니다.</value></data>
@@ -5572,7 +5713,12 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="CaptureRatio_Help" xml:space="preserve"><value>영역의 가로세로 비율을 고정하거나 정해진 크기로 놓습니다.</value></data>
   <data name="CaptureRatio_Changed" xml:space="preserve"><value>비율: {0}</value></data>
   <data name="CaptureRatio_FixedSize" xml:space="preserve"><value>크기 고정 {0}</value></data>
-  <data name="CaptureRatio_FixedHint" xml:space="preserve"><value>방향키로 옮기고 Enter로 확정합니다.</value></data>
+  <data name="CaptureRatio_FixedHint" xml:space="preserve"><value>드래그나 방향키로 옮기고 Enter로 확정합니다.</value></data>
+  <data name="CaptureRecent_Position" xml:space="preserve"><value>최근 영역 {0}/{1}</value></data>
+  <data name="CaptureRecent_None" xml:space="preserve"><value>최근 영역이 없습니다.</value></data>
+  <data name="CapturePointer_Shown" xml:space="preserve"><value>마우스 커서 포함</value></data>
+  <data name="CapturePointer_Hidden" xml:space="preserve"><value>마우스 커서 제외</value></data>
+  <data name="CapturePointer_None" xml:space="preserve"><value>화면에 마우스 커서가 없습니다.</value></data>
   <data name="CaptureRatio_HelpLabel" xml:space="preserve"><value>선택 중 비율 고정 전환</value></data>
   <data name="Stamp_Name" xml:space="preserve"><value>워터마크</value></data>
   <data name="Stamp_SearchAliases" xml:space="preserve"><value>도장 스탬프 로고 서명 워터마크</value></data>
@@ -5598,7 +5744,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Stamp_BlendIntoPage" xml:space="preserve"><value>바탕에 스밈</value></data>
   <data name="Stamp_BlendOver" xml:space="preserve"><value>위에 겹침</value></data>
   <data name="Help.QuickAccess" xml:space="preserve">
-    <value>빠른 작업</value>
+    <value>빠른 작업 카드</value>
   </data>
   <data name="Shortcuts.DoneInText" xml:space="preserve">
     <value>텍스트 입력 중에도 복사하고 닫기</value>
@@ -5661,19 +5807,31 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
     <value>화면 전체 선택</value>
   </data>
   <data name="Shortcuts.SelectionMove1" xml:space="preserve">
-    <value>캡처 영역 1px 이동</value>
+    <value>캡처 영역 1px 이동 (영역이 없으면 포인터 이동)</value>
   </data>
   <data name="Shortcuts.SelectionMove10" xml:space="preserve">
-    <value>캡처 영역 10px 이동</value>
+    <value>캡처 영역 10px 이동 (영역이 없으면 포인터 이동)</value>
   </data>
   <data name="Shortcuts.SelectionResize1" xml:space="preserve">
-    <value>캡처 영역 크기 1px 조절</value>
+    <value>캡처 영역 크기 1px 조절 (영역이 없으면 포인터에서 시작)</value>
   </data>
   <data name="Shortcuts.SelectionResize10" xml:space="preserve">
-    <value>캡처 영역 크기 10px 조절</value>
+    <value>캡처 영역 크기 10px 조절 (영역이 없으면 포인터에서 시작)</value>
+  </data>
+  <data name="Shortcuts.SelectionInflate1" xml:space="preserve">
+    <value>캡처 영역 사방 1px 줄이기 · 늘리기</value>
+  </data>
+  <data name="Shortcuts.SelectionInflate10" xml:space="preserve">
+    <value>캡처 영역 사방 10px 줄이기 · 늘리기</value>
+  </data>
+  <data name="Shortcuts.SelectionRecent" xml:space="preserve">
+    <value>이전 · 다음 최근 캡처 영역 불러오기</value>
+  </data>
+  <data name="Shortcuts.SelectionPointer" xml:space="preserve">
+    <value>이번 캡처에 마우스 커서 포함 · 제외</value>
   </data>
   <data name="Shortcuts.LibraryCopy" xml:space="preserve">
-    <value>이미지 복사</value>
+    <value>이미지·동영상 복사</value>
   </data>
   <data name="Shortcuts.LibraryOpen" xml:space="preserve">
     <value>이미지 다시 편집·동영상 재생</value>
@@ -5714,6 +5872,32 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Shortcuts.Drag" xml:space="preserve">
     <value>마우스로 끌기</value>
   </data>
+  <data name="Shortcuts.PreviewBrowse" xml:space="preserve"><value>미리보기: 이전·다음 이미지</value></data>
+  <data name="Shortcuts.PreviewEdit" xml:space="preserve"><value>미리보기: 편집</value></data>
+  <data name="Shortcuts.PreviewPin" xml:space="preserve"><value>미리보기: 핀으로 띄우기</value></data>
+  <data name="Shortcuts.PreviewCopy" xml:space="preserve"><value>미리보기: 이미지 복사</value></data>
+  <data name="Shortcuts.PreviewZoom" xml:space="preserve"><value>미리보기: 확대·축소</value></data>
+  <data name="Shortcuts.PreviewFit" xml:space="preserve"><value>미리보기: 화면에 맞춤</value></data>
+  <data name="Shortcuts.PreviewActual" xml:space="preserve"><value>미리보기: 원본 크기</value></data>
+  <data name="Shortcuts.PreviewClose" xml:space="preserve"><value>미리보기: 닫기</value></data>
+  <data name="Shortcuts.CompareSwap" xml:space="preserve"><value>비교: 좌우 교환</value></data>
+  <data name="Shortcuts.CompareDivider" xml:space="preserve"><value>비교: 겹쳐 보기 구분선 이동</value></data>
+  <data name="Shortcuts.CompareClose" xml:space="preserve"><value>비교: 닫기</value></data>
+  <data name="Shortcuts.OcrCopy" xml:space="preserve"><value>텍스트 인식: 복사</value></data>
+  <data name="Shortcuts.OcrExport" xml:space="preserve"><value>텍스트 인식: 텍스트 내보내기</value></data>
+  <data name="Shortcuts.OcrClose" xml:space="preserve"><value>텍스트 인식: 닫기</value></data>
+  <data name="Shortcuts.BatchSave" xml:space="preserve"><value>다중 영역: 각각 저장</value></data>
+  <data name="Shortcuts.BatchCombine" xml:space="preserve"><value>다중 영역: 합치기</value></data>
+  <data name="Shortcuts.BatchDelete" xml:space="preserve"><value>다중 영역: 선택한 영역 삭제</value></data>
+  <data name="Shortcuts.BatchUndo" xml:space="preserve"><value>다중 영역: 실행 취소</value></data>
+  <data name="Shortcuts.BatchToolbar" xml:space="preserve"><value>다중 영역: 도구 이동</value></data>
+  <data name="Shortcuts.BatchCancel" xml:space="preserve"><value>다중 영역: 취소</value></data>
+  <data name="Shortcuts.VideoEnds" xml:space="preserve"><value>유지할 동영상의 시작·끝으로 이동</value></data>
+  <data name="Shortcuts.VideoJump" xml:space="preserve"><value>앞뒤로 크게 이동</value></data>
+  <data name="Shortcuts.VideoEditLayer" xml:space="preserve"><value>선택한 레이어 편집</value></data>
+  <data name="Shortcuts.VideoDelete" xml:space="preserve"><value>선택한 구간·레이어 삭제</value></data>
+  <data name="Shortcuts.VideoTimelineZoom" xml:space="preserve"><value>세부 타임라인 확대·축소</value></data>
+  <data name="Shortcuts.VideoCancel" xml:space="preserve"><value>저장·내보내기 취소</value></data>
   <data name="CaptureEntry.NewCapture" xml:space="preserve"><value>새 캡처</value></data>
   <data name="CaptureEntry.MoreOptions" xml:space="preserve"><value>캡처 방법 더 보기</value></data>
   <data name="CaptureEntry.Region" xml:space="preserve"><value>영역 캡처</value></data>
@@ -5747,6 +5931,9 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="GifExport_FrameRateSummary" xml:space="preserve"><value> · {0:0.##}fps</value></data>
   <data name="GifExport_PreviewMemoryLimit" xml:space="preserve"><value>미리보기 메모리 한도에 도달했습니다. 크기 또는 선택 구간을 줄이십시오.</value></data>
   <data name="GifExport_SavedSize" xml:space="preserve"><value>저장됨 · {0} · {1}</value></data>
+  <data name="GifExport_Fitting" xml:space="preserve"><value>공유 크기에 맞추는 중</value></data>
+  <data name="GifExport_SizeOriginal" xml:space="preserve"><value>원본 크기 · {0}px</value></data>
+  <data name="GifExport_SizeLarge" xml:space="preserve"><value>크게 · {0}px</value></data>
   <data name="GifExport_SavedAdjusted" xml:space="preserve"><value>저장됨 · {0} · {1} · 공유 목표 {2} 미만에 맞추려고 가로 {3}px, 초당 {4}프레임으로 낮췄습니다.</value></data>
   <data name="GifExport_ShareLimitUnmet" xml:space="preserve"><value>가장 작은 GIF 설정으로도 공유 목표 {0} 미만으로 만들 수 없습니다(결과 {1}). MP4로 내보내거나 구간을 줄이십시오.</value></data>
   <data name="GifExport_SizeEstimate" xml:space="preserve"><value>예상 크기 약 {0} ({3}) · {1:N0}프레임 · 재생 {2:N1}초</value></data>
@@ -5755,6 +5942,75 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   </data>
   <data name="Pin_TranslationPictureView" xml:space="preserve">
     <value>번역 그림으로 보기</value>
+  </data>
+  <data name="Recording_NoAudio" xml:space="preserve">
+    <value>소리 없음</value>
+  </data>
+  <data name="RecordingAudio_SaveFailed" xml:space="preserve">
+    <value>소리를 유지할 수 없어 저장하지 못했습니다. 원본과 편집 내용은 유지됩니다.</value>
+  </data>
+  <data name="PlaybackAudio_Mute" xml:space="preserve">
+    <value>음소거</value>
+  </data>
+  <data name="PlaybackAudio_Unmute" xml:space="preserve">
+    <value>음소거 해제</value>
+  </data>
+  <data name="PlaybackAudio_Toggle" xml:space="preserve">
+    <value>음소거 전환</value>
+  </data>
+  <data name="MediaInfo.Audio" xml:space="preserve">
+    <value>소리</value>
+  </data>
+  <data name="MediaInfo.AudioMono" xml:space="preserve">
+    <value>모노</value>
+  </data>
+  <data name="MediaInfo.AudioStereo" xml:space="preserve">
+    <value>스테레오</value>
+  </data>
+  <data name="MediaInfo.AudioChannels" xml:space="preserve">
+    <value>{0}채널</value>
+  </data>
+  <data name="MediaInfo.AudioPresent" xml:space="preserve">
+    <value>있음</value>
+  </data>
+  <data name="MediaInfo.AudioNone" xml:space="preserve">
+    <value>없음</value>
+  </data>
+  <data name="RecordingAudio_System" xml:space="preserve">
+    <value>시스템 소리</value>
+  </data>
+  <data name="RecordingAudio_TurnOn" xml:space="preserve">
+    <value>시스템 소리 켜기</value>
+  </data>
+  <data name="RecordingAudio_TurnOff" xml:space="preserve">
+    <value>시스템 소리 끄기</value>
+  </data>
+  <data name="RecordingAudio_Unavailable" xml:space="preserve">
+    <value>{0} · 사용 불가</value>
+  </data>
+  <data name="RecordingAudio_NextRecording" xml:space="preserve">
+    <value>소리 없이 시작한 녹화에는 소리를 더할 수 없습니다. 다음 녹화를 시작하기 전에 켜십시오.</value>
+  </data>
+  <data name="RecordingAudio_RecordSystem" xml:space="preserve">
+    <value>시스템 소리 녹음</value>
+  </data>
+  <data name="RecordingAudio_SystemDescription" xml:space="preserve">
+    <value>컴퓨터에서 나는 소리를 영상에 녹음합니다.</value>
+  </data>
+  <data name="RecordingAudio_NoDevice" xml:space="preserve">
+    <value>소리 출력 장치가 없어 소리를 담지 못합니다. 녹화는 계속합니다.</value>
+  </data>
+  <data name="RecordingAudio_Disconnected" xml:space="preserve">
+    <value>소리 출력 장치 연결이 끊겼습니다. 녹화는 계속합니다.</value>
+  </data>
+  <data name="RecordingAudio_InUse" xml:space="preserve">
+    <value>다른 프로그램이 소리 출력 장치를 독점하고 있어 소리를 담지 못합니다. 녹화는 계속합니다.</value>
+  </data>
+  <data name="RecordingAudio_Muted" xml:space="preserve">
+    <value>소리 출력이 음소거되어 있어 녹화에 소리가 담기지 않을 수 있습니다.</value>
+  </data>
+  <data name="RecordingAudio_Failed" xml:space="preserve">
+    <value>시스템 소리를 담지 못합니다. 녹화는 계속합니다.</value>
   </data>
   <data name="Pin_Collapse" xml:space="preserve"><value>접기</value></data>
   <data name="Pin_Expand" xml:space="preserve"><value>펼치기</value></data>
@@ -5781,8 +6037,8 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Pin_EditReopen" xml:space="preserve"><value>새 핀으로 열기</value></data>
   <data name="Pin_EditReopenFailed" xml:space="preserve"><value>새 핀을 열 수 없습니다. 라이브러리에서 편집본을 확인하십시오.</value></data>
   <data name="Pin_SnapWhileDragging" xml:space="preserve"><value>끌 때 가장자리와 다른 핀에 붙이기</value></data>
-  <data name="Pin_LightweightLabel" xml:space="preserve"><value>그림 핀을 적은 메모리로 띄우기</value></data>
-  <data name="Pin_LightweightDescription" xml:space="preserve"><value>그림 핀이 쓰는 메모리를 줄이며, 글자 선택이나 번역을 시작한 핀은 일반 핀으로 바뀝니다.</value></data>
+  <data name="Pin_LightweightLabel" xml:space="preserve"><value>핀을 적은 메모리로 띄우기</value></data>
+  <data name="Pin_LightweightDescription" xml:space="preserve"><value>그림, 표, 글, 코드 핀이 쓰는 메모리를 줄입니다. 글자 선택이나 번역을 시작하면 일반 핀으로 바뀝니다.</value></data>
   <data name="Pin_CollapseToggle" xml:space="preserve"><value>핀 접기·펼치기</value></data>
   <data name="Pin_ExpandCollapsed" xml:space="preserve"><value>접힌 핀 펼치기</value></data>
   <data name="Pin_DoubleClickGesture" xml:space="preserve"><value>더블클릭</value></data>
@@ -5790,7 +6046,14 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Pin_ShiftDragGesture" xml:space="preserve"><value>Shift+드래그</value></data>
   <data name="Pin_ZoomStopHelp" xml:space="preserve"><value>확대·축소 · 100%에서 정지</value></data>
   <data name="Pin_ZoomGesture" xml:space="preserve"><value>휠 / + / -</value></data>
-  <data name="Pin_OrganizeHelp" xml:space="preserve"><value>Shift+더블클릭으로 핀을 접거나 펼칩니다. 끌 때 Shift를 누르면 붙이기를 잠시 끕니다. 휠과 +·- 키의 확대·축소는 100%에서 한 번 멈춥니다.</value></data>
+  <data name="Pin_ZoomActual" xml:space="preserve"><value>배율 100%</value></data>
+  <data name="Pin_OpacityGesture" xml:space="preserve"><value>Ctrl+휠</value></data>
+  <data name="Pin_OpacitySearchAliases" xml:space="preserve"><value>투명도 투명하게 반투명 비치게</value></data>
+  <data name="Pin_ResetView" xml:space="preserve"><value>배율과 불투명도 되돌리기</value></data>
+  <data name="Pin_MiddleClickGesture" xml:space="preserve"><value>가운데 클릭</value></data>
+  <data name="Pin_Move1" xml:space="preserve"><value>핀 1px 이동</value></data>
+  <data name="Pin_Move10" xml:space="preserve"><value>핀 10px 이동</value></data>
+  <data name="Pin_OrganizeHelp" xml:space="preserve"><value>Shift+더블클릭으로 핀을 접거나 펼칩니다. 끌 때 Shift를 누르면 붙이기를 잠시 끕니다. 휠과 +·- 키의 확대·축소는 100%에서 한 번 멈춥니다. 가운데 클릭은 배율과 불투명도를 되돌립니다.</value></data>
   <data name="CaptureKeyPanel.ElementKeys" xml:space="preserve"><value>휠</value></data>
   <data name="CaptureKeyPanel.ElementDepth" xml:space="preserve"><value>창 안 요소 선택 (PgDn · PgUp)</value></data>
   <data name="CaptureGuide2_ClickElement" xml:space="preserve"><value>클릭: 요소 캡처 · 휠: 범위 조절</value></data>
@@ -5883,8 +6146,10 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Batch.Count" xml:space="preserve"><value>{0}  ·  {1}개</value></data>
   <data name="Batch.Cancel" xml:space="preserve"><value>취소</value></data>
   <data name="Batch.Undo" xml:space="preserve"><value>실행 취소</value></data>
-  <data name="Batch.Hint" xml:space="preserve"><value>드래그로 추가·이동  ·  오른쪽 아래로 크기 조절  ·  Ctrl 드래그로 겹쳐 선택  ·  Delete 삭제  ·  F6 도구 이동</value></data>
-  <data name="Batch.SingleHint" xml:space="preserve"><value>드래그로 영역 지정  ·  오른쪽 아래로 크기 조절  ·  F6 도구 이동</value></data>
+  <data name="Batch.Hint" xml:space="preserve"><value>드래그로 추가·이동  ·  오른쪽 아래로 크기 조절  ·  Ctrl 드래그로 겹쳐 선택
+Delete 삭제  ·  Enter 각각 저장  ·  Ctrl+Enter 합치기  ·  F6 도구 이동</value></data>
+  <data name="Batch.SingleHint" xml:space="preserve"><value>드래그로 영역 지정  ·  오른쪽 아래로 크기 조절  ·  Enter 첫 장 저장  ·  F6 도구 이동</value></data>
+  <data name="Batch.EscapeHint" xml:space="preserve"><value>Esc 한 번 더: 취소</value></data>
   <data name="Batch.Next" xml:space="preserve"><value>다음 캡처</value></data>
   <data name="Batch.Reset" xml:space="preserve"><value>영역 변경</value></data>
   <data name="Batch.Done" xml:space="preserve"><value>완료</value></data>

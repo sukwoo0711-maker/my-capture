@@ -61,6 +61,8 @@ internal sealed class BatchRegions(RectD desktop, bool single)
         }
     }
 
+    internal void Deselect() => Selected = -1;
+
     internal void Delete()
     {
         if (Selected < 0) return;

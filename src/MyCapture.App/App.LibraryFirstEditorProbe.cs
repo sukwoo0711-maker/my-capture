@@ -25,7 +25,7 @@ public partial class App
         bool ImageEditorOpened, long EditorHandle);
 
     // This diagnostic enters the same command used by the gallery's Edit action. The
-    // editor remains an ordinary GalleryEditorWindow/ShowDialog; no replacement loader,
+    // editor remains an ordinary GalleryEditorWindow over the library; no replacement loader,
     // prewarm, layout flush, synthetic input, model call or capture is introduced here.
     private async Task RunLibraryFirstEditorProbeAsync(ResidentProbeOptions options,
         LibraryFirstPageInput input, LibraryFirstPageTiming.Observation firstPageTiming)
@@ -257,7 +257,7 @@ public partial class App
                 GalleryVisibleAfterClose = gallery.IsVisible, GalleryEnabledAfterClose = gallery.IsEnabled,
                 AppLoadedEditorOpened = _imageEditorOpened, NativeInputSent = 0, ClipboardWrites = "INTERCEPTED",
                 ThresholdGate = "NOT_EVALUATED",
-                Interpretation = "Actual gallery Edit command including ShowGallery refresh, load, constructor and ShowDialog. ContentRendered/Input/Rendering are WPF observations, not physical Present. Request callback may return before or after modal close. Identity IO follows Rendering.",
+                Interpretation = "Actual gallery Edit command including ShowGallery refresh, load, constructor and Show. ContentRendered/Input/Rendering are WPF observations, not physical Present. Request callback may return before or after the editor closes. Identity IO follows Rendering.",
             };
             using var stream = new FileStream(DiagnosticOutputPaths.Child(options.Output, "library-first-editor.json"),
                 FileMode.CreateNew, FileAccess.Write, FileShare.Read);

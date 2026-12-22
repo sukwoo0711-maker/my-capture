@@ -101,10 +101,10 @@ internal readonly record struct ScrollOverlapSearchStatistics(
 
 /// <summary>
 /// Deterministically stitches successive scroll frames by matching each frame's leading
-/// content against the current canvas tail, longest overlap first. Exact row classes,
-/// memoized tolerant comparisons and recent mismatches avoid repeated pixel work. A bounded
-/// search accepts only directly verified overlaps; unmatched or work-limited frames are
-/// never appended. Automatic header detection is deferred while frames still match the seed.
+/// content against the current canvas tail. Automatic detection defers fixed bands while
+/// frames match the seed and requires an unambiguous shift in the moving content. Exact
+/// row classes and memoized tolerant comparisons bound the search on repetitive pages.
+/// Only a verified append can replace the footer at the end of the canvas.
 /// </summary>
 public sealed class ScrollStitcher
 {
@@ -126,6 +126,18 @@ public sealed class ScrollStitcher
     private byte[] _denseMemo = [];
 
     private int _canvasHeight;
+    private int _lastFrameHeight;
+    // Only the part that could not also be moving content is certain. Keep the
+    // upper bound until a later viewport disambiguates two equal-colored margins.
+    private int _minFooterHeight;
+    private int _maxFooterHeight = -1;
+    // The previous verified movement. One wheel step moves a window by a steady amount.
+    private int _lastShift;
+    private readonly List<int> _fits = [];
+    private readonly List<double> _fitEvidence = [];
+    private readonly Dictionary<ulong, int> _rowCounts = [];
+    private ulong[] _rowHashes = [];
+    private double[] _rowWeights = [];
     private bool _seeded;
     private bool _headerResolved;
     private int _effectiveHeader;
@@ -240,14 +252,20 @@ public sealed class ScrollStitcher
 
         int headerRowComparisons = ResolveHeaderIfNeeded(frame, out int unchangedFrameRowComparisons);
         int header = Math.Min(_effectiveHeader, Math.Max(0, frame.Height - _options.MinOverlapRows));
-        int overlap = FindOverlap(frame, header, headerRowComparisons, unchangedFrameRowComparisons, cancellation);
+        int footer = MatchFooter(frame, header, cancellation);
+        if (footer < 0)
+        {
+            return new ScrollAppendResult(ScrollAppendKind.NoOverlap, 0, 0);
+        }
+
+        int overlap = FindOverlap(frame, header, footer, headerRowComparisons, unchangedFrameRowComparisons, cancellation);
         if (overlap < 0)
         {
             return new ScrollAppendResult(ScrollAppendKind.NoOverlap, 0, 0);
         }
 
         int firstNewRow = header + overlap;
-        int newRows = frame.Height - firstNewRow;
+        int newRows = frame.Height - footer - firstNewRow;
         if (expectedShift.HasValue && newRows != expectedShift.Value)
         {
             return new ScrollAppendResult(ScrollAppendKind.NoOverlap, 0, 0);
@@ -255,7 +273,8 @@ public sealed class ScrollStitcher
 
         if (newRows <= 0)
         {
-            return new ScrollAppendResult(ScrollAppendKind.NoNewContent, overlap, 0);
+            // A duplicate cannot establish a footer, even with an explicit header.
+            return new ScrollAppendResult(ScrollAppendKind.NoNewContent, overlap + footer - _minFooterHeight, 0);
         }
 
         if (!CanGrowTo(checked(_canvasHeight + newRows)))
@@ -263,8 +282,28 @@ public sealed class ScrollStitcher
             return new ScrollAppendResult(ScrollAppendKind.LimitReached, overlap, 0);
         }
 
+        // A blank margin above a fixed bar may also have matched at rest. Keep as much
+        // of the verified canvas as the shifted rows explain before replacing its tail.
+        int maxFooter = footer;
+        int moved = CountMovedFooterRows(frame, firstNewRow, footer, _minFooterHeight);
+        footer -= moved;
+        firstNewRow += moved;
+        overlap += moved;
+
+        if (expectedShift.HasValue && maxFooter > 0 &&
+            !HasPaintedBody(frame, frame.Height - maxFooter - newRows, newRows))
+        {
+            return new ScrollAppendResult(ScrollAppendKind.NoOverlap, 0, 0);
+        }
+
         cancellation.ThrowIfCancellationRequested();
-        AppendRows(frame, firstNewRow, newRows);
+        _canvas.Position = (_canvasHeight - footer) * _stride;
+        _canvas.Write(frame.Pixels, firstNewRow * _stride, (newRows + footer) * _stride);
+        _canvasHeight += newRows;
+        _lastFrameHeight = frame.Height;
+        _minFooterHeight = footer;
+        _maxFooterHeight = maxFooter;
+        _lastShift = newRows;
         return new ScrollAppendResult(ScrollAppendKind.Appended, overlap, newRows);
     }
 
@@ -297,6 +336,7 @@ public sealed class ScrollStitcher
         int bytes = checked(_stride * frame.Height);
         _canvas.Write(frame.Pixels, 0, bytes);
         _canvasHeight = frame.Height;
+        _lastFrameHeight = frame.Height;
         _seeded = true;
         _effectiveHeader = Math.Min(_effectiveHeader, Math.Max(0, frame.Height - _options.MinOverlapRows));
     }
@@ -367,16 +407,65 @@ public sealed class ScrollStitcher
         return comparisons;
     }
 
+    // A fixed bar or scrollbar can make an early repaint sample look ready while
+    // the newly exposed center of a virtualized list is still blank. Wait for the
+    // normal capture in that case, which also permits genuine blank content.
+    private static bool HasPaintedBody(ScrollFrame frame, int firstRow, int count)
+    {
+        int inset = frame.Width / 4;
+        ReadOnlySpan<uint> pixels = MemoryMarshal.Cast<byte, uint>(frame.Pixels);
+        int start = firstRow * frame.Width + inset;
+        uint first = pixels[start];
+        for (int i = 0; i < count; i++, start += frame.Width)
+        {
+            if (pixels.Slice(start, frame.Width - 2 * inset).ContainsAnyExcept(first)) return true;
+        }
+
+        return false;
+    }
+
+    // Only the first real movement can establish a footer. Never shorten a committed
+    // image to accommodate a later change of layout or an unverified repaint sample.
+    private int MatchFooter(ScrollFrame frame, int header, CancellationToken cancellation)
+    {
+        if (frame.Height != _lastFrameHeight)
+        {
+            return _minFooterHeight == 0 ? 0 : -1;
+        }
+
+        int limit = _maxFooterHeight;
+        if (limit < 0 && _options.AutoDetectFixedHeader && _headerResolved)
+        {
+            limit = Math.Min((int)Math.Floor(frame.Height * _options.MaxAutoHeaderRatio),
+                frame.Height - header - _options.MinOverlapRows);
+        }
+
+        int rows = 0;
+        while (rows < limit)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (!RowsMatch(frame.Pixels.AsSpan((frame.Height - rows - 1) * _stride, _stride),
+                _canvas.GetBuffer().AsSpan((_canvasHeight - rows - 1) * _stride, _stride), _maxMismatchBytes))
+            {
+                break;
+            }
+
+            rows++;
+        }
+
+        return rows < _minFooterHeight ? -1 : rows;
+    }
+
     /// <summary>
-    /// Searches exact row classes from longest to shortest, rejecting recent mismatch rows
-    /// first. Only uncached comparisons of different classes consume the work limit;
-    /// header detection and direct verification of a successful candidate are separate.
+    /// Searches longest to shortest. Direct comparisons and uncached comparisons of
+    /// different row classes share the work limit. Band detection and verification of
+    /// the successful candidate are separate.
     /// </summary>
-    private int FindOverlap(ScrollFrame frame, int header, int headerRowComparisons,
+    private int FindOverlap(ScrollFrame frame, int header, int footer, int headerRowComparisons,
         int unchangedFrameRowComparisons, CancellationToken cancellation)
     {
-        int frameContent = frame.Height - header;
-        int maxOverlap = Math.Min(frameContent, _canvasHeight - header);
+        int frameContent = frame.Height - header - footer;
+        int maxOverlap = Math.Min(frameContent, _canvasHeight - header - footer);
         if (maxOverlap < _options.MinOverlapRows)
         {
             return -1;
@@ -384,7 +473,226 @@ public sealed class ScrollStitcher
 
         ReadOnlySpan<byte> frameRows = frame.Pixels.AsSpan(header * _stride, maxOverlap * _stride);
         ReadOnlySpan<byte> canvasRows = _canvas.GetBuffer().AsSpan(
-            (_canvasHeight - maxOverlap) * _stride, maxOverlap * _stride);
+            (_canvasHeight - footer - maxOverlap) * _stride, maxOverlap * _stride);
+        bool requireUnique = _options.AutoDetectFixedHeader && frame.Height == _lastFrameHeight;
+        var counters = new SearchCounters
+        {
+            HeaderRowComparisons = headerRowComparisons,
+            UnchangedFrameRowComparisons = unchangedFrameRowComparisons,
+            WorkLimit = WorkLimitPerOverlapRow * maxOverlap + WorkLimitBase,
+        };
+
+        bool tryDirect = requireUnique && unchangedFrameRowComparisons == 0;
+        Span<int> frameKillers = stackalloc int[KillerCapacity];
+        Span<int> canvasKillers = stackalloc int[KillerCapacity];
+        int frameKillerCount = 0;
+        int canvasKillerCount = 0;
+
+        _fits.Clear();
+        for (int start = 0; start <= maxOverlap - _options.MinOverlapRows; start++)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            counters.CandidatesConsidered++;
+            // A direct scan usually finishes before the cost of hashing two full
+            // viewports. Switch to memoization once for long runs of similar rows.
+            bool? matched = tryDirect
+                ? MatchDirect(frameRows, canvasRows, maxOverlap, start, ref counters) : null;
+            if (matched is null)
+            {
+                if (counters.DistinctRowClasses == 0)
+                {
+                    tryDirect = false;
+                    counters.DistinctRowClasses = PrepareRowClasses(frameRows, canvasRows, maxOverlap, cancellation);
+                }
+
+                matched = CandidateMatches(frameRows, canvasRows, maxOverlap, start,
+                    frameKillers, ref frameKillerCount, canvasKillers, ref canvasKillerCount, ref counters);
+            }
+
+            if (matched.Value)
+            {
+                // Every shorter overlap of a uniform run fits too. It can only continue the
+                // step already seen, or stand for a blank area that fills most of the view.
+                if (requireUnique && start > 0 && IsUniformPrefix(frameRows, maxOverlap - start))
+                {
+                    if (_fits.Count == 0 && _lastShift >= start && _lastShift <= maxOverlap - _options.MinOverlapRows)
+                        _fits.Add(_lastShift);
+                    else if (_fits.Count == 0 && start * 2 <= maxOverlap)
+                        _fits.Add(start);
+                    break;
+                }
+
+                _fits.Add(start);
+                if (!requireUnique || (start == 0 && frameRows.SequenceEqual(canvasRows))) break;
+            }
+
+            if (counters.StoppedAtWorkLimit)
+            {
+                break;
+            }
+        }
+
+        int match = ChooseShift(frame, header, footer, maxOverlap);
+        if (match < 0)
+        {
+            return FinishSearch(-1, counters);
+        }
+
+        int overlap = maxOverlap - match;
+        return FinishSearch(VerifyOverlap(frameRows, canvasRows, match, overlap, ref counters) ? overlap : -1, counters);
+    }
+
+    private bool? MatchDirect(ReadOnlySpan<byte> frameRows, ReadOnlySpan<byte> canvasRows,
+        int maxOverlap, int start, ref SearchCounters counters)
+    {
+        for (int row = 0; row < maxOverlap - start; row++)
+        {
+            // Leave the rest of the shared work limit for the memoized search.
+            if (counters.PixelRowComparisons >= 3 * maxOverlap) return null;
+            counters.RowPairChecks++;
+            counters.PixelRowComparisons++;
+            if (!RowsMatch(frameRows.Slice(row * _stride, _stride),
+                canvasRows.Slice((start + row) * _stride, _stride), _maxMismatchBytes))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // A run of identical rows cannot establish movement or contradict an earlier,
+    // longer match. Every shorter candidate is a prefix of this same uniform run.
+    private bool IsUniformPrefix(ReadOnlySpan<byte> rows, int count)
+    {
+        for (int row = 1; row < count; row++)
+        {
+            if (!RowsMatch(rows[.._stride], rows.Slice(row * _stride, _stride), _maxMismatchBytes))
+                return false;
+        }
+
+        return count > 1;
+    }
+
+    /// <summary>
+    /// Several shifts can fit a page with empty cells, short lines or repeated messages. Keep
+    /// the one that explains clearly more distinct rows than the others. Comparable shifts mean
+    /// repeating content: accept only the step already seen on this page, or an area of empty
+    /// rows where a wrong count cannot drop content.
+    /// </summary>
+    private int ChooseShift(ScrollFrame frame, int header, int footer, int rowCount)
+    {
+        if (_fits.Count < 2) return _fits.Count == 0 ? -1 : _fits[0];
+
+        PrepareEvidence(frame.Pixels.AsSpan(header * _stride, rowCount * _stride),
+            _canvas.GetBuffer().AsSpan((_canvasHeight - footer - rowCount) * _stride, rowCount * _stride), rowCount);
+        _fitEvidence.Clear();
+        int match = -1;
+        double best = -1;
+        foreach (int start in _fits)
+        {
+            double evidence = MeasureEvidence(rowCount, start);
+            _fitEvidence.Add(evidence);
+            if (start > 0 && evidence > best) (best, match) = (evidence, start);
+        }
+
+        if (_fits[0] == 0 && _fitEvidence[0] * 2 >= best) return 0;
+
+        // A repeat counts only when it covers a good part of the same overlap. One repeated
+        // message at the edge of a long unique overlap is a coincidence.
+        bool rival = false, steady = false;
+        for (int i = 0; i < _fits.Count; i++)
+        {
+            int start = _fits[i];
+            if (start == 0 || _fitEvidence[i] * 4 < best || (rowCount - start) * 3 < rowCount - match) continue;
+            rival |= start != match;
+            steady |= start == _lastShift;
+        }
+
+        if (!rival) return match;
+        if (steady) return _lastShift;
+
+        // Empty rows have to fill at least half of the view before they stand for movement.
+        // Rows at the bottom that only one shift explains then settle which one it was.
+        int longest = _fits[0] == 0 ? _fits[1] : _fits[0];
+        if (longest * 2 > rowCount || !HasFewRowKinds(rowCount - longest)) return -1;
+        int plain = longest, explained = -1;
+        foreach (int start in _fits)
+        {
+            if (start == 0) continue;
+            int rows = CountMovedFooterRows(frame, header + rowCount - start, footer, 0);
+            if (rows > explained) (explained, plain) = (rows, start);
+        }
+
+        return plain;
+    }
+
+    // Rows at the bottom that the same shift also explains belong to the page, not to a fixed bar.
+    private int CountMovedFooterRows(ScrollFrame frame, int firstNewRow, int footer, int minFooter)
+    {
+        int rows = 0;
+        while (footer - rows > minFooter && RowsMatch(
+            _canvas.GetBuffer().AsSpan((_canvasHeight - footer + rows) * _stride, _stride),
+            frame.Pixels.AsSpan((firstNewRow + rows) * _stride, _stride), _maxMismatchBytes))
+        {
+            rows++;
+        }
+
+        return rows;
+    }
+
+    private bool HasFewRowKinds(int count)
+    {
+        Span<ulong> kinds = stackalloc ulong[4];
+        int known = 0;
+        foreach (ulong hash in _rowHashes.AsSpan(0, count))
+        {
+            if (kinds[..known].Contains(hash)) continue;
+            if (known == kinds.Length) return false;
+            kinds[known++] = hash;
+        }
+
+        return true;
+    }
+
+    // A row that recurs, such as an empty cell, says little about movement. Weigh each row by
+    // its rarity and leave out the right edge, where a scrollbar moves against the content.
+    private void PrepareEvidence(ReadOnlySpan<byte> frameRows, ReadOnlySpan<byte> canvasRows, int rowCount)
+    {
+        if (_rowWeights.Length < rowCount)
+        {
+            _rowHashes = new ulong[rowCount * 2];
+            _rowWeights = new double[rowCount];
+        }
+
+        int bytes = _stride - Math.Min(_width / 8, 40) * ScrollFrame.BytesPerPixel;
+        _rowCounts.Clear();
+        for (int row = 0; row < rowCount * 2; row++)
+        {
+            ulong hash = HashRow(SearchRow(frameRows, canvasRows, rowCount, row)[..bytes]);
+            _rowHashes[row] = hash;
+            CollectionsMarshal.GetValueRefOrAddDefault(_rowCounts, hash, out _)++;
+        }
+
+        for (int row = 0; row < rowCount; row++) _rowWeights[row] = 1.0 / _rowCounts[_rowHashes[row]];
+    }
+
+    private double MeasureEvidence(int rowCount, int start)
+    {
+        ReadOnlySpan<ulong> frame = _rowHashes.AsSpan(0, rowCount - start);
+        ReadOnlySpan<ulong> canvas = _rowHashes.AsSpan(rowCount + start, rowCount - start);
+        double evidence = 0;
+        for (int row = 0; row < frame.Length; row++)
+        {
+            if (frame[row] == canvas[row]) evidence += _rowWeights[row];
+        }
+
+        return evidence;
+    }
+
+    private int PrepareRowClasses(ReadOnlySpan<byte> frameRows, ReadOnlySpan<byte> canvasRows,
+        int maxOverlap, CancellationToken cancellation)
+    {
         int classCount = BuildRowClasses(frameRows, canvasRows, maxOverlap, cancellation);
         _sparseMemo.Clear();
         if (classCount <= DenseMemoMaxClasses)
@@ -398,39 +706,7 @@ public sealed class ScrollStitcher
             Array.Clear(_denseMemo, 0, usedLength);
         }
 
-        var counters = new SearchCounters
-        {
-            HeaderRowComparisons = headerRowComparisons,
-            UnchangedFrameRowComparisons = unchangedFrameRowComparisons,
-            DistinctRowClasses = classCount,
-            WorkLimit = WorkLimitPerOverlapRow * maxOverlap + WorkLimitBase,
-        };
-        Span<int> frameKillers = stackalloc int[KillerCapacity];
-        Span<int> canvasKillers = stackalloc int[KillerCapacity];
-        int frameKillerCount = 0;
-        int canvasKillerCount = 0;
-
-        // Longest trustworthy overlap wins, preventing a short coincidental row pattern from
-        // duplicating content. Killers change comparison order only, never acceptance.
-        for (int start = 0; start <= maxOverlap - _options.MinOverlapRows; start++)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            int overlap = maxOverlap - start;
-            counters.CandidatesConsidered++;
-            if (CandidateMatches(frameRows, canvasRows, maxOverlap, start,
-                frameKillers, ref frameKillerCount, canvasKillers, ref canvasKillerCount,
-                ref counters) && VerifyOverlap(frameRows, canvasRows, start, overlap, ref counters))
-            {
-                return FinishSearch(overlap, counters);
-            }
-
-            if (counters.StoppedAtWorkLimit)
-            {
-                return FinishSearch(-1, counters);
-            }
-        }
-
-        return FinishSearch(-1, counters);
+        return classCount;
     }
 
     private bool CandidateMatches(ReadOnlySpan<byte> frameRows, ReadOnlySpan<byte> canvasRows,
@@ -768,12 +1044,5 @@ public sealed class ScrollStitcher
             hash *= prime3;
             return hash ^ (hash >> 32);
         }
-    }
-
-    private void AppendRows(ScrollFrame frame, int firstRow, int rowCount)
-    {
-        int addedBytes = checked(rowCount * _stride);
-        _canvas.Write(frame.Pixels, checked(firstRow * _stride), addedBytes);
-        _canvasHeight = checked(_canvasHeight + rowCount);
     }
 }

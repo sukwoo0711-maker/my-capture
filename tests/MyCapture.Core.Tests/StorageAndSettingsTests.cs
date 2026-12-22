@@ -407,8 +407,8 @@ public sealed class SettingsStoreTests
         SettingsStore store = CreateStore(workspace);
         AppSettings settings = store.Load();
 
-        // Defaults, with the library limits of a new installation: a damaged file never starts expiring captures.
-        Assert.Equal(1000, settings.Queue.MaxItems);
+        // Defaults, with library limits that send no capture to the Recycle Bin.
+        Assert.Equal(SettingsRanges.MaxItems.Max, settings.Queue.MaxItems);
         Assert.Equal(MyCapture.Core.Queue.CaptureRetention.NeverHours, settings.Queue.ImageRetentionHours);
         Assert.NotEmpty(store.LastLoadWarnings);
     }

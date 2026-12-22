@@ -180,6 +180,13 @@
                     <themes:SymbolIcon Size="16" Data="{StaticResource Icon.Copy}" Stroke="{DynamicResource Text.Secondary}" Fill="Transparent" />
                 </MenuItem.Icon>
             </MenuItem>
+            <MenuItem Tag="CopyFile" Header="{loc:Text Library.File.Copy}" CommandParameter="{Binding}" Click="OnCopyClick" InputGestureText="Ctrl+C"
+                      AutomationProperties.Name="{loc:Text Library.File.Copy}"
+                      Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}">
+                <MenuItem.Icon>
+                    <themes:SymbolIcon Size="16" Data="{StaticResource Icon.Copy}" Stroke="{DynamicResource Text.Secondary}" Fill="Transparent" />
+                </MenuItem.Icon>
+            </MenuItem>
             <MenuItem Tag="ExportImage" Header="{loc:Text Library.ExportImage}"
                       CommandParameter="{Binding}"
                       AutomationProperties.Name="{loc:Text Library.ExportImage}"
@@ -986,13 +993,13 @@
         </Style>
         <Style x:Key="LibraryUx.NavCount" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource Text.Muted}" />
-            <Setter Property="FontSize" Value="{StaticResource FontSize.Caption}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSize.Caption}" />
             <Setter Property="FontWeight" Value="Normal" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
         <Style x:Key="LibraryUx.SectionLabel" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
-            <Setter Property="FontSize" Value="{StaticResource FontSize.Caption}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSize.Caption}" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
@@ -1348,7 +1355,7 @@
         <DataTemplate x:Key="LibraryUx.BreadcrumbTemplate" DataType="{x:Type gallery:GalleryBreadcrumb}">
             <StackPanel Orientation="Horizontal">
                 <Button Content="{Binding Name}" Style="{StaticResource Button.GhostCompact}" Click="OnBreadcrumbClick"
-                        FontSize="{StaticResource FontSize.Body}" FontWeight="Normal" Padding="6,4" MaxWidth="220"
+                        FontSize="{DynamicResource FontSize.Body}" FontWeight="Normal" Padding="6,4" MaxWidth="220"
                         Foreground="{DynamicResource Text.Secondary}" AutomationProperties.Name="{Binding Name}"
                         Visibility="{Binding IsLink, Converter={StaticResource BoolToVisibility}}" />
                 <themes:SymbolIcon Size="16" Data="{StaticResource LibraryUx.Icon.Chevron}" Margin="2,0"
@@ -1360,7 +1367,7 @@
                           Fill="{DynamicResource Accent.Folder}" VerticalAlignment="Center"
                           Visibility="{Binding Scope.FolderId, Converter={StaticResource LibraryUx.HasValue}}" />
                     <TextBlock Text="{Binding Name}" Margin="8,0,0,0" MaxWidth="280" TextTrimming="CharacterEllipsis"
-                               FontSize="{StaticResource FontSize.Subtitle}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                               FontSize="{DynamicResource FontSize.Subtitle}" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </StackPanel>
             </StackPanel>
         </DataTemplate>
@@ -1435,6 +1442,11 @@
                         <StackPanel AutomationProperties.AutomationId="LibraryDetailsInfo">
                             <TextBlock Text="{Binding TimeCaption}" Foreground="{DynamicResource Text.Secondary}" />
                             <TextBlock Text="{Binding DetailDimensions}" Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0" />
+                            <TextBlock x:Name="SelectedDetailAudio" AutomationProperties.AutomationId="LibraryDetailsAudio"
+                                       Foreground="{DynamicResource Text.Secondary}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                       Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}"
+                                       DataContextChanged="OnSelectedDetailAudioContextChanged"
+                                       IsVisibleChanged="OnSelectedDetailAudioVisibilityChanged" />
                             <TextBlock themes:KoreanWordWrap.Text="{Binding RetentionCaption}" Foreground="{DynamicResource Text.Muted}" TextWrapping="Wrap" Margin="0,4,0,0" />
                         </StackPanel>
                         <StackPanel Margin="0,16,0,0">
@@ -1519,7 +1531,7 @@
                                            Visibility="{Binding HasSourceApp, Converter={StaticResource BoolToVisibility}}" />
                             </DockPanel>
                             <TextBlock AutomationProperties.AutomationId="LibrarySourceAppOnly" Margin="0,2,0,0"
-                                       Text="{loc:Text Source.AppOnly}" TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}"
+                                       themes:KoreanWordWrap.Text="{loc:Text Source.AppOnly}" TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}"
                                        Visibility="{Binding IsSourceAppOnly, Converter={StaticResource BoolToVisibility}}" />
                             <TextBlock AutomationProperties.AutomationId="LibrarySourceWindow" Margin="0,2,0,0"
                                        Foreground="{DynamicResource Text.Secondary}" ToolTip="{Binding SourceWindowTitle}"
@@ -1534,14 +1546,14 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="SourcePageLabel" Text="{loc:Text Library.SourcePage.Label}" Foreground="{DynamicResource Text.Muted}"
-                                               FontSize="{StaticResource FontSize.Caption}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                               FontSize="{DynamicResource FontSize.Caption}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                     <ToggleButton x:Name="SourcePageToggle" Grid.Column="1" Style="{StaticResource LibrarySource.ExpandToggle}"
                                                   AutomationProperties.AutomationId="LibrarySourcePageToggle"
                                                   AutomationProperties.Name="{loc:Text Library.SourcePage.ShowFull}"
                                                   gallery:GalleryTextClamp.ToggleTarget="{Binding ElementName=SourcePageValue}" />
                                 </Grid>
                                 <TextBlock x:Name="SourcePageValue" AutomationProperties.AutomationId="LibrarySourcePageValue" Margin="0,2,0,0"
-                                           FontSize="{StaticResource FontSize.Control}" ToolTip="{Binding SourcePageDisplayText}"
+                                           FontSize="{DynamicResource FontSize.Control}" ToolTip="{Binding SourcePageDisplayText}"
                                            AutomationProperties.Name="{Binding SourcePageUrlAutomationName}"
                                            AutomationProperties.HelpText="{Binding SourcePageDisplayText}"
                                             gallery:GalleryTextClamp.MaxLines="2" gallery:GalleryTextClamp.Text="{Binding SourcePageDisplayText}" />
@@ -1551,7 +1563,7 @@
                                 </WrapPanel>
                             </StackPanel>
                             <TextBlock AutomationProperties.AutomationId="LibrarySourceUnsaved" Margin="0,12,0,0"
-                                       Text="{loc:Text Library.Source.UnsavedDocument}" TextWrapping="Wrap"
+                                       themes:KoreanWordWrap.Text="{loc:Text Library.Source.UnsavedDocument}" TextWrapping="Wrap"
                                        Foreground="{DynamicResource Text.Secondary}"
                                        Visibility="{Binding HasUnsavedSourceDocument, Converter={StaticResource BoolToVisibility}}" />
                             <StackPanel AutomationProperties.AutomationId="LibrarySourceLocation" Margin="0,12,0,0"
@@ -1562,14 +1574,14 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="SourcePathLabel" Text="{loc:Text Library.Source.Location}" Foreground="{DynamicResource Text.Muted}"
-                                               FontSize="{StaticResource FontSize.Caption}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                               FontSize="{DynamicResource FontSize.Caption}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                     <ToggleButton x:Name="SourcePathToggle" Grid.Column="1" Style="{StaticResource LibrarySource.ExpandToggle}"
                                                   AutomationProperties.AutomationId="LibrarySourcePathToggle"
                                                   AutomationProperties.Name="{loc:Text Library.Source.ShowFullPath}"
                                                   gallery:GalleryTextClamp.ToggleTarget="{Binding ElementName=SourcePathValue}" />
                                 </Grid>
                                 <TextBlock x:Name="SourcePathValue" AutomationProperties.AutomationId="LibrarySourcePathValue" Margin="0,2,0,0"
-                                           FontSize="{StaticResource FontSize.Control}" ToolTip="{Binding SourceDocumentPath}"
+                                           FontSize="{DynamicResource FontSize.Control}" ToolTip="{Binding SourceDocumentPath}"
                                            AutomationProperties.Name="{Binding SourceDocumentPathAutomationName}"
                                            gallery:GalleryTextClamp.MiddleEllipsis="{Binding IsSourceDocumentFile}"
                                            gallery:GalleryTextClamp.MaxLines="2" gallery:GalleryTextClamp.Text="{Binding SourceDocumentPath}" />
@@ -1581,11 +1593,11 @@
                                 </WrapPanel>
                             </StackPanel>
                         </StackPanel>
-                        <TextBlock Text="{loc:Text Workspace.EditHint}" TextWrapping="Wrap" Foreground="{DynamicResource Text.Muted}"
-                                   FontSize="{StaticResource FontSize.Caption}" Margin="0,16,0,0"
+                        <TextBlock themes:KoreanWordWrap.Text="{loc:Text Workspace.EditHint}" TextWrapping="Wrap" Foreground="{DynamicResource Text.Muted}"
+                                   FontSize="{DynamicResource FontSize.Caption}" Margin="0,16,0,0"
                                    Visibility="{Binding IsImage, Converter={StaticResource BoolToVisibility}}" />
-                        <TextBlock Text="{loc:Text Workspace.VideoHint}" TextWrapping="Wrap" Foreground="{DynamicResource Text.Muted}"
-                                   FontSize="{StaticResource FontSize.Caption}" Margin="0,16,0,0"
+                        <TextBlock themes:KoreanWordWrap.Text="{loc:Text Workspace.VideoHint}" TextWrapping="Wrap" Foreground="{DynamicResource Text.Muted}"
+                                   FontSize="{DynamicResource FontSize.Caption}" Margin="0,16,0,0"
                                    Visibility="{Binding IsVideo, Converter={StaticResource BoolToVisibility}}" />
                     </StackPanel>
                 </ScrollViewer>
@@ -1804,10 +1816,10 @@
                     <TextBlock x:Name="OcrCoverageHeadline"
                                Foreground="{DynamicResource Text.Primary}"
                                FontWeight="{DynamicResource FontWeight.ControlLabel}"
-                               FontSize="{StaticResource FontSize.Body}" />
+                               FontSize="{DynamicResource FontSize.Body}" />
                     <TextBlock x:Name="OcrCoverageDetail"
                                Foreground="{DynamicResource Text.Secondary}"
-                               FontSize="{StaticResource FontSize.Caption}"
+                               FontSize="{DynamicResource FontSize.Caption}"
                                Margin="0,3,0,0"
                                TextWrapping="Wrap" MaxWidth="760"
                                HorizontalAlignment="Left" />
@@ -1937,59 +1949,6 @@
                     </Button>
                 </StackPanel>
 
-                <Expander Grid.Row="2" Style="{StaticResource LibraryUx.Section}"
-                          Header="{loc:Text Library.SavedSearch.Title}" IsExpanded="True" Margin="0,0,0,4">
-                    <DockPanel>
-                        <!-- Saving needs a query, so the command appears only while one is typed; flat like the folder [+]. -->
-                        <Button x:Name="SaveSearchButton" DockPanel.Dock="Top" Style="{StaticResource Button.GhostCompact}"
-                                HorizontalAlignment="Left" Margin="4,0,0,2" Click="OnSaveSearchClick"
-                                AutomationProperties.Name="{loc:Text Library.SavedSearch.Save}" Visibility="Collapsed">
-                            <StackPanel Orientation="Horizontal">
-                                <themes:SymbolIcon Size="16" Data="{StaticResource LibraryUx.Icon.Add}" Style="{StaticResource LibraryUx.CommandGlyph}" />
-                                <TextBlock Text="{loc:Text Library.SavedSearch.Save}" Margin="6,0,0,0" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <TextBlock x:Name="SavedSearchEmptyHint" DockPanel.Dock="Top" Text="{loc:Text Library453.SavedSearchHint}"
-                                   Margin="12,2,10,4" TextWrapping="Wrap" FontSize="{StaticResource FontSize.Caption}"
-                                   Foreground="{DynamicResource Text.Secondary}">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <MultiDataTrigger>
-                                            <MultiDataTrigger.Conditions>
-                                                <Condition Binding="{Binding Text.Length, ElementName=SearchBox}" Value="0" />
-                                                <Condition Binding="{Binding HasItems, ElementName=SavedSearchList}" Value="False" />
-                                            </MultiDataTrigger.Conditions>
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </MultiDataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                        <ScrollViewer MaxHeight="144" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                            <ItemsControl x:Name="SavedSearchList">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <!-- Flat rows like the tag and folder lists above and below. -->
-                                        <Button Style="{StaticResource Button.GhostCompact}" HorizontalAlignment="Stretch"
-                                                HorizontalContentAlignment="Left" MinHeight="36" Padding="12,0,10,0" Margin="0,1"
-                                                Click="OnApplySavedSearchClick" ToolTip="{Binding Query}" AutomationProperties.Name="{Binding Name}">
-                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                            <Button.ContextMenu>
-                                                <ContextMenu>
-                                                    <MenuItem Header="{loc:Text Library.SavedSearch.Rename}" Click="OnRenameSavedSearchClick" />
-                                                    <MenuItem Header="{loc:Text Library.SavedSearch.Delete}" Click="OnDeleteSavedSearchClick" />
-                                                </ContextMenu>
-                                            </Button.ContextMenu>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </DockPanel>
-                </Expander>
-
                 <Expander x:Name="TagSection" Grid.Row="1" Style="{StaticResource LibraryUx.Section}"
                           Header="{loc:Text Library.Tags.Title}" IsExpanded="True" Margin="0,0,0,4">
                     <DockPanel>
@@ -2026,6 +1985,59 @@
                                                 <TextBlock Grid.Column="1" Text="{Binding Count}" Style="{StaticResource LibraryUx.NavCount}" />
                                             </Grid>
                                         </RadioButton>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Expander>
+
+                <Expander Grid.Row="2" Style="{StaticResource LibraryUx.Section}"
+                          Header="{loc:Text Library.SavedSearch.Title}" IsExpanded="True" Margin="0,0,0,4">
+                    <DockPanel>
+                        <!-- Saving needs a query, so the command appears only while one is typed; flat like the folder [+]. -->
+                        <Button x:Name="SaveSearchButton" DockPanel.Dock="Top" Style="{StaticResource Button.GhostCompact}"
+                                HorizontalAlignment="Left" Margin="4,0,0,2" Click="OnSaveSearchClick"
+                                AutomationProperties.Name="{loc:Text Library.SavedSearch.Save}" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal">
+                                <themes:SymbolIcon Size="16" Data="{StaticResource LibraryUx.Icon.Add}" Style="{StaticResource LibraryUx.CommandGlyph}" />
+                                <TextBlock Text="{loc:Text Library.SavedSearch.Save}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <TextBlock x:Name="SavedSearchEmptyHint" DockPanel.Dock="Top" Text="{loc:Text Library453.SavedSearchHint}"
+                                   Margin="12,2,10,4" TextWrapping="Wrap" FontSize="{DynamicResource FontSize.Caption}"
+                                   Foreground="{DynamicResource Text.Secondary}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding Text.Length, ElementName=SearchBox}" Value="0" />
+                                                <Condition Binding="{Binding HasItems, ElementName=SavedSearchList}" Value="False" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <ScrollViewer MaxHeight="144" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl x:Name="SavedSearchList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <!-- Flat rows like the tag and folder lists above and below. -->
+                                        <Button Style="{StaticResource Button.GhostCompact}" HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Left" MinHeight="36" Padding="12,0,10,0" Margin="0,1"
+                                                Click="OnApplySavedSearchClick" ToolTip="{Binding Query}" AutomationProperties.Name="{Binding Name}">
+                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                            <Button.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="{loc:Text Library.SavedSearch.Rename}" Click="OnRenameSavedSearchClick" />
+                                                    <MenuItem Header="{loc:Text Library.SavedSearch.Delete}" Click="OnDeleteSavedSearchClick" />
+                                                </ContextMenu>
+                                            </Button.ContextMenu>
+                                        </Button>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -2127,9 +2139,20 @@
                                 <TextBlock x:Name="FloatSelectedLabel" Text="{loc:Text QuickAccess.Pin}" Margin="{DynamicResource CommandButton.IconLabelGap}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="CopySelectedButton" Style="{StaticResource LibraryUx.CommandButton}"
-                                IsEnabled="{Binding CanReduceSelected}" CommandParameter="{Binding SingleSelectedTile}" Click="OnCopyClick"
-                                ToolTip="{loc:Text Text_59D43391538F}" AutomationProperties.Name="{loc:Text Text_42A667BC71B0}">
+                        <Button x:Name="CopySelectedButton"
+                                IsEnabled="{Binding HasSingleSelection}" CommandParameter="{Binding SingleSelectedTile}" Click="OnCopyClick">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource LibraryUx.CommandButton}">
+                                    <Setter Property="ToolTip" Value="{loc:Text Text_59D43391538F}" />
+                                    <Setter Property="AutomationProperties.Name" Value="{loc:Text Text_42A667BC71B0}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding CanGifSelected}" Value="True">
+                                            <Setter Property="ToolTip" Value="{loc:Text Library.File.CopyHint}" />
+                                            <Setter Property="AutomationProperties.Name" Value="{loc:Text Library.File.Copy}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
                             <StackPanel Orientation="Horizontal">
                                 <Grid VerticalAlignment="Center">
                                     <themes:SymbolIcon Size="16" Data="{StaticResource Icon.Copy}" Style="{StaticResource LibraryUx.CommandGlyph}" Fill="Transparent"
@@ -2370,18 +2393,20 @@
         </Grid>
 
         <!-- Status line: the library summary and the last action's result, which fades out on its own. -->
-        <Grid x:Name="LibraryStatusBar" Grid.Row="3" MinHeight="26" Margin="4,6,2,0"
+        <!-- As tall as its buttons (32), so the list above and the text stay where they are when one comes or goes. -->
+        <Grid x:Name="LibraryStatusBar" Grid.Row="3" MinHeight="32" Margin="4,3,2,-3"
               SizeChanged="OnStatusBarSizeChanged"
               AutomationProperties.Name="{loc:Text LibraryUx_StatusName}">
-            <!-- Widths: the summary takes at most 55% of the bar (see OnStatusBarSizeChanged) and the version or
-                 update button at most 200 DIPs, so a long folder name or update label never squeezes the message
-                 out; a notice is one trimmed line, so it never grows the bar. -->
+            <!-- Widths: the summary takes at most 55% of the bar (see OnStatusBarSizeChanged) and the update
+                 button at most 188 DIPs, so a long folder name or update label never squeezes the message out; a
+                 notice is one trimmed line, so it never grows the bar. The update column itself has no limit,
+                 which would cut the Cancel or Close button beside a long update label. -->
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="SummaryColumn" Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" MaxWidth="200" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ClipToBounds="True">
                 <TextBlock x:Name="SummaryLabel" Text="{Binding SummaryText}" Style="{StaticResource StatusBar.Text}"
@@ -2413,15 +2438,15 @@
             <DockPanel x:Name="LibraryNotice" Grid.Column="1" Margin="16,0,0,0" HorizontalAlignment="Right"
                        VerticalAlignment="Center" Visibility="Collapsed" LastChildFill="True">
                 <Button x:Name="LibraryNoticeAction" DockPanel.Dock="Right" Style="{StaticResource Button.GhostCompact}"
-                        Height="24" MinHeight="24" Padding="8,0" VerticalAlignment="Center" FontWeight="{DynamicResource FontWeight.ControlLabel}" Margin="8,0,0,0"
+                        Height="32" MinHeight="32" Padding="8,0" VerticalAlignment="Center" FontWeight="{DynamicResource FontWeight.ControlLabel}" Margin="8,0,0,0"
                         Click="OnNoticeActionClick" />
                 <TextBlock x:Name="LibraryNoticeText" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Right"
                            VerticalAlignment="Center" Foreground="{DynamicResource Text.Secondary}"
-                           FontSize="{StaticResource FontSize.Caption}" AutomationProperties.LiveSetting="Polite" />
+                           FontSize="{DynamicResource FontSize.Caption}" AutomationProperties.LiveSetting="Polite" />
             </DockPanel>
             <TextBlock x:Name="LibraryActionStatus" Grid.Column="1" Margin="16,0,0,0" TextWrapping="Wrap" TextAlignment="Right"
                        HorizontalAlignment="Right" VerticalAlignment="Center"
-                       Foreground="{DynamicResource Text.Secondary}" FontSize="{StaticResource FontSize.Caption}"
+                       Foreground="{DynamicResource Text.Secondary}" FontSize="{DynamicResource FontSize.Caption}"
                        AutomationProperties.LiveSetting="Polite" />
             <!-- The result's own follow-up (Undo after a delete, Change after the first automatic
                  deletion); hidden whenever the line shows anything else. -->
@@ -2429,17 +2454,15 @@
                         VerticalAlignment="Center">
                 <TextBlock Text="·" Margin="6,0,2,0" VerticalAlignment="Center" Foreground="{DynamicResource Text.Muted}"
                            FontSize="{StaticResource FontSize.Caption}" />
-                <!-- 24 DIP like the notice and update buttons: at the compact command height (36) Undo grew the
-                     bar by 10 DIP, which moved the list's bottom and the status text each time it came and went. -->
                 <Button x:Name="LibraryStatusAction" Style="{StaticResource Button.GhostCompact}"
-                        Height="24" MinHeight="24" Padding="8,0"
+                        Height="32" MinHeight="32" Padding="8,0"
                         VerticalAlignment="Center" FontWeight="{DynamicResource FontWeight.ControlLabel}" Click="OnStatusActionClick" />
             </StackPanel>
             <StackPanel Grid.Column="3" Orientation="Horizontal">
                 <Button x:Name="ArchiveCancelButton" Content="{loc:Text Library.Action.Cancel}"
-                        Style="{StaticResource Button.GhostCompact}" Height="24" MinHeight="24" Padding="8,0"
+                        Style="{StaticResource Button.GhostCompact}" Height="32" MinHeight="32" Padding="8,0"
                         Click="OnCancelArchiveClick" Visibility="Collapsed" Margin="8,0,0,0" />
-                <Button x:Name="ActivityButton" Style="{StaticResource Button.GhostCompact}" Height="24" MinHeight="24" Padding="8,0"
+                <Button x:Name="ActivityButton" Style="{StaticResource Button.GhostCompact}" Height="32" MinHeight="32" Padding="8,0"
                         Click="OnActivityClick"
                         Visibility="Collapsed" Margin="8,0,0,0" AutomationProperties.Name="{loc:Text Library.Activity.Title}" />
                 <Popup x:Name="ActivityPopup" PlacementTarget="{Binding ElementName=ActivityButton}" Placement="Top"
@@ -2459,11 +2482,11 @@
                  installed. Nothing floats over the cards. -->
             <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="UpdateAvailableButton" Margin="12,0,0,0" Visibility="Collapsed"
-                        Height="24" MinHeight="24" MaxWidth="188" Padding="8,0" Style="{StaticResource Button.GhostCompact}" FontSize="{StaticResource FontSize.Caption}"
+                        Height="32" MinHeight="32" MaxWidth="188" Padding="8,0" Style="{StaticResource Button.GhostCompact}" FontSize="{StaticResource FontSize.Caption}"
                         FontWeight="{DynamicResource FontWeight.ControlLabel}" VerticalAlignment="Center" Click="OnUpdateAvailableClick" />
                 <Button x:Name="UpdateDismissButton" Margin="4,0,0,0" Visibility="Collapsed"
                         Content="{loc:Text Dialog.Close}" AutomationProperties.Name="{loc:Text Dialog.Close}"
-                        Height="24" MinHeight="24" Padding="8,0" Style="{StaticResource Button.GhostCompact}"
+                        Height="32" MinHeight="32" Padding="8,0" Style="{StaticResource Button.GhostCompact}"
                         FontSize="{StaticResource FontSize.Caption}" VerticalAlignment="Center" Click="OnUpdateDismissClick" />
             </StackPanel>
         </Grid>

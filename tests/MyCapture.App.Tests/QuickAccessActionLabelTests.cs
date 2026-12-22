@@ -66,7 +66,8 @@ public sealed class QuickAccessActionLabelTests
             double labeled = LabeledWidth(panel, host, card.Width, dpi);
             Assert.True(labeled <= available == shown, $"{language}: names need {labeled:0.###} of {available:0.###} DIP, shown={shown}");
             if (textScale == 1) Assert.True(shown, $"{language}: the names need {labeled:0.#} of {available:0.#} DIP at normal text size");
-            if (textScale == 2) Assert.False(shown);
+            // Twice the size covers both outcomes: the Korean names still fit in the bundled font, the English ones do not.
+            if (textScale == 2) Assert.Equal(language == "ko", shown);
             // The pin carries the card's one emphasis; the order and sizes stay as they were.
             Assert.Same(host.FindResource("Button.Primary"), buttons[0].Style);
             Assert.All(buttons.Where((_, index) => index != 0), button => Assert.Same(host.FindResource("Button.Ghost"), button.Style));

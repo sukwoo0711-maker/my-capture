@@ -20,6 +20,16 @@ public sealed class OcrAccuracySuggestionSettingsTests
         Assert.Equal(OcrQuality.Fast, legacy.Ocr.Quality);
     }
 
+    [Fact]
+    public void TableFormatSurvivesSettingsDraftCloneAndReload()
+    {
+        Assert.Equal(OcrTableCopyFormat.Tsv, JsonSerializer.Deserialize<AppSettings>("{}")!.Ocr.TableCopyFormat);
+        var source = new AppSettings { Ocr = { TableCopyFormat = OcrTableCopyFormat.Markdown } };
+        var draft = new SettingsDraft(source.DeepClone()).ToAppSettings();
+        var restored = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(draft))!;
+        Assert.Equal(OcrTableCopyFormat.Markdown, restored.Ocr.TableCopyFormat);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

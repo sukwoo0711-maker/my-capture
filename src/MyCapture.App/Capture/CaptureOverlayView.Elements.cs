@@ -60,7 +60,8 @@ internal sealed partial class CaptureOverlayView
         if (!e.Handled && _modeBar?.Holds(e.OriginalSource as System.Windows.DependencyObject) != true)
             e.Handled = HandleElementWheel(e.Delta);
     }
-    private void ConfirmHoveredOrSelected()
+    /// <summary>Enter and the pin key take the region on the screen, else the highlighted window or monitor.</summary>
+    private void ConfirmHoveredOrSelected(bool pinRequested = false)
     {
         if (_selection is null && _interaction == InteractionMode.None)
         {
@@ -69,9 +70,9 @@ internal sealed partial class CaptureOverlayView
             {
                 _elements?.Stop();
                 _selection = rect; _selectedWindow = _hoverWindow;
-                ConfirmSelection(_hoverWholeMonitor); return;
+                ConfirmSelection(_hoverWholeMonitor, pinRequested); return;
             }
         }
-        ConfirmSelection();
+        ConfirmSelection(wholeMonitor: false, pinRequested);
     }
 }

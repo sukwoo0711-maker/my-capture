@@ -102,7 +102,8 @@ internal sealed class GifExportSession : IDisposable
 /// </summary>
 /// <remarks>
 /// <para>
-/// Decoded tier: base-size frames (the recording fitted within 960 px) for the densest, 10 fps
+/// Decoded tier: base-size frames (the recording fitted within 960 px, or within 1280 px or not
+/// at all for a size above the presets) for the densest, 10 fps
 /// schedule of the session's trim and layer boundaries. The 5 fps schedule and every speed use a
 /// subset of those source times. It is stored all-or-nothing and only when the whole set fits
 /// the decoded budget — 1/16 of the memory available to the process, clamped to 64–384 MiB

@@ -162,9 +162,12 @@ public sealed class CaptureLibraryFirstTests
         if (showTitle) Assert.NotEqual(Pixels(fixture.Frame.Bitmap), expected);
         else Assert.Equal(Pixels(fixture.Frame.Bitmap), expected);
 
+        // An untitled capture is one file under both names; the damage below is to rendered.png alone.
+        byte[] savedRender = File.ReadAllBytes(renderedPath);
+        TestRecycleBin.DeleteFile(renderedPath);
+        if (!renderState.EndsWith("missing", StringComparison.Ordinal)) File.WriteAllBytes(renderedPath, savedRender);
         switch (renderState)
         {
-            case "missing": TestRecycleBin.DeleteFile(renderedPath); break;
             case "corrupt": File.WriteAllBytes(renderedPath, [1, 2, 3]); break;
             case "wrong-size":
                 ImageCodec.SavePng(new CroppedBitmap(fixture.Frame.Bitmap, new Int32Rect(0, 0, 8, 8)), renderedPath);
@@ -175,7 +178,6 @@ public sealed class CaptureLibraryFirstTests
                 JsonNode legacy = JsonNode.Parse(File.ReadAllText(marker))!;
                 Assert.True(legacy.AsObject().Remove(nameof(CaptureRecord.InitialRenderShowsSourceWindowTitle)));
                 File.WriteAllText(marker, legacy.ToJsonString());
-                if (renderState == "legacy-missing") TestRecycleBin.DeleteFile(renderedPath);
                 if (renderState == "legacy-corrupt") File.WriteAllBytes(renderedPath, [1, 2, 3]);
                 break;
         }

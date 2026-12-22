@@ -79,6 +79,22 @@ public sealed class RecoveredVideoFrameRound2Tests
             Assert.Empty(fixture.Saved);
         });
 
+    [Fact]
+    public Task ADraftThatNamesItsVideoThroughALinkOpens() => Run(
+        nameof(ADraftThatNamesItsVideoThroughALinkOpens), () =>
+        {
+            // The data folder was moved behind a junction, and 6.6.0 wrote the path the way it was asked for it.
+            using var fixture = new Fixture(throughLink: true);
+            Assert.StartsWith(fixture.Link!, fixture.Draft.Metadata["source"]);
+            VideoEditorWindow editor = Wait(fixture.App.CreateRecoveredVideoEditorAsync(fixture.Draft));
+            try { Assert.Equal(fixture.Source.Id, editor.FrameSourceVideoId); }
+            finally
+            {
+                editor.Close();
+                Wait(editor.FlushDraftAsync());
+            }
+        });
+
     private static Task Run(string name, Action body) => SettingsThemePreviewTests.RunIsolated(name, () =>
     {
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -108,6 +124,7 @@ public sealed class RecoveredVideoFrameRound2Tests
     private sealed class Fixture : IDisposable
     {
         internal string Root { get; } = OwnedTestDirectory.Create("mc-recovery-r2-");
+        internal string? Link { get; }
         internal App App { get; } = (App)RuntimeHelpers.GetUninitializedObject(typeof(App));
         internal CaptureRecord Source { get; }
         internal VideoLibraryService Library { get; }
@@ -116,9 +133,14 @@ public sealed class RecoveredVideoFrameRound2Tests
         internal List<CaptureRecord> Saved { get; } = [];
         private readonly ServiceProvider _services;
 
-        internal Fixture()
+        internal Fixture(bool throughLink = false)
         {
-            AppPaths paths = AppPaths.CreateForRoot(Root); paths.EnsureCreated();
+            if (throughLink)
+            {
+                Link = Path.Combine(OwnedTestDirectory.Create("mc-recovery-r2-link-"), "data");
+                UpdatePathsTests.CreateJunction(Link, Root);
+            }
+            AppPaths paths = AppPaths.CreateForRoot(Link ?? Root); paths.EnsureCreated();
             var queue = new CaptureQueue(paths, new QueueSettings(), NullLogger<CaptureQueue>.Instance);
             Library = new VideoLibraryService(queue, paths, NullLogger<VideoLibraryService>.Instance);
             Source = new CaptureRecord { MediaKind = CaptureMediaKind.Video, Title = "복구 영상", Width = 640, Height = 360,
@@ -153,7 +175,8 @@ public sealed class RecoveredVideoFrameRound2Tests
             Draft = new EditDraft(Guid.NewGuid(), 9, "video", JsonSerializer.Serialize(new VideoEditDocument()),
                 new Dictionary<string, string>
                 {
-                    ["source"] = sourcePath, ["sourceHash"] = EditDraftStore.HashFile(sourcePath),
+                    ["source"] = Link is null ? sourcePath : Path.Combine(Link, Path.GetRelativePath(paths.DataRoot, sourcePath)),
+                    ["sourceHash"] = EditDraftStore.HashFile(sourcePath),
                     ["recording"] = JsonSerializer.Serialize(new RecordingResult(sourcePath, 300, 10, 3, 640, 360)),
                 }, [], DateTimeOffset.UtcNow);
         }
@@ -161,6 +184,11 @@ public sealed class RecoveredVideoFrameRound2Tests
         {
             _services.Dispose();
             OwnedTestDirectory.WaitForMediaFilesReleased(Root);
+            if (Link is not null)
+            {
+                TestRecycleBin.DeleteDirectory(Link);
+                OwnedTestDirectory.Delete(Path.GetDirectoryName(Link)!);
+            }
             OwnedTestDirectory.Delete(Root);
         }
     }

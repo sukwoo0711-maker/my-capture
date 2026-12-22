@@ -18,8 +18,10 @@ internal sealed partial class PinWindow
     internal PinManager? GroupManager { get; set; }
     internal Guid? GroupId { get; set; }
     internal RectD GroupDesktop => _dragDesktop ?? DragDesktopForTest?.Invoke() ?? MonitorEnumerator.GetVirtualDesktopBounds();
+    internal bool IsGroupDragging => _dragging || _native?.Window.IsDragging == true;
+    internal RectD GroupWorkArea => ReadWorkArea(Handle);
     internal double GroupScale => _native?.Window.DpiScale ??
-        (_handle == IntPtr.Zero ? 1 : VisualTreeHelper.GetDpi(this).DpiScaleX);
+        (_handle == IntPtr.Zero ? _mermaidMonitorScale : VisualTreeHelper.GetDpi(this).DpiScaleX);
 
     internal RectD GroupBounds
     {
@@ -35,7 +37,7 @@ internal sealed partial class PinWindow
     internal bool TryMoveGroup(double left, double top)
     {
         if (GroupId is null || GroupManager is not { } manager) return false;
-        if (_dragFollowers is null && (_dragging || _native?.Window.IsDragging == true))
+        if (_dragFollowers is null && IsGroupDragging)
         {
             _dragFollowers = manager.GroupMembers(this)
                 .Where(pin => pin != this && !pin.State.IsHidden)
@@ -49,7 +51,13 @@ internal sealed partial class PinWindow
     {
         var followers = _dragFollowers;
         _dragFollowers = null;
-        if (!cancelled || followers is null) return;
+        if (followers is null) return;
+        if (!cancelled)
+        {
+            foreach (var (pin, origin) in followers)
+                if (!pin.IsClosed && pin.GroupBounds != origin.Bounds) pin.PreferredPlacement = null;
+            return;
+        }
         // Reversing a clamped or snapped displacement can lose pixels, especially
         // after crossing monitors. Restore each member without snapping again.
         foreach (var (pin, origin) in followers)
@@ -166,6 +174,7 @@ internal sealed partial class PinWindow
             if (menu.Items.Count > 0) menu.Items.Add(new Separator());
             AddLayout(PinGroupLayout.Row);
             AddLayout(PinGroupLayout.Column);
+            AddLayout(PinGroupLayout.Grid);
             AddLayout(PinGroupLayout.SpaceAcross, visible.Length >= 3);
             AddLayout(PinGroupLayout.SpaceDown, visible.Length >= 3);
             menu.Items.Add(new Separator());
@@ -184,6 +193,7 @@ internal sealed partial class PinWindow
             {
                 PinGroupLayout.Row => UiText.Get("Pin.Group.Row"),
                 PinGroupLayout.Column => UiText.Get("Pin.Group.Column"),
+                PinGroupLayout.Grid => UiText.Get("Pin.Group.Grid"),
                 PinGroupLayout.SpaceAcross => UiText.Get("Pin.Group.SpaceAcross"),
                 PinGroupLayout.SpaceDown => UiText.Get("Pin.Group.SpaceDown"),
                 PinGroupLayout.SameWidth => UiText.Get("Pin.Group.SameWidth"),

@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using MyCapture.App.Gallery;
 using MyCapture.App.Themes;
+using MyCapture.App.Updates;
 using MyCapture.Core.Localization;
 
 namespace MyCapture.App.Store;
@@ -29,7 +30,9 @@ internal interface IEngagementNotice
     /// <summary>Shows "updated to X". Returns whether it is on screen now; a surface that had to defer it returns
     /// false, and the shell then keeps the completion for its next return instead of consuming it.</summary>
     bool ShowUpdateCompleted(string version);
-    void ShowUpdateAvailable(string? version, bool busy = false, string? status = null, bool failed = false);
+
+    /// <param name="cancel">Stops the download the status describes; null while nothing can be stopped.</param>
+    void ShowUpdateAvailable(string? version, bool busy = false, string? status = null, bool failed = false, Action? cancel = null);
     void Hide();
 }
 
@@ -45,6 +48,7 @@ internal sealed class EngagementNotice : Grid, IEngagementNotice
 
     private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _review = new();
+    private Action? _cancel;
 
     internal EngagementNotice()
     {
@@ -68,7 +72,7 @@ internal sealed class EngagementNotice : Grid, IEngagementNotice
         AutomationProperties.SetName(_review, UiText.Get("StoreRating_InviteAction"));
         _review.Click += (_, _) =>
         {
-            if (Kind == EngagementNoticeKind.UpdateAvailable) UpdateChosen?.Invoke();
+            if (Kind == EngagementNoticeKind.UpdateAvailable) (_cancel ?? UpdateChosen)?.Invoke();
             else
             {
                 // Review answers the invitation through the attempt it records. One the shell refused
@@ -120,14 +124,15 @@ internal sealed class EngagementNotice : Grid, IEngagementNotice
         return true;
     }
 
-    public void ShowUpdateAvailable(string? version, bool busy = false, string? status = null, bool failed = false)
+    public void ShowUpdateAvailable(string? version, bool busy = false, string? status = null, bool failed = false, Action? cancel = null)
     {
         if (Visibility == Visibility.Visible && Kind == EngagementNoticeKind.UpdateCompleted) return;
         Kind = EngagementNoticeKind.UpdateAvailable;
+        _cancel = cancel;
         KoreanWordWrap.Show(_message, status ?? (version is null ? UiText.Get("Update_StoreAvailable")
             : UiText.Format("Update_AvailableVersion", DisplayVersion(version))));
-        SetAction(UiText.Get(failed ? "Update_RetryAction" : "Update_Action"), !busy);
-        _review.Visibility = status is null || failed ? Visibility.Visible : Visibility.Collapsed;
+        SetAction(cancel is not null ? UpdateStrings.Cancel : UiText.Get(failed ? "Update_RetryAction" : "Update_Action"), !busy || cancel is not null);
+        _review.Visibility = status is null || failed || cancel is not null ? Visibility.Visible : Visibility.Collapsed;
         Reveal();
     }
 
@@ -221,7 +226,7 @@ internal sealed class LibraryEngagementNotice(GalleryWindow library) : IEngageme
             });
     }
 
-    public void ShowUpdateAvailable(string? version, bool busy = false, string? status = null, bool failed = false)
+    public void ShowUpdateAvailable(string? version, bool busy = false, string? status = null, bool failed = false, Action? cancel = null)
     {
         if (IsShown && Kind == EngagementNoticeKind.UpdateCompleted) return;
         // A rating's action and countdown belong to the previous state, including a deferred invitation.
@@ -235,7 +240,8 @@ internal sealed class LibraryEngagementNotice(GalleryWindow library) : IEngageme
         string label = retry ? UiText.Get("Update_RetryAction") : status ?? (version is null ? UiText.Get("Update_Action")
             : UiText.Format("LibraryUx_UpdateAvailable", EngagementNotice.DisplayVersion(version)));
         library.SetUpdateAvailable(label, full, enabled: !busy && (status is null || retry),
-            () => UpdateChosen?.Invoke(), dismiss: retry ? Dismiss : null);
+            () => UpdateChosen?.Invoke(), dismiss: retry ? Dismiss : cancel,
+            dismissLabel: cancel is null ? null : UiText.Get("Library.Action.Cancel"));
     }
 
     public void Hide()

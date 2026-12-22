@@ -21,7 +21,7 @@ namespace MyCapture.Core.Storage;
 /// below the current captures root, so publication writes only the index and no second copy
 /// of the library ever exists. A record's <c>meta.json</c> is written after its payload is
 /// complete; nothing in that folder is visible until the index names it. Canceled, failed and
-/// interrupted operations recycle that folder and their journal.</para>
+/// interrupted operations delete that folder and their journal.</para>
 /// <para><b>Identity.</b> A legacy capture id is imported at most once into a library. Receipts
 /// map legacy ids to the ids they produced, so OCR, edits, moves or deletion in the Store library,
 /// and title, folder or payload changes in the legacy library, are all reported as already
@@ -167,18 +167,26 @@ public sealed class LegacyLibraryMigrationService : ILegacyLibraryMigrationServi
         Task.Run(() => Settle(targetPaths, null, SettleMode.Abandon, cancellationToken), cancellationToken);
 
     /// <summary>True while a publication journal awaits recovery; a blocked queue must not reload until then.</summary>
-    internal static bool HasPendingPublication(AppPaths paths)
+    internal static bool HasPendingPublication(AppPaths paths) =>
+        ReadJournals(paths).Any(item => item.Journal.Phase == Phases.Publishing
+            && !File.Exists(Path.Combine(item.Operation, RolledBackMarker)));
+
+    /// <summary>The folders, with a trailing separator, of imports that a start still finishes or rolls back.</summary>
+    internal static string[] UnfinishedImportFolders(AppPaths paths) =>
+        ReadJournals(paths).Where(item => item.Journal.Phase != Phases.Completed)
+            .Select(item => Path.Join(paths.CapturesRoot, ImportDirectoryPrefix + Path.GetFileName(item.Operation))
+                + Path.DirectorySeparatorChar).ToArray();
+
+    private static IEnumerable<(string Operation, Journal Journal)> ReadJournals(AppPaths paths)
     {
         string operations = OperationsRoot(paths);
-        if (!Directory.Exists(operations)) return false;
+        if (!Directory.Exists(operations)) yield break;
         foreach (string candidate in Directory.EnumerateDirectories(operations))
         {
             if (!Guid.TryParseExact(Path.GetFileName(candidate), "N", out _)) continue;
             string operation = ValidatedFilePaths.DirectoryWithinRoot(operations, candidate);
-            if (TryReadJournal(operation, out _) is { Phase: Phases.Publishing }
-                && !File.Exists(Path.Combine(operation, RolledBackMarker))) return true;
+            if (TryReadJournal(operation, out _) is { } journal) yield return (operation, journal);
         }
-        return false;
     }
 
     private static LegacyMigrationResult Completed(OperationState operation)
@@ -712,18 +720,22 @@ public sealed class LegacyLibraryMigrationService : ILegacyLibraryMigrationServi
         DeleteTree(ValidatedFilePaths.DirectoryWithinRoot(root, ImportDirectoryPrefix + operationName));
     }
 
-    /// <summary>Recycles app-owned files; a linked entry moves without following its target.</summary>
+    /// <summary>
+    /// Deletes app-owned files; a linked entry goes without following its target. The first failure
+    /// stops it and the marker goes last, so a journal that stays is still known to be rolled back.
+    /// </summary>
     private static void DeleteTree(string directory)
     {
         var info = new DirectoryInfo(directory);
         if (!info.Exists) return;
         if ((info.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("Refusing to delete a linked directory.");
-        foreach (FileSystemInfo entry in info.EnumerateFileSystemInfos())
+        foreach (FileSystemInfo entry in info.EnumerateFileSystemInfos().OrderBy(entry => entry.Name == RolledBackMarker))
         {
-            if (entry is DirectoryInfo child && (child.Attributes & FileAttributes.ReparsePoint) == 0) DeleteTree(child.FullName);
-            else RecoverableFileRemoval.DeleteEntry(entry);
+            if (entry is FileInfo) OwnedFileRemoval.DeleteFile(entry.FullName);
+            else if ((entry.Attributes & FileAttributes.ReparsePoint) == 0) DeleteTree(entry.FullName);
+            else OwnedFileRemoval.DeleteDirectory(entry.FullName);
         }
-        RecoverableFileRemoval.DeleteDirectory(info.FullName);
+        OwnedFileRemoval.DeleteDirectory(info.FullName);
     }
 
     private static void TryCreateMarker(string directory)
@@ -734,7 +746,7 @@ public sealed class LegacyLibraryMigrationService : ILegacyLibraryMigrationServi
 
     private static void TryDeleteFile(string path)
     {
-        try { global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path); }
+        try { OwnedFileRemoval.DeleteFile(path); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 

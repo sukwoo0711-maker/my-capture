@@ -94,6 +94,10 @@ public sealed class VideoEditorCommandButtonTests
                                 FrameworkElement content = Assert.IsAssignableFrom<FrameworkElement>(face.Children[0]);
                                 double center = content.TranslatePoint(new Point(0, content.ActualHeight / 2), button).Y;
                                 Assert.InRange(center, button.ActualHeight / 2 - 1, button.ActualHeight / 2 + 1);
+                                // A name shorter than its shortcut keeps the middle of the wider button.
+                                double middle = content.TranslatePoint(new Point(content.ActualWidth / 2, 0), button).X;
+                                Assert.True(Math.Abs(middle - button.ActualWidth / 2) <= 1,
+                                    $"{AutomationProperties.GetName(button)}: middle {middle:0.0} of {button.ActualWidth:0.0}");
                             }
                         }
                     }

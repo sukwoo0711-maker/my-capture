@@ -61,10 +61,8 @@ internal sealed partial class GalleryWindow : Window
     private GalleryItemViewModel? _dragTile;
     private bool _dragArmed;
     private bool _collapseOnRelease;
-    private bool _dragPreparing;
     private bool _deleteInProgress;
     private readonly GalleryDragGesture _dragGesture = new();
-    private CancellationTokenSource? _dragCancellation;
     private bool _ocrIndexingRunning;
     private CancellationTokenSource? _ocrIndexingCts;
     private readonly HashSet<Guid> _openEditors = [];
@@ -122,6 +120,7 @@ internal sealed partial class GalleryWindow : Window
         // when the window is shown or resized, not on every layout pass.
         DpiChanged += (_, _) => UpdateMetadataMinimumWidths();
         MyCapture.App.Themes.WorkspaceTheme.Attach(this, MyCapture.App.Themes.WorkspaceRole.Gallery, resourcesLoaded: true);
+        InitializeTextScale();
         _viewModel.EnableAsyncThumbnailLoading(Dispatcher);
         _viewModel.SetThumbnailLoadingEnabled(false);
         DataContext = _viewModel;
@@ -184,12 +183,38 @@ internal sealed partial class GalleryWindow : Window
     internal void OpenCapture(Guid id, bool edit)
     {
         ShowGallery();
-        // "Show in library" must find the capture even when another folder is open, and a filed
-        // capture is listed only in its own folder while browsing.
-        if (_controller.Find(id) is { } record && !_viewModel.ListsLocation(record))
-            ShowScope(record.FolderId is { } folderId ? CaptureFolderScope.ForFolder(folderId) : CaptureFolderScope.All);
+        if (_controller.Find(id) is { } record) RevealCapture(record);
         _viewModel.Select(id);
         if (edit && _viewModel.FindTile(id) is { } tile) OpenReedit(tile);
+    }
+
+    /// <summary>
+    /// "Show in library" must find the capture even when another folder, another view or a search left in the
+    /// box hides it. A filed capture is listed only in its own folder while browsing.
+    /// </summary>
+    private void RevealCapture(CaptureRecord record)
+    {
+        // A search still waiting for the typing delay would hide the capture again after it is shown.
+        _searchInput?.Cancel();
+        _viewModel.SearchQuery = SearchBox.Text;
+        _folderNavigationUpdating = true;
+        try
+        {
+            if (_viewModel.Reveal(record, CurrentRowsOffset)) CloseInlinePlayer();
+            SearchBox.Text = _viewModel.SearchQuery;
+        }
+        finally { _folderNavigationUpdating = false; }
+        if (_viewModel.Rows.OfType<GalleryTileRow>().FirstOrDefault(row => row.Tiles.Any(tile => tile.Id == record.Id))
+            is { } shown) RowsList.ScrollIntoView(shown);
+    }
+
+    /// <summary>Lays the content out once at its opening size, before the window is ever shown.</summary>
+    internal void PrepareLayout()
+    {
+        if (IsLoaded || Content is not FrameworkElement content) return;
+        var size = new Size(Width, Height);
+        content.Measure(size);
+        content.Arrange(new Rect(size));
     }
 
     /// <summary>
@@ -302,27 +327,24 @@ internal sealed partial class GalleryWindow : Window
     }
 
     private CancellationTokenSource? _searchInput;
-    private bool _searchComposition;
+    private TextComposition? _searchComposition;
     private bool _resumeSearch;
     internal Task PendingSearch { get; private set; } = Task.CompletedTask;
 
     private void InitializeSearchInput()
     {
-        // IME composition may pause for longer than the typing delay. Do not
-        // discard a selection for an intermediate Korean consonant or vowel.
-        TextCompositionManager.AddPreviewTextInputStartHandler(SearchBox, (_, _) =>
-        {
-            _searchComposition = true;
-            _searchInput?.Cancel();
-        });
+        // The last syllable of a Korean word stays in composition until a space or a click, so the word is
+        // looked for while it is still being composed (see ReadSearchInput).
+        TextCompositionManager.AddPreviewTextInputStartHandler(SearchBox, (_, e) => _searchComposition = e.TextComposition);
         TextCompositionManager.AddPreviewTextInputHandler(SearchBox, (_, _) => FinishComposition());
         SearchBox.LostKeyboardFocus += (_, _) => FinishComposition();
+        SearchBox.PreviewKeyDown += OnSearchBoxKeyDown;
         IsVisibleChanged += (_, _) =>
         {
             if (!IsVisible)
             {
-                _resumeSearch = _searchInput is not null || _searchComposition;
-                _searchComposition = false;
+                _resumeSearch = _searchInput is not null || _searchComposition is not null;
+                _searchComposition = null;
                 _searchInput?.Cancel();
             }
             else if (_resumeSearch)
@@ -334,11 +356,29 @@ internal sealed partial class GalleryWindow : Window
 
         void FinishComposition()
         {
-            if (!_searchComposition) return;
-            _searchComposition = false;
+            if (_searchComposition is null) return;
+            _searchComposition = null;
             // The final TextChanged may happen before or after PreviewTextInput.
             Dispatcher.InvokeAsync(RequestSearch, DispatcherPriority.Background);
         }
+    }
+
+    /// <summary>
+    /// What the box asks for now. A consonant or vowel on its own is not part of a word yet, so it is left out; a
+    /// composed syllable also stands for what it can become, or results would leave and return with each key. Null
+    /// while another input method is still rewriting the text: that waits for the finished text.
+    /// </summary>
+    private (string Text, int Composing)? ReadSearchInput()
+    {
+        string text = SearchBox.Text;
+        if (_searchComposition is not { } composition) return (text, -1);
+        int end = composition is System.Windows.Documents.FrameworkTextComposition { CompositionOffset: >= 0 } placed
+            ? Math.Min(placed.CompositionOffset + placed.CompositionLength, text.Length) : text.Length;
+        if (end == 0) return (text, -1);
+        char composed = text[end - 1];
+        return HangulComposition.IsJamo(composed) ? (text.Remove(end - 1, 1), -1)
+            : HangulComposition.IsSyllable(composed) ? (text, end - 1)
+            : null;
     }
 
     private void OnSearchTextChanged(object sender, TextChangedEventArgs e) => RequestSearch();
@@ -347,8 +387,11 @@ internal sealed partial class GalleryWindow : Window
     {
         _searchInput?.Cancel();
         string text = SearchBox.Text;
-        if (_searchComposition || text == _viewModel.SearchQuery) return;
-        if (_controller.Count < 150 || string.IsNullOrWhiteSpace(text) || !IsVisible)
+        if (text == _viewModel.SearchQuery && !_viewModel.IsSearchComposing) return;
+        // Typed Korean waits in a small library too: the change can arrive before its composition is known.
+        bool composing = _searchComposition is not null || (SearchBox.IsKeyboardFocused
+            && text.Any(character => HangulComposition.IsSyllable(character) || HangulComposition.IsJamo(character)));
+        if ((_controller.Count < 150 && !composing) || string.IsNullOrWhiteSpace(text) || !IsVisible)
         {
             _viewModel.SearchQuery = text;
             return;
@@ -358,12 +401,16 @@ internal sealed partial class GalleryWindow : Window
             DispatcherPriority.Background).Task.Unwrap();
     }
 
-    private async Task RunSearchAsync(string text, CancellationTokenSource input)
+    /// <param name="text">The text in the box.</param>
+    /// <param name="input">Ends this search when the text changes again.</param>
+    /// <param name="finished">The user went on to the results: look for the text as it is, without the typing delay.</param>
+    private async Task RunSearchAsync(string text, CancellationTokenSource input, bool finished = false)
     {
         try
         {
-            await Task.Delay(120, input.Token);
-            await _viewModel.ApplySearchAsync(text, input.Token);
+            if (!finished) await Task.Delay(120, input.Token);
+            if ((finished ? (text, -1) : ReadSearchInput()) is { } search)
+                await _viewModel.ApplySearchAsync(search.Text, search.Composing, input.Token);
         }
         catch (OperationCanceledException) when (input.IsCancellationRequested) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -377,6 +424,42 @@ internal sealed partial class GalleryWindow : Window
             if (ReferenceEquals(_searchInput, input)) _searchInput = null;
             input.Dispose();
         }
+    }
+
+    /// <summary>Down and Enter go on from the search box to the first result; Esc clears the search.</summary>
+    private async void OnSearchBoxKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Handled || CurrentKeyModifiers != ModifierKeys.None) return;
+        switch (e.Key)
+        {
+            // A key the input method uses for its composition arrives as ImeProcessed and stays its own.
+            case Key.Enter:
+            case Key.Down:
+                e.Handled = true;
+                await FocusFirstResultAsync();
+                break;
+            case Key.Escape when SearchBox.Text.Length > 0:
+                e.Handled = true;
+                SearchBox.Clear();
+                break;
+        }
+    }
+
+    /// <summary>With nothing found, focus stays in the box.</summary>
+    private async Task FocusFirstResultAsync()
+    {
+        string text = SearchBox.Text;
+        if (text != _viewModel.SearchQuery || _viewModel.IsSearchComposing)
+        {
+            _searchInput?.Cancel();
+            await (PendingSearch = RunSearchAsync(text, _searchInput = new CancellationTokenSource(), finished: true));
+            // The user typed on, or moved elsewhere, while a large library was searched.
+            if (SearchBox.Text != text || _viewModel.SearchQuery != text
+                || Keyboard.FocusedElement is { } focused && !ReferenceEquals(focused, SearchBox)) return;
+        }
+        if (!_viewModel.HasSearchQuery) _ = FocusGridEntry();
+        else if (_viewModel.Rows.OfType<GalleryTileRow>().FirstOrDefault(row => row.Tiles.Count > 0) is { } first)
+            FocusTileInRow(first, first.Tiles[0]);
     }
 
     private void OnRemoveSearchConditionClick(object sender, RoutedEventArgs e)
@@ -407,6 +490,13 @@ internal sealed partial class GalleryWindow : Window
         if (_ocrIndexingRunning)
         {
             return; // The running pass owns the banner text until it finishes.
+        }
+
+        if (!_ocrIndexing.StoresText)
+        {
+            // The user keeps no text with captures, so none of them is missing it.
+            OcrCoverageBanner.Visibility = Visibility.Collapsed;
+            return;
         }
 
         if (!_ocrIndexing.IsAvailable)
@@ -518,7 +608,6 @@ internal sealed partial class GalleryWindow : Window
 
     private void OnTileMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_dragPreparing) { e.Handled = true; return; }
         ResetDragGesture();
         if (IsInsideButton(e.OriginalSource)
             || IsNavigationTextInput(e.OriginalSource as DependencyObject)
@@ -551,14 +640,14 @@ internal sealed partial class GalleryWindow : Window
         _dragArmed = true;
     }
 
-    private async void OnTileMouseMove(object sender, MouseEventArgs e)
+    private void OnTileMouseMove(object sender, MouseEventArgs e)
     {
-        if (!_dragArmed || _dragPreparing)
+        if (!_dragArmed)
         {
             return;
         }
 
-        if (e.LeftButton != MouseButtonState.Pressed)
+        if (!_dragGesture.CanStart(_dragGesture.Generation, e.LeftButton == MouseButtonState.Pressed, IsVisible))
         {
             ResetDragGesture();
             return;
@@ -571,50 +660,14 @@ internal sealed partial class GalleryWindow : Window
             return;
         }
 
-        CaptureRecord[] records = _viewModel.SelectedTiles.Select(t => t.Record).ToArray();
-        long[] revisions = records.Select(r => r.ContentRevision).ToArray();
-        if (records.Length == 0 || records.Any(r => !EnsureRecordReady(r.Id))) { ResetDragGesture(); return; }
-        _collapseOnRelease = false;
-        _dragPreparing = true;
-        int generation = _dragGesture.Generation;
-        var cancellation = new CancellationTokenSource();
-        _dragCancellation = cancellation;
         e.Handled = true;
-        try
-        {
-            using GalleryDragExportService.PreparedDrag prepared = await _dragExport.PrepareBatchAsync(records, cancellation.Token);
-            if (!_dragGesture.CanStart(generation, Mouse.LeftButton == MouseButtonState.Pressed, IsVisible)
-                || records.Where((r, i) => _controller.Find(r.Id) != r || r.ContentRevision != revisions[i]
-                    || !EnsureRecordReady(r.Id)).Any()) return;
-            // Release WPF capture before OLE takes ownership. Leases span the complete OLE loop.
-            _dragArmed = false;
-            if (Mouse.Captured == this) Mouse.Capture(null);
-            prepared.MarkPublished();
-            GalleryFolderDragPayload payload = CreateCaptureDragPayload(records.Select(record => record.Id));
-            DataObject data = CreateCaptureDragData(prepared.Paths, payload);
-            // Folders that can take the captures stand out for the whole drag.
-            _viewModel.BeginCaptureDrag(payload.Captures);
-            DragDrop.DoDragDrop(this, data, DragDropEffects.Copy);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            _log.LogWarning(ex, "Could not stage selected captures for shell drag export");
-            ShowStatus(UiText.Get("Text_51F5EF959148"));
-        }
-        finally
-        {
-            _dragPreparing = false;
-            if (ReferenceEquals(_dragCancellation, cancellation)) _dragCancellation = null;
-            cancellation.Dispose();
-            ResetDragGesture();
-            ClearDropFeedback();
-        }
+        ResetDragGesture(); // OLE takes over the pointer, so WPF capture ends first.
+        DragSelectedCaptures();
     }
 
     private void OnDragButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (_dragArmed && !_dragPreparing && _dragTile is { } tile)
+        if (_dragArmed && _dragTile is { } tile)
         {
             if (_collapseOnRelease) _viewModel.Select(tile.Id);
             if (_viewModel.SingleSelectedTile?.IsVideo == true) PrepareVideoPlayer(tile, autoPlay: false);
@@ -799,7 +852,8 @@ internal sealed partial class GalleryWindow : Window
         if (ResolveTileFromCommand(sender) is GalleryItemViewModel tile)
         {
             e.Handled = true;
-            if (await CopyRenderedAsync(tile)) ConfirmCopy(sender);
+            if (tile.IsVideo) await CopyFilesAsync(tile, sender);
+            else if (await CopyRenderedAsync(tile)) ConfirmCopy(sender);
         }
     }
 
@@ -945,7 +999,7 @@ internal sealed partial class GalleryWindow : Window
         glyph.SetResourceReference(SymbolIcon.StrokeProperty, "Text.Secondary");
         _statusDismiss = new Button
         {
-            Content = glyph, Margin = new Thickness(8, 0, 0, 0), Visibility = Visibility.Collapsed,
+            Content = glyph, Height = 32, MinHeight = 32, Margin = new Thickness(8, 0, 0, 0), Visibility = Visibility.Collapsed,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
             ToolTip = UiText.Get("Feedback.Dismiss"),
         };
@@ -1017,7 +1071,7 @@ internal sealed partial class GalleryWindow : Window
             return;
         }
 
-        _statusCountdown?.Start(MyCapture.App.Themes.FeedbackTiming.DisplayTime(_statusKind));
+        _statusCountdown?.Start(StatusActionStays ? null : MyCapture.App.Themes.FeedbackTiming.DisplayTime(_statusKind));
         // Export counts change quickly; only the start of the export and its outcome are read out.
         if (_statusKind != MyCapture.App.Themes.FeedbackKind.Progress || previous != MyCapture.App.Themes.FeedbackKind.Progress)
         {
@@ -1186,9 +1240,7 @@ internal sealed partial class GalleryWindow : Window
             return;
         }
 
-        OcrSettings settings = _ocrSettings();
         string renderedPath = _queue.GetFilePath(record, CaptureFileNames.Rendered);
-        Guid id = record.Id;
         long requestedContentRevision = record.ContentRevision;
         string context = tile.ContextLabel;
 
@@ -1197,17 +1249,9 @@ internal sealed partial class GalleryWindow : Window
         void OnFresh(OcrResult result)
         {
             // Cache and re-filter only when the setting allows and there is text to store.
-            if (settings.CacheResults && result.Status == OcrStatus.Success)
+            if (_ocrSettings().CacheResults && result.Status == OcrStatus.Success)
             {
-                if (_controller.CacheOcr(
-                        id,
-                        result.Text,
-                        result.LanguageTag,
-                        requestedContentRevision, result.Quality))
-                {
-                    tile.RaiseMetaChanged();
-                    _viewModel.Refresh();
-                }
+                _ = CacheRecognizedTextAsync(tile, requestedContentRevision, result);
             }
         }
 
@@ -1225,6 +1269,26 @@ internal sealed partial class GalleryWindow : Window
         }
 
         _ocrPresenter.ShowRecognized(RequestFactory, context, OnFresh);
+    }
+
+    /// <summary>
+    /// Stores freshly recognised text without holding this thread for the disk: the index of a
+    /// large library takes long enough to write that the result window would stop responding.
+    /// </summary>
+    internal async Task CacheRecognizedTextAsync(GalleryItemViewModel tile, long contentRevision, OcrResult result)
+    {
+        try
+        {
+            if (!await _controller.CacheOcrAsync(tile.Id, result.Text, result.LanguageTag, contentRevision,
+                    quality: result.Quality)) return;
+            tile.RaiseMetaChanged();
+            RefreshFromQueue();
+        }
+        catch (Exception ex)
+        {
+            // The text is already on screen; only its copy in the library is missing.
+            _log.LogWarning(ex, "Could not store recognised text for {Id}", tile.Id);
+        }
     }
 
     private async void OnCompareExecuted(object sender, ExecutedRoutedEventArgs e)
@@ -1376,7 +1440,9 @@ internal sealed partial class GalleryWindow : Window
             editor.DraftRecordSource = () => (record.Id, editSession.ExpectedContentRevision);
             editor.ContentRendered += (_, _) => PracticeSignals.EditorOpenedFromLibrary(record.Id);
             editor.Committed += (_, _) => OnReeditCommitted(tile.Id);
-            _ = editor.ShowDialog();
+            Task closed = WindowForeground.ShowOverOwnerAsync(editor);
+            _imagePreparationInProgress = false; // A card or a pin can open another capture meanwhile.
+            await closed;
         }
         catch (Exception ex)
         {
@@ -1409,13 +1475,15 @@ internal sealed partial class GalleryWindow : Window
         catch (CaptureGenerationConflictException ex)
         {
             _log.LogWarning(ex, "Re-edit rejected because capture {Id} changed", record.Id);
-            ShowStatus(UiText.Get("Text_884F73809F89"));
+            result.CommitFailure = UiText.Get("Text_884F73809F89");
+            ShowStatus(result.CommitFailure);
             return false;
         }
         catch (Exception ex)
         {
             _log.LogError(ex, "Re-edit commit failed for {Id}", record.Id);
-            ShowStatus(UiText.Get("Text_5F310F33AB12"));
+            result.CommitFailure = UiText.Get("Text_5F310F33AB12");
+            ShowStatus(result.CommitFailure);
             return false;
         }
     }
@@ -1429,7 +1497,7 @@ internal sealed partial class GalleryWindow : Window
         RaiseCaptureChanged();
     }
 
-    private void OpenVideoEditor(GalleryItemViewModel tile, bool exportGifWhenReady)
+    private async void OpenVideoEditor(GalleryItemViewModel tile, bool exportGifWhenReady)
     {
         if (!EnsureRecordReady(tile.Id))
         {
@@ -1477,10 +1545,10 @@ internal sealed partial class GalleryWindow : Window
             editor.VideoCommitted += (_, _) => OnReeditCommitted(record.Id);
             editor.ShowFrameInLibrary = id =>
             {
-                // The modal owner becomes interactive only after a confirmed Save/Discard closes the editor.
+                // The library takes input again only after a confirmed Save/Discard closes the editor.
                 _ = editor.RequestCloseForNavigation(() => OpenCapture(id, edit: false));
             };
-            _ = editor.ShowDialog();
+            await WindowForeground.ShowOverOwnerAsync(editor);
         }
         catch (Exception ex)
         {
@@ -1513,7 +1581,6 @@ internal sealed partial class GalleryWindow : Window
         _dragTile = null;
         _collapseOnRelease = false;
         _dragGesture.Cancel();
-        _dragCancellation?.Cancel();
         if (Mouse.Captured == this) Mouse.Capture(null);
     }
 

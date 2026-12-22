@@ -6,6 +6,7 @@ using MyCapture.App.Diagnostics;
 using MyCapture.App.Themes;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
+using MyCapture.Core.Queue;
 using MyCapture.Platform.Capture;
 using MyCapture.Platform.Display;
 
@@ -97,7 +98,8 @@ internal sealed class CaptureOverlayWindow : Window
         Height = Math.Max(1, screenBounds.Height / scale);
     }
 
-    internal FrozenFrame? CurrentFrame => _frame;
+    /// <summary>The picture on the screen; the view can swap it for the same moment with or without the pointer.</summary>
+    internal FrozenFrame? CurrentFrame => _view.Frame ?? _frame;
 
     internal void AttachFrame(FrozenFrame frame)
     {
@@ -153,6 +155,9 @@ internal sealed class CaptureOverlayWindow : Window
 
     internal bool SourceDetailsPendingForTest => _pendingSourceWindows is not null;
 
+    /// <summary>The window list with its page and application details, while those are still being read.</summary>
+    internal Task<IReadOnlyList<WindowCandidate>>? PendingSourceWindows => _pendingSourceWindows;
+
     private void CompletePendingSelection()
     {
         if (_frame is null || _pendingSelection is not RectD pending) return;
@@ -165,6 +170,12 @@ internal sealed class CaptureOverlayWindow : Window
 
     /// <summary>Raised after a valid drag is cropped and the overlay has been hidden.</summary>
     internal event EventHandler<CaptureSelectionCompletedEventArgs>? SelectionCompleted;
+
+    /// <summary>
+    /// Told when the confirmed region could not be cut from the frame. The overlay has left the screen by
+    /// then, so only its owner can tell the user. Without an owner the error is thrown.
+    /// </summary>
+    internal Action<Exception>? SelectionFailed { get; set; }
 
     internal void ConfirmSelectionAsPin() => _view.ConfirmSelectionAsPin();
 
@@ -311,6 +322,13 @@ internal sealed class CaptureOverlayWindow : Window
     {
         get => _view.CanRepeatLastRegion;
         set => _view.CanRepeatLastRegion = value ?? (() => true);
+    }
+
+    /// <summary>The regions captured earlier in this session, newest first; null leaves the , and . keys unbound.</summary>
+    internal Func<IReadOnlyList<MyCapture.Core.Capture.RegionHistoryEntry>>? ReadRecentRegions
+    {
+        get => _view.ReadRecentRegions;
+        set => _view.ReadRecentRegions = value;
     }
 
     /// <summary>
@@ -492,9 +510,7 @@ internal sealed class CaptureOverlayWindow : Window
             finally { Close(); }
             return;
         }
-        FrozenFrame frame = _frame ?? throw new InvalidOperationException("A frozen capture frame is required.");
-        System.Windows.Media.Imaging.BitmapSource crop = freeformMask is null
-            ? ScreenCaptureEngine.Crop(frame, bitmapRegion) : FreeformCapture.Crop(frame, freeformMask);
+        FrozenFrame frame = CurrentFrame ?? throw new InvalidOperationException("A frozen capture frame is required.");
         var selectedScreenRegion = new RectD(_screenBounds.Left + bitmapRegion.Left, _screenBounds.Top + bitmapRegion.Top,
             bitmapRegion.Width, bitmapRegion.Height);
         // The window is chosen from the hotkey-time geometry, z-order and titles, which the confirmed
@@ -510,11 +526,24 @@ internal sealed class CaptureOverlayWindow : Window
             source = ResolveSelectionSource(confirmed.Result, selectedScreenRegion, detectedWindow, wholeMonitor);
         }
 
-        // Remove the dimmed overlay before the normal editor window is created. The original
+        // Remove the dimmed overlay before the normal editor window is created, and before the pixels are
+        // cut: a whole monitor is tens of megabytes to copy, and the screen answers first. The original
         // frozen frame and cropped physical pixels are retained; the desktop is never recaptured.
         Hide();
         try
         {
+            System.Windows.Media.Imaging.BitmapSource crop;
+            try
+            {
+                crop = freeformMask is null
+                    ? ScreenCaptureEngine.Crop(frame, bitmapRegion) : FreeformCapture.Crop(frame, freeformMask);
+            }
+            catch (Exception error) when (SelectionFailed is { } failed)
+            {
+                failed(error);
+                return;
+            }
+
             SelectionCompleted?.Invoke(
                 this,
                 new CaptureSelectionCompletedEventArgs(frame, bitmapRegion, crop, source.Title,
@@ -526,6 +555,7 @@ internal sealed class CaptureOverlayWindow : Window
                     PendingSource = pendingSource,
                     Freeform = freeformMask,
                     DelaySeconds = textCapture || pinRequested ? 0 : _view.DelaySeconds,
+                    Clicked = CaptureClickTarget.From(SourceWindows, selectedScreenRegion, detectedWindow, wholeMonitor),
                 });
         }
         finally
@@ -548,6 +578,11 @@ internal sealed class CaptureOverlayWindow : Window
         string sourceTitle = sourceWindow?.Title ?? string.Empty;
         string sourcePageUrl = WindowCandidateService.ResolveSourcePageUrl(windows, selectedScreenRegion);
         CaptureSourceDetails sourceDetails = sourceWindow?.Source ?? CaptureSourceDetails.Empty;
+        // No window covers the centre, so this one was named by how much of it the region takes in. When
+        // windows had moved around the pixels, another may have come to the centre: keep no details then.
+        if (windows is ConfirmedWindows { LayoutHeld: false }
+            && sourceWindow?.ScreenBounds.Contains(selectedScreenRegion.Center) == false)
+            sourceDetails = CaptureSourceDetails.Empty;
         if (detectedWindow is not null)
         {
             // A clicked window is the source even when another window overlaps its centre.
@@ -568,7 +603,7 @@ internal sealed class CaptureOverlayWindow : Window
         return new CaptureSelectionSource(sourceTitle, sourcePageUrl, sourceDetails);
     }
 
-    private static async Task<CaptureSelectionSource> ResolveWhenConfirmedAsync(
+    internal static async Task<CaptureSelectionSource> ResolveWhenConfirmedAsync(
         Task<IReadOnlyList<WindowCandidate>> confirmed, RectD selectedScreenRegion, WindowCandidate? detectedWindow,
         bool wholeMonitor)
     {
@@ -679,7 +714,7 @@ internal sealed class CaptureSelectionCompletedEventArgs : EventArgs
         init => _sourceDetails = value is null
             ? CaptureSourceDetails.Empty
             : CaptureSourceDetails.Create(value.AppName, value.AppPath, value.DocumentPath, value.AppUserModelId,
-                value.DocumentOrigin);
+                value.DocumentOrigin, value.DocumentPlace);
     }
 
     private readonly CaptureSourceDetails _sourceDetails = CaptureSourceDetails.Empty;
@@ -691,6 +726,12 @@ internal sealed class CaptureSelectionCompletedEventArgs : EventArgs
     /// saved without waiting for it, and the details are added to the saved capture when it resolves.
     /// </summary>
     internal Task<CaptureSelectionSource>? PendingSource { get; init; }
+
+    /// <summary>
+    /// Called once the capture is in the library, while its copy may still run: the session that took it
+    /// goes on from there (its editor opens, the next capture starts) and the copy reports afterwards.
+    /// </summary>
+    internal Action? Saved { get; set; }
 
     /// <summary>
     /// The selection was made in text capture mode: recognise and copy its text instead of
@@ -708,13 +749,57 @@ internal sealed class CaptureSelectionCompletedEventArgs : EventArgs
     /// </summary>
     internal int DelaySeconds { get; init; }
 
-    /// <summary>The same selection over <paramref name="frame"/>, a later picture of the same desktop.</summary>
-    internal CaptureSelectionCompletedEventArgs Retaken(FrozenFrame frame, System.Windows.Media.Imaging.BitmapSource selectedBitmap) =>
-        new(frame, BitmapRegion, selectedBitmap, SourceTitle, RecordForRepeat, SourcePageUrl)
+    /// <summary>The window or monitor a click chose; null for a region that was drawn or placed.</summary>
+    internal CaptureClickTarget? Clicked { get; init; }
+
+    /// <summary>
+    /// The same selection over <paramref name="frame"/>, a later picture of the same desktop, and the
+    /// <paramref name="source"/> that picture shows.
+    /// </summary>
+    internal CaptureSelectionCompletedEventArgs Retaken(FrozenFrame frame, System.Windows.Media.Imaging.BitmapSource selectedBitmap,
+        CaptureRegionSource source)
+    {
+        // Read before the current source: details that arrive from here on are added to the saved capture.
+        Task<CaptureSelectionSource>? pending = source.Pending;
+        CaptureSelectionSource now = source.Current;
+        return new(frame, BitmapRegion, selectedBitmap, now.Title, RecordForRepeat, now.PageUrl)
         {
-            SourceDetails = SourceDetails, PendingSource = PendingSource, TextCapture = TextCapture,
+            SourceDetails = now.Details, PendingSource = pending, TextCapture = TextCapture,
             PinRequested = PinRequested, Freeform = Freeform, PracticeTarget = PracticeTarget,
         };
+    }
+}
+
+/// <summary>What a click in the selector captured: one window, or a whole monitor (<c>Window</c> is null).</summary>
+/// <param name="Middle">
+/// The window the middle of the region named at the click: usually the clicked one, else one lying over it.
+/// </param>
+internal sealed record CaptureClickTarget(WindowCandidate? Window, IntPtr Middle)
+{
+    /// <param name="region">In virtual-desktop pixels.</param>
+    internal static CaptureClickTarget? From(IReadOnlyList<WindowCandidate> windows, RectD region, WindowCandidate? window,
+        bool wholeMonitor)
+    {
+        // A click on the desktop captures its monitor, like the full-screen button.
+        if (wholeMonitor || window is not null && WindowCandidateService.IsDesktopShell(window, windows))
+            return new CaptureClickTarget(null, IntPtr.Zero);
+        return window is null ? null : new CaptureClickTarget(window,
+            WindowCandidateService.ResolveSourceWindow(windows, region)?.Handle ?? IntPtr.Zero);
+    }
+
+    internal bool WholeMonitor => Window is null;
+
+    /// <summary>
+    /// The clicked window while a later picture of the region still shows it: it has not moved, and over its
+    /// middle lies only a window of its own application or the one that already was there.
+    /// </summary>
+    internal WindowCandidate? StillShown(IReadOnlyList<WindowCandidate> windows, RectD region)
+    {
+        if (Window is null || windows.FirstOrDefault(candidate => candidate.Handle == Window.Handle) is not { } now
+            || now.ProcessId != Window.ProcessId || now.ScreenBounds != Window.ScreenBounds) return null;
+        return WindowCandidateService.ResolveSourceWindow(windows, region) is not { } middle || middle.Handle == now.Handle
+            || middle.Handle == Middle || middle.ProcessId == now.ProcessId ? now : null;
+    }
 }
 
 /// <summary>The window a selection captured: its title, page and application, each possibly empty.</summary>
@@ -724,4 +809,58 @@ internal sealed record CaptureSelectionSource(string Title, string PageUrl, Capt
 
     /// <summary>True when there is neither a page nor an application/folder to record.</summary>
     internal bool HasNoDetails => PageUrl.Length == 0 && Details.IsEmpty;
+
+    internal static CaptureSelectionSource FromRecord(CaptureRecord record) =>
+        new(record.SourceWindowTitle, record.SourcePageUrl, record.SourceDetails);
+
+    /// <summary>
+    /// The source of one picture made of several. It keeps a page and application only when every image
+    /// has the same ones, and a title only when they also share it; otherwise it names nothing.
+    /// </summary>
+    internal static CaptureSelectionSource Shared(IEnumerable<CaptureSelectionSource> sources)
+    {
+        CaptureSelectionSource? shared = null;
+        foreach (CaptureSelectionSource source in sources)
+        {
+            if (shared is null) shared = source;
+            // How the document was found is a diagnosis, not part of where the image came from.
+            else if (source.PageUrl != shared.PageUrl
+                || (source.Details with { DocumentOrigin = shared.Details.DocumentOrigin }) != shared.Details) return Empty;
+            else if (source.Title != shared.Title) shared = shared with { Title = string.Empty };
+        }
+        return shared ?? Empty;
+    }
+}
+
+/// <summary>
+/// The source of one region of a picture: what the window list says now, and the same source with its
+/// page and application details while those are still being read. <paramref name="Late"/> never faults.
+/// </summary>
+internal sealed record CaptureRegionSource(CaptureSelectionSource Now, Task<CaptureSelectionSource>? Late)
+{
+    internal static CaptureRegionSource Empty { get; } = new(CaptureSelectionSource.Empty, null);
+
+    /// <param name="region">In virtual-desktop pixels.</param>
+    /// <param name="window">The window that is the source whatever covers the middle of the region.</param>
+    internal static CaptureRegionSource Resolve(IReadOnlyList<WindowCandidate> windows,
+        Task<IReadOnlyList<WindowCandidate>>? pending, RectD region, WindowCandidate? window = null, bool wholeMonitor = false)
+    {
+        if (pending is { IsCompletedSuccessfully: true } confirmed) windows = confirmed.Result;
+        return new CaptureRegionSource(CaptureOverlayWindow.ResolveSelectionSource(windows, region, window, wholeMonitor),
+            pending is { IsCompleted: false }
+                ? CaptureOverlayWindow.ResolveWhenConfirmedAsync(pending, region, window, wholeMonitor) : null);
+    }
+
+    /// <summary>What is known at this moment: the late details as soon as they are read.</summary>
+    internal CaptureSelectionSource Current => Late is { IsCompletedSuccessfully: true, Result: { HasNoDetails: false } read } ? read : Now;
+
+    /// <summary>The details still to come; null once <see cref="Current"/> is final.</summary>
+    internal Task<CaptureSelectionSource>? Pending => Late is { IsCompleted: false } ? Late : null;
+
+    /// <summary>The source one picture made of all these regions keeps, once their details have been read.</summary>
+    internal static async Task<CaptureSelectionSource> SharedAsync(IReadOnlyCollection<CaptureRegionSource> regions)
+    {
+        await Task.WhenAll(regions.Select(region => region.Late ?? Task.CompletedTask)).ConfigureAwait(false);
+        return CaptureSelectionSource.Shared(regions.Select(region => region.Current));
+    }
 }

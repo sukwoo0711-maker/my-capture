@@ -64,6 +64,10 @@ public sealed class AnnotationDocument
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public PointD SourceCropOrigin { get; set; }
 
+    /// <summary>Whether the saved render includes a source title. Null for legacy layers.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? RenderedSourceTitle { get; set; }
+
     /// <summary>
     /// Items in paint order. Index order is authoritative; <see cref="AnnotationItem.ZIndex"/>
     /// is a persisted mirror used to restore order across a load.
@@ -326,6 +330,7 @@ public sealed class AnnotationDocument
             CanvasHeight = CanvasHeight,
             SourceQuarterTurns = SourceQuarterTurns,
             SourceCropOrigin = SourceCropOrigin,
+            RenderedSourceTitle = RenderedSourceTitle,
         };
 
         foreach (AnnotationItem item in Items)

@@ -104,6 +104,8 @@ public sealed unsafe class WgcRegionCaptureSession : IDisposable
     private GraphicsCaptureSession? _session;
     private Direct3D11CaptureFrame? _latest;
     private GraphicsCaptureItem? _item;
+    private IntPtr _monitor;
+    private bool _started;
     private volatile bool _itemClosed;
     private SizeInt32 _poolSize;
     private byte[]? _lastDestination;
@@ -162,16 +164,19 @@ public sealed unsafe class WgcRegionCaptureSession : IDisposable
     /// Request borderless access and set <c>IsBorderRequired = false</c>. Diagnostics pass
     /// <see langword="false"/> to observe the default yellow border.
     /// </param>
-    public static WgcRegionCaptureSession Create(RectD screenRegion, bool includeCursor, bool requestBorderless = true)
+    /// <param name="start">False leaves the first frame to <see cref="Start"/>.</param>
+    public static WgcRegionCaptureSession Create(
+        RectD screenRegion, bool includeCursor, bool requestBorderless = true, bool start = true)
     {
         // Windows 10 can require Close on the creating apartment despite the session's
         // agile metadata. Keep creation and disposal in the shared MTA, including STA callers.
         return Thread.CurrentThread.GetApartmentState() == ApartmentState.MTA
-            ? CreateOnMta(screenRegion, includeCursor, requestBorderless)
-            : Task.Run(() => CreateOnMta(screenRegion, includeCursor, requestBorderless)).GetAwaiter().GetResult();
+            ? CreateOnMta(screenRegion, includeCursor, requestBorderless, start)
+            : Task.Run(() => CreateOnMta(screenRegion, includeCursor, requestBorderless, start)).GetAwaiter().GetResult();
     }
 
-    private static WgcRegionCaptureSession CreateOnMta(RectD screenRegion, bool includeCursor, bool requestBorderless)
+    private static WgcRegionCaptureSession CreateOnMta(
+        RectD screenRegion, bool includeCursor, bool requestBorderless, bool start)
     {
         RectD pixels = screenRegion.Normalized().ToPixelBounds();
         if (!IsSupported())
@@ -190,6 +195,11 @@ public sealed unsafe class WgcRegionCaptureSession : IDisposable
         try
         {
             session.Initialize(monitor, includeCursor, requestBorderless);
+            if (start)
+            {
+                session._session!.StartCapture();
+                session._started = true;
+            }
         }
         catch
         {
@@ -199,6 +209,40 @@ public sealed unsafe class WgcRegionCaptureSession : IDisposable
 
         session._createMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         return session;
+    }
+
+    /// <summary>Starts frame delivery if <see cref="Create"/> has not.</summary>
+    /// <returns>
+    /// False when this session would show another part of the screen, or nothing: since
+    /// <see cref="Create"/> the display moved or its driver restarted.
+    /// </returns>
+    public bool Start()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_started)
+        {
+            return true;
+        }
+
+        var region = new RectD(MonitorBounds.Left + _offsetX, MonitorBounds.Top + _offsetY, Width, Height);
+        var removedReason = (delegate* unmanaged[Stdcall]<IntPtr, int>)
+            NativeMethods.VtableSlot(_device, NativeMethods.SlotDeviceGetDeviceRemovedReason);
+        if (_itemClosed || removedReason(_device) < 0 || FindContainingMonitor(region) != (_monitor, MonitorBounds))
+        {
+            return false;
+        }
+
+        try
+        {
+            _session!.StartCapture();
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+
+        _started = true;
+        return true;
     }
 
     public WgcCaptureDiagnostics GetDiagnostics()
@@ -214,7 +258,11 @@ public sealed unsafe class WgcRegionCaptureSession : IDisposable
     /// <summary>
     /// Copies the newest composed region into <paramref name="destination"/> as top-down BGRA.
     /// </summary>
-    public void CaptureInto(byte[] destination, int stride)
+    /// <returns>
+    /// False when nothing was composed since the previous capture into the same
+    /// <paramref name="destination"/>, which already holds that frame and is left as it is.
+    /// </returns>
+    public bool CaptureInto(byte[] destination, int stride)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_itemClosed)
@@ -258,16 +306,18 @@ public sealed unsafe class WgcRegionCaptureSession : IDisposable
         {
             // Nothing was composed since the previous capture; the buffer already holds it.
             Interlocked.Increment(ref _reusedCalls);
-            return;
+            return false;
         }
 
         ReadStaged(destination, stride);
         _lastDestination = destination;
         _lastStride = stride;
+        return true;
     }
 
     private void Initialize(IntPtr monitor, bool includeCursor, bool requestBorderless)
     {
+        _monitor = monitor;
         CreateDevice();
         Marshal.ThrowExceptionForHR(Marshal.QueryInterface(_device, in NativeMethods.IID_IDXGIDevice, out IntPtr dxgiDevice));
         IntPtr inspectable;
@@ -344,8 +394,6 @@ public sealed unsafe class WgcRegionCaptureSession : IDisposable
         {
             _borderSetError = border.Diagnostic;
         }
-
-        _session.StartCapture();
     }
 
     private void CreateDevice()

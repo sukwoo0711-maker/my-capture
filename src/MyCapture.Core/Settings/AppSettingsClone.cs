@@ -60,6 +60,7 @@ public static class AppSettingsClone
         RecordRegion = s.RecordRegion,
         UploadGitHubImage = s.UploadGitHubImage,
         RestoreClosedPin = s.RestoreClosedPin,
+        RestoreClosedPinRevision = s.RestoreClosedPinRevision,
         CaptureText = s.CaptureText,
         PauseRecording = s.PauseRecording,
         ForceCoreShortcuts = s.ForceCoreShortcuts,
@@ -108,6 +109,8 @@ public static class AppSettingsClone
     private static Recording.RecordingSettings Clone(Recording.RecordingSettings s) => new()
     {
         Watermark = (s.Watermark ?? new()) with { },
+        RecordSystemAudio = s.RecordSystemAudio,
+        PlaybackMuted = s.PlaybackMuted,
         FrameRate = s.FrameRate,
         UseStartDelay = s.UseStartDelay,
         StartDelaySeconds = s.StartDelaySeconds,
@@ -165,7 +168,9 @@ public static class AppSettingsClone
             ? OcrQualityProfile.UpscaleFactor(OcrQuality.Accurate)
             : s.UpscaleFactor,
         CacheResults = s.CacheResults,
+        StoredTextDeletionPending = s.StoredTextDeletionPending,
         AccuracySuggestionDismissed = s.AccuracySuggestionDismissed,
+        TableCopyFormat = s.TableCopyFormat,
     };
 
     private static GeneralSettings Clone(GeneralSettings s) => new()

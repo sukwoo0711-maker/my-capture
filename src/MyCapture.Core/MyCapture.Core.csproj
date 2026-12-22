@@ -21,6 +21,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\OwnedFileRemoval.cs" Link="Storage\OwnedFileRemoval.cs" />
     <Compile Include="..\Shared\RecoverableFileRemoval.cs" Link="Storage\RecoverableFileRemoval.cs" />
   </ItemGroup>
 </Project>

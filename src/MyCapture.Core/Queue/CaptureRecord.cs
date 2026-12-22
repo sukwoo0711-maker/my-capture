@@ -75,6 +75,10 @@ public sealed class CaptureRecord
     /// <summary>Number of video frames written; zero for still images.</summary>
     public long FrameCount { get; set; }
 
+    /// <summary>Expected recorded AAC stream; absent on older sidecars, which probe the source.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ExpectedAudio { get; set; }
+
     /// <summary>
     /// DPI scale of the monitor the capture came from, for example 1.5 at 150%.
     /// </summary>
@@ -240,11 +244,15 @@ public sealed class CaptureRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SourceDocumentOrigin { get; set; }
 
+    /// <summary>Sheet and cells an Excel <see cref="SourceDocumentPath"/> showed (CaptureDocumentPlace); null when unknown.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceDocumentPlace { get; set; }
+
     /// <summary>The validated source fields; unsafe stored values read as empty.</summary>
     [JsonIgnore]
     public CaptureSourceDetails SourceDetails =>
         CaptureSourceDetails.Create(SourceAppName, SourceAppPath, SourceDocumentPath, SourceAppUserModelId,
-            SourceDocumentOrigin);
+            SourceDocumentOrigin, SourceDocumentPlace);
 
     /// <summary>Stores validated source fields, leaving absent ones null so they are not written.</summary>
     public void SetSourceDetails(CaptureSourceDetails? details)
@@ -252,12 +260,13 @@ public sealed class CaptureRecord
         CaptureSourceDetails source = details is null
             ? CaptureSourceDetails.Empty
             : CaptureSourceDetails.Create(details.AppName, details.AppPath, details.DocumentPath,
-                details.AppUserModelId, details.DocumentOrigin);
+                details.AppUserModelId, details.DocumentOrigin, details.DocumentPlace);
         SourceAppName = NullIfEmpty(source.AppName);
         SourceAppPath = NullIfEmpty(source.AppPath);
         SourceDocumentPath = NullIfEmpty(source.DocumentPath);
         SourceAppUserModelId = NullIfEmpty(source.AppUserModelId);
         SourceDocumentOrigin = NullIfEmpty(source.DocumentOrigin);
+        SourceDocumentPlace = NullIfEmpty(source.DocumentPlace);
     }
 
     private static string? NullIfEmpty(string value) => value.Length == 0 ? null : value;
@@ -341,6 +350,7 @@ public sealed class CaptureRecord
         && SameNumber(DurationMs, copy.DurationMs)
         && FrameRate == copy.FrameRate
         && FrameCount == copy.FrameCount
+        && ExpectedAudio == copy.ExpectedAudio
         && SameNumber(DpiScale, copy.DpiScale)
         && SourceMonitor == copy.SourceMonitor
         && IsPinned == copy.IsPinned
@@ -373,6 +383,7 @@ public sealed class CaptureRecord
         && SourceDocumentPath == copy.SourceDocumentPath
         && SourceAppUserModelId == copy.SourceAppUserModelId
         && SourceDocumentOrigin == copy.SourceDocumentOrigin
+        && SourceDocumentPlace == copy.SourceDocumentPlace
         && InitialRenderShowsSourceWindowTitle == copy.InitialRenderShowsSourceWindowTitle
         && RelativeDirectory == copy.RelativeDirectory;
 
@@ -402,7 +413,10 @@ public static class CaptureFileNames
     /// <summary>Byte-exact imported JPEG, alongside its editable PNG working image.</summary>
     public const string ImportedJpeg = "imported-source.jpg";
 
-    /// <summary>The capture with annotations flattened onto it.</summary>
+    /// <summary>
+    /// The capture with annotations flattened onto it. Until the first edit it is a second name of the
+    /// file under <see cref="Original"/> (SharedFile): replace it, never write into it.
+    /// </summary>
     public const string Rendered = "rendered.png";
 
     /// <summary>Editable annotation layer document.</summary>

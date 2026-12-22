@@ -765,7 +765,7 @@ public sealed class GitHubUpdateServiceTests
     public void Options_Timeouts_RejectNonPositive()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new UpdateServiceOptions { CheckTimeout = TimeSpan.Zero });
-        Assert.Throws<ArgumentOutOfRangeException>(() => new UpdateServiceOptions { DownloadTimeout = TimeSpan.FromSeconds(-1) });
+        Assert.Throws<ArgumentOutOfRangeException>(() => new UpdateServiceOptions { StallTimeout = TimeSpan.FromSeconds(-1) });
     }
 
     // --- Helper fixtures ---
