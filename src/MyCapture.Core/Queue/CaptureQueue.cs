@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.ObjectModel;
+using System.Text;
 using System.Text.Json;
 using MyCapture.Core.Serialization;
 using System.Text.Json.Serialization;
@@ -263,8 +264,8 @@ public sealed partial class CaptureQueue
 
         if (text is not null && acceptedIndex is { } index)
         {
-            // The default encoder writes ASCII, so the text length sizes the first index buffer.
-            Volatile.Write(ref _lastIndexLength, text.Length);
+            // Hangul takes three bytes a character, so the byte count sizes the first index buffer.
+            Volatile.Write(ref _lastIndexLength, Encoding.UTF8.GetByteCount(text));
             records = index.Records;
             loadedFolderState = index.FolderState;
             RestoreSavedSearches(index.SavedSearches);

@@ -1,5 +1,7 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Unicode;
 
 namespace MyCapture.Core.Serialization;
 
@@ -23,6 +25,13 @@ namespace MyCapture.Core.Serialization;
 /// </remarks>
 public static class JsonDefaults
 {
+    // Non-Latin text is written as itself. The default encoder spells every Hangul letter as a
+    // six-byte \u escape, which made a library with recognised text half again as large and slowed
+    // every start and every save. Quotes, backslashes, control characters and HTML-sensitive
+    // characters stay escaped, and either form reads back the same in every version.
+    // Declared before the instances below, which use it while they are being created.
+    private static readonly JavaScriptEncoder TextEncoder = JavaScriptEncoder.Create(UnicodeRanges.All);
+
     /// <summary>
     /// Compact output. Used for machine-managed files.
     /// </summary>
@@ -38,6 +47,7 @@ public static class JsonDefaults
         var options = new JsonSerializerOptions
         {
             WriteIndented = indented,
+            Encoder = TextEncoder,
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
             PropertyNameCaseInsensitive = true,
             DictionaryKeyPolicy = JsonNamingPolicy.CamelCase,
