@@ -7,12 +7,17 @@ namespace MyCapture.Platform.Shell;
 /// <summary>
 /// Claims consented hotkeys with a low-level hook on a dedicated message-pump thread.
 /// </summary>
+/// <remarks>
+/// Windows removes a hook whose callback once answered too late and tells nobody. That is most likely
+/// while the PC wakes up, so the hook is installed again after a resume and after an unlock.
+/// </remarks>
 public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
 {
     private static readonly TimeSpan ThreadTimeout = TimeSpan.FromSeconds(2);
     private readonly object _gate = new();
     private readonly IntPtr _window;
     private readonly NativeMessageWindow _messages;
+    private bool _observingMessages;
     private bool _observingSession;
     private LowLevelHotkeyClaim[] _claims = [];
     private HookThread? _worker;
@@ -67,11 +72,12 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
             }
 
             LowLevelHotkeyClaim[] next = [.. previous.Where(claim => claim.Id != id), new(id, hotkey)];
-            if (!_observingSession && WTSRegisterSessionNotification(_window, 0))
+            if (!_observingMessages)
             {
-                _observingSession = true;
-                _messages.MessageReceived += OnSessionChange;
+                _observingMessages = true;
+                _messages.MessageReceived += OnMessageReceived;
             }
+            _observingSession = _observingSession || WTSRegisterSessionNotification(_window, 0);
             Volatile.Write(ref _claims, next);
             return true;
         }
@@ -103,11 +109,18 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
         }
     }
 
+    /// <summary>The hook now installed, for tests; zero while no worker runs.</summary>
+    internal IntPtr HookForTest => Volatile.Read(ref _worker)?.Hook ?? IntPtr.Zero;
+
     private void StopWorker()
     {
+        if (_observingMessages)
+        {
+            _messages.MessageReceived -= OnMessageReceived;
+            _observingMessages = false;
+        }
         if (_observingSession)
         {
-            _messages.MessageReceived -= OnSessionChange;
             _ = WTSUnRegisterSessionNotification(_window);
             _observingSession = false;
         }
@@ -119,9 +132,12 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
         }
     }
 
-    private void OnSessionChange(object? sender, NativeWindowMessageEventArgs args)
+    private void OnMessageReceived(object? sender, NativeWindowMessageEventArgs args)
     {
-        if (args.Message == 0x02B1) Volatile.Read(ref _worker)?.Keys.ResetOnNextInput(); // WM_WTSSESSION_CHANGE
+        // Lock, unlock and reconnection, or the PC waking up: a key-up may be missing and the hook may be gone.
+        if (args.Message == NativeMethods.WM_WTSSESSION_CHANGE
+            || args.Message == NativeMethods.WM_POWERBROADCAST && args.WParam == NativeMethods.PBT_APMRESUMEAUTOMATIC)
+            Volatile.Read(ref _worker)?.Reinstall();
     }
 
     [DllImport("wtsapi32.dll")] private static extern bool WTSRegisterSessionNotification(IntPtr window, uint flags);
@@ -129,6 +145,7 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
 
     private sealed class HookThread
     {
+        private const uint ReinstallMessage = NativeMethods.WM_APP + 1;
         private readonly LowLevelKeyboardHotkeyOverride _owner;
         private readonly NativeMethods.LowLevelKeyboardProc _callback;
         internal LowLevelHotkeyState Keys { get; } = new();
@@ -144,12 +161,23 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
             {
                 IsBackground = true,
                 Name = "MyCapture.HotkeyOverride",
+                // Every key waits for this thread, and Windows drops a hook that answers late.
+                Priority = ThreadPriority.AboveNormal,
             };
         }
 
         internal Thread Thread { get; }
         internal TaskCompletionSource<bool> Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool IsStopping => Volatile.Read(ref _stopRequested) != 0;
+        internal IntPtr Hook => Volatile.Read(ref _hook);
+
+        /// <summary>Forgets held keys and installs the hook again on its own thread.</summary>
+        internal void Reinstall()
+        {
+            Keys.ResetOnNextInput();
+            uint threadId = Volatile.Read(ref _threadId);
+            if (threadId != 0) _ = NativeMethods.PostThreadMessage(threadId, ReinstallMessage, IntPtr.Zero, IntPtr.Zero);
+        }
 
         internal void Stop()
         {
@@ -171,22 +199,16 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
                 _ = NativeMethods.PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
                 Volatile.Write(ref _threadId, NativeMethods.GetCurrentThreadId());
                 if (IsStopping) return;
-
-                IntPtr hook = NativeMethods.SetWindowsHookEx(
-                    NativeMethods.WH_KEYBOARD_LL,
-                    Marshal.GetFunctionPointerForDelegate(_callback),
-                    NativeMethods.GetModuleHandle(null),
-                    0);
-                Interlocked.Exchange(ref _hook, hook);
-                if (hook == IntPtr.Zero || IsStopping) return;
+                if (!Install() || IsStopping) return;
 
                 // Secure desktop transitions (including UAC) can hide key-up.
                 // Watch only EVENT_SYSTEM_DESKTOPSWITCH on our own message loop.
                 desktopHook = new WindowEventSubscription(0x0020, Keys.ResetOnNextInput);
                 Ready.TrySetResult(true);
-                while (!IsStopping && NativeMethods.GetMessage(out _, IntPtr.Zero, 0, 0) > 0)
+                while (!IsStopping && NativeMethods.GetMessage(out NativeMethods.MSG message, IntPtr.Zero, 0, 0) > 0)
                 {
                     // Low-level hook callbacks are dispatched by GetMessage itself.
+                    if (message.hwnd == IntPtr.Zero && message.message == ReinstallMessage) _ = Install();
                 }
             }
             finally
@@ -198,13 +220,27 @@ public sealed class LowLevelKeyboardHotkeyOverride : IHotkeyOverride
             }
         }
 
-        private void Unhook()
+        /// <summary>
+        /// Installs the hook, then removes the one it replaces. The old handle never tells whether Windows
+        /// already dropped it; when the new one fails, the old one stays.
+        /// </summary>
+        private bool Install()
         {
-            IntPtr hook = Interlocked.Exchange(ref _hook, IntPtr.Zero);
-            if (hook != IntPtr.Zero)
-            {
-                _ = NativeMethods.UnhookWindowsHookEx(hook);
-            }
+            IntPtr hook = NativeMethods.SetWindowsHookEx(
+                NativeMethods.WH_KEYBOARD_LL,
+                Marshal.GetFunctionPointerForDelegate(_callback),
+                NativeMethods.GetModuleHandle(null),
+                0);
+            if (hook == IntPtr.Zero) return false;
+            Unhook(Interlocked.Exchange(ref _hook, hook));
+            return true;
+        }
+
+        private void Unhook() => Unhook(Interlocked.Exchange(ref _hook, IntPtr.Zero));
+
+        private static void Unhook(IntPtr hook)
+        {
+            if (hook != IntPtr.Zero) _ = NativeMethods.UnhookWindowsHookEx(hook);
         }
 
         private IntPtr OnKeyboard(int code, IntPtr wParam, IntPtr lParam)

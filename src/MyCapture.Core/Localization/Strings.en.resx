@@ -5318,7 +5318,7 @@ Turn off: {0}</value></data>
   <data name="CoreShortcuts.Overwrite" xml:space="preserve"><value>Overwrite</value></data>
   <data name="CoreShortcuts.KeepCurrent" xml:space="preserve"><value>Keep current</value></data>
   <data name="CoreShortcuts.Force" xml:space="preserve"><value>Handle Ctrl+Shift+C/X/Z and F3 before other programs</value></data>
-  <data name="CoreShortcuts.ForceDescription" xml:space="preserve"><value>MyCapture receives these shortcuts even if another program registered them first. Turn this off to let the program that registered them first use them.</value></data>
+  <data name="CoreShortcuts.ForceDescription" xml:space="preserve"><value>MyCapture receives these shortcuts even if another program registered them first. It cannot receive them while a program running as administrator is in front. Turn this off to let the program that registered them first use them.</value></data>
   <data name="Update_AutoCheck" xml:space="preserve"><value>Check for new versions automatically</value></data>
   <data name="Update_UnpackagedDescription" xml:space="preserve"><value>Installation from Microsoft Store is recommended.</value></data>
   <data name="Update_AvailableVersion" xml:space="preserve"><value>MyCapture {0} is available.</value></data>
