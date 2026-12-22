@@ -34,8 +34,8 @@ internal static class StandardWindowTheme
     /// then renders as in the standard windows instead of in the default font.
     /// </summary>
     /// <param name="snapLayout">
-    /// False for the capture card: its preview keeps exact aspect at every display scale without
-    /// layout rounding.
+    /// False where the layout has to stay as measured: the capture card's preview keeps exact aspect at
+    /// every display scale, and the countdown's ring draws outside its digit's box.
     /// </param>
     internal static void ApplyFloatingText(Window window, bool snapLayout = true)
     {
