@@ -82,6 +82,7 @@ public partial class App
                     failure?.GetType().FullName));
             }
         });
+        RequestLibraryPrewarm();
     }
 
     /// <summary>

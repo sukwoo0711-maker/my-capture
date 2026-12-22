@@ -29,7 +29,7 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
     private readonly Func<CaptureRecord, string> _thumbnailPathResolver;
     private readonly Func<DateTimeOffset> _clock;
     private readonly Func<int> _retentionHours;
-    private readonly int _decodePixelWidth;
+    private readonly Func<int> _decodePixelWidth;
     private readonly Dictionary<Guid, GalleryItemViewModel> _tileCache = [];
     private readonly LinkedList<Guid> _thumbnailRecency = new();
     /// <summary>
@@ -190,6 +190,20 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
         int decodePixelWidth,
         Func<DateTimeOffset>? clock = null,
         Func<int>? imageRetentionHours = null)
+        : this(controller, thumbnailPathResolver, () => decodePixelWidth, clock, imageRetentionHours)
+    {
+    }
+
+    /// <param name="decodePixelWidth">
+    /// The size cards decode their pictures at, read for each picture: the app prepares the library long before
+    /// it is first opened, and the setting can change in between.
+    /// </param>
+    public GalleryViewModel(
+        GalleryController controller,
+        Func<CaptureRecord, string> thumbnailPathResolver,
+        Func<int> decodePixelWidth,
+        Func<DateTimeOffset>? clock = null,
+        Func<int>? imageRetentionHours = null)
         : this(controller, thumbnailPathResolver, decodePixelWidth, clock, imageRetentionHours, refreshImmediately: true)
     {
     }
@@ -202,21 +216,21 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
         int decodePixelWidth,
         Func<DateTimeOffset>? clock = null,
         Func<int>? imageRetentionHours = null) =>
-        new(controller, thumbnailPathResolver, decodePixelWidth, clock, imageRetentionHours, refreshImmediately: false);
+        new(controller, thumbnailPathResolver, () => decodePixelWidth, clock, imageRetentionHours, refreshImmediately: false);
 
     internal bool NeedsInitialRefresh { get; private set; } = true;
 
     private GalleryViewModel(
         GalleryController controller,
         Func<CaptureRecord, string> thumbnailPathResolver,
-        int decodePixelWidth,
+        Func<int> decodePixelWidth,
         Func<DateTimeOffset>? clock,
         Func<int>? imageRetentionHours,
         bool refreshImmediately)
     {
         _controller = controller ?? throw new ArgumentNullException(nameof(controller));
         _thumbnailPathResolver = thumbnailPathResolver ?? throw new ArgumentNullException(nameof(thumbnailPathResolver));
-        _decodePixelWidth = Math.Max(1, decodePixelWidth);
+        _decodePixelWidth = decodePixelWidth ?? throw new ArgumentNullException(nameof(decodePixelWidth));
         _clock = clock ?? (() => DateTimeOffset.Now);
         _retentionHours = imageRetentionHours ?? (() => CaptureRetention.DefaultImageRetentionHours);
 

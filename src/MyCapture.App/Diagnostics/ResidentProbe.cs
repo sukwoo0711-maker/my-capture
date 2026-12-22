@@ -45,7 +45,7 @@ internal sealed class ResidentProbeOptions
     /// <summary>
     /// Diagnostic variants (<c>--resident-variant a,b</c>), each removing one suspected owner of retained
     /// memory or time so a differential run shows what it costs: <c>no-overlay-prewarm</c>,
-    /// <c>no-editor-prewarm</c>, <c>no-engine-prewarm</c>, <c>no-flight</c> (no lifted capture flying into
+    /// <c>no-editor-prewarm</c>, <c>no-library-prewarm</c>, <c>no-engine-prewarm</c>, <c>no-flight</c> (no lifted capture flying into
     /// the card), <c>no-flight-spare</c> (each lift makes its own window), <c>no-copy-wait</c> (the card
     /// shows on the turn after the lift, before the copy reports), <c>frame-cached</c> (synthetic
     /// frames built like the real grab, BitmapSource.Create Bgr32, instead of a frozen WriteableBitmap),
@@ -60,7 +60,7 @@ internal sealed class ResidentProbeOptions
     /// These diagnostic variants change workload or timing and are never used for the release table.
     /// </summary>
     internal static readonly string[] KnownVariants =
-        ["no-overlay-prewarm", "no-editor-prewarm", "no-engine-prewarm", "no-flight", "no-flight-spare", "no-copy-wait",
+        ["no-overlay-prewarm", "no-editor-prewarm", "no-library-prewarm", "no-engine-prewarm", "no-flight", "no-flight-spare", "no-copy-wait",
          "frame-cached", "sw-selector", "sw-card", "sw-flight", "sw-editor", "prewarm-selector-hwnd", "prewarm-readers",
          "no-reader-prewarm", "legacy-capture-settle", "no-idle-gc", "legacy-flight-bounds", "no-private-working-set",
          "selector-breakdown", "receipt-breakdown", "no-key-panel", "selector-native-dib", "selector-wpf",
