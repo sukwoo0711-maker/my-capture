@@ -912,6 +912,9 @@
     <value>클립보드에 이미지, 텍스트 또는 표가 없습니다.</value>
     <comment>src\MyCapture.App\App.xaml.cs</comment>
   </data>
+  <data name="Pin_ImageFileFailed" xml:space="preserve">
+    <value>이미지 파일을 열 수 없습니다. 파일이 없거나, 손상되었거나, 너무 크거나, 지원하지 않는 형식입니다.</value>
+  </data>
   <data name="Text_528544494302" xml:space="preserve">
     <value>동영상 저장 중… 라이브러리 등록 준비 중</value>
     <comment>src\MyCapture.App\Recording\RecordingControlWindow.cs</comment>

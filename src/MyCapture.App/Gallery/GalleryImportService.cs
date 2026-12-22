@@ -98,7 +98,7 @@ internal static class GalleryImportService
         return new VideoMediaInfo(reader.Width, reader.Height, duration);
     }
 
-    private static BitmapSource OrientJpeg(BitmapFrame frame)
+    internal static BitmapSource OrientJpeg(BitmapFrame frame)
     {
         if (frame.Metadata is not BitmapMetadata metadata
             || metadata.GetQuery("/app1/ifd/{ushort=274}") is not ushort orientation) return frame;

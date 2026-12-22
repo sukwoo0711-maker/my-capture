@@ -180,6 +180,9 @@ public sealed class SourceDocumentTests
     [InlineData("Plan.docx")]
     [InlineData("Slides.pptx")]
     [InlineData("Report.PDF")]
+    [InlineData("Board.PNG")]
+    [InlineData("Photo.jpeg")]
+    [InlineData("Icon.webp")]
     public void LaunchPlanUsesTheOpenVerbForOrdinaryDocuments(string name)
     {
         string path = @"C:\Work\" + name;

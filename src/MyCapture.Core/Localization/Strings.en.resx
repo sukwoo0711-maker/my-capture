@@ -912,6 +912,9 @@ This cannot be undone.</value>
     <value>The clipboard does not contain an image, text, or a table.</value>
     <comment>src\MyCapture.App\App.xaml.cs</comment>
   </data>
+  <data name="Pin_ImageFileFailed" xml:space="preserve">
+    <value>The image file cannot be opened. It is missing, damaged, too large or in an unsupported format.</value>
+  </data>
   <data name="Text_528544494302" xml:space="preserve">
     <value>Saving video… Preparing library entry</value>
     <comment>src\MyCapture.App\Recording\RecordingControlWindow.cs</comment>
