@@ -2218,6 +2218,8 @@ public partial class App : Application
         window.WatermarkImageFolder = Path.Combine(
             (_capturePaths ?? _services.GetRequiredService<AppPaths>()).DataRoot, StampStore.FolderName);
         window.RecordingWatermarkLocked = () => _recorder?.IsWatermarkLocked == true;
+        window.PreviewLibraryRemoval = limits => _queue?.PreviewAutomaticRemoval(limits, DateTimeOffset.Now) ?? default;
+        window.CanAskQuestions = () => !_preparingExit && !_shutdownRequested;
 
         ConfigureEngagementWindow(window);
         ConfigureLegacyImportWindow(window);

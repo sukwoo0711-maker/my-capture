@@ -227,6 +227,9 @@ public sealed class SettingsApplyService
             try
             {
                 _queue.UpdateLimits(next.Queue);
+                // A shorter period starts now, as the settings window just said, not at the hourly cleanup.
+                if (CaptureRetention.TimeToLive(next.Queue) < CaptureRetention.TimeToLive(previous.Queue))
+                    _queue.ExpireHistory(DateTimeOffset.Now);
                 _queue.Save();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

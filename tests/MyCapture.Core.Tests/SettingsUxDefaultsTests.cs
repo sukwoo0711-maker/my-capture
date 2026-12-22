@@ -294,6 +294,29 @@ public sealed class SettingsUxDefaultsTests
         AssertNewLibraryDefaults(mapped.Queue);
     }
 
+    [Fact]
+    public void ResetToDefaults_KeepsTheFolderTheLibraryIsIn()
+    {
+        const string folder = @"D:\Captures", moved = @"E:\Captures";
+        var draft = new SettingsDraft(new AppSettings { Queue = { CapturesDirectoryOverride = folder } }) { CapturesDirectoryOverride = "D:\\|" };
+        Assert.True(draft.HasErrors);
+
+        draft.ResetToDefaults();
+
+        Assert.False(draft.HasErrors); // The half-typed text goes; the folder in use stays.
+        Assert.Equal(folder, draft.CapturesDirectoryOverride);
+        Assert.Equal(folder, draft.ToAppSettings().Queue.CapturesDirectoryOverride);
+
+        // The folder saved last counts, not the one the draft was opened with.
+        draft.AcceptSaved(new AppSettings { Queue = { CapturesDirectoryOverride = moved } });
+        draft.ResetToDefaults();
+        Assert.Equal(moved, draft.ToAppSettings().Queue.CapturesDirectoryOverride);
+
+        var defaults = new SettingsDraft(new AppSettings());
+        defaults.ResetToDefaults();
+        Assert.Equal(string.Empty, defaults.ToAppSettings().Queue.CapturesDirectoryOverride);
+    }
+
     private static void AssertNewPinDefaults(AppSettings settings)
     {
         Assert.Equal(new Hotkey(HotkeyModifiers.None, Hotkey.VkF3), settings.Hotkeys.PasteToScreen);

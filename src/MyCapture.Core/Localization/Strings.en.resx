@@ -3248,6 +3248,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Settings_Export" xml:space="preserve"><value>Export settings</value></data>
   <data name="Settings_Import" xml:space="preserve"><value>Import settings</value></data>
   <data name="Settings_ImportDone" xml:space="preserve"><value>Settings imported</value></data>
+  <data name="Settings_ImportConfirm" xml:space="preserve"><value>Replace all settings with the ones in this file?</value></data>
   <data name="Settings_Saved" xml:space="preserve"><value>Saved</value></data>
   <data name="Settings_Search" xml:space="preserve"><value>Search settings</value></data>
   <data name="Settings_SearchHint" xml:space="preserve"><value>Search names and help · Esc: clear search</value></data>
@@ -3255,6 +3256,11 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Settings_SearchNoMatch" xml:space="preserve"><value>No settings match your search.</value></data>
   <data name="Settings_SearchNoMatchQuery" xml:space="preserve"><value>Search term: {0}</value></data>
   <data name="Settings_ResetConfirm" xml:space="preserve"><value>Reset all settings to their defaults?</value></data>
+  <data name="Settings_CaptureFolderKept" xml:space="preserve"><value>The capture folder stays where it is. To change it, set it separately.</value></data>
+  <data name="Settings_LibraryRemovalTitle" xml:space="preserve"><value>Library cleanup</value></data>
+  <data name="Settings_LibraryRemovalItems" xml:space="preserve"><value>Lowering the limit to {0:N0} items moves {1:N0} {1:plural:capture|captures} to the Recycle Bin. Apply this change?</value></data>
+  <data name="Settings_LibraryRemovalRetention" xml:space="preserve"><value>{1:N0} {1:plural:image|images} older than {0} will move to the Recycle Bin. Apply this change?</value></data>
+  <data name="Settings_LibraryRemovalBoth" xml:space="preserve"><value>{2:N0} {2:plural:capture|captures} over the {0:N0}-item limit or older than {1} will move to the Recycle Bin. Apply this change?</value></data>
   <data name="Settings_ImportFailed" xml:space="preserve"><value>Could not read the settings file.</value></data>
   <data name="Settings_ExportDone" xml:space="preserve"><value>Settings exported</value></data>
   <data name="GitHub_TokenMode" xml:space="preserve"><value>Upload with token (experimental)</value></data>

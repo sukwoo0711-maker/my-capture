@@ -95,6 +95,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     private string _maxItems = string.Empty;
     private string _thumbnailLongEdge = string.Empty;
     private string _capturesDirectoryOverride = string.Empty;
+    private string _savedCapturesDirectory = string.Empty;
     private string _imageRetentionHours = string.Empty;
     private string _folderFilePrefix = MyCapture.Core.Queue.CaptureFolderNaming.DefaultPrefix;
     private bool _useCurrentFolderForNewCaptures;
@@ -683,7 +684,9 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     /// <summary>Advances the saved baseline without replacing text or moving the editing caret.</summary>
     public void AcceptSaved(AppSettings saved, bool acceptReplacement = true)
     {
-        _baseline = new SettingsDraft(saved).CaptureState();
+        var accepted = new SettingsDraft(saved);
+        _baseline = accepted.CaptureState();
+        _savedCapturesDirectory = accepted._savedCapturesDirectory;
         if (acceptReplacement) ExportOptionsReplaced = false;
         FolderDestinationEdited = UseCurrentFolderForNewCaptures != saved.Queue.UseCurrentFolderForNewCaptures;
         RaisePropertyChanged(nameof(HasUnappliedChanges));
@@ -774,6 +777,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _capturesDirectoryOverride = DisplayDirectory(
             s.Queue.CapturesDirectoryOverride,
             AppPaths.CreateDefault().CapturesRoot);
+        _savedCapturesDirectory = _capturesDirectoryOverride;
         _imageRetentionHours = Int(s.Queue.ImageRetentionHours);
         _folderFilePrefix = s.Queue.FolderFilePrefix;
         FolderDestinationEdited = false;
@@ -856,9 +860,9 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
 
     /// <summary>
     /// Resets every editable field to the defaults a new installation starts with
-    /// (<see cref="NewInstallDefaults"/>), except the user's answer about the core shortcuts:
-    /// whether it was given and whether those shortcuts take priority over other programs stay
-    /// as they are. Deliberate and fully reversible: nothing is written
+    /// (<see cref="NewInstallDefaults"/>), except the user's answer about the core shortcuts and
+    /// the capture folder: whether it was given, whether those shortcuts take priority over other
+    /// programs, and where the library is stay as they are. Deliberate and fully reversible: nothing is written
     /// to disk until Apply, so a subsequent Cancel or a re-<see cref="LoadFrom"/> restores the
     /// previous values. The baseline is kept, so the reset counts as an unapplied change.
     /// </summary>
@@ -871,6 +875,8 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         defaults.Hotkeys.CoreShortcutsAsked = _preservedCoreShortcutsAsked;
         defaults.Hotkeys.ForceCoreShortcuts = _forceCoreShortcuts;
         defaults.General.PracticeRevisionOffered = _preservedPracticeRevisionOffered;
+        // The library is in this folder; another one would open empty after the restart.
+        defaults.Queue.CapturesDirectoryOverride = _savedCapturesDirectory;
         ReplaceValues(defaults);
     }
 

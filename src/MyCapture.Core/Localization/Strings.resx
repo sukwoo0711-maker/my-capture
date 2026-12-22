@@ -3248,6 +3248,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Settings_Export" xml:space="preserve"><value>설정 내보내기</value></data>
   <data name="Settings_Import" xml:space="preserve"><value>설정 가져오기</value></data>
   <data name="Settings_ImportDone" xml:space="preserve"><value>설정 불러옴</value></data>
+  <data name="Settings_ImportConfirm" xml:space="preserve"><value>모든 설정을 선택한 파일의 값으로 바꾸시겠습니까?</value></data>
   <data name="Settings_Saved" xml:space="preserve"><value>저장됨</value></data>
   <data name="Settings_Search" xml:space="preserve"><value>설정 검색</value></data>
   <data name="Settings_SearchHint" xml:space="preserve"><value>설정 이름과 설명 검색 · Esc: 검색 지우기</value></data>
@@ -3255,6 +3256,11 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Settings_SearchNoMatch" xml:space="preserve"><value>일치하는 설정이 없습니다.</value></data>
   <data name="Settings_SearchNoMatchQuery" xml:space="preserve"><value>검색어: {0}</value></data>
   <data name="Settings_ResetConfirm" xml:space="preserve"><value>모든 설정을 기본값으로 재설정하시겠습니까?</value></data>
+  <data name="Settings_CaptureFolderKept" xml:space="preserve"><value>캡처 저장 폴더는 지금 위치를 유지합니다. 바꾸려면 따로 지정하십시오.</value></data>
+  <data name="Settings_LibraryRemovalTitle" xml:space="preserve"><value>라이브러리 정리</value></data>
+  <data name="Settings_LibraryRemovalItems" xml:space="preserve"><value>최대 항목 수를 {0:N0}개로 낮추면 캡처 {1:N0}개가 휴지통으로 이동합니다. 적용하시겠습니까?</value></data>
+  <data name="Settings_LibraryRemovalRetention" xml:space="preserve"><value>보관 기간 {0}이 지난 이미지 {1:N0}개가 휴지통으로 이동합니다. 적용하시겠습니까?</value></data>
+  <data name="Settings_LibraryRemovalBoth" xml:space="preserve"><value>최대 항목 수 {0:N0}개를 넘거나 보관 기간 {1}이 지난 캡처 {2:N0}개가 휴지통으로 이동합니다. 적용하시겠습니까?</value></data>
   <data name="Settings_ImportFailed" xml:space="preserve"><value>설정 파일을 읽을 수 없습니다.</value></data>
   <data name="Settings_ExportDone" xml:space="preserve"><value>설정 내보내기 완료</value></data>
   <data name="GitHub_TokenMode" xml:space="preserve"><value>토큰으로 업로드(실험)</value></data>
