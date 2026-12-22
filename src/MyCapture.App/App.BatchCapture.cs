@@ -90,6 +90,7 @@ public partial class App
                 {
                     await _persistence.PersistPendingOriginalAsync(record, image, png: png);
                     saved.Add(record);
+                    _lastCapture = record.Id;
                 }
                 finally
                 {

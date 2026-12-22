@@ -33,6 +33,7 @@ public partial class App
                 ReportCaptureSaveFailure(delivery.First, error, preserveEditor: true);
             }
 
+            if (record is not null) _lastCapture = record.Id;
             bool receiptTaken = delivery.First is { } first && record is not null && BindQuickAccessFirst(first, record);
             bool receiptDue = record is not null && _services is not null && !receiptTaken;
             if (receiptDue) _latestReceipt = record!.Id;

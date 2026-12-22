@@ -4761,6 +4761,9 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Onboard_StartAtSignInTitle" xml:space="preserve"><value>로그인 시 실행</value></data>
   <data name="Tray_PinClipboard" xml:space="preserve"><value>클립보드를 핀으로 띄우기</value></data>
   <data name="Tray_ClipboardEmpty" xml:space="preserve"><value>클립보드가 비어 있습니다</value></data>
+  <data name="Tray_LastCaptureCard" xml:space="preserve"><value>마지막 캡처 카드</value></data>
+  <data name="Tray_NoLastCapture" xml:space="preserve"><value>마지막 캡처가 없습니다</value></data>
+  <data name="Tray_LastCaptureFailed" xml:space="preserve"><value>마지막 캡처를 열지 못했습니다. 라이브러리에서 확인하십시오.</value></data>
   <data name="Tray_HideAllPins" xml:space="preserve"><value>핀 모두 숨기기</value></data>
   <data name="Tray_ShowAllPins" xml:space="preserve"><value>핀 모두 보이기</value></data>
   <data name="Tray_ClearClickThrough" xml:space="preserve"><value>모든 핀 클릭 허용 해제</value></data>

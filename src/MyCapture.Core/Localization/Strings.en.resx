@@ -4761,6 +4761,9 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="Onboard_StartAtSignInTitle" xml:space="preserve"><value>Start at sign-in</value></data>
   <data name="Tray_PinClipboard" xml:space="preserve"><value>Pin clipboard</value></data>
   <data name="Tray_ClipboardEmpty" xml:space="preserve"><value>Clipboard is empty</value></data>
+  <data name="Tray_LastCaptureCard" xml:space="preserve"><value>Last capture card</value></data>
+  <data name="Tray_NoLastCapture" xml:space="preserve"><value>No last capture</value></data>
+  <data name="Tray_LastCaptureFailed" xml:space="preserve"><value>Could not open the last capture. Check it in the library.</value></data>
   <data name="Tray_HideAllPins" xml:space="preserve"><value>Hide all pins</value></data>
   <data name="Tray_ShowAllPins" xml:space="preserve"><value>Show all pins</value></data>
   <data name="Tray_ClearClickThrough" xml:space="preserve"><value>Turn off click through on all pins</value></data>
