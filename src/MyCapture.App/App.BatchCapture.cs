@@ -42,11 +42,11 @@ public partial class App
         }
         bool series = request.Action == CaptureSelectorAction.Continuous;
         _preparingAdvancedCapture = true;
-        _tray?.SetState(TrayIconState.Capturing);
         var saved = new List<CaptureRecord>();
         var leases = new List<IDisposable>();
         try
         {
+            _tray?.SetState(TrayIconState.Capturing);
             var engine = _overlay.Engine;
             bool cursor = _settings.Capture.IncludeCursor;
             var frame = request.BatchFrame;
