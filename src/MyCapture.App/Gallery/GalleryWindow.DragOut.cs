@@ -62,13 +62,14 @@ internal sealed partial class GalleryWindow
     /// </summary>
     private void RunDragOut(GalleryDragExportService.PreparedDrag drag, DataObject offered)
     {
-        void CopyOnceOutside(object sender, QueryContinueDragEventArgs e)
+        void OnDragStep(object sender, QueryContinueDragEventArgs e)
         {
-            if (!IsInsideFolderDragWindow(DragPointer())) _ = drag.StartCopying();
+            if (!e.EscapePressed && !e.KeyStates.HasFlag(DragDropKeyStates.LeftMouseButton)) drag.MarkDropped();
+            else if (!IsInsideFolderDragWindow(DragPointer())) _ = drag.StartCopying();
         }
 
         _droppedInLibrary = false;
-        DragDrop.AddQueryContinueDragHandler(this, CopyOnceOutside);
+        DragDrop.AddQueryContinueDragHandler(this, OnDragStep);
         try
         {
             DataObject data = GalleryDragExportService.DeferFiles(offered, drag);
@@ -81,7 +82,7 @@ internal sealed partial class GalleryWindow
         }
         finally
         {
-            DragDrop.RemoveQueryContinueDragHandler(this, CopyOnceOutside);
+            DragDrop.RemoveQueryContinueDragHandler(this, OnDragStep);
             _ = EndDragOutAsync(drag);
         }
     }

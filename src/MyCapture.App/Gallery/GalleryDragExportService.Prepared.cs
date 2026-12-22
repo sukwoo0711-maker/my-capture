@@ -15,6 +15,8 @@ internal sealed partial class GalleryDragExportService
         private readonly CancellationTokenSource _cancellation = new();
         private Task<string[]>? _copying;
         private bool _published;
+        private bool _dropped;
+        private bool _takenAfterDrop;
         private bool _closed;
 
         internal IReadOnlyList<string> Paths => _copying is { IsCompletedSuccessfully: true } done ? done.Result : [];
@@ -28,11 +30,15 @@ internal sealed partial class GalleryDragExportService
         /// <summary>Keeps the files although the gesture is over.</summary>
         internal void MarkPublished() => _published = true;
 
+        /// <summary>The button was released over a target, which asks for the files from now on to take them.</summary>
+        internal void MarkDropped() => _dropped = true;
+
         /// <summary>
-        /// Nothing was dropped. Browsers read the files while the pointer only passes over them, so a request
-        /// alone does not mean that a target took them.
+        /// The target answered that it took nothing. Browsers read the files while the pointer only passes over
+        /// them, so a request before the drop does not mean more. One at the drop does: some programs take the
+        /// files and answer this all the same.
         /// </summary>
-        internal void MarkUnused() => _published = false;
+        internal void MarkUnused() => _published = _takenAfterDrop;
 
         /// <summary>Hands the files to the target that asked for them, or null when they cannot be written.</summary>
         internal string[]? Deliver()
@@ -43,6 +49,7 @@ internal sealed partial class GalleryDragExportService
                 string[] files = StartCopying().GetAwaiter().GetResult();
                 if (!_closed && !isCurrent()) throw new InvalidOperationException("A capture changed during export.");
                 _published = true;
+                _takenAfterDrop |= _dropped;
                 return files;
             }
             catch (Exception ex)

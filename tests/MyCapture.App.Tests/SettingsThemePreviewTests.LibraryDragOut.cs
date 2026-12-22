@@ -109,9 +109,15 @@ public sealed partial class SettingsThemePreviewTests
     public Task LibraryDrags_FilesOfADrop_StayForTheTargetToRead() =>
         VerifyDraggedFiles(nameof(LibraryDrags_FilesOfADrop_StayForTheTargetToRead), DragDropEffects.Copy, kept: true);
 
-    // The target reads the files as soon as the pointer enters it, as browsers do; only the result tells
-    // whether they were dropped there.
-    private static Task VerifyDraggedFiles(string name, DragDropEffects taken, bool kept) => RunIsolated(name, () =>
+    [Fact]
+    public Task LibraryDrags_FilesAskedForAtTheDrop_StayWhateverTheTargetAnswers() =>
+        VerifyDraggedFiles(nameof(LibraryDrags_FilesAskedForAtTheDrop_StayWhateverTheTargetAnswers), DragDropEffects.None,
+            kept: true, readAtDrop: true);
+
+    // Unless told otherwise the target reads the files as soon as the pointer enters it, as browsers do; then
+    // only the result tells whether they were dropped there.
+    private static Task VerifyDraggedFiles(string name, DragDropEffects taken, bool kept, bool readAtDrop = false) =>
+        RunIsolated(name, () =>
     {
         var application = CreateLibraryMotionApplication();
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
@@ -133,8 +139,10 @@ public sealed partial class SettingsThemePreviewTests
                 string file = string.Empty;
                 window.DragLoopForTest = data =>
                 {
+                    if (readAtDrop) RaiseDragStep(window, DragDropKeyStates.None);
                     file = Assert.Single(Assert.IsType<string[]>(data.GetData(DataFormats.FileDrop)));
                     Assert.True(File.Exists(file));
+                    if (!readAtDrop) RaiseDragStep(window, DragDropKeyStates.None);
                     return taken;
                 };
                 library.ViewModel.Select(record.Id);
@@ -151,10 +159,12 @@ public sealed partial class SettingsThemePreviewTests
     });
 
     // The system creates these for every step of a drag, so they have no public constructor.
-    private static void RaiseDragPointerMove(GalleryWindow window)
+    private static void RaiseDragPointerMove(GalleryWindow window) => RaiseDragStep(window, DragDropKeyStates.LeftMouseButton);
+
+    private static void RaiseDragStep(GalleryWindow window, DragDropKeyStates keys)
     {
         var step = (QueryContinueDragEventArgs)Activator.CreateInstance(typeof(QueryContinueDragEventArgs),
-            BindingFlags.Instance | BindingFlags.NonPublic, null, [false, DragDropKeyStates.LeftMouseButton], null)!;
+            BindingFlags.Instance | BindingFlags.NonPublic, null, [false, keys], null)!;
         step.RoutedEvent = DragDrop.QueryContinueDragEvent;
         window.RaiseEvent(step);
     }
