@@ -5011,7 +5011,7 @@ Turn off: {0}</value></data>
   <data name="ExportOptions.Format.Automatic" xml:space="preserve"><value>Automatic · PNG/JPEG</value></data>
   <data name="ExportOptions.Format.Png" xml:space="preserve"><value>PNG</value></data>
   <data name="ExportOptions.Format.Jpeg" xml:space="preserve"><value>JPEG</value></data>
-  <data name="ExportOptions.Format.Webp" xml:space="preserve"><value>WebP · Small file</value></data>
+  <data name="ExportOptions.Format.Webp" xml:space="preserve"><value>WebP</value></data>
   <data name="ExportOptions.LongEdge" xml:space="preserve"><value>Image long edge</value></data>
   <data name="ExportOptions.OriginalSize" xml:space="preserve"><value>Original size</value></data>
   <data name="ExportOptions.Pixels" xml:space="preserve"><value>{0} px</value></data>

@@ -208,8 +208,8 @@ public sealed class WebpExportTests
     });
 
     [Theory]
-    [InlineData("ko-KR", "자동 · PNG/JPEG", "WebP · 작은 파일", "WebP 이미지 (*.webp)|*.webp", "자동 형식과 WebP는 투명도를 유지")]
-    [InlineData("en-US", "Automatic · PNG/JPEG", "WebP · Small file", "WebP image (*.webp)|*.webp", "Automatic and WebP preserve transparency")]
+    [InlineData("ko-KR", "자동 · PNG/JPEG", "WebP", "WebP 이미지 (*.webp)|*.webp", "자동 형식과 WebP는 투명도를 유지")]
+    [InlineData("en-US", "Automatic · PNG/JPEG", "WebP", "WebP image (*.webp)|*.webp", "Automatic and WebP preserve transparency")]
     public void TheFormatListEndsWithWebp(string language, string automatic, string webp, string filter, string description) => StaTestHost.Run(() =>
     {
         using var scope = UiText.UseLanguage(language);
