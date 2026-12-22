@@ -288,12 +288,21 @@ public sealed class RegionFrameGrabber : IDisposable
                     throw new TimeoutException("Windows.Graphics.Capture did not open in time.");
                 }
 
-                WgcRegionCaptureSession session = opening.Result;
-                if (!session.Start())
+                WgcRegionCaptureSession? session = opening.Result;
+                try
                 {
-                    // Opened ahead of time, and the display has changed since.
-                    session.Dispose();
-                    session = WgcRegionCaptureSession.Create(_region, _includeCursor);
+                    if (!session.Start())
+                    {
+                        // Opened ahead of time, and the display has changed since.
+                        session.Dispose();
+                        session = null;
+                        session = WgcRegionCaptureSession.Create(_region, _includeCursor);
+                    }
+                }
+                catch
+                {
+                    session?.Dispose();
+                    throw;
                 }
 
                 _wgc = session;

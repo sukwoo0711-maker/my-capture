@@ -776,7 +776,7 @@ internal sealed class VideoLibraryService
         {
             await Task.Run(
                 () => expectedAudio.Validate(stagePath, info.DurationMs, cancellationToken, soundMayEndEarly),
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
         }
 
         return info;
