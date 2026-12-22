@@ -26,6 +26,9 @@ public sealed record RecordingResult(
 {
     public RecordingPerformance? Performance { get; init; }
 
+    public bool? ExpectedAudio { get; init; }
+    public RecordingAudioDiagnostics? AudioDiagnostics { get; init; }
+
     /// <summary>Wall-clock time spent paused. Never part of <see cref="DurationMs"/> or the clip.</summary>
     public double PausedMs { get; init; }
 
@@ -83,7 +86,7 @@ public sealed record RecordingPerformance(double InitializationMs, double Captur
 /// the clip continues seamlessly after a resume and its length is the recorded time only.
 /// </para>
 /// </remarks>
-public sealed class RegionRecorder : IDisposable
+public sealed partial class RegionRecorder : IDisposable
 {
     // Upper bound for one parked wait. Resume and Stop pulse the gate, so this only limits
     // how long a missed pulse could delay the loop.
@@ -149,12 +152,14 @@ public sealed class RegionRecorder : IDisposable
         RegionFrameGrabber grabber,
         Func<VideoEncoderOptions, IVideoEncoder> encoderFactory,
         ILogger log,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        RecordingAudioSourceFactory? audioSourceFactory = null)
     {
         _grabber = grabber ?? throw new ArgumentNullException(nameof(grabber));
         _encoderFactory = encoderFactory ?? throw new ArgumentNullException(nameof(encoderFactory));
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _time = timeProvider ?? TimeProvider.System;
+        _audioSourceFactory = audioSourceFactory;
     }
 
     public bool IsRecording => _thread is { IsAlive: true };
@@ -174,10 +179,12 @@ public sealed class RegionRecorder : IDisposable
     {
         lock (_pauseGate)
         {
-            if (!IsRecording || _stopRequested || !_pauses.TryPause(RawElapsedMs(_time.GetTimestamp())))
+            long boundary = _time.GetTimestamp();
+            if (!IsRecording || _stopRequested || !_pauses.TryPause(RawElapsedMs(boundary)))
             {
                 return false;
             }
+            _audio?.Pause(boundary);
         }
 
         _log.LogInformation("Recording paused");
@@ -190,10 +197,12 @@ public sealed class RegionRecorder : IDisposable
     {
         lock (_pauseGate)
         {
-            if (!_pauses.TryResume(RawElapsedMs(_time.GetTimestamp())))
+            long boundary = _time.GetTimestamp();
+            if (!_pauses.TryResume(RawElapsedMs(boundary)))
             {
                 return false;
             }
+            _audio?.Resume(boundary);
 
             _captureParked = false;
             Monitor.PulseAll(_pauseGate);
@@ -246,6 +255,7 @@ public sealed class RegionRecorder : IDisposable
         _stopRequested = false;
         _result = null;
         _failure = null;
+        ResetAudio(settings.RecordSystemAudio);
         lock (_pauseGate)
         {
             _pauses = new RecordingPauseTimeline();
@@ -263,7 +273,10 @@ public sealed class RegionRecorder : IDisposable
             _grabber.Width,
             _grabber.Height,
             settings.TargetFps,
-            bitrate);
+            bitrate)
+        {
+            Audio = _audioRequested ? new AudioEncoderOptions() : null,
+        };
 
         // The encoder is created INSIDE the capture thread (see CaptureLoop), not here. The
         // Media Foundation Sink Writer is an apartment-bound COM object: if it is created on
@@ -331,6 +344,7 @@ public sealed class RegionRecorder : IDisposable
             // Create the encoder here, on this MTA capture thread, so the MF Sink Writer's
             // COM objects live in the same apartment that will write every frame.
             _encoder = _encoderFactory(options);
+            ReadAudioState(options);
             double initializationMs = 0;
 
             // Always execute one capture iteration after encoder initialisation. H.264 MFT
@@ -371,7 +385,9 @@ public sealed class RegionRecorder : IDisposable
                         // this required first frame; Stop during startup still finalizes it.
                         lock (_pauseGate)
                         {
-                            Interlocked.Exchange(ref _recordingStarted, _time.GetTimestamp());
+                            long epoch = _time.GetTimestamp();
+                            Interlocked.Exchange(ref _recordingStarted, epoch);
+                            StartAudio(epoch, options.Fps);
                         }
                         initializationMs = Stopwatch.GetElapsedTime(initializationStarted).TotalMilliseconds;
                     }
@@ -382,11 +398,13 @@ public sealed class RegionRecorder : IDisposable
                         _grabber.Height,
                         _grabber.Stride,
                         timestampMs));
+                    Interlocked.Exchange(ref _lastVideoTimestamp100ns, (long)(timestampMs * 10_000));
                     double encodeMs = Stopwatch.GetElapsedTime(phaseStarted).TotalMilliseconds;
                     encodeTotal += encodeMs;
                     encodeMax = Math.Max(encodeMax, encodeMs);
                 }
 
+                WriteReadyAudio();
                 if (_stopRequested)
                 {
                     break;
@@ -412,8 +430,10 @@ public sealed class RegionRecorder : IDisposable
                 pausedMs = _pauses.PausedMs(rawEnd);
                 pauseCount = _pauses.PauseCount;
                 Interlocked.Exchange(ref _recordingEnded, endedAt);
+                _audio?.RequestStop(endedAt);
             }
 
+            FinishAudio();
             long finalizeStarted = Stopwatch.GetTimestamp();
             _encoder!.Complete();
             double finalizationMs = Stopwatch.GetElapsedTime(finalizeStarted).TotalMilliseconds;
@@ -432,6 +452,8 @@ public sealed class RegionRecorder : IDisposable
                 },
                 PausedMs = pausedMs,
                 PauseCount = pauseCount,
+                ExpectedAudio = _audioEncoderState == AudioEncoderState.Available,
+                AudioDiagnostics = AudioDiagnostics,
             };
 
             _log.LogInformation(
@@ -532,12 +554,14 @@ public sealed class RegionRecorder : IDisposable
         _stopRequested = true;
         lock (_pauseGate)
         {
+            _audio?.RequestStop(_time.GetTimestamp());
             Monitor.PulseAll(_pauseGate);
         }
     }
 
     private void TryFinalizeAfterFailure()
     {
+        TryFinishAudioAfterFailure();
         try
         {
             _encoder?.Complete();

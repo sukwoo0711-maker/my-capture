@@ -5774,6 +5774,72 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Pin_TranslationPictureView" xml:space="preserve">
     <value>번역 그림으로 보기</value>
   </data>
+  <data name="Recording_NoAudio" xml:space="preserve">
+    <value>소리 없음</value>
+  </data>
+  <data name="RecordingAudio_SaveFailed" xml:space="preserve">
+    <value>소리를 유지할 수 없어 저장하지 못했습니다. 원본과 편집 내용은 유지됩니다.</value>
+  </data>
+  <data name="PlaybackAudio_Mute" xml:space="preserve">
+    <value>음소거</value>
+  </data>
+  <data name="PlaybackAudio_Unmute" xml:space="preserve">
+    <value>음소거 해제</value>
+  </data>
+  <data name="PlaybackAudio_Toggle" xml:space="preserve">
+    <value>음소거 전환</value>
+  </data>
+  <data name="MediaInfo.Audio" xml:space="preserve">
+    <value>소리</value>
+  </data>
+  <data name="MediaInfo.AudioMono" xml:space="preserve">
+    <value>모노</value>
+  </data>
+  <data name="MediaInfo.AudioStereo" xml:space="preserve">
+    <value>스테레오</value>
+  </data>
+  <data name="MediaInfo.AudioChannels" xml:space="preserve">
+    <value>{0}채널</value>
+  </data>
+  <data name="MediaInfo.AudioPresent" xml:space="preserve">
+    <value>있음</value>
+  </data>
+  <data name="MediaInfo.AudioNone" xml:space="preserve">
+    <value>없음</value>
+  </data>
+  <data name="RecordingAudio_System" xml:space="preserve">
+    <value>시스템 소리</value>
+  </data>
+  <data name="RecordingAudio_TurnOn" xml:space="preserve">
+    <value>시스템 소리 켜기</value>
+  </data>
+  <data name="RecordingAudio_TurnOff" xml:space="preserve">
+    <value>시스템 소리 끄기</value>
+  </data>
+  <data name="RecordingAudio_Unavailable" xml:space="preserve">
+    <value>{0} · 사용 불가</value>
+  </data>
+  <data name="RecordingAudio_NextRecording" xml:space="preserve">
+    <value>소리 없이 시작한 녹화에는 소리를 더할 수 없습니다. 다음 녹화를 시작하기 전에 켜십시오.</value>
+  </data>
+  <data name="RecordingAudio_RecordSystem" xml:space="preserve">
+    <value>시스템 소리 녹음</value>
+  </data>
+  <data name="RecordingAudio_SystemDescription" xml:space="preserve">
+    <value>컴퓨터에서 나는 소리를 영상에 녹음합니다.</value>
+  </data>
+  <data name="RecordingAudio_NoDevice" xml:space="preserve">
+    <value>소리 출력 장치가 없어 소리를 담지 못합니다. 녹화는 계속합니다.</value>
+  </data>
+  <data name="RecordingAudio_Disconnected" xml:space="preserve">
+    <value>소리 출력 장치 연결이 끊겼습니다. 녹화는 계속합니다.</value>
+  </data>
+  <data name="RecordingAudio_InUse" xml:space="preserve">
+    <value>다른 프로그램이 소리 출력 장치를 독점하고 있어 소리를 담지 못합니다. 녹화는 계속합니다.</value>
+  </data>
+  <data name="RecordingAudio_Failed" xml:space="preserve">
+    <value>시스템 소리를 담지 못합니다. 녹화는 계속합니다.</value>
+  </data>
   <data name="Pin_Collapse" xml:space="preserve"><value>접기</value></data>
   <data name="Pin_Expand" xml:space="preserve"><value>펼치기</value></data>
   <data name="Pin_CollapseGesture" xml:space="preserve"><value>Shift+더블클릭</value></data>

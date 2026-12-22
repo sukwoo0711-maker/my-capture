@@ -830,6 +830,15 @@
                                      Text="{Binding RecordingStartDelaySeconds, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
                         </settings:SettingsField>
 
+                        <StackPanel Style="{StaticResource Settings.Field}" Margin="0,0,0,12">
+                            <CheckBox x:Name="RecordSystemAudioCheckBox" Style="{StaticResource Settings.CheckBox}"
+                                      Content="{loc:Text RecordingAudio_RecordSystem}"
+                                      AutomationProperties.Name="{loc:Text RecordingAudio_RecordSystem}"
+                                      AutomationProperties.HelpText="{loc:Text RecordingAudio_SystemDescription}"
+                                      IsChecked="{Binding RecordSystemAudio}" />
+                            <TextBlock Style="{StaticResource Settings.Description}" Text="{loc:Text RecordingAudio_SystemDescription}" />
+                        </StackPanel>
+
                         <Grid Margin="0,0,0,6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />

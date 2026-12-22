@@ -132,6 +132,25 @@ public partial class App : Application
         if (TryStartPinPreview(e.Args)) return;
 #endif
 
+        // Validate this explicit diagnostic before any resident-probe or real-profile setup.
+        // It owns its output root and never participates in the resident mutex/hotkey lifecycle.
+        if (FindSwitch(e.Args, RecordingAudioSelfTestOptions.CommandLineSwitch) >= 0)
+        {
+            try
+            {
+                RecordingAudioSelfTestOptions request = RecordingAudioSelfTestOptions.Parse(e.Args);
+                RecordingAudioSelfTest.ValidateOutputRoot(request.OutputDirectory);
+                RunSelfTest(request.OutputDirectory, RecordingAudioSelfTest.ReportName,
+                    directory => RecordingAudioSelfTest.Run(request with { OutputDirectory = directory }));
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine(ex.Message);
+                Shutdown(2);
+            }
+            return;
+        }
+
         // Diagnostics intentionally run before the ownership gate. Capture hardware
         // can be tested beside a normal resident instance; the shell test will report
         // hotkey conflicts if the normal instance already owns them.
@@ -563,6 +582,13 @@ public partial class App : Application
             _services.GetRequiredService<SettingsStore>().SaveInBackground(
                 _settings.DeepClone(), "Could not persist recording watermark preferences");
         };
+        _recorder.PersistSystemAudio = enabled =>
+        {
+            _settings!.Recording.RecordSystemAudio = enabled;
+            _settingsWindow?.RefreshRecordingAudio();
+            _services.GetRequiredService<SettingsStore>().SaveInBackground(
+                _settings.DeepClone(), "Could not persist the recording audio preference");
+        };
         _recorder.PrivacyRedactionService = _privacyRedactionService;
         _recorder.ShowSelectionGrid = () => _settings!.Capture.ShowSelectionGrid;
         _recorder.ShowMagnifier = () => _settings!.Capture.ShowMagnifier;
@@ -613,6 +639,7 @@ public partial class App : Application
                 bool previousShortcutHints = _settings.General.AlwaysShowShortcutHints;
                 _settings = updated;
                 _recorder?.RefreshWatermarkSettings(updated.Recording.Watermark);
+                _recorder?.RefreshSystemAudio(updated.Recording.RecordSystemAudio);
                 if (previousShortcutHints != updated.General.AlwaysShowShortcutHints) ShortcutPresentation.Refresh();
                 _pins?.TrimClosedHistory();
                 _pins?.ApplySettings();

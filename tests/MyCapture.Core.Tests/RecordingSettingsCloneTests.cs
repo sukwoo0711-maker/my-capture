@@ -23,6 +23,8 @@ public sealed class RecordingSettingsCloneTests
                 StartDelaySeconds = 7,
                 IncludeCursor = false,
                 CursorHighlight = false,
+                RecordSystemAudio = true,
+                PlaybackMuted = true,
                 BitrateBitsPerSecond = 12_000_000,
                 CoarseStepSeconds = 2.5,
                 PresetWidth = 1280,

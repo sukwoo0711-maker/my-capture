@@ -5774,6 +5774,72 @@ Install the model?</value></data>
   <data name="Pin_TranslationPictureView" xml:space="preserve">
     <value>Show translation on picture</value>
   </data>
+  <data name="Recording_NoAudio" xml:space="preserve">
+    <value>No audio</value>
+  </data>
+  <data name="RecordingAudio_SaveFailed" xml:space="preserve">
+    <value>Could not save because the audio could not be preserved. The original and your edits are unchanged.</value>
+  </data>
+  <data name="PlaybackAudio_Mute" xml:space="preserve">
+    <value>Mute</value>
+  </data>
+  <data name="PlaybackAudio_Unmute" xml:space="preserve">
+    <value>Unmute</value>
+  </data>
+  <data name="PlaybackAudio_Toggle" xml:space="preserve">
+    <value>Toggle mute</value>
+  </data>
+  <data name="MediaInfo.Audio" xml:space="preserve">
+    <value>Audio</value>
+  </data>
+  <data name="MediaInfo.AudioMono" xml:space="preserve">
+    <value>mono</value>
+  </data>
+  <data name="MediaInfo.AudioStereo" xml:space="preserve">
+    <value>stereo</value>
+  </data>
+  <data name="MediaInfo.AudioChannels" xml:space="preserve">
+    <value>{0} channels</value>
+  </data>
+  <data name="MediaInfo.AudioPresent" xml:space="preserve">
+    <value>Present</value>
+  </data>
+  <data name="MediaInfo.AudioNone" xml:space="preserve">
+    <value>None</value>
+  </data>
+  <data name="RecordingAudio_System" xml:space="preserve">
+    <value>System audio</value>
+  </data>
+  <data name="RecordingAudio_TurnOn" xml:space="preserve">
+    <value>Turn on system audio</value>
+  </data>
+  <data name="RecordingAudio_TurnOff" xml:space="preserve">
+    <value>Turn off system audio</value>
+  </data>
+  <data name="RecordingAudio_Unavailable" xml:space="preserve">
+    <value>{0} · Unavailable</value>
+  </data>
+  <data name="RecordingAudio_NextRecording" xml:space="preserve">
+    <value>Sound cannot be added to a recording that started without it. Turn it on before the next recording.</value>
+  </data>
+  <data name="RecordingAudio_RecordSystem" xml:space="preserve">
+    <value>Record system audio</value>
+  </data>
+  <data name="RecordingAudio_SystemDescription" xml:space="preserve">
+    <value>Records the computer’s sound in the video.</value>
+  </data>
+  <data name="RecordingAudio_NoDevice" xml:space="preserve">
+    <value>No playback device was found, so sound is not recorded. Recording continues.</value>
+  </data>
+  <data name="RecordingAudio_Disconnected" xml:space="preserve">
+    <value>The playback device was disconnected. Recording continues.</value>
+  </data>
+  <data name="RecordingAudio_InUse" xml:space="preserve">
+    <value>Another app has exclusive use of the playback device, so sound is not recorded. Recording continues.</value>
+  </data>
+  <data name="RecordingAudio_Failed" xml:space="preserve">
+    <value>System audio cannot be recorded. Recording continues.</value>
+  </data>
   <data name="Pin_Collapse" xml:space="preserve"><value>Collapse</value></data>
   <data name="Pin_Expand" xml:space="preserve"><value>Expand</value></data>
   <data name="Pin_CollapseGesture" xml:space="preserve"><value>Shift+double-click</value></data>
