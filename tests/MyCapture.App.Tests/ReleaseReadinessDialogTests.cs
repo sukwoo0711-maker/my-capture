@@ -27,8 +27,8 @@ public sealed class ReleaseReadinessDialogTests
             Grid headers = root.Children.OfType<Grid>().Single();
             UIElement[] sides = headers.Children.Cast<UIElement>().ToArray();
             KeyBinding swap = Assert.Single(window.InputBindings.OfType<KeyBinding>());
-            Assert.Equal(Key.S, swap.Key);
-            Assert.Equal(ModifierKeys.Control | ModifierKeys.Shift, swap.Modifiers);
+            Assert.Equal(Key.X, swap.Key);
+            Assert.Equal(ModifierKeys.None, swap.Modifiers);
             Assert.Same(GalleryCompareWindow.SwapSidesCommand, swap.Command);
 
             // Tab reaches the normal WPF navigation path from both the surface and toolbar.
@@ -41,6 +41,8 @@ public sealed class ReleaseReadinessDialogTests
                 };
                 target.RaiseEvent(tab);
                 Assert.False(tab.Handled);
+                // In Hangul mode an input method would take the swap letter from the focused element.
+                Assert.False(InputMethod.GetIsInputMethodEnabled(target));
                 Assert.Equal(0, Grid.GetColumn(sides[0]));
                 Assert.Equal(1, Grid.GetColumn(sides[1]));
             }
@@ -95,7 +97,8 @@ public sealed class ReleaseReadinessDialogTests
     {
         using var scope = UiText.UseLanguage(language);
         string controls = UiText.Get("Gallery.Compare.Controls");
-        Assert.Contains("Ctrl+Shift+S:", controls);
+        Assert.Contains(" X:", controls);
+        Assert.DoesNotContain("Ctrl+Shift+S", controls);
         Assert.DoesNotContain("Tab:", controls);
         const string path = @"C:\export\contact.partial";
         string retained = UiText.Format("ContactSheet.StageRetained", path);

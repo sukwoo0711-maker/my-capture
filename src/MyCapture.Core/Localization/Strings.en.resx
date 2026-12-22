@@ -5200,7 +5200,7 @@ Turn off: {0}</value></data>
   <data name="Gallery.Compare.Sync" xml:space="preserve"><value>Sync zoom and pan</value></data>
   <data name="Gallery.Compare.Mode" xml:space="preserve"><value>Compare mode</value></data>
   <data name="Gallery.Compare.View" xml:space="preserve"><value>Capture comparison</value></data>
-  <data name="Gallery.Compare.Controls" xml:space="preserve"><value>Mouse wheel: zoom · Drag: pan · Ctrl+Shift+S: swap sides · Esc: close · Arrow keys in overlay: move divider</value></data>
+  <data name="Gallery.Compare.Controls" xml:space="preserve"><value>Mouse wheel: zoom · Drag: pan · X: swap sides · Esc: close · Arrow keys in overlay: move divider</value></data>
   <data name="Gallery.Compare.LoadFailed" xml:space="preserve"><value>The images could not be loaded for comparison.</value></data>
   <data name="VideoMulticut_Split" xml:space="preserve">
     <value>Split</value>
@@ -5908,8 +5908,10 @@ Keep this in view while working in another window.</value></data>
   <data name="Batch.Count" xml:space="preserve"><value>{0}  ·  {1}</value></data>
   <data name="Batch.Cancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="Batch.Undo" xml:space="preserve"><value>Undo</value></data>
-  <data name="Batch.Hint" xml:space="preserve"><value>Drag to add or move  ·  Resize at bottom right  ·  Ctrl-drag to overlap  ·  Delete to remove  ·  F6 to move toolbar</value></data>
-  <data name="Batch.SingleHint" xml:space="preserve"><value>Drag to select  ·  Resize at bottom right  ·  F6 to move toolbar</value></data>
+  <data name="Batch.Hint" xml:space="preserve"><value>Drag to add or move  ·  Resize at bottom right  ·  Ctrl-drag to overlap
+Delete to remove  ·  Enter to save separately  ·  Ctrl+Enter to combine  ·  F6 to move toolbar</value></data>
+  <data name="Batch.SingleHint" xml:space="preserve"><value>Drag to select  ·  Resize at bottom right  ·  Enter to save first  ·  F6 to move toolbar</value></data>
+  <data name="Batch.EscapeHint" xml:space="preserve"><value>Esc again: cancel</value></data>
   <data name="Batch.Next" xml:space="preserve"><value>Capture next</value></data>
   <data name="Batch.Reset" xml:space="preserve"><value>Change area</value></data>
   <data name="Batch.Done" xml:space="preserve"><value>Done</value></data>
