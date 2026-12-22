@@ -35,7 +35,8 @@ internal static partial class GalleryExportFiles
         return full;
     }
 
-    internal static void Copy(string sourcePath, string destination, CancellationToken cancellationToken)
+    /// <param name="durable">False for a temporary copy: after a power failure it is simply made again.</param>
+    internal static void Copy(string sourcePath, string destination, CancellationToken cancellationToken, bool durable = true)
     {
         // Pin every existing directory without sharing writes or deletes. This blocks both
         // parent replacement and an in-place reparse change while the copy is in progress.
@@ -57,7 +58,7 @@ internal static partial class GalleryExportFiles
                 target.Write(buffer, 0, count);
             }
             cancellationToken.ThrowIfCancellationRequested();
-            target.Flush(flushToDisk: true);
+            target.Flush(flushToDisk: durable);
         }
         catch
         {

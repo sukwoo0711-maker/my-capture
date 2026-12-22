@@ -1,6 +1,6 @@
 namespace MyCapture.App.Gallery;
 
-/// <summary>A release, Escape, capture loss or hidden window invalidates in-flight preparation.</summary>
+/// <summary>A release, Escape, capture loss or hidden window ends the gesture before its drag starts.</summary>
 internal sealed class GalleryDragGesture
 {
     private int _generation;

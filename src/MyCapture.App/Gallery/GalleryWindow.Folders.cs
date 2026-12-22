@@ -25,7 +25,6 @@ internal sealed partial class GalleryWindow
     private GalleryFolderNode? _folderDragNode;
     private Point _folderDragStart;
     private bool _folderDragging;
-    private CancellationTokenSource? _folderDragCancellation;
 
     private void InitializeFolderActions()
     {
@@ -593,6 +592,8 @@ internal sealed partial class GalleryWindow
             UnauthorizedAccessException => "Dialog.Access",
             FileNotFoundException or DirectoryNotFoundException => "Folder410.ExportMissing",
             InvalidOperationException => "Folder410.ExportChanged",
+            _ when code is 2 or 3 => "Folder410.ExportMissing",
+            _ when code is 5 => "Dialog.Access",
             _ when code is 80 or 183 => "Folder410.ExportNameExists",
             _ when code is 32 or 33 => "Folder410.ExportLocked",
             _ when code is 39 or 112 => "Folder410.ExportDiskFull",
@@ -613,7 +614,7 @@ internal sealed partial class GalleryWindow
 
     private async void OnFolderPointerDown(object sender, MouseButtonEventArgs e)
     {
-        if (_folderDragCancellation is not null || IsInsideButton(e.OriginalSource)) return;
+        if (IsInsideButton(e.OriginalSource)) return;
         if (_foldersBusy) return;
         _folderDragging = false;
         _folderDragNode = NodeAt(e.OriginalSource);
@@ -622,12 +623,11 @@ internal sealed partial class GalleryWindow
             await SelectFolderScopeAsync(CaptureFolderScope.ForFolder(id));
     }
 
-    private async void OnFolderPointerMove(object sender, MouseEventArgs e)
+    private void OnFolderPointerMove(object sender, MouseEventArgs e)
     {
         if (_folderDragNode is not null && e.LeftButton != MouseButtonState.Pressed)
         { CancelFolderDragPreparation(); return; }
-        if (_folderDragNode is not { } node || _folderDragCancellation is not null
-            || e.LeftButton != MouseButtonState.Pressed) return;
+        if (_folderDragNode is not { } node || e.LeftButton != MouseButtonState.Pressed) return;
         Point point = e.GetPosition(this);
         if (Math.Abs(point.X - _folderDragStart.X) < SystemParameters.MinimumHorizontalDragDistance
             && Math.Abs(point.Y - _folderDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
@@ -635,29 +635,8 @@ internal sealed partial class GalleryWindow
         if (!IsMouseCaptured) CaptureMouse();
         e.Handled = true;
         if (IsInsideFolderDragWindow(point)) return; // Internal moves never stage media.
-        using var cancellation = new CancellationTokenSource();
-        _folderDragCancellation = cancellation;
-        e.Handled = true;
-        try
-        {
-            var exporter = new GalleryFolderExportService(_queue);
-            GalleryFolderExportPlan plan = exporter.BuildPlan(node.Scope);
-            if (plan.Entries.Any(entry => !EnsureRecordReady(entry.Record.Id))) return;
-            using var prepared = await exporter.PrepareAsync(plan, cancellation.Token);
-            if (!IsVisible || Mouse.LeftButton != MouseButtonState.Pressed || _folderDragNode != node) return;
-            ReleaseMouseCapture();
-            DataObject data = GalleryDragExportService.CreateFileDropData(prepared.Paths);
-            if (node.FolderId is { } id)
-                data.SetData(GalleryFolderDragPayload.Format, new GalleryFolderDragPayload(_folderDragOwner, [], id), false);
-            _ = DragDrop.DoDragDrop(this, data, DragDropEffects.Copy);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
-            _log.LogWarning(ex, "Could not prepare a folder drag export");
-            KoreanWordWrap.Show(LibraryActionStatus, ExportFailureMessage(ex));
-        }
-        finally { _folderDragCancellation = null; CancelFolderDragPreparation(); }
+        CancelFolderDragPreparation();
+        DragFolderOut(node);
     }
 
     private bool IsInsideFolderDragWindow(Point point) =>
@@ -666,7 +645,7 @@ internal sealed partial class GalleryWindow
     private async void OnFolderPointerUp(object sender, MouseButtonEventArgs e)
     {
         GalleryFolderNode? source = _folderDragNode;
-        bool internalMove = _folderDragging && _folderDragCancellation is null && IsInsideFolderDragWindow(e.GetPosition(this));
+        bool internalMove = _folderDragging && IsInsideFolderDragWindow(e.GetPosition(this));
         var hit = InputHitTest(e.GetPosition(this));
         CaptureFolderScope target = NodeAt(hit!)?.Scope ?? CaptureFolderScope.All;
         bool treeTarget = hit is DependencyObject obj && IsFolderTreeTarget(obj);
@@ -694,7 +673,6 @@ internal sealed partial class GalleryWindow
         _folderDragNode = null;
         _folderDragging = false;
         if (IsMouseCaptured) ReleaseMouseCapture();
-        _folderDragCancellation?.Cancel();
     }
 
 
@@ -778,6 +756,7 @@ internal sealed partial class GalleryWindow
             if (import) await ImportFilesAsync(paths);
             return;
         }
+        _droppedInLibrary = true;
         bool dropped = await DropAsync(e.OriginalSource as DependencyObject, payload);
         e.Effects = dropped ? DragDropEffects.Copy : DragDropEffects.None;
     }

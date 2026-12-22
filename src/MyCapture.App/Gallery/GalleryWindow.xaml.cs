@@ -61,10 +61,8 @@ internal sealed partial class GalleryWindow : Window
     private GalleryItemViewModel? _dragTile;
     private bool _dragArmed;
     private bool _collapseOnRelease;
-    private bool _dragPreparing;
     private bool _deleteInProgress;
     private readonly GalleryDragGesture _dragGesture = new();
-    private CancellationTokenSource? _dragCancellation;
     private bool _ocrIndexingRunning;
     private CancellationTokenSource? _ocrIndexingCts;
     private readonly HashSet<Guid> _openEditors = [];
@@ -593,7 +591,6 @@ internal sealed partial class GalleryWindow : Window
 
     private void OnTileMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_dragPreparing) { e.Handled = true; return; }
         ResetDragGesture();
         if (IsInsideButton(e.OriginalSource)
             || IsNavigationTextInput(e.OriginalSource as DependencyObject)
@@ -626,14 +623,14 @@ internal sealed partial class GalleryWindow : Window
         _dragArmed = true;
     }
 
-    private async void OnTileMouseMove(object sender, MouseEventArgs e)
+    private void OnTileMouseMove(object sender, MouseEventArgs e)
     {
-        if (!_dragArmed || _dragPreparing)
+        if (!_dragArmed)
         {
             return;
         }
 
-        if (e.LeftButton != MouseButtonState.Pressed)
+        if (!_dragGesture.CanStart(_dragGesture.Generation, e.LeftButton == MouseButtonState.Pressed, IsVisible))
         {
             ResetDragGesture();
             return;
@@ -646,50 +643,14 @@ internal sealed partial class GalleryWindow : Window
             return;
         }
 
-        CaptureRecord[] records = _viewModel.SelectedTiles.Select(t => t.Record).ToArray();
-        long[] revisions = records.Select(r => r.ContentRevision).ToArray();
-        if (records.Length == 0 || records.Any(r => !EnsureRecordReady(r.Id))) { ResetDragGesture(); return; }
-        _collapseOnRelease = false;
-        _dragPreparing = true;
-        int generation = _dragGesture.Generation;
-        var cancellation = new CancellationTokenSource();
-        _dragCancellation = cancellation;
         e.Handled = true;
-        try
-        {
-            using GalleryDragExportService.PreparedDrag prepared = await _dragExport.PrepareBatchAsync(records, cancellation.Token);
-            if (!_dragGesture.CanStart(generation, Mouse.LeftButton == MouseButtonState.Pressed, IsVisible)
-                || records.Where((r, i) => _controller.Find(r.Id) != r || r.ContentRevision != revisions[i]
-                    || !EnsureRecordReady(r.Id)).Any()) return;
-            // Release WPF capture before OLE takes ownership. Leases span the complete OLE loop.
-            _dragArmed = false;
-            if (Mouse.Captured == this) Mouse.Capture(null);
-            prepared.MarkPublished();
-            GalleryFolderDragPayload payload = CreateCaptureDragPayload(records.Select(record => record.Id));
-            DataObject data = CreateCaptureDragData(prepared.Paths, payload);
-            // Folders that can take the captures stand out for the whole drag.
-            _viewModel.BeginCaptureDrag(payload.Captures);
-            DragDrop.DoDragDrop(this, data, DragDropEffects.Copy);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            _log.LogWarning(ex, "Could not stage selected captures for shell drag export");
-            ShowStatus(UiText.Get("Text_51F5EF959148"));
-        }
-        finally
-        {
-            _dragPreparing = false;
-            if (ReferenceEquals(_dragCancellation, cancellation)) _dragCancellation = null;
-            cancellation.Dispose();
-            ResetDragGesture();
-            ClearDropFeedback();
-        }
+        ResetDragGesture(); // OLE takes over the pointer, so WPF capture ends first.
+        DragSelectedCaptures();
     }
 
     private void OnDragButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (_dragArmed && !_dragPreparing && _dragTile is { } tile)
+        if (_dragArmed && _dragTile is { } tile)
         {
             if (_collapseOnRelease) _viewModel.Select(tile.Id);
             if (_viewModel.SingleSelectedTile?.IsVideo == true) PrepareVideoPlayer(tile, autoPlay: false);
@@ -1588,7 +1549,6 @@ internal sealed partial class GalleryWindow : Window
         _dragTile = null;
         _collapseOnRelease = false;
         _dragGesture.Cancel();
-        _dragCancellation?.Cancel();
         if (Mouse.Captured == this) Mouse.Capture(null);
     }
 

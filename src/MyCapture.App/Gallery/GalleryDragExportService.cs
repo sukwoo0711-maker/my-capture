@@ -8,9 +8,9 @@ namespace MyCapture.App.Gallery;
 
 /// <summary>
 /// Stages shell-ready PNG/MP4 copies. Batch disk work runs off the owner thread while eviction
-/// leases protect the records; unpublished batches are removed as soon as their gesture ends.
+/// leases protect the records; batches no target took are removed as soon as their gesture ends.
 /// </summary>
-internal sealed class GalleryDragExportService
+internal sealed partial class GalleryDragExportService
 {
     internal const string PreferredDropEffectFormat = "Preferred DropEffect";
     internal static readonly TimeSpan DefaultRetention = TimeSpan.FromDays(2);
@@ -117,7 +117,7 @@ internal sealed class GalleryDragExportService
         }
 
         return Stage(timestamp, isVideo, uniqueSuffix,
-            path => GalleryExportFiles.Copy(sourcePath, path, cancellationToken));
+            path => GalleryExportFiles.Copy(sourcePath, path, cancellationToken, durable: false));
     }
 
     private string Stage(DateTimeOffset timestamp, bool isVideo, string? uniqueSuffix, Action<string> write)
@@ -169,67 +169,67 @@ internal sealed class GalleryDragExportService
         return data;
     }
 
-    /// <summary>Resolve immutable paths and acquire leases on the owner before disk-only staging.</summary>
-    internal async Task<PreparedDrag> PrepareBatchAsync(IReadOnlyList<CaptureRecord> records, CancellationToken cancellationToken)
+    /// <summary>
+    /// Resolves immutable paths and acquires leases on the owner. Nothing is copied yet, so a drag can
+    /// start at once; the copies are written when <see cref="PreparedDrag.StartCopying"/> is called.
+    /// </summary>
+    internal PreparedDrag BeginBatch(IReadOnlyList<CaptureRecord> records)
     {
         if (records.Any(record => record.FolderId is not null || !string.IsNullOrWhiteSpace(record.Title)))
         {
-            var exporter = new GalleryFolderExportService(Queue, _stagingRoot, _clock)
-                { StagedFileForTest = StagedFileForTest };
-            var prepared = await exporter.PrepareAsync(exporter.BuildCapturePlan(records), cancellationToken);
-            return new PreparedDrag(prepared.Paths.ToArray(), [], null, prepared.Dispose);
+            GalleryFolderExportService exporter = CreateFolderExporter();
+            return exporter.BeginDrag(exporter.BuildCapturePlan(records));
         }
 
         var leases = new List<IDisposable>();
-        var paths = new List<string>();
         try
         {
             var plans = records.Select(record =>
             {
                 if (Queue.Find(record.Id) != record) throw new InvalidOperationException("Capture is no longer available.");
                 leases.Add(Queue.AcquireEvictionLease(record.Id));
-                return (Source: ResolveSource(record), Video: record.IsVideo, Timestamp: _clock());
+                return (Record: record, Revision: record.ContentRevision, Source: ResolveSource(record), Timestamp: _clock());
             }).ToArray();
             string batchId = Guid.NewGuid().ToString("N");
-            DateTimeOffset cutoff = _clock() - DefaultRetention;
-            await Task.Run(() =>
-            {
-                CleanupExpiredBestEffort(cutoff);
-                for (int index = 0; index < plans.Length; index++)
+            var paths = new List<string>();
+            return new PreparedDrag(
+                cancellationToken =>
                 {
-                    var plan = plans[index];
-                    paths.Add(StageSource(plan.Source, plan.Video, plan.Timestamp,
-                        cancellationToken, stageVideo: true, uniqueSuffix: $"-{batchId}-{index + 1}"));
-                    StagedFileForTest?.Invoke(paths.Count);
-                }
-            }, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            return new PreparedDrag(paths.ToArray(), leases);
+                    for (int index = 0; index < plans.Length; index++)
+                    {
+                        var plan = plans[index];
+                        paths.Add(StageSource(plan.Source, plan.Record.IsVideo, plan.Timestamp,
+                            cancellationToken, stageVideo: true, uniqueSuffix: $"-{batchId}-{index + 1}"));
+                        StagedFileForTest?.Invoke(paths.Count);
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return paths.ToArray();
+                },
+                discard: () => { foreach (string path in paths) GalleryExportFiles.DeleteBestEffort(path); },
+                isCurrent: () => plans.All(plan => Queue.Find(plan.Record.Id) == plan.Record
+                    && plan.Record.ContentRevision == plan.Revision),
+                leases);
         }
         catch
         {
-            await Task.Run(() => { foreach (string path in paths) GalleryExportFiles.DeleteBestEffort(path); });
             foreach (IDisposable lease in leases) lease.Dispose();
             throw;
         }
     }
 
-    internal Action<int>? StagedFileForTest { get; set; }
+    /// <summary>Whole folders leave from the same staging area, which the Store build must not virtualize.</summary>
+    internal GalleryFolderExportService CreateFolderExporter() =>
+        new(Queue, _stagingRoot, _clock) { StagedFileForTest = StagedFileForTest };
 
-    internal sealed class PreparedDrag(string[] paths, List<IDisposable> leases,
-        Action? onPublish = null, Action? onDispose = null) : IDisposable
+    /// <summary>Ends a drag, then removes copies past their retention, where neither can hold up a gesture.</summary>
+    internal async Task EndDragAsync(PreparedDrag drag)
     {
-        private bool _published;
-        internal IReadOnlyList<string> Paths { get; } = paths;
-        internal void MarkPublished() { _published = true; onPublish?.Invoke(); }
-        public void Dispose()
-        {
-            if (onDispose is not null) onDispose();
-            else if (!_published) foreach (string path in paths) GalleryExportFiles.DeleteBestEffort(path);
-            foreach (IDisposable lease in leases) lease.Dispose();
-            leases.Clear();
-        }
+        await drag.CloseAsync();
+        DateTimeOffset cutoff = _clock() - DefaultRetention;
+        await Task.Run(() => CleanupExpiredBestEffort(cutoff));
     }
+
+    internal Action<int>? StagedFileForTest { get; set; }
 
     internal DragDropEffects BeginDrag(DependencyObject dragSource, CaptureRecord record)
     {
