@@ -413,7 +413,10 @@ public static class CaptureFileNames
     /// <summary>Byte-exact imported JPEG, alongside its editable PNG working image.</summary>
     public const string ImportedJpeg = "imported-source.jpg";
 
-    /// <summary>The capture with annotations flattened onto it.</summary>
+    /// <summary>
+    /// The capture with annotations flattened onto it. Until the first edit it is a second name of the
+    /// file under <see cref="Original"/> (SharedFile): replace it, never write into it.
+    /// </summary>
     public const string Rendered = "rendered.png";
 
     /// <summary>Editable annotation layer document.</summary>
