@@ -289,7 +289,8 @@ public sealed class NextCaptureWaitTests : KoreanCaptionTest
     private static void Press(Shell shell, string command) => typeof(App).GetMethod(command, Flags)!.Invoke(shell.App, null);
 
     /// <summary>Holds the first disk step of the save, which runs on its own thread, until released.</summary>
-    private sealed class HeldSave : IDisposable
+    /// <summary>Holds the next save before its files are published, until released.</summary>
+    internal sealed class HeldSave : IDisposable
     {
         private readonly ManualResetEventSlim _gate = new();
 

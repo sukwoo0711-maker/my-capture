@@ -191,6 +191,7 @@ public partial class App
         {
             await _persistence!.PersistPendingOriginalAsync(record, image, png: png);
             batch.Saved.Add(record);
+            _lastCapture = record.Id;
             batch.Sources.Add(region);
             if (late is not null)
                 _sourceBackfillTask = Task.WhenAll(_sourceBackfillTask, BackfillLateSourceAsync(record, published: true, late));
@@ -317,7 +318,7 @@ public partial class App
         bool layersComplete = false;
         try
         {
-            var record = await PersistCombinedAsync(_persistence, _queue, result, r => saved = r, png);
+            var record = await PersistCombinedAsync(_persistence, _queue, result, r => { saved = r; _lastCapture = r.Id; }, png);
             layersComplete = true;
             _galleryWindow?.RefreshFromQueue(record.Id);
             if (ClipboardWriter.GetVersion() == requestedAt && !await ClipboardImageService.CopyCaptureAsync(

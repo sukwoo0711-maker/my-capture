@@ -13,4 +13,13 @@ internal sealed record QuickAccessCardActions(
     Func<Task<bool>> Save,
     Action Library,
     Func<Task<string>> Export,
-    Func<Task<TextCaptureOutcome>>? CopyText);
+    Func<Task<TextCaptureOutcome>>? CopyText,
+    Func<Func<string, bool>, Task<bool>>? Drag = null)
+{
+    /// <summary>
+    /// Makes the file a preview drag carries and starts the drag with it. False when
+    /// <paramref name="start"/> could not: the button was released first.
+    /// </summary>
+    internal async Task<bool> DragFileAsync(Func<string, bool> start) =>
+        Drag is null ? start(await Export()) : await Drag(start);
+}

@@ -472,13 +472,13 @@ public partial class App : Application
             PinClipboard: HandlePasteToScreen, HideOrShowAllPins: () => _pins?.HideOrShowAll(),
             ClearClickThrough: () => _pins?.ClearClickThroughAll(), ContactSupport: SupportWindow.ShowSupport,
             ActivateOpenPin: pin => _pins?.ActivateOpenPin(pin), InstallUpdate: () => _ = InstallKnownUpdateAsync(),
-            FirstUseGuide: ShowOnboardingAgain);
+            FirstUseGuide: ShowOnboardingAgain, LastCaptureCard: () => _ = ShowLastCaptureCardAsync());
         _tray.MenuPresenter = () => _shellPresenter.ShowMenu(TrayMenuLayout.Build(trayCommands, _settings!.Hotkeys,
             new TrayMenuState(_pins?.CanRestoreClosed == true, _scrollCancellation is not null,
                 ClipboardAvailability.HasPinnableContent(), _pins?.Count ?? 0, _pins?.AnyHidden == true,
                 _pins?.ClickThroughCount ?? 0, _pins?.SnapshotOpenPinWindows(),
                 UpdateAvailable: _updates?.HasAvailableUpdate == true, UpdateVersion: _updates?.AvailableVersion,
-                UpdateBusy: _updates?.IsBusy == true)));
+                UpdateBusy: _updates?.IsBusy == true, HasLastCapture: FindLastCapture() is not null)));
         // A capture started from the tray menu races the menu's dismissal; the coordinator
         // uses this to decide whether the frozen frame must wait it out.
         _shellPresenter.CaptureSurfaceDismissed += excluded => _overlay?.NoteForegroundDismissal(excluded);
@@ -1418,6 +1418,7 @@ public partial class App : Application
 
         // The session, and _currentRecord with it, may end before the copy reports; keep this capture's own.
         CaptureRecord? saved = write.Saved;
+        if (saved is not null) _lastCapture = saved.Id;
         // A card shown first takes the saved capture now, while the copy may still run.
         bool receiptTaken = first is not null && saved is not null && BindQuickAccessFirst(first, saved);
         // Without a card shown first (another mode, a text capture), the receipt shows once saved and copied.
@@ -1581,9 +1582,10 @@ public partial class App : Application
         }
     }
 
+    /// <param name="copied">The automatic copy's result; null for a card shown again later, which has none to report.</param>
     /// <param name="practice">A capture the practice window asked for: its card never carries the rating invitation.</param>
     private void ShowQuickAccess(CaptureRecord record, System.Windows.Media.Imaging.BitmapSource image,
-        MonitorInfo monitor, CaptureCopyResult copied, bool preserveEditor = false, bool practice = false)
+        MonitorInfo monitor, CaptureCopyResult? copied, bool preserveEditor = false, bool practice = false)
     {
         if (_latestReceipt != record.Id) return;
         if (_preparingAdvancedCapture || _overlay?.IsSelecting == true) return;
@@ -1595,15 +1597,12 @@ public partial class App : Application
         IDisposable lease = _queue.AcquireEvictionLease(record.Id);
         QuickAccessWindow? card = null;
         // Decided before the card is built, so an invitation is on the card from its first appearance.
-        var invitation = OfferStoreRatingOnCard(practice);
+        var invitation = copied is null ? null : OfferStoreRatingOnCard(practice);
         try
         {
             QuickAccessCardActions actions = CreateQuickAccessActions(record, () => card);
-            card = new QuickAccessWindow(image, actions.Copy, actions.Edit, actions.Pin, actions.Save, actions.Library,
-                actions.Export, targetMonitor: monitor, copyText: actions.CopyText,
-                copiedToClipboard: copied == CaptureCopyResult.Copied,
-                firstCaptureTip: _settings.General.FirstCaptureTipShown ? null : UiText.Get("Onboard_FirstCaptureTip"),
-                keyboardRouter: _receiptKeyboard);
+            card = QuickAccessWindow.ForSavedCapture(image, actions, copied == CaptureCopyResult.Copied, monitor,
+                _settings.General.FirstCaptureTipShown ? null : UiText.Get("Onboard_FirstCaptureTip"), _receiptKeyboard);
             if (copied == CaptureCopyResult.KeptNewer) card.ReportKeptCopy();
             else if (copied == CaptureCopyResult.Failed) card.ReportFailedCopy();
             if (invitation is not null) AttachStoreRatingInvitation(card, invitation);
@@ -1616,7 +1615,7 @@ public partial class App : Application
                 _overlay?.NoteForegroundDismissal(card.IsCaptureExcluded);
                 lease.Dispose();
                 if (ReferenceEquals(_quickAccess, card)) _quickAccess = null;
-                ShowSavedLocationAfterCard(card, record);
+                if (copied is not null) ShowSavedLocationAfterCard(card, record);
                 _storeRating?.NotifyFlowEnded();
             };
             _quickAccess = card;
@@ -1666,7 +1665,8 @@ public partial class App : Application
                 Core.Capture.CaptureProvenance.FromRecord(record), copied: link.OnClipboardCopy),
             bitmap => _pins?.PinImage(bitmap, Core.Capture.CaptureProvenance.FromRecord(record), link),
             async bitmap => (await saver.QuickSaveAsync(bitmap, record.SourcePageUrl)).Status == PinSaveStatus.Saved,
-            record.SourcePageUrl, new GalleryDragExportService(queue));
+            record.SourcePageUrl, new GalleryDragExportService(queue),
+            () => ReferenceEquals(_currentRecord, record) && _overlay?.CurrentEditor is not null ? null : record);
         var actions = CreateActions(PinCaptureLink.From(record));
         return new QuickAccessCardActions(() => CreateActions(CurrentPinLink(record)).CopyAsync(),
             () =>
@@ -1691,7 +1691,8 @@ public partial class App : Application
                     RecordStoreRatingTextCopy(outcome.Status);
                     return outcome;
                 }
-                : null);
+                : null,
+            actions.DragAsync);
     }
 
     /// <summary>
@@ -1718,6 +1719,7 @@ public partial class App : Application
                     write.Saved = await _persistence.PersistPendingOriginalAsync(write.Pending,
                         write.RecoveryOriginal ?? throw new InvalidOperationException("Original capture pixels are unavailable."));
                     write.RecoveryOriginal = null;
+                    _lastCapture = write.Saved.Id;
                     return (write.Saved, write.Lease);
                 }
                 catch

@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using MyCapture.App.Gallery;
 using MyCapture.App.Themes;
 using MyCapture.Core.Primitives;
 using MyCapture.Core.Settings;
@@ -179,6 +180,11 @@ internal sealed partial class QuickAccessWindow : Window
     {
     }
 
+    /// <summary>A card for a capture already in the library, with every action from the start.</summary>
+    internal static QuickAccessWindow ForSavedCapture(BitmapSource bitmap, QuickAccessCardActions actions, bool copiedToClipboard,
+        MonitorInfo? targetMonitor = null, string? firstCaptureTip = null, ReceiptKeyboardRouter? keyboardRouter = null) =>
+        new(bitmap, actions, excludeFromCapture: true, targetMonitor, copiedToClipboard, firstCaptureTip, keyboardRouter);
+
     /// <summary>
     /// A card for a capture that is still being saved and copied, shown as soon as the selector has
     /// closed. It shows the captured image at once; edit, pin, save, library, copy, copy text and
@@ -300,17 +306,9 @@ internal sealed partial class QuickAccessWindow : Window
         {
             Point p = e.GetPosition(preview);
             // There is no file to drag until the capture is saved.
-            if (_captureActions is not { } bound || _running.Contains("Drag") || e.LeftButton != MouseButtonState.Pressed
+            if (_captureActions is null || _running.Contains("Drag") || e.LeftButton != MouseButtonState.Pressed
                 || !TryBeginPreviewDrag(p)) return;
-            await RunAsync("Drag", async () =>
-            {
-                string path = await bound.Export();
-                // The file is ready; the drag itself is the user's own gesture, not work to wait on.
-                if (_running.Count == 1) EndProgressDisplay();
-                if (IsVisible && Mouse.LeftButton == MouseButtonState.Pressed)
-                    DragDrop.DoDragDrop(preview, new DataObject(DataFormats.FileDrop, new[] { path }), DragDropEffects.Copy);
-                return true;
-            }, "QuickAccess.Preparing", "QuickAccess.Ready");
+            await DragPreviewAsync();
         };
         // Each action reads the bound capture when it runs; while there is none, its key does nothing.
         _actions["Copy"] = async () =>
@@ -668,6 +666,32 @@ internal sealed partial class QuickAccessWindow : Window
     // A click on the thumbnail keeps the external app in the foreground (4.0.2 contract,
     // HotfixUxSelfTest): the user pastes there next. Alt+Q or the card body enters keyboard mode.
     internal void EndPreviewGesture(Point position) => _dragArmed = false;
+
+    /// <summary>
+    /// Drags the capture's file out of the preview. A button released before the file was ready drops
+    /// nothing: the card then says the file is ready and to drag again.
+    /// </summary>
+    internal Task DragPreviewAsync()
+    {
+        if (_captureActions is not { } bound) return Task.CompletedTask;
+        return RunCoreAsync("Drag", async () => await bound.DragFileAsync(path =>
+        {
+            // The file is ready; the drag itself is the user's own gesture, not work to wait on.
+            if (_running.Count == 1) EndProgressDisplay();
+            return StartFileDrag(path);
+        }) ? (UiText.Get("QuickAccess.Ready"), FeedbackKind.Confirmation)
+            : (UiText.Get("QuickAccess.DragAgain"), FeedbackKind.Result), "QuickAccess.Preparing");
+    }
+
+    /// <summary>Drags a file from the preview, or answers false when the button is already up. Tests replace it.</summary>
+    internal Func<string, bool> StartFileDrag { get => field ??= DragFromPreview; set; }
+
+    private bool DragFromPreview(string path)
+    {
+        if (!IsVisible || Mouse.LeftButton != MouseButtonState.Pressed) return false;
+        DragDrop.DoDragDrop(_preview, GalleryDragExportService.CreateFileDropData(path), DragDropEffects.Copy);
+        return true;
+    }
 
     /// <summary>A command glyph on the shared 20x20 grid: close and the five actions.</summary>
     private SymbolIcon Glyph(string key)

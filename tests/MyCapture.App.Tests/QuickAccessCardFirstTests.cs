@@ -963,6 +963,7 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
             _app.QuickAccessFirstCopyWaitForTest = copyWait ?? TimeSpan.Zero;
             FluidMotion.AnimationsEnabledOverrideForTest = motion;
             MonitorInfo monitor = Offscreen();
+            _app.CardMonitorForTest = monitor;
             CaptureFlight.ReadRemoteSession = () => false;
             CaptureFlight.ReadLayeredSupport = () => true;
             CaptureFlight.ReadMonitors = () => [monitor];

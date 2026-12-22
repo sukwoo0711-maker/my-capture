@@ -3441,6 +3441,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="QuickAccess.SaveFailed" xml:space="preserve"><value>저장하지 못했습니다 · {0}로 다시 시도</value></data>
   <data name="QuickAccess.CopyTextFailed" xml:space="preserve"><value>텍스트를 복사하지 못했습니다 · {0}로 다시 시도</value></data>
   <data name="QuickAccess.DragFailed" xml:space="preserve"><value>파일을 준비하지 못했습니다 · 다시 끌어서 시도</value></data>
+  <data name="QuickAccess.DragAgain" xml:space="preserve"><value>파일이 준비되었습니다 · 다시 끌어서 놓기</value></data>
   <data name="QuickAccess.KeepLabel" xml:space="preserve"><value>자동으로 닫지 않음</value></data>
   <data name="QuickAccess.KeepName" xml:space="preserve"><value>자동으로 닫지 않음</value></data>
   <data name="Hotkey.Clear" xml:space="preserve"><value>지우기</value></data>
@@ -4814,6 +4815,9 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Onboard_StartAtSignInTitle" xml:space="preserve"><value>로그인 시 실행</value></data>
   <data name="Tray_PinClipboard" xml:space="preserve"><value>클립보드를 핀으로 띄우기</value></data>
   <data name="Tray_ClipboardEmpty" xml:space="preserve"><value>클립보드가 비어 있습니다</value></data>
+  <data name="Tray_LastCaptureCard" xml:space="preserve"><value>마지막 캡처 카드</value></data>
+  <data name="Tray_NoLastCapture" xml:space="preserve"><value>마지막 캡처가 없습니다</value></data>
+  <data name="Tray_LastCaptureFailed" xml:space="preserve"><value>마지막 캡처를 열지 못했습니다. 라이브러리에서 확인하십시오.</value></data>
   <data name="Tray_HideAllPins" xml:space="preserve"><value>핀 모두 숨기기</value></data>
   <data name="Tray_ShowAllPins" xml:space="preserve"><value>핀 모두 보이기</value></data>
   <data name="Tray_ClearClickThrough" xml:space="preserve"><value>모든 핀 클릭 허용 해제</value></data>

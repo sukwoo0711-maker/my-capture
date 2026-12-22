@@ -3441,6 +3441,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="QuickAccess.SaveFailed" xml:space="preserve"><value>Could not save · Press {0} to retry</value></data>
   <data name="QuickAccess.CopyTextFailed" xml:space="preserve"><value>Could not copy text · Press {0} to retry</value></data>
   <data name="QuickAccess.DragFailed" xml:space="preserve"><value>Could not prepare the file · Drag again to retry</value></data>
+  <data name="QuickAccess.DragAgain" xml:space="preserve"><value>File ready · Drag again to drop it</value></data>
   <data name="QuickAccess.KeepLabel" xml:space="preserve"><value>Keep open</value></data>
   <data name="QuickAccess.KeepName" xml:space="preserve"><value>Keep open</value></data>
   <data name="Hotkey.Clear" xml:space="preserve"><value>Clear</value></data>
@@ -4814,6 +4815,9 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="Onboard_StartAtSignInTitle" xml:space="preserve"><value>Start at sign-in</value></data>
   <data name="Tray_PinClipboard" xml:space="preserve"><value>Pin clipboard</value></data>
   <data name="Tray_ClipboardEmpty" xml:space="preserve"><value>Clipboard is empty</value></data>
+  <data name="Tray_LastCaptureCard" xml:space="preserve"><value>Last capture card</value></data>
+  <data name="Tray_NoLastCapture" xml:space="preserve"><value>No last capture</value></data>
+  <data name="Tray_LastCaptureFailed" xml:space="preserve"><value>Could not open the last capture. Check it in the library.</value></data>
   <data name="Tray_HideAllPins" xml:space="preserve"><value>Hide all pins</value></data>
   <data name="Tray_ShowAllPins" xml:space="preserve"><value>Show all pins</value></data>
   <data name="Tray_ClearClickThrough" xml:space="preserve"><value>Turn off click through on all pins</value></data>
