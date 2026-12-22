@@ -20,16 +20,20 @@ internal sealed class CaptureSourceActions
     private readonly string _textEditorPath;
     private readonly Func<CaptureProvenance, IReadOnlyList<SourceAppWindow>> _openWindows;
     private readonly Action<IntPtr> _bringForward;
+    private readonly Action<string, string> _showPlace;
 
     internal static CaptureSourceActions Default { get; } = new();
 
     internal CaptureSourceActions(Action<ProcessStartInfo>? launch = null, Func<string, bool>? fileExists = null,
         Func<string, bool>? directoryExists = null, Action<string>? copy = null, string? windowsDirectory = null,
-        Func<CaptureProvenance, IReadOnlyList<SourceAppWindow>>? openWindows = null, Action<IntPtr>? bringForward = null)
+        Func<CaptureProvenance, IReadOnlyList<SourceAppWindow>>? openWindows = null, Action<IntPtr>? bringForward = null,
+        Action<string, string>? showPlace = null)
     {
         // An injected launcher stands for the desktop, so the real windows stay untouched unless they are injected too.
         _openWindows = openWindows ?? (launch is null
             ? source => SourceAppWindows.Read(source.AppExecutablePath, source.AppUserModelId) : _ => []);
+        _showPlace = showPlace ?? (launch is null
+            ? static (path, place) => _ = ExcelDocumentPlace.ShowAsync(path, place) : static (_, _) => { });
         _bringForward = bringForward ?? SourceAppWindows.BringForward;
         _launch = launch ?? (start => Process.Start(start)?.Dispose());
         _fileExists = fileExists ?? File.Exists;
@@ -69,8 +73,11 @@ internal sealed class CaptureSourceActions
                 return Launch(SourceDocument.CreateOpenFolderStartInfo(path, _explorerPath, selectFile: false), "Library.Source.OpenFolderFailed");
             if (!FileExists(path)) return UiText.Get("Library.Source.FileMissing");
             // The captured application when it is a known document application; otherwise the safe plan.
-            return Launch(SourceDocument.CreateOpenStartInfo(path, _textEditorPath, _fileExists, source.AppExecutablePath),
+            string failure = Launch(SourceDocument.CreateOpenStartInfo(path, _textEditorPath, _fileExists, source.AppExecutablePath),
                 "Library.Source.OpenFileFailed");
+            // On its own time once the workbook is there; the document is open either way.
+            if (failure.Length == 0 && source.DocumentPlace.Length > 0) _showPlace(path, source.DocumentPlace);
+            return failure;
         });
     }
 

@@ -44,6 +44,25 @@ public sealed class CaptureSourceActionsTests
     }
 
     [Fact]
+    public async Task AWorkbookIsAskedForItsCellsOnlyAfterItWasOpened()
+    {
+        const string path = @"C:\Work\budget.xlsx";
+        var shown = new List<(string, string)>();
+        bool refused = false;
+        var actions = new CaptureSourceActions(_ => { if (refused) throw new Win32Exception(5); }, name => name == path, _ => false,
+            windowsDirectory: @"C:\Windows", showPlace: (file, place) => shown.Add((file, place)));
+        CaptureProvenance source = CaptureProvenance.Create(documentPath: path, documentPlace: "Costs!B4:H30");
+        Assert.Empty(await actions.OpenAsync(source));
+        Assert.Equal([(path, "Costs!B4:H30")], shown);
+
+        Assert.Empty(await actions.OpenAsync(CaptureProvenance.Create(documentPath: path)));
+        Assert.NotEmpty(await actions.OpenAsync(CaptureProvenance.Create(documentPath: @"C:\Work\gone.xlsx", documentPlace: "Costs!B4:H30")));
+        refused = true;
+        Assert.NotEmpty(await actions.OpenAsync(source));
+        Assert.Single(shown);
+    }
+
+    [Fact]
     public async Task MissingDocumentReportsFailureAndOnlyExplicitRecoveryOpensExistingParent()
     {
         using var language = UiText.UseLanguage("ko");

@@ -2245,7 +2245,7 @@ public partial class App : Application
             viewModel = new GalleryViewModel(
                 _galleryController,
                 record => Path.Combine(galleryQueue.GetDirectory(record), CaptureFileNames.Thumbnail),
-                _settings.Queue.ThumbnailLongEdge,
+                () => _settings!.Queue.ThumbnailLongEdge,
                 imageRetentionHours: () => _settings!.Queue.ImageRetentionHours);
             viewModel.ConfigureAsyncThumbnailPathRequests(
                 record => GalleryThumbnailLoader.CreateQueuePathRequest(galleryQueue, record));

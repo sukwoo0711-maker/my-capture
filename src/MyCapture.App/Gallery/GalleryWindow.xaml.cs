@@ -207,6 +207,15 @@ internal sealed partial class GalleryWindow : Window
             is { } shown) RowsList.ScrollIntoView(shown);
     }
 
+    /// <summary>Lays the content out once at its opening size, before the window is ever shown.</summary>
+    internal void PrepareLayout()
+    {
+        if (IsLoaded || Content is not FrameworkElement content) return;
+        var size = new Size(Width, Height);
+        content.Measure(size);
+        content.Arrange(new Rect(size));
+    }
+
     /// <summary>
     /// Shows the window and brings it forward, rebuilding the view from the current queue so a
     /// capture taken while it was hidden appears.

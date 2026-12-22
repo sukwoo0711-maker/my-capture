@@ -18,8 +18,9 @@ namespace MyCapture.Core.Capture;
 /// version, so after an update the path is gone and this ID is what still opens the application.
 /// </param>
 /// <param name="DocumentOrigin">How <paramref name="DocumentPath"/> was found (<see cref="CaptureDocumentOrigin"/>).</param>
+/// <param name="DocumentPlace">Sheet and cells an Excel document showed (<see cref="CaptureDocumentPlace"/>).</param>
 public sealed record CaptureSourceDetails(string AppName = "", string AppPath = "", string DocumentPath = "",
-    string AppUserModelId = "", string DocumentOrigin = "")
+    string AppUserModelId = "", string DocumentOrigin = "", string DocumentPlace = "")
 {
     public static CaptureSourceDetails Empty { get; } = new();
 
@@ -28,7 +29,7 @@ public sealed record CaptureSourceDetails(string AppName = "", string AppPath = 
 
     /// <summary>Validates every field; anything unsafe or unproven becomes empty.</summary>
     public static CaptureSourceDetails Create(string? appName, string? appPath, string? documentPath,
-        string? appUserModelId = null, string? documentOrigin = null)
+        string? appUserModelId = null, string? documentOrigin = null, string? documentPlace = null)
     {
         string document = CaptureSourceText.NormalizeLocalPath(documentPath);
         var details = new CaptureSourceDetails(
@@ -36,7 +37,8 @@ public sealed record CaptureSourceDetails(string AppName = "", string AppPath = 
             CaptureSourceText.NormalizeLocalPath(appPath),
             document,
             CaptureSourceText.NormalizeAppUserModelId(appUserModelId),
-            document.Length == 0 ? string.Empty : CaptureDocumentOrigin.Normalize(documentOrigin));
+            document.Length == 0 ? string.Empty : CaptureDocumentOrigin.Normalize(documentOrigin),
+            document.Length == 0 ? string.Empty : CaptureDocumentPlace.Normalize(documentPlace));
         return details.IsEmpty ? Empty : details;
     }
 

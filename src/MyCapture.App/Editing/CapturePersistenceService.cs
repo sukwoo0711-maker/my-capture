@@ -236,7 +236,8 @@ internal sealed class CapturePersistenceService
         MyCapture.Core.Capture.CaptureSourceDetails details = sourceDetails is null
             ? MyCapture.Core.Capture.CaptureSourceDetails.Empty
             : MyCapture.Core.Capture.CaptureSourceDetails.Create(sourceDetails.AppName, sourceDetails.AppPath,
-                sourceDetails.DocumentPath, sourceDetails.AppUserModelId, sourceDetails.DocumentOrigin);
+                sourceDetails.DocumentPath, sourceDetails.AppUserModelId, sourceDetails.DocumentOrigin,
+                sourceDetails.DocumentPlace);
         if (url.Length == 0 && details.IsEmpty) return false;
 
         // An original still being written, or an editor save in flight, finishes first.
