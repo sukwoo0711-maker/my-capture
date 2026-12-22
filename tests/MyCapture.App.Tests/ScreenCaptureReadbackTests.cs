@@ -30,6 +30,30 @@ public sealed class ScreenCaptureReadbackTests
         Assert.Equal(expected, actual);
     });
 
+    [Fact]
+    public void Crop_OfTheWholeFrame_IsTheFramesOwnPicture_AndAPartIsACopy() => StaTestHost.Run(() =>
+    {
+        byte[] pixels = Enumerable.Range(0, 8 * 6 * 4).Select(i => (byte)i).ToArray();
+        BitmapSource picture = BitmapSource.Create(8, 6, 96, 96, PixelFormats.Bgr32, null, pixels, 32);
+        picture.Freeze();
+        var frame = new FrozenFrame(picture, new RectD(-100, 50, 8, 6), null, 0);
+        Assert.Same(picture, ScreenCaptureEngine.Crop(frame, new RectD(0, 0, 8, 6)));
+        Assert.Same(picture, ScreenCaptureEngine.Crop(frame, new RectD(-3, -3, 40, 40)));
+        foreach (RectD part in new RectD[] { new(0, 0, 8, 5), new(0, 0, 7, 6), new(1, 0, 7, 6) })
+        {
+            BitmapSource crop = ScreenCaptureEngine.Crop(frame, part);
+            Assert.NotSame(picture, crop);
+            Assert.False(crop is CroppedBitmap);
+            Assert.Equal((part.Width, part.Height), (crop.PixelWidth, crop.PixelHeight));
+        }
+
+        // A picture that something could still draw on is never handed out.
+        var live = new WriteableBitmap(8, 6, 96, 96, PixelFormats.Bgr32, null);
+        BitmapSource copy = ScreenCaptureEngine.Crop(new FrozenFrame(live, new RectD(0, 0, 8, 6), null, 0), new RectD(0, 0, 8, 6));
+        Assert.NotSame(live, copy);
+        Assert.True(copy.IsFrozen);
+    });
+
     [Theory]
     [InlineData(1, 1)]
     [InlineData(3, 5)]

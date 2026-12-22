@@ -887,6 +887,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             overlay.ArmedDelaySeconds = presentation.DelaySeconds;
             if (presentation.Mode == CaptureSelectorMode.Scroll) overlay.SelectMode(CaptureSelectorMode.Scroll);
             overlay.SelectionCompleted += OnOverlaySelectionCompleted;
+            overlay.SelectionFailed = OnSelectionFailed;
             overlay.CanSwitchToRecording = CanSwitchToRecording;
             overlay.ActionRequested += OnOverlayActionRequested;
             overlay.ContentRendered += OnFirstRendered;
@@ -950,6 +951,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
         native.ReadPasteToScreenHotkey = ReadPasteToScreenHotkey;
         native.PinSelectionAvailable = _editorScreenCapture is null && _activeEditor is null;
         native.SelectionCompleted += OnOverlaySelectionCompleted;
+        native.SelectionFailed = OnSelectionFailed;
         native.InputReady += OnNativeInputReady;
         native.CanSwitchToRecording = CanSwitchToRecording;
         native.ActionRequested += OnOverlayActionRequested;
@@ -1237,6 +1239,13 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
 
         LastTransitionForTest = AnnounceSelectionAndOpenEditorAsync(e);
         await LastTransitionForTest;
+    }
+
+    /// <summary>The selector has left the screen without a picture; the shell says so.</summary>
+    private void OnSelectionFailed(Exception error)
+    {
+        _log.LogError(error, "Could not cut the selected region from the captured frame");
+        TransitionFailed?.Invoke(error);
     }
 
     private void VerifyDispatcherAccess() => _dispatcher.VerifyAccess();

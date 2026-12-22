@@ -583,6 +583,10 @@ public sealed class ScreenCaptureEngine
         int w = Math.Max(1, (int)clamped.Width);
         int h = Math.Max(1, (int)clamped.Height);
 
+        // The whole frame is already one picture of exactly these pixels.
+        if (w == frame.PixelWidth && h == frame.PixelHeight && frame.Bitmap is CachedBitmap { IsFrozen: true })
+            return frame.Bitmap;
+
         var cropped = new CroppedBitmap(frame.Bitmap, new Int32Rect(x, y, w, h));
         // CroppedBitmap retains its Source, including every unselected desktop pixel.
         // Materialize only the selection so a small pin cannot keep an entire desktop alive.

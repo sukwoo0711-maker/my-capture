@@ -1012,7 +1012,7 @@ public partial class App : Application
         }
 
         _tray?.SetState(TrayIconState.Capturing);
-        await CompleteAdvancedCaptureAsync(_advancedCapture.CaptureFullScreen, UiText.Get("Text_254C836B9ED2"));
+        await CompleteAdvancedCaptureAsync(_advancedCapture.CaptureFullScreenAsync, UiText.Get("Text_254C836B9ED2"));
     }
 
     /// <summary>
@@ -1027,7 +1027,7 @@ public partial class App : Application
         }
 
         _tray?.SetState(TrayIconState.Capturing);
-        await CompleteAdvancedCaptureAsync(_advancedCapture.CaptureWindow, UiText.Get("Text_36458FABBDBB"));
+        await CompleteAdvancedCaptureAsync(_advancedCapture.CaptureWindowAsync, UiText.Get("Text_36458FABBDBB"));
     }
 
     /// <summary>
@@ -1042,7 +1042,7 @@ public partial class App : Application
         }
 
         _tray?.SetState(TrayIconState.Capturing);
-        await CompleteAdvancedCaptureAsync(_advancedCapture.RepeatLastRegion, UiText.Get("Text_92E815063265"));
+        await CompleteAdvancedCaptureAsync(_advancedCapture.RepeatLastRegionAsync, UiText.Get("Text_92E815063265"));
     }
 
     /// <summary>
@@ -1284,13 +1284,15 @@ public partial class App : Application
         if (_settings?.General.PlayCaptureSound == true) CaptureShutterSound.Prepare();
     }
 
-    private async Task CompleteAdvancedCaptureAsync(Func<CaptureOutcome> capture, string mode)
+    private async Task CompleteAdvancedCaptureAsync(Func<Task<CaptureOutcome>> capture, string mode)
     {
         _preparingAdvancedCapture = true;
         try
         {
             if (_overlay is not null) await _overlay.WaitForPresentationDismissalAsync();
-            if (!Dispatcher.HasShutdownStarted) ReportOutcome(capture(), mode);
+            if (Dispatcher.HasShutdownStarted) return;
+            CaptureOutcome outcome = await capture();
+            if (!Dispatcher.HasShutdownStarted) ReportOutcome(outcome, mode);
         }
         catch (Exception ex)
         {

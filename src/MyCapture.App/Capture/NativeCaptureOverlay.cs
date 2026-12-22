@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MyCapture.App.Diagnostics;
 using MyCapture.App.Themes;
@@ -109,6 +110,11 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
     /// <summary>Recording needs geometry only; it must not allocate a cropped screenshot.</summary>
     internal Action<RectD>? GeometrySelectionCompleted { get; set; }
     internal event Action<Exception>? Failed;
+    /// <summary>
+    /// Told when the confirmed region could not be cut from the frame. The selector has left the screen by
+    /// then, so only its owner can tell the user. Without an owner the error is thrown.
+    /// </summary>
+    internal Action<Exception>? SelectionFailed { get; set; }
     /// <summary>
     /// Told once per selector that chrome following the pointer missed its bounds. The selection goes on;
     /// the owner writes it to the log, the only trace such a miss leaves.
@@ -537,18 +543,27 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 geometryCompleted(new RectD(_bounds.Left + region.Left, _bounds.Top + region.Top, region.Width, region.Height));
                 return;
             }
-            var crop = freeform is null ? ScreenCaptureEngine.Crop(frame, region) : FreeformCapture.Crop(frame, freeform);
             var screen = new RectD(_bounds.Left + region.Left, _bounds.Top + region.Top, region.Width, region.Height);
             IReadOnlyList<WindowCandidate> windows = _sourceDetails is { IsCompletedSuccessfully: true } complete ? complete.Result : SourceWindows;
             CaptureSelectionSource source = CaptureOverlayWindow.ResolveSelectionSource(windows, screen, _selectedWindow, wholeMonitor);
             Task<CaptureSelectionSource>? pending = !TextCaptureMode && _sourceDetails is { IsCompleted: false } task
                 ? ResolvePending(task, screen, _selectedWindow, wholeMonitor) : null;
+            CaptureClickTarget? clicked = CaptureClickTarget.From(SourceWindows, screen, _selectedWindow, wholeMonitor);
+            // The screen answers before the pixels are cut: a whole monitor is tens of megabytes to copy,
+            // and the frozen frame reads the same without the selector over the desktop.
             Hide();
+            BitmapSource crop;
+            try { crop = freeform is null ? ScreenCaptureEngine.Crop(frame, region) : FreeformCapture.Crop(frame, freeform); }
+            catch (Exception error) when (SelectionFailed is { } failed)
+            {
+                failed(error);
+                return;
+            }
             SelectionCompleted?.Invoke(this, new CaptureSelectionCompletedEventArgs(frame, region, crop, source.Title,
                 recordForRepeat: freeform is null, sourcePageUrl: source.PageUrl) { SourceDetails = source.Details, PendingSource = pending, TextCapture = TextCaptureMode,
                     PinRequested = pinRequested, Freeform = freeform,
                     DelaySeconds = TextCaptureMode || pinRequested ? 0 : DelaySeconds,
-                    Clicked = CaptureClickTarget.From(SourceWindows, screen, _selectedWindow, wholeMonitor) });
+                    Clicked = clicked });
         }
         finally { Close(); }
     }
