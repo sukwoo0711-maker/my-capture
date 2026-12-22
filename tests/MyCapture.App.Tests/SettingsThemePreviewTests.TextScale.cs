@@ -214,10 +214,13 @@ public sealed partial class SettingsThemePreviewTests
 
             void Check(Window window, string name)
             {
+                // Below the smallest size of the window's own scale, a text kept a size that does not follow it.
+                double smallest = TypeScale.Micro * window.FontSize / TypeScale.Body;
                 foreach (TextBlock text in Descendants(window).OfType<TextBlock>().Where(text => text.IsVisible && text.Text.Length > 0))
                 {
                     texts++;
                     if (CutBy(text) is { } element) cut.Add($"{name}: \"{text.Text}\" by {element.GetType().Name} {element.Name}");
+                    if (text.FontSize < smallest - 0.01) cut.Add($"{name}: \"{text.Text}\" stays at {text.FontSize:0.#}");
                 }
 
                 SaveEvidence(window, $"text-size-{name}.png");
