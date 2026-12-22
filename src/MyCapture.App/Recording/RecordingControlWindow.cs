@@ -96,7 +96,7 @@ internal sealed partial class RecordingControlWindow : Window
     private static readonly Geometry StopGlyph = Frozen(new RectangleGeometry(new Rect(4.5, 4.5, 11, 11), 1.5, 1.5));
     private static readonly Geometry PauseGlyph = Geometry.Parse("M5,4 L8.5,4 L8.5,16 L5,16 Z M11.5,4 L15,4 L15,16 L11.5,16 Z");
     private static readonly Geometry ResumeGlyph = Geometry.Parse("M6,3.75 L16,10 L6,16.25 Z");
-    private static readonly Geometry MoreGlyph = Geometry.Parse("M5,9 A1,1 0 1 0 4.99,9 M10,9 A1,1 0 1 0 9.99,9 M15,9 A1,1 0 1 0 14.99,9");
+    private static readonly Geometry MoreGlyph = Geometry.Parse("M5,9 A1,1 0 1 1 4.99,9 M10,9 A1,1 0 1 1 9.99,9 M15,9 A1,1 0 1 1 14.99,9");
     private static readonly Geometry CheckGlyph = Geometry.Parse("M3.75,10.25 L8.15,14.65 L16.25,5.35");
 
     private static Geometry Frozen(Geometry geometry)

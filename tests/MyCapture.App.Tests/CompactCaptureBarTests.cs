@@ -75,7 +75,8 @@ public sealed class CompactCaptureBarTests
             Assert.Equal("Recording.Live", ResourceKey(indicator, SymbolIcon.FillProperty));
             foreach (Button button in new[] { window.PauseButtonForTest, window.PrimaryButtonForTest, window.MoreButtonForTest })
             {
-                Assert.IsType<SymbolIcon>(SurfaceShortcutHintTests.PrimaryContent(button));
+                Rect glyph = Assert.IsType<SymbolIcon>(SurfaceShortcutHintTests.PrimaryContent(button)).Data!.Bounds;
+                Assert.Equal(10, (glyph.Top + glyph.Bottom) / 2, 1); // every symbol sits on the middle of its 20x20 grid
                 double requestedWidth = ReferenceEquals(button, window.PauseButtonForTest) ? pauseWidth : 36;
                 Assert.Equal(requestedWidth, button.Width);
                 Assert.Equal(RoundedWidth(button, requestedWidth), button.ActualWidth);

@@ -3331,7 +3331,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Recording_Free" xml:space="preserve"><value>자유</value></data>
   <data name="Recording_Fixed720" xml:space="preserve"><value>1280 × 720</value></data>
   <data name="Recording_Fixed1080" xml:space="preserve"><value>1920 × 1080</value></data>
-  <data name="Ocr_Accuracy" xml:space="preserve"><value>인식 정확도</value></data>
+  <data name="Ocr_Accuracy" xml:space="preserve"><value>인식 품질</value></data>
   <data name="Ocr_QualityFast" xml:space="preserve"><value>빠름</value></data>
   <data name="Ocr_QualityBalanced" xml:space="preserve"><value>보통</value></data>
   <data name="Ocr_QualityAccurate" xml:space="preserve"><value>정확</value></data>
@@ -3351,7 +3351,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Ocr_CancelRecognition" xml:space="preserve"><value>인식 취소</value></data>
   <data name="Ocr_DismissAccuracy" xml:space="preserve"><value>안내 닫기</value></data>
   <data name="Ocr_ReplaceEditedText" xml:space="preserve"><value>수정한 텍스트를 새 인식 결과로 바꾸시겠습니까?</value></data>
-  <data name="Ocr_AccuracySaveFailed" xml:space="preserve"><value>인식 정확도를 저장하지 못했습니다.</value></data>
+  <data name="Ocr_AccuracySaveFailed" xml:space="preserve"><value>인식 품질을 저장하지 못했습니다.</value></data>
   <data name="Ocr_ExportText" xml:space="preserve"><value>텍스트 내보내기</value></data>
   <data name="Ocr_Pin" xml:space="preserve"><value>핀으로 띄우기</value></data>
   <data name="Ocr_Pinned" xml:space="preserve"><value>핀으로 띄웠습니다.</value></data>

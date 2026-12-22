@@ -411,7 +411,7 @@ internal sealed partial class GalleryWindow
             {
                 int moved = await _queue.MoveCapturesAsync(ids, destination);
                 KoreanWordWrap.Show(LibraryActionStatus, UiText.Format("Folder410.MoveDone", moved)
-                    + (destination is null ? " " + UiText.Get("Folder410.RetentionRestarted") : string.Empty));
+                    + (destination is null ? " · " + UiText.Get("Folder410.RetentionRestarted") : string.Empty));
             });
             dialog.Owner = this;
             if (dialog.ShowDialog() == true) RaiseCaptureChanged();
@@ -878,7 +878,7 @@ internal sealed partial class GalleryWindow
                 int moved = await _queue.MoveCapturesAsync(payload.Captures, target.FolderId);
                 KoreanWordWrap.Show(LibraryActionStatus, target.FolderId is { } folderId && _queue.FindFolder(folderId) is { } folder
                     ? UiText.Format("LibraryUx_MovedTo", folder.Name, moved)
-                    : UiText.Format("Folder410.MoveDone", moved) + " " + UiText.Get("Folder410.RetentionRestarted"));
+                    : UiText.Format("Folder410.MoveDone", moved) + " · " + UiText.Get("Folder410.RetentionRestarted"));
             }
             RaiseCaptureChanged();
         }

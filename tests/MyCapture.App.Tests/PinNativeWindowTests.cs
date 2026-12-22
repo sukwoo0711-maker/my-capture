@@ -20,6 +20,11 @@ public sealed class PinNativeWindowTests
         Assert.Equal(0, NativePinWindow.LiveWindowCount);
         Assert.Equal(0, NativePinWindow.LiveDibCount);
         Assert.Equal(0, NativePinWindow.LiveDcCount);
+        // The count covers the whole process: release what earlier tests left for the finalizer,
+        // or it falls while this pin is open.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
         using Process process = Process.GetCurrentProcess();
         uint before = GetGuiResources(process.Handle, 0);
         IntPtr handle;

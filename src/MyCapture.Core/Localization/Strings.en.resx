@@ -3331,7 +3331,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Recording_Free" xml:space="preserve"><value>Free</value></data>
   <data name="Recording_Fixed720" xml:space="preserve"><value>1280 × 720</value></data>
   <data name="Recording_Fixed1080" xml:space="preserve"><value>1920 × 1080</value></data>
-  <data name="Ocr_Accuracy" xml:space="preserve"><value>Recognition accuracy</value></data>
+  <data name="Ocr_Accuracy" xml:space="preserve"><value>Recognition quality</value></data>
   <data name="Ocr_QualityFast" xml:space="preserve"><value>Fast</value></data>
   <data name="Ocr_QualityBalanced" xml:space="preserve"><value>Normal</value></data>
   <data name="Ocr_QualityAccurate" xml:space="preserve"><value>Accurate</value></data>
@@ -3351,7 +3351,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Ocr_CancelRecognition" xml:space="preserve"><value>Cancel recognition</value></data>
   <data name="Ocr_DismissAccuracy" xml:space="preserve"><value>Dismiss</value></data>
   <data name="Ocr_ReplaceEditedText" xml:space="preserve"><value>Replace your edited text with the new recognition result?</value></data>
-  <data name="Ocr_AccuracySaveFailed" xml:space="preserve"><value>Could not save recognition accuracy.</value></data>
+  <data name="Ocr_AccuracySaveFailed" xml:space="preserve"><value>Could not save the recognition quality.</value></data>
   <data name="Ocr_ExportText" xml:space="preserve"><value>Export text</value></data>
   <data name="Ocr_Pin" xml:space="preserve"><value>Pin</value></data>
   <data name="Ocr_Pinned" xml:space="preserve"><value>Pinned.</value></data>
