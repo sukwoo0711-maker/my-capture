@@ -175,9 +175,9 @@ internal sealed class VideoExportDialog : Window
         AutomationProperties.SetName(advanced, UiText.Get("MediaExport_Advanced"));
         _mp4.Children.Add(advanced);
 
-        foreach (GifExportQuality quality in GifSharePolicy.Presets)
+        foreach (GifExportQuality quality in GifExportQuality.LargerSizes(recording.Width, recording.Height).Concat(GifSharePolicy.Presets))
             _quality.Items.Add(new OptionItem(QualityText(quality), quality) { SelectionText = QualitySelectionText(quality) });
-        _quality.SelectedIndex = 0;
+        QualityIndex = 0;
         _quality.ToolTip = UiText.Get("MediaExport_GifLimits");
         foreach (double speed in GifSharePolicy.Speeds)
             _speed.Items.Add(new OptionItem(SpeedText(speed), speed));
@@ -545,7 +545,7 @@ internal sealed class VideoExportDialog : Window
         return new ComboBox { MinHeight = 36, ItemTemplate = new DataTemplate { VisualTree = text } };
     }
 
-    private static string QualityText(GifExportQuality quality) => UiText.Get(
+    private static string QualityText(GifExportQuality quality) => quality.LongEdge > AnimatedGifExporter.PresetLongEdge ? quality.Label : UiText.Get(
         quality == GifExportQuality.Standard ? "Text_A492D3026996"
         : quality == GifSharePolicy.SharpLowRate ? "GifPreview_PresetSharpLowRate"
         : quality == GifExportQuality.Compact ? "Text_21281475C002"
@@ -560,7 +560,7 @@ internal sealed class VideoExportDialog : Window
     /// </summary>
     private string RecommendationReasonKey(GifExportQuality recommended)
     {
-        bool fullSize = recommended.LongEdge >= AnimatedGifExporter.MaximumLongEdge;
+        bool fullSize = recommended.LongEdge >= Math.Max(SelectedQuality.LongEdge, AnimatedGifExporter.PresetLongEdge);
         bool fullRate = recommended.FramesPerSecond >= AnimatedGifExporter.FramesPerSecond;
         return (fullSize, fullRate) switch
         {
@@ -691,10 +691,11 @@ internal sealed class VideoExportDialog : Window
 
     internal GifRecommendation? Recommendation => _recommendation;
 
+    /// <summary>Index into <see cref="GifSharePolicy.Presets"/>; negative for a size above them.</summary>
     internal int QualityIndex
     {
-        get => _quality.SelectedIndex;
-        set => _quality.SelectedIndex = value;
+        get => _quality.SelectedIndex - (_quality.Items.Count - GifSharePolicy.Presets.Count);
+        set => _quality.SelectedIndex = value + (_quality.Items.Count - GifSharePolicy.Presets.Count);
     }
 
     internal int ShareTargetIndex
@@ -783,7 +784,8 @@ internal sealed class VideoExportDialog : Window
             UpdateGuidance();
 
             // Estimate-only start and end segments refine the size once the preview is visible.
-            foreach (GifSampleWindow segment in GifPreviewSampling.PlanRefinement(_document, window))
+            double centre = quality.LongEdge > AnimatedGifExporter.PresetLongEdge ? GifPreviewSampling.MinimumSourceMs : 0;
+            foreach (GifSampleWindow segment in GifPreviewSampling.PlanRefinement(_document, window, centre))
             {
                 VideoEditDocument segmentDocument = GifPreviewSampling.CreateSampleDocument(_document, segment);
                 GifSegmentSize segmentSize = await StaThreadTask.RunAsync(
@@ -1014,6 +1016,9 @@ internal sealed class VideoExportDialog : Window
                 GifSizeEstimate current = GifSharePolicy.EstimateFor(quality, span, _recording.Width, _recording.Height, _measurements);
                 if (shareTarget.Bytes is long target && current.HighBytes > target)
                     detail.Add(UiText.Format("GifPreview_AdviceCurrentOver", FormatRange(current), limit));
+                (int width, int height) = AnimatedGifExporter.FitWithin(_recording.Width, _recording.Height, quality.LongEdge);
+                if (shareTarget.MaximumCanvas is { } canvas && !shareTarget.Takes(width, height))
+                    detail.Add(UiText.Format("GifPreview_AdviceCurrentCanvas", canvas.Width, canvas.Height));
                 break;
         }
 
@@ -1062,7 +1067,7 @@ internal sealed class VideoExportDialog : Window
         GifShareTarget target = SelectedShareTarget;
         double rate = _measurements.Keys.Append(quality).Append(GifExportQuality.Standard)
             .Max(preset => GifExportQuality.EffectiveFrameRate(preset.FramesPerSecond, _recording.Fps, speed));
-        (int largestWidth, int largestHeight) = AnimatedGifExporter.FitWithin(_recording.Width, _recording.Height, AnimatedGifExporter.MaximumLongEdge);
+        (int largestWidth, int largestHeight) = AnimatedGifExporter.FitWithin(_recording.Width, _recording.Height, AnimatedGifExporter.PresetLongEdge);
         double most = MostGifBytes(GifPreviewSampling.EstimateFrameCount(span, rate, layers, speed), largestWidth, largestHeight);
         string largest = WidestSize(target.Bytes is long cap ? Math.Min(cap, most) : most);
         string range = UiText.Format("GifPreview_SizeRange", largest, largest);
@@ -1220,8 +1225,10 @@ internal sealed class VideoExportDialog : Window
         _cancellation = cancellation;
         SetWorking(true);
         var stopwatch = Stopwatch.StartNew();
-        var progress = new Progress<VideoFrameRenderProgress>(p => ShowProgress(p, stopwatch, cancellation));
+        var progress = new ExportProgressTracker(
+            new Progress<ExportProgress>(p => ShowProgress(p, cancellation)), () => stopwatch.Elapsed);
         string? temporary = null;
+        string? candidateFile = null;
         try
         {
             string full = Path.GetFullPath(destination);
@@ -1232,6 +1239,7 @@ internal sealed class VideoExportDialog : Window
                 throw UserFacingError.Mark(new IOException(UiText.Format("MediaExport_Extension", extension)));
             string folder = Path.GetDirectoryName(full) ?? throw new IOException("Missing export directory.");
             temporary = Path.Combine(folder, ".export-" + Guid.NewGuid().ToString("N") + extension);
+            candidateFile = Path.Combine(folder, ".export-" + Guid.NewGuid().ToString("N") + extension);
             // The encoder needs the decoder to itself; a pending sample or preview yields first.
             _sampleTimer.Stop();
             _sampleCancellation?.Cancel();
@@ -1246,6 +1254,11 @@ internal sealed class VideoExportDialog : Window
             cancellation.Token.ThrowIfCancellationRequested();
             (double trimIn, double trimOut) = KeptRange;
             string temp = temporary;
+            string candidateTemp = candidateFile;
+            bool stagedOver = staged is not null && shareLimit is long most && staged.ResultBytes > GifShareFit.UpperLimit(most);
+            double expectedEncodes = shareLimit is not long share || staged is not null ? 1
+                : GifShareFit.ExpectedEncodes(_measurements.Count == 0 ? null
+                    : GifSharePolicy.EstimateFor(quality, SpanMs, _recording.Width, _recording.Height, _measurements), share);
             bool copies = !gif && SourceVideoCopy.Applies(_document, target);
             int bitrate = gif ? 0 : BitrateFor(target);
             List<TimedTextOverlay> overlays = _document.TextOverlays;
@@ -1254,10 +1267,15 @@ internal sealed class VideoExportDialog : Window
             long savedBytes = await StaThreadTask.RunAsync(() =>
             {
                 token.ThrowIfCancellationRequested();
+                progress.Begin(expectedEncodes, fitting: false);
                 if (staged is not null)
                 {
-                    File.Copy(staged.ResultPath, temp);
-                    ((IProgress<VideoFrameRenderProgress>)progress).Report(new VideoFrameRenderProgress(1, 1, trimOut));
+                    // One over the limit is not worth copying; its size is where the search starts.
+                    if (!stagedOver)
+                    {
+                        File.Copy(staged.ResultPath, temp);
+                        progress.Report(new VideoFrameRenderProgress(1, 1, trimOut));
+                    }
                 }
                 else if (gif)
                 {
@@ -1278,25 +1296,27 @@ internal sealed class VideoExportDialog : Window
 
                 token.ThrowIfCancellationRequested();
                 var file = new FileInfo(temp);
-                if (!file.Exists || file.Length <= 0) throw new IOException("The video encoder produced no output.");
+                if (!stagedOver && (!file.Exists || file.Length <= 0)) throw new IOException("The video encoder produced no output.");
                 if (shareLimit is long limit)
                 {
                     // The recommendation only estimates; the file itself is held under the limit.
-                    GifExportQuality exported = quality;
+                    int encodes = 1;
                     long Encode(GifExportQuality candidate)
                     {
                         token.ThrowIfCancellationRequested();
-                        File.Delete(temp);
-                        _gifSession.Export(temp, candidate, speed, progress, token);
-                        exported = candidate;
-                        return new FileInfo(temp).Length;
+                        progress.Begin(GifShareFit.ExpectedEncodes(encodes++), fitting: true);
+                        _gifSession.Export(candidateTemp, candidate, speed, progress, token);
+                        long bytes = new FileInfo(candidateTemp).Length;
+                        // Keep what fits: the search goes on with larger ones only, so the last is the result.
+                        if (bytes <= GifShareFit.UpperLimit(limit)) File.Move(candidateTemp, temp, overwrite: true);
+                        else File.Delete(candidateTemp);
+                        return bytes;
                     }
 
-                    GifShareFitResult fit = GifShareFit.Fit(quality, file.Length, limit, Encode);
+                    GifShareFitResult fit = GifShareFit.Fit(quality, staged?.ResultBytes ?? file.Length, limit, Encode,
+                        Math.Max(_recording.Width, _recording.Height));
                     if (!fit.Fits)
                         throw UserFacingError.Mark(new IOException(UiText.Format("GifExport_ShareLimitUnmet", FormatSize(limit), FormatSize(fit.Bytes))));
-                    // The last probe was not the best fit; the frame cache makes this one cheap.
-                    if (!ReferenceEquals(exported, fit.Quality)) Encode(fit.Quality);
                     if (!ReferenceEquals(fit.Quality, quality)) adjusted = fit.Quality;
                     file.Refresh();
                 }
@@ -1333,6 +1353,7 @@ internal sealed class VideoExportDialog : Window
         finally
         {
             if (temporary is not null) TryDelete(temporary);
+            if (candidateFile is not null) TryDelete(candidateFile);
             _cancellation = null;
             SetWorking(false);
             if (_closeRequested) Close();
@@ -1353,13 +1374,14 @@ internal sealed class VideoExportDialog : Window
         catch (UnauthorizedAccessException) { }
     }
 
-    private void ShowProgress(VideoFrameRenderProgress progress, Stopwatch stopwatch, CancellationTokenSource cancellation)
+    private void ShowProgress(ExportProgress progress, CancellationTokenSource cancellation)
     {
         if (_closed || !_working || !ReferenceEquals(_cancellation, cancellation)) return;
-        int total = Math.Max(1, progress.TotalFrames);
-        int completed = Math.Clamp(progress.CompletedFrames, 0, total);
-        _progressRow.Report(progress, stopwatch.Elapsed);
-        ShowStatus(UiText.Format("MediaExport_Progress", UiText.Get("MediaExport_Exporting"), completed, total));
+        _progressRow.Report(progress.Fraction, progress.RemainingSeconds);
+        // The frames of one of several encodes say nothing about the export, and start over with each.
+        ShowStatus(progress.Fitting
+            ? UiText.Get("GifExport_Fitting")
+            : UiText.Format("MediaExport_Progress", UiText.Get("MediaExport_Exporting"), progress.CompletedFrames, progress.TotalFrames));
     }
 
     internal string RemainingText => _progressRow.RemainingText;

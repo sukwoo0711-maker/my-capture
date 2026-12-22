@@ -90,12 +90,21 @@ internal sealed class MediaExportProgressRow : Grid
     {
         int total = Math.Max(1, progress.TotalFrames);
         int completed = Math.Clamp(progress.CompletedFrames, 0, total);
-        double fraction = (double)completed / total;
+        Report((double)completed / total, completed >= 5 && elapsed.TotalSeconds >= 0.4
+            ? elapsed.TotalSeconds / completed * (total - completed)
+            : null);
         _bar.IsIndeterminate = progress.TotalFrames <= 0;
+    }
+
+    /// <param name="fraction">Share of the whole operation that is done.</param>
+    /// <param name="remainingSeconds">What the rest of it takes, or null while that is not known.</param>
+    internal void Report(double fraction, double? remainingSeconds)
+    {
+        _bar.IsIndeterminate = false;
         _bar.Value = fraction * 100;
         _percent.Text = UiText.Format("MediaExport_Percent", (int)(fraction * 100));
-        _remaining.Text = completed >= 5 && completed < total && elapsed.TotalSeconds >= 0.4
-            ? UiText.Format("MediaExport_Remaining", Math.Max(1, Math.Ceiling(elapsed.TotalSeconds / completed * (total - completed))))
+        _remaining.Text = remainingSeconds is > 0
+            ? UiText.Format("MediaExport_Remaining", Math.Max(1, Math.Ceiling(remainingSeconds.Value)))
             : string.Empty;
     }
 

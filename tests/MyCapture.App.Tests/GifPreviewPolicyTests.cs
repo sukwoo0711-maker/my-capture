@@ -300,6 +300,34 @@ public sealed class GifPreviewPolicyTests
         Assert.Equal(70_000, tooLong.MaximumGifSourceMs);
     }
 
+    /// <summary>A larger size is only ever the user's own choice: kept while it fits, never advised.</summary>
+    [Fact]
+    public void Recommend_KeepsALargerSizeChosenByHandWhileItFitsAndNeverSuggestsOne()
+    {
+        GifExportQuality original = GifExportQuality.LargerSizes(1920, 1080)[0];
+        var measurements = new Dictionary<GifExportQuality, GifPresetMeasurement> { [original] = new(original, 3_000_000, 3_000, 0.5) };
+        GifRecommendation Advise(GifExportQuality current, double spanMs, int target = GifSharePolicy.DefaultTargetIndex) => GifSharePolicy.Recommend(
+            spanMs, 1920, 1080, measurements, current, 1, GifSharePolicy.Targets[target], 0.01);
+
+        GifRecommendation fits = Advise(original, spanMs: 6_000);
+        Assert.Equal((GifRecommendationKind.CurrentFits, original), (fits.Kind, fits.Quality));
+
+        GifRecommendation tooBig = Advise(original, spanMs: 20_000);
+        Assert.Equal(GifRecommendationKind.SwitchPreset, tooBig.Kind);
+        Assert.Contains(tooBig.Quality, GifSharePolicy.Presets);
+
+        // X takes 1280 x 1080 at most; the same file is refused there at any weight.
+        GifRecommendation refused = Advise(original, spanMs: 3_000, target: 2);
+        Assert.Equal((GifRecommendationKind.SwitchPreset, GifExportQuality.Standard), (refused.Kind, refused.Quality));
+
+        Assert.Equal(GifExportQuality.Standard, Advise(GifExportQuality.Standard, spanMs: 3_000).Quality);
+        Assert.All(GifSharePolicy.Targets, target => Assert.All(GifSharePolicy.Presets, preset =>
+        {
+            (int width, int height) = AnimatedGifExporter.FitWithin(1080, 1920, preset.LongEdge);
+            Assert.True(target.Takes(width, height) && target.Takes(height, width));
+        }));
+    }
+
     [Fact]
     public void Recommend_WithoutASizeLimitPicksTheSharpestPresetUnderTheSafetyFrameLimit()
     {
