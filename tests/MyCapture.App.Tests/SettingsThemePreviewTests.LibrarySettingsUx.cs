@@ -134,7 +134,7 @@ public sealed partial class SettingsThemePreviewTests
             var installed = (FontChoice)fonts.Items[1];
             fonts.SelectedItem = installed;
             Assert.Equal(installed.Value, Draft(window).FontFamily);
-            Assert.Equal("35", ((TextBox)window.FindName("HighlighterOpacityBox")).Text);
+            Assert.Equal("43", ((TextBox)window.FindName("HighlighterOpacityBox")).Text);
 
             // About keeps updates, help, support and privacy; backup now belongs to storage.
             tabs.SelectedItem = window.FindName("UpdateTab");

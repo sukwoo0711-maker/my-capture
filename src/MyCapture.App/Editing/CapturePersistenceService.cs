@@ -793,6 +793,25 @@ internal sealed class CapturePersistenceService
         }
     }
 
+    internal async Task<BitmapSource?> ReadCurrentRenderAsync(CaptureRecord record, long revision, BitmapSource? unchangedBase)
+    {
+        await WaitForSourceBackfillAsync(record.Id);
+        if (!_busyRecords.TryAdd(record.Id, 0))
+            throw new InvalidOperationException($"Capture {record.Id} is already being finalized.");
+        try
+        {
+            await RecoverRecordTransactionsAsync(record);
+            await ThrowIfPendingTransactionRemainsAsync(record);
+            EnsureExpectedGeneration(record, revision);
+            if (unchangedBase is not null) return unchangedBase;
+            string path = _queue.GetFilePath(record, CaptureFileNames.Rendered);
+            var image = await StaThreadTask.RunAsync(() => ImageCodec.TryLoad(path), "MyCapture saved render");
+            EnsureExpectedGeneration(record, revision);
+            return image;
+        }
+        finally { _busyRecords.TryRemove(record.Id, out _); }
+    }
+
     private void EnsureExpectedGeneration(CaptureRecord record, long? expectedContentRevision)
     {
         CaptureRecord? current = _queue.Find(record.Id);

@@ -22,6 +22,39 @@ namespace MyCapture.App.Tests;
 
 public sealed class CapturePngTests(ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnchangedDoneCopiesWithoutRewritingUnlessTheTitleChanged(bool showTitle) => StaTestHost.Run(() =>
+    {
+        using var fixture = new Fixture();
+        var image = Image(32, 800, 320, opaqueScreen: true);
+        var record = CapturePersistenceService.CreatePendingRecord(image, 1, "Editor window", "");
+        fixture.Persistence.PersistPendingOriginalAsync(record, image).GetAwaiter().GetResult();
+        using var session = fixture.Commit.BeginEditSession(record);
+        record.OcrText = "preserved";
+        long generation = record.ContentRevision;
+        var path = fixture.Queue.GetFilePath(record, CaptureFileNames.Rendered);
+        var stamp = File.GetLastWriteTimeUtc(path);
+        var bounds = new RectD(0, 0, 800, 320);
+        var result = new AnnotationEditingResult(new AnnotationSourceMetadata(bounds, null, 0), bounds, image,
+            AnnotationDocument.CreateFor(800, 320), EditorCommitAction.Done, new Dictionary<string, BitmapSource>(),
+            new Dictionary<string, string>(), sourceWindowTitle: record.SourceWindowTitle, showSourceWindowTitle: showTitle)
+        {
+            UnchangedSavedCapture = new ClipboardCapture(record.Id, generation),
+        };
+        Assert.True(fixture.Commit.CommitAsync(record, result, session).GetAwaiter().GetResult());
+        Assert.Equal(generation + (showTitle ? 1 : 0), record.ContentRevision);
+        var copied = ImageCodec.TryDecodePng(Assert.IsType<byte[]>(RecordingClipboard.LastWrite!.Formats["PNG"]));
+        Assert.Equal(Pixels(ImageCodec.TryDecodePng(fixture.Read(record, CaptureFileNames.Rendered))!), Pixels(copied!));
+        if (!showTitle)
+        {
+            Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
+            Assert.Equal("preserved", record.OcrText);
+        }
+        output.WriteLine($"Verified clipboard pixels and generation {generation} -> {record.ContentRevision}, showTitle={showTitle}.");
+    });
+
     private const string Url = "https://example.com/one";
 
     [Theory]

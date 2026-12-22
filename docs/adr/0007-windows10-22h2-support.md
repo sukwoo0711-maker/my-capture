@@ -41,6 +41,7 @@ Windows 10에서는 WPF의 픽셀별 알파 레이어드 창(`AllowsTransparency
 
 - WGC `CreateFreeThreaded`는 17763, `CreateForMonitor` interop은 18362, 커서 속성은 19041부터입니다.
   `MinUpdateInterval`, `IncludeSecondaryWindows`, `DirtyRegionMode`, WindowId/DisplayId 생성 API는 사용하지 않습니다.
+  6.6.0 편집기의 펜·크기 조절 화면 변화 P95 25 ms는 WGC 기본 갱신 간격으로 측정한 값입니다. 측정 도구만 지원되는 Windows에서 1 ms를 요청하고 매 화면 갱신마다 색이 바뀌는 기준 창과 함께 비교합니다.
 - `WDA_EXCLUDEFROMCAPTURE`는 19041부터입니다. 고해상도 waitable timer는 17134부터이며 기존 sleep 폴백을 유지합니다.
 - HDR 화면의 정지 캡처 보정([ADR 0009](0009-hdr-still-capture.md))은 `DisplayConfigGetDeviceInfo`의 고급 색 정보와
   SDR 흰색 수준(16299부터), `IDXGIOutput6::GetDesc1`(17134부터), `IDXGIOutput5::DuplicateOutput1`, `IDXGIDevice3::Trim`을

@@ -186,6 +186,7 @@ internal static class ShortcutCatalog
                 Row("EditorFlow_CopyAndClose", "Copy"), Row("Shortcuts.DoneInText", "Done"),
                 Row("Editor.Paste", "Paste"), Row("Text_11C2E8E755E4", "ZoomIn"), Row("Text_69D1C5307298", "ZoomOut"),
                 Row("Video.PreviewFit", "ZoomFit"), Row("ExportOptions.OriginalSize", "ZoomActual"),
+                new("Editor.CanvasNavigation", [], "Editor.CanvasMouse"),
                 Row("Shortcuts.EditText", "EditText"), Row("QuickAccess.Save", "Save"), Row("Text_57950AFF46BC", "SaveAs"),
                 Row("Shortcuts.Privacy", "Privacy"), Row("Shortcuts.StepBack", "Cancel"),
                 Row("Shortcuts.Undo", "Undo"), Row("Shortcuts.Redo", "Redo"),

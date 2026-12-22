@@ -63,7 +63,7 @@ public sealed class EditorGesturePaintTests
 
         void AssertFootprintAt(PointD point)
         {
-            var layer = Assert.IsType<DrawingVisual>(VisualTreeHelper.GetChild(surface, 0));
+            var layer = Assert.IsType<DrawingVisual>(VisualTreeHelper.GetChild(surface, 1));
             var bounds = layer.ContentBounds;
             var expected = surface.ToSurfacePoint(point);
             Assert.False(bounds.IsEmpty);

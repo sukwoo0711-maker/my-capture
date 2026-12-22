@@ -64,6 +64,10 @@ public sealed class PenAnnotation : AnnotationItem
     /// </remarks>
     public bool IsHighlighter { get; set; }
 
+    // Earlier layers capped all highlighter colours, including non-opaque ones, at 110.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool UseStrokeAlpha { get; set; }
+
     [JsonIgnore]
     public override string DisplayName => IsHighlighter ? UiText.Get("Text_425C77DFA926") : UiText.Get("Text_E414AD855B8D");
 
@@ -135,6 +139,7 @@ public sealed class PenAnnotation : AnnotationItem
             Stroke = Stroke,
             StrokeThickness = StrokeThickness,
             IsHighlighter = IsHighlighter,
+            UseStrokeAlpha = UseStrokeAlpha,
         };
 
         CopyBaseTo(clone);

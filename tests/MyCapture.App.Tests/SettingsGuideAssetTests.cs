@@ -228,6 +228,18 @@ public sealed class SettingsGuideAssetTests
         return Snapshot(new Border { Background = Brushes.White, Child = stack }, 440, 280);
     }
 
+    [Theory]
+    [InlineData(false, 51)]
+    [InlineData(true, 179)]
+    public void HighlighterGuideUsesTheDisplayedOpacity(bool after, int alpha) => StaTestHost.Run(() =>
+    {
+        using var culture = UiText.UseLanguage("ko");
+        var sample = Effect("G07.highlighter", after);
+        byte[] pixel = new byte[4];
+        sample.CopyPixels(new Int32Rect(580, 192, 1, 1), pixel, 4, 0);
+        Assert.Equal(255 - alpha, (int)pixel[0]);
+    });
+
     private static BitmapSource Effect(string id, bool after)
     {
         BitmapSource sample = Sample();
@@ -237,7 +249,7 @@ public sealed class SettingsGuideAssetTests
         if (id == "G07.blur") doc.Add(new BlurAnnotation { Rect = rect, Radius = after ? 18 : 4 });
         else if (id == "G07.highlighter")
             doc.Add(new PenAnnotation { Points = [new PointD(30, 192), new PointD(630, 192)], IsHighlighter = true,
-                StrokeThickness = 34, Stroke = new ColorRgba(after ? (byte)179 : (byte)51, 255, 220, 0) });
+                UseStrokeAlpha = after, StrokeThickness = 34, Stroke = new ColorRgba(after ? (byte)179 : (byte)51, 255, 220, 0) });
         else
         {
             var compute = typeof(AnnotationEditorControl).GetMethod("BuildMosaicBitmap", Members)!;

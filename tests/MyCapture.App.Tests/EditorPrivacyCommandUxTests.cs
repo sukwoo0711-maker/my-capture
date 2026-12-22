@@ -195,6 +195,26 @@ public sealed class EditorPrivacyCommandUxTests
     });
 
     [Fact]
+    public void CloseExplainsWhyThePrivacySearchMustFinish() => StaTestHost.Run(() =>
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        var service = new ControlledRedaction();
+        using var host = EditorWindowHost.Create(privacy: service);
+        var task = host.Editor.ApplyPrivacyRedactionsAsync();
+        try
+        {
+            host.Window.RequestClose();
+            Assert.True(host.Window.IsVisible);
+            Assert.Equal(UiText.Get("Editor.CloseDuringSearch"), host.Editor.StatusText);
+        }
+        finally
+        {
+            service.Completion.SetResult(new PrivacyRedactionResult(PrivacyRedactionStatus.NoMatches, []));
+            Await(task);
+        }
+    });
+
+    [Fact]
     public void Escape_CancelsARunningPrivacySearchAndOtherwiseStepsBackAsBefore() => StaTestHost.Run(() =>
     {
         using var language = UiText.UseLanguage("ko-KR");

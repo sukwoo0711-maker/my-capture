@@ -132,8 +132,11 @@ public sealed class EditorCanvasTests
         var box = Field<TextBox>(editor, "_activeTextBox");
         Assert.False(SendKey(box, Key.V));
         Assert.False(SendKey(box, Key.V, repeat: true));
+        box.Text = "Selected";
+        box.SelectAll();
         Assert.False(SendKey(box, Key.C));
         Assert.Equal(1, reads);
+        box.Clear();
         Assert.True(SendKey(box, Key.Escape, ModifierKeys.None));
         Assert.Single(controller.Document.Items);
         Assert.True(SendKey(editor, Key.R, ModifierKeys.None));

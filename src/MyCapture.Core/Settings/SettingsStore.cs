@@ -437,6 +437,9 @@ public sealed class SettingsStore
             s.Annotation.FontSize, SettingsRanges.FontSize.Min, SettingsRanges.FontSize.Max,
             nameof(AnnotationDefaults.FontSize), warnings);
 
+        // The old default was stored as 90 but always painted as 110. A newly
+        // entered 35% converts to 89, so it remains distinct from that old default.
+        if (s.Annotation.HighlighterAlpha == 90) s.Annotation.HighlighterAlpha = 110;
         s.Annotation.MosaicBlockSize = ClampWithWarning(
             s.Annotation.MosaicBlockSize, 2, 128, nameof(AnnotationDefaults.MosaicBlockSize), warnings);
 
