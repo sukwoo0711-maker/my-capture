@@ -741,8 +741,12 @@ public sealed class CaptureKeyPanelTests(ITestOutputHelper output)
     public void MonitorAndPointerMovesDoNotRebuildRowsOrLoseWorkAreaContainment(bool native) => StaTestHost.Run(() =>
     {
         PointD pointer = new(700, 100);
+        TimeSpan now = TimeSpan.Zero;
         var view = new KeyPanelSelector(native);
         view.ReadCursor = () => pointer;
+        // Each frame comes long after the last, so the hover frame has always landed: a shape between two
+        // windows can cover both places the panel has on so small a monitor.
+        view.ReadClock = () => now += TimeSpan.FromSeconds(1);
         view.ReadMonitors = () => new[]
         {
             new MonitorInfo("one", new RectD(0, 0, 640, 720), new RectD(0, 0, 640, 680), 96, true),

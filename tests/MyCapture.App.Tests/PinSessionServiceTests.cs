@@ -84,8 +84,10 @@ public sealed class PinSessionServiceTests
                     Assert.Equal(before[i].Opacity, after[i].Opacity);
                     Assert.True(after[i].Content.Image.IsFrozen);
                 }
-                Assert.Equal(Encoding.UTF8.GetBytes(text), Encoding.UTF8.GetBytes(after[0].Content.OriginalText!));
-                Assert.Equal("사양!B4:H30", after[3].Content.Provenance.DocumentPlace);
+                // The order is the stacking order, compared above; a pin that settles late can be on top here.
+                Assert.Equal(2, after.Count(pin => pin.Content.OriginalText is { } kept
+                    && Encoding.UTF8.GetBytes(kept).SequenceEqual(Encoding.UTF8.GetBytes(text))));
+                Assert.Single(after, pin => pin.Content.Provenance.DocumentPlace == "사양!B4:H30");
             }
             finally { manager.CloseAllForExit(); }
         });

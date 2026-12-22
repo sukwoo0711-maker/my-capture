@@ -119,6 +119,11 @@ internal sealed class KeyPanelSelector : IDisposable
     {
         set { if (_native is { } native) native.ReadMonitors = value; else _wpf!.ReadMonitors = value; }
     }
+    /// <summary>The clock the hover frame glides by.</summary>
+    internal Func<TimeSpan> ReadClock
+    {
+        set { if (_native is { } native) native.ReadClock = value; else _wpf!.ReadClock = value; }
+    }
     internal bool SimulatedPointerInside
     {
         set { if (_wpf is { } wpf) wpf.SimulatedPointerInside = value; }
