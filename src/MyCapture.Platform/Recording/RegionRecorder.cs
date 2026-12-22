@@ -457,9 +457,9 @@ public sealed partial class RegionRecorder : IDisposable
 
             // Create the encoder here, on this MTA capture thread, so the MF Sink Writer's
             // COM objects live in the same apartment that will write every frame.
+            bool prepared = !_started;
             _encoder = _encoderFactory(options);
             ReadAudioState(options);
-            bool prepared = !_started;
             if (prepared && !WaitForStart())
             {
                 return; // Nobody recorded with it.

@@ -746,8 +746,10 @@ public sealed class RecordingAudioCaptureTests
         using var recorder = NewRecorder(sink, _ => { }, sources.Create);
         recorder.Start(new RectD(0, 0, 32, 24), "unused.mp4", new RecordingSettings { RecordSystemAudio = true });
         Wait(() => !recorder.IsRecording);
-        Assert.Throws<InvalidOperationException>(() => recorder.Stop());
-        RecordingAudioDiagnostics audio = recorder.AudioDiagnostics;
+        RecordingResult result = recorder.Stop();
+        RecordingAudioDiagnostics audio = result.AudioDiagnostics!;
+        Assert.True(result.Interrupted);
+        Assert.Equal(6, result.EmittedFrames);
         Assert.True(sink.Completed);
         Assert.Equal(6, sink.VideoCount);
         Assert.Equal(RecordingAudioFormat.SampleAt100ns(audio.LastVideoTimestamp100ns + 10_000_000 / 30), sink.AudioFrames);
@@ -755,12 +757,88 @@ public sealed class RecordingAudioCaptureTests
         Assert.Equal(0, audio.System.ActiveObjects);
     }
 
+    [Fact]
+    public void ARecordingPreparedWithSoundListensOnlyOnceItStarts()
+    {
+        var sink = new FakeEncoder(AudioEncoderState.Available); var sources = new FakeSources();
+        int opened = 0;
+        using var recorder = NewRecorder(sink, _ => Interlocked.Increment(ref opened), sources.Create);
+        var settings = new RecordingSettings { RecordSystemAudio = true };
+        recorder.Prepare(new RectD(0, 0, 32, 24), "unused.mp4", settings);
+        Wait(() => Volatile.Read(ref opened) == 1);
+        Thread.Sleep(50);
+        Assert.Equal(0, sources.Count);
+        Assert.Equal(0, sink.VideoCount);
+
+        recorder.Start(new RectD(0, 0, 32, 24), "unused.mp4", settings);
+        _ = sources.Get();
+        Wait(() => sink.VideoCount >= 3);
+        RecordingResult result = recorder.Stop();
+
+        Assert.Equal(1, opened);
+        Assert.True(result.ExpectedAudio);
+        Assert.Equal(RecordingAudioFormat.SampleAt100ns(result.AudioDiagnostics!.LastVideoTimestamp100ns + 10_000_000 / 30), sink.AudioFrames);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnotherSoundChoiceThanThePreparedOneOpensTheFileAgain(bool sound)
+    {
+        var sink = new FakeEncoder(AudioEncoderState.Available); var sources = new FakeSources();
+        var opened = new ConcurrentQueue<VideoEncoderOptions>();
+        using var recorder = NewRecorder(sink, opened.Enqueue, sources.Create);
+        var settings = new RecordingSettings { RecordSystemAudio = !sound };
+        recorder.Prepare(new RectD(0, 0, 32, 24), "unused.mp4", settings);
+        Wait(() => opened.Count == 1);
+
+        settings.RecordSystemAudio = sound;
+        recorder.Start(new RectD(0, 0, 32, 24), "unused.mp4", settings);
+        Wait(() => sink.VideoCount >= 3);
+        RecordingResult result = recorder.Stop();
+
+        Assert.Equal([!sound, sound], opened.Select(options => options.Audio is not null));
+        Assert.Equal(sound, result.ExpectedAudio);
+        Assert.Equal(sound, sink.AudioFrames > 0);
+        Assert.Equal(sound ? 1 : 0, sources.Count);
+    }
+
+    [Theory]
+    [InlineData(AudioEncoderState.Available, AudioEncoderState.Unavailable)]
+    [InlineData(AudioEncoderState.Unavailable, AudioEncoderState.Available)]
+    public void TheEncoderThatReplacesAPreparedOneDecidesAboutTheSound(AudioEncoderState prepared, AudioEncoderState used)
+    {
+        var dead = new FakeEncoder(prepared) { FailingFrame = 0 }; var sink = new FakeEncoder(used); var sources = new FakeSources();
+        var encoders = new ConcurrentQueue<FakeEncoder>([dead, sink]);
+        using var recorder = NewRecorder(() => encoders.TryDequeue(out FakeEncoder? next) ? next : throw new InvalidOperationException(),
+            _ => { }, sources.Create);
+        var settings = new RecordingSettings { RecordSystemAudio = true };
+        recorder.Prepare(new RectD(0, 0, 32, 24), "unused.mp4", settings);
+        Wait(() => encoders.Count == 1);
+
+        recorder.Start(new RectD(0, 0, 32, 24), "unused.mp4", settings);
+        Wait(() => sink.VideoCount >= 3);
+        RecordingResult result = recorder.Stop();
+
+        Assert.False(result.Interrupted);
+        Assert.Equal(0, dead.VideoCount);
+        Assert.Equal(used == AudioEncoderState.Available, result.ExpectedAudio);
+        Assert.Equal(used == AudioEncoderState.Available, sink.AudioFrames > 0);
+        Assert.Equal(0, dead.AudioFrames);
+        Assert.Equal(0, result.AudioDiagnostics!.SourceThreadsStillRunning);
+        Assert.Equal(0, result.AudioDiagnostics.System.ActiveObjects);
+    }
+
     private static RegionRecorder NewRecorder(FakeEncoder sink, Action<VideoEncoderOptions> options,
+        RecordingAudioSourceFactory factory, Action? beforeFrame = null, TimeProvider? clock = null) =>
+        NewRecorder(() => sink, options, factory, beforeFrame, clock);
+
+    private static RegionRecorder NewRecorder(Func<FakeEncoder> sink, Action<VideoEncoderOptions> options,
         RecordingAudioSourceFactory factory, Action? beforeFrame = null, TimeProvider? clock = null)
     {
         var grabber = new RegionFrameGrabber(new ScreenCaptureEngine(NullLogger<ScreenCaptureEngine>.Instance),
             false, false, null, null, (pixels, _, _, _) => { beforeFrame?.Invoke(); Array.Fill(pixels, (byte)30); });
-        return new(grabber, value => { options(value); return sink; }, NullLogger.Instance, clock, factory);
+        return new(grabber, value => { options(value); return sink(); }, NullLogger.Instance, clock, factory);
     }
 
     private static RecordingAudioPacket Packet(ManualClock clock, long position, float value, int frames = 480) =>

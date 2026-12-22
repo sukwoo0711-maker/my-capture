@@ -240,6 +240,27 @@ public sealed class RecordingPreparationTests
     });
 
     [Fact]
+    public void TheBarPreparesAgainForTheOtherSoundChoice() => WithBar((bar, encoders) =>
+    {
+        bar.Show();
+        PumpUntil(() => encoders.Created.Count == 1);
+        Assert.Null(encoders.Created[0].Options.Audio);
+
+        Assert.True(bar.SetSystemAudio(true));
+        PumpUntil(() => encoders.Created.Count == 2);
+        Assert.True(encoders.Created[0].Disposed);
+        Assert.True(encoders.Created[1].OthersWereClosed);
+        Assert.NotNull(encoders.Created[1].Options.Audio);
+
+        // Settings report the choice the bar has just made; what is open stays as it is.
+        bar.RefreshSystemAudio(true);
+        Click(bar.PrimaryButtonForTest);
+        PumpUntil(() => bar.CanCaptureStill);
+        Assert.Equal(2, encoders.Created.Count);
+        Assert.NotEmpty(encoders.Created[1].Timestamps);
+    });
+
+    [Fact]
     public void ABarThatCannotPrepareStillStarts() => WithBar((bar, encoders) =>
     {
         bar.Show();
