@@ -66,6 +66,9 @@ public sealed class TrayIconService : IDisposable
     private bool _initialized;
     private bool _added;
     private bool _adding;
+    private bool _changing;
+    private uint _changes;
+    private int _taskbars;
     private bool _usesVersion4;
     private bool _scrollingCaptureActive;
     private bool _hotkeysPaused;
@@ -334,6 +337,11 @@ public sealed class TrayIconService : IDisposable
         _retry.Start();
     }
 
+    /// <summary>
+    /// Tells the taskbar off the dispatcher. It answers when it has time: right after a window comes up that is
+    /// many milliseconds, which a drag in the selector would lose. One change is on its way at a time, so
+    /// changes arrive in order, and the ones asked for meanwhile go together as the icon should look by then.
+    /// </summary>
     private void ModifyIcon(uint flags)
     {
         if (!_added)
@@ -343,20 +351,39 @@ public sealed class TrayIconService : IDisposable
             return;
         }
 
-        NativeMethods.NOTIFYICONDATA data = CreateData();
-        data.uFlags = flags;
+        _changes |= flags;
+        if (_changing) return;
+        _changing = true;
 
-        if ((flags & NativeMethods.NIF_ICON) != 0)
+        NativeMethods.NOTIFYICONDATA data = CreateData();
+        data.uFlags = _changes;
+        _changes = 0;
+
+        if ((data.uFlags & NativeMethods.NIF_ICON) != 0)
         {
             data.hIcon = IconForState();
         }
 
-        if ((flags & NativeMethods.NIF_TIP) != 0)
+        if ((data.uFlags & NativeMethods.NIF_TIP) != 0)
         {
             data.szTip = BuildTooltip();
         }
 
-        if (!NotifyShell(NativeMethods.NIM_MODIFY, ref data)) RetryLater("update", Marshal.GetLastWin32Error());
+        ShellNotify shell = NotifyShell;
+        int taskbar = _taskbars;
+        _ = Task.Run(() =>
+        {
+            bool changed = shell(NativeMethods.NIM_MODIFY, ref data);
+            int error = Marshal.GetLastWin32Error();
+            _ = _dispatcher.BeginInvoke(new Action(() =>
+            {
+                _changing = false;
+                if (_disposed) return;
+                // A taskbar that started meanwhile was given the icon as it looked then.
+                if (!changed && _added && taskbar == _taskbars) RetryLater("update", error);
+                else if (_changes != 0) ModifyIcon(0);
+            }));
+        });
     }
 
     private void OnMessageReceived(object? sender, NativeWindowMessageEventArgs e)
@@ -365,6 +392,7 @@ public sealed class TrayIconService : IDisposable
         {
             if (_initialized)
             {
+                _taskbars++;
                 _added = false;
                 _failedAdds = 0;
                 AddIcon();

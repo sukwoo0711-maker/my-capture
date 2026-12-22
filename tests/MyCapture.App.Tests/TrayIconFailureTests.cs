@@ -62,7 +62,7 @@ public sealed class TrayIconFailureTests
         // The waits start over, so the next failure is answered after one second again.
         taskbar.Refuses = true;
         tray.SetState(TrayIconState.Capturing);
-        Assert.False(tray.IsAdded);
+        PumpUntil(() => !tray.IsAdded);
         taskbar.Refuses = false;
         PumpUntil(() => tray.IsAdded);
     });
@@ -96,7 +96,54 @@ public sealed class TrayIconFailureTests
         taskbar.AnswersTooLate = false;
         PumpUntil(() => tray.IsAdded);
         tray.SetCaptureCount(5);
-        Assert.Contains("5", taskbar.Tooltip, StringComparison.Ordinal);
+        PumpUntil(() => taskbar.Tooltip.Contains('5', StringComparison.Ordinal));
+    });
+
+    /// <summary>The taskbar answers late right after a window comes up; a drag in the selector never waits for it.</summary>
+    [Fact]
+    public void ABusyTaskbarHoldsNobodyAndEndsWithTheLastState() => WithTray((tray, taskbar) =>
+    {
+        tray.Initialize();
+        using var answer = new ManualResetEventSlim();
+        taskbar.Answer = answer;
+        var elapsed = Stopwatch.StartNew();
+        tray.SetState(TrayIconState.Capturing);
+        tray.SetCaptureCount(41);
+        tray.SetState(TrayIconState.Busy);
+        tray.SetCaptureCount(42);
+        tray.SetState(TrayIconState.Idle);
+        Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(1), $"The caller waited {elapsed.Elapsed}.");
+        PumpFor(TimeSpan.FromMilliseconds(30));
+        Assert.Equal(0, taskbar.Changes);
+
+        answer.Set();
+        PumpUntil(() => taskbar.Tooltip.Contains("42", StringComparison.Ordinal));
+        PumpFor(TimeSpan.FromMilliseconds(30));
+        // The change that was on its way, then everything asked for meanwhile in one.
+        Assert.Equal(2, taskbar.Changes);
+        Assert.Equal(TrayIconState.Idle, tray.State);
+        Assert.True(tray.IsAdded);
+    });
+
+    /// <summary>A change the old taskbar never answered says nothing about the icon the new one has.</summary>
+    [Fact]
+    public void AChangeLostWithTheOldTaskbarDoesNotCostTheNewOneItsIcon() => WithTray((tray, taskbar) =>
+    {
+        tray.Initialize();
+        using var answer = new ManualResetEventSlim();
+        taskbar.Answer = answer;
+        tray.SetCaptureCount(8);
+        PumpUntil(() => taskbar.Waiting);
+        taskbar.Answer = null;
+        Assert.True(tray.PostExplorerRestartDiagnostic());
+        PumpUntil(() => tray.IsAdded);
+        taskbar.RefusesChanges = true;
+        answer.Set();
+        PumpFor(TimeSpan.FromMilliseconds(60));
+        Assert.True(tray.IsAdded);
+        taskbar.RefusesChanges = false;
+        tray.SetCaptureCount(9);
+        PumpUntil(() => taskbar.Tooltip.Contains('9', StringComparison.Ordinal));
     });
 
     [Fact]
@@ -171,25 +218,36 @@ public sealed class TrayIconFailureTests
     private sealed class Taskbar
     {
         private readonly object _gate = new();
-        private int _adds;
+        private int _adds, _changes;
 
         internal volatile bool Refuses;
+        internal volatile bool RefusesChanges;
         internal volatile bool AnswersTooLate;
+        /// <summary>Set: a change waits for it, as Explorer does while it is busy.</summary>
+        internal volatile ManualResetEventSlim? Answer;
+        internal volatile bool Waiting;
         internal bool HasIcon { get; private set; }
         internal string Tooltip { get; private set; } = string.Empty;
         internal int Adds => Volatile.Read(ref _adds);
+        internal int Changes => Volatile.Read(ref _changes);
 
         internal bool Notify(uint operation, ref NativeMethods.NOTIFYICONDATA data)
         {
+            if (operation == NativeMethods.NIM_MODIFY && Answer is { } answer)
+            {
+                Waiting = true;
+                answer.Wait();
+            }
             lock (_gate)
             {
                 if (operation == NativeMethods.NIM_ADD) _adds++;
-                if (Refuses) return false;
-                bool answer = operation == NativeMethods.NIM_ADD ? !HasIcon : HasIcon;
+                if (Refuses || (RefusesChanges && operation == NativeMethods.NIM_MODIFY)) return false;
+                if (operation == NativeMethods.NIM_MODIFY) _changes++;
+                bool accepted = operation == NativeMethods.NIM_ADD ? !HasIcon : HasIcon;
                 if (operation == NativeMethods.NIM_ADD) HasIcon = true;
                 if (operation == NativeMethods.NIM_DELETE) HasIcon = false;
                 if ((data.uFlags & NativeMethods.NIF_TIP) != 0) Tooltip = data.szTip;
-                return answer && !AnswersTooLate;
+                return accepted && !AnswersTooLate;
             }
         }
     }
