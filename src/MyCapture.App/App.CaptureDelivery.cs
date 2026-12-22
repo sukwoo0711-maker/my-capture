@@ -13,6 +13,40 @@ namespace MyCapture.App;
 
 public partial class App
 {
+    /// <summary>
+    /// Runs one still capture's delivery and returns what its session waits for: the capture in the library
+    /// (<see cref="CaptureSelectionCompletedEventArgs.Saved"/>), or the whole delivery when nothing was saved.
+    /// Copies keep their order without the session (CopyGate and the request number in ClipboardImageService).
+    /// </summary>
+    private Task DeliverCaptureAsync(CaptureSelectionCompletedEventArgs selection,
+        Func<CaptureSelectionCompletedEventArgs, Task> deliver)
+    {
+        var saved = new TaskCompletionSource();
+        selection.Saved = () => saved.TrySetResult();
+        Task delivery = ObserveCaptureDeliveryAsync(deliver(selection), saved.Task);
+        // An earlier capture can still wait for its copy; exit and idle work wait for both.
+        _capturePersistenceTask = _capturePersistenceTask.IsCompleted
+            ? delivery : Task.WhenAll(_capturePersistenceTask, delivery);
+        return Task.WhenAny(saved.Task, delivery).Unwrap();
+    }
+
+    private async Task ObserveCaptureDeliveryAsync(Task delivery, Task saved)
+    {
+        await Task.WhenAny(saved, delivery);
+        bool copyOutlivesSession = !delivery.IsCompleted;
+        try { await ObserveMemoryWorkAsync(delivery); }
+        catch (Exception error) when (saved.IsCompleted && error is not OutOfMemoryException)
+        {
+            // The session went on once the capture was saved, so its own failure handling no longer sees this.
+            _log?.LogError(error, "Could not finish reporting a saved capture");
+        }
+
+        // What waits for a capture's end was asked when its session ended, before this copy reported.
+        if (!copyOutlivesSession || _overlay?.IsActive == true) return;
+        _storeRating?.NotifyFlowEnded();
+        RequestLibraryMaintenance();
+    }
+
     /// <summary>The same independent copy, receipt and failure delivery for both still-capture paths.</summary>
     private CaptureDelivery BeginCaptureDelivery(CaptureSelectionCompletedEventArgs selection, bool preserveEditor = false)
     {
@@ -34,7 +68,7 @@ public partial class App
             ClipboardCapture.From(pending).Publish);
         // A selector F3 pin shows the pin instead of the card.
         QuickAccessFirst? first = copy is not null && !selection.PinRequested ? ShowQuickAccessFirst(selection, copy, preserveEditor) : null;
-        return new CaptureDelivery(pending, lateSource, copy, first, png);
+        return new CaptureDelivery(pending, lateSource, copy, first, png, _captureTurn);
     }
 
     /// <summary>
@@ -84,8 +118,9 @@ public partial class App
         }
     }
 
+    /// <param name="cardFollows">The receipt card shows next and reports a failed copy itself, with its retry.</param>
     private async Task<CaptureCopyResult> CompleteCaptureCopyAsync(CaptureDelivery delivery, CaptureRecord? saved,
-        bool opensCaptureEditor)
+        bool opensCaptureEditor, bool cardFollows)
     {
         if (delivery.Copy is null) return CaptureCopyResult.Failed;
         CaptureCopyResult copied = CaptureCopyResult.Failed;
@@ -100,14 +135,19 @@ public partial class App
         }
         if (delivery.First is { } first) ReportCopyToQuickAccessFirst(first, copied);
         // Something the user copied since is still there: nothing to retry, and no failure to report.
-        if (copied == CaptureCopyResult.Failed && delivery.First is not { CopyFailureShown: true, SaveFailed: false })
+        if (copied == CaptureCopyResult.Failed && !cardFollows && delivery.First is not { CopyFailureShown: true, SaveFailed: false })
         {
             // Point to the editor only when it opens with this capture; a preserved editor belongs to an
             // older image. A saved capture without one is copied again from the library.
             string message = UiText.Get(opensCaptureEditor
                 ? saved is null ? "Text_4048C8E18C61" : "Text_9E0860CEAEC2"
                 : saved is null ? "Capture.CopyFailedRecapture" : "Capture.CopyFailedLibrary");
-            try { ShowCaptureNotice(UiText.Get("Text_422F61DDCB7C"), message, TrayBalloonKind.Warning, playSound: false); }
+            try
+            {
+                if (delivery.Turn == _captureTurn) ShowCaptureNotice(UiText.Get("Text_422F61DDCB7C"), message, TrayBalloonKind.Warning);
+                // The newer capture has the screen, and its own copy takes the clipboard next.
+                else _log?.LogInformation("Automatic copy of an earlier capture failed after a newer capture had started");
+            }
             catch (Exception error) { _log?.LogWarning(error, "Could not show automatic clipboard failure notification"); }
         }
         return copied;
@@ -132,5 +172,5 @@ public partial class App
     }
 
     private sealed record CaptureDelivery(CaptureRecord Pending, Task<CaptureSelectionSource>? LateSource,
-        Task<CaptureCopyResult>? Copy, QuickAccessFirst? First, CapturePng Png);
+        Task<CaptureCopyResult>? Copy, QuickAccessFirst? First, CapturePng Png, int Turn);
 }

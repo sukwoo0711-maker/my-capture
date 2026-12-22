@@ -101,7 +101,8 @@ public sealed class SelectorPinDeliveryTests : KoreanCaptionTest
         held.Copy.TrySetResult(true);
         shell.Wait(delivery);
         CaptureRecord saved = Assert.Single(shell.Queue.Records);
-        shell.PumpUntil(() => saved.SourcePageUrl == Page);
+        shell.Wait(shell.SourceBackfill);
+        Assert.Equal(Page, saved.SourcePageUrl);
         Assert.Same(pin, Assert.Single(pins.SnapshotOpenPinWindows()));
         Assert.Equal(CaptureProvenance.FromRecord(saved).Url, pin.Provenance.Url);
         // The late source changes no pixels, so the pin still edits this item.

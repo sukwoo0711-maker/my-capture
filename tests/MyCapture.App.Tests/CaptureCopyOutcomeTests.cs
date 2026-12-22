@@ -80,6 +80,11 @@ public sealed class CaptureCopyOutcomeTests : KoreanCaptionTest
         Assert.Empty(shell.Notices);
         Assert.False(shell.Settings.StoreRating.LastCaptureFailed);
         Assert.Equal(pin ? 1 : 0, pins.Count);
+        bool showsToast = mode == AfterCaptureAction.ClipboardOnly && !pin;
+        Assert.Equal(showsToast, presenter.NotificationForTest.Open);
+        if (showsToast)
+            Assert.Contains(SelectorPinDeliveryTests.Texts(presenter.NotificationWindowForTest!),
+                text => text.StartsWith("라이브러리에 저장됨 · 새로 복사한 내용 유지", StringComparison.Ordinal));
         bool showsCard = mode == AfterCaptureAction.QuickAccess && !pin;
         Assert.Equal(showsCard, shell.Card is not null);
         if (showsCard)
@@ -90,11 +95,6 @@ public sealed class CaptureCopyOutcomeTests : KoreanCaptionTest
             card.Advance(QuickAccessWindow.Lifetime, interacting: false);
             Assert.False(card.IsOpen);
         }
-        bool showsToast = mode == AfterCaptureAction.ClipboardOnly && !pin;
-        Assert.Equal(showsToast, presenter.NotificationForTest.Open);
-        if (showsToast)
-            Assert.Contains(SelectorPinDeliveryTests.Texts(presenter.NotificationWindowForTest!),
-                text => text.StartsWith("라이브러리에 저장됨 · 새로 복사한 내용 유지", StringComparison.Ordinal));
     });
 
     [Theory]

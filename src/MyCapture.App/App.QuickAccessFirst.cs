@@ -57,11 +57,14 @@ public partial class App
 
     private QuickAccessFirst? _quickAccessFirst;
 
-    /// <summary>A notification from the still capture handler: a failed save or copy no card reports.</summary>
-    private void ShowCaptureNotice(string title, string message, TrayBalloonKind kind, bool playSound = true)
+    /// <summary>
+    /// A notification from the still capture handler: a failed save or copy no card reports. It answers the
+    /// capture the user just took, whose session is still open or whose editor is opening, so it shows then too.
+    /// </summary>
+    private void ShowCaptureNotice(string title, string message, TrayBalloonKind kind)
     {
         CaptureNoticeForTest?.Invoke(title, message);
-        _tray?.ShowBalloon(title, message, kind, playSound);
+        ShowCommandNotice(title, message, kind);
     }
 
     /// <summary>
@@ -164,7 +167,8 @@ public partial class App
             if (first.DeferredSaveFailure is { } failure)
             {
                 first.DeferredSaveFailure = null;
-                ShowQuickAccessFirstFailure(first, failure.Title, failure.Message);
+                // The card takes over what the notice said while the card waited for its turn.
+                if (ShowQuickAccessFirstFailure(first, failure.Title, failure.Message)) _shellPresenter?.DismissNotice();
             }
             // At once when the copy has finished, as the card waits for it (ScheduleQuickAccessFirstCard).
             _ = ObserveQuickAccessFirstCopyAsync(first, copy);
@@ -310,9 +314,9 @@ public partial class App
     }
 
     /// <summary>
-    /// A capture command arriving while this capture is still being saved and copied is refused
+    /// A capture command arriving while this capture is still being saved waits for it, or is refused
     /// (<see cref="CaptureBlock.EditorOpening"/>: the earlier capture is about to appear in front). Its card,
-    /// shown first, is already in front or about to be: it stays as the answer.
+    /// shown first, is already in front or about to be: it stays until the command goes on, or as the answer.
     /// </summary>
     private bool IsQuickAccessFirstAnsweringCapture() =>
         _quickAccessFirst is { } first

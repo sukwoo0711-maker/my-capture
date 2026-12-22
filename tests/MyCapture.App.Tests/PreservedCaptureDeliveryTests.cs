@@ -140,12 +140,12 @@ public sealed class PreservedCaptureDeliveryTests : KoreanCaptionTest
 
     [Theory]
     [InlineData(AfterCaptureAction.Editor, true, "Text_9E0860CEAEC2")]
-    [InlineData(AfterCaptureAction.QuickAccess, true, "Capture.CopyFailedLibrary")]
+    [InlineData(AfterCaptureAction.QuickAccess, true, null)]
     [InlineData(AfterCaptureAction.ClipboardOnly, true, "Capture.CopyFailedLibrary")]
     [InlineData(AfterCaptureAction.Editor, false, "Text_4048C8E18C61")]
     [InlineData(AfterCaptureAction.QuickAccess, false, "Text_4048C8E18C61")]
     [InlineData(AfterCaptureAction.ClipboardOnly, false, "Text_4048C8E18C61")]
-    public void NormalCaptureCopyFailureKeepsTodaysNoticeInEveryMode(AfterCaptureAction mode, bool saveSucceeds, string noticeKey) => StaTestHost.Run(() =>
+    public void NormalCaptureCopyFailureKeepsTodaysNoticeInEveryMode(AfterCaptureAction mode, bool saveSucceeds, string? noticeKey) => StaTestHost.Run(() =>
     {
         using var shell = new Shell();
         shell.Settings.General.AfterCapture = mode;
@@ -155,9 +155,17 @@ public sealed class PreservedCaptureDeliveryTests : KoreanCaptionTest
             shell.Persistence.BeforeRecordMetadataCommit = _ => throw new IOException("synthetic original save failure");
         shell.Wait(shell.SelectNormal(shell.Selection(new RectD(0, 0, 64, 48))));
         Assert.Equal(saveSucceeds, shell.App.EditorWrite?.Saved is not null);
+        Assert.Equal(1, shell.CopyCalls);
+        if (noticeKey is null)
+        {
+            // The card that comes next reports the failure itself, with its retry: one message, not two.
+            shell.Pump();
+            Assert.Equal(QuickAccessWindow.FailureText("Copy"), Assert.IsType<QuickAccessWindow>(shell.Card).StatusForTest.Text);
+            Assert.Empty(shell.Notices);
+            return;
+        }
         Assert.Equal((UiText.Get("Text_422F61DDCB7C"), UiText.Get(noticeKey)),
             Assert.Single(shell.Notices, notice => notice.Title == UiText.Get("Text_422F61DDCB7C")));
-        Assert.Equal(1, shell.CopyCalls);
     });
 
     [Theory]
