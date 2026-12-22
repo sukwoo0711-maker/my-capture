@@ -3793,8 +3793,15 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="RecordingPause_PauseHelp" xml:space="preserve"><value>녹화를 일시 정지합니다. 일시 정지한 구간은 동영상에 포함되지 않습니다.</value></data>
   <data name="RecordingPause_ResumeHelp" xml:space="preserve"><value>녹화를 다시 시작합니다. 동영상은 일시 정지한 지점에서 이어집니다.</value></data>
   <data name="RecordingPause_Status" xml:space="preserve"><value>일시 정지됨</value></data>
-  <data name="RecordingPause_StatusHelp" xml:space="preserve"><value>재개를 누르면 이어서 녹화하고, Esc 키나 중지를 누르면 녹화를 끝냅니다.</value></data>
-  <data name="RecordingStatus_StopHelp" xml:space="preserve"><value>Esc 키나 중지를 누르면 녹화를 끝냅니다.</value></data>
+  <data name="RecordingPause_StatusHelp" xml:space="preserve"><value>재개를 누르면 이어서 녹화합니다. {0}</value></data>
+  <data name="RecordingStatus_StopHelp" xml:space="preserve"><value>중지 단추나 {0} 키를 누르면 녹화를 끝냅니다.</value></data>
+  <data name="RecordingStatus_StopButtonHelp" xml:space="preserve"><value>중지 단추를 누르면 녹화를 끝냅니다.</value></data>
+  <data name="RecordingCountdown_StartNow" xml:space="preserve"><value>바로 시작</value></data>
+  <data name="RecordingDiscard_Command" xml:space="preserve"><value>녹화 버리기</value></data>
+  <data name="RecordingDiscard_Title" xml:space="preserve"><value>녹화를 버리시겠습니까?</value></data>
+  <data name="RecordingDiscard_Message" xml:space="preserve"><value>지금까지 녹화한 내용({0})을 저장하지 않고 휴지통으로 보냅니다.</value></data>
+  <data name="RecordingDiscard_Confirm" xml:space="preserve"><value>버리기</value></data>
+  <data name="RecordingDiscard_Status" xml:space="preserve"><value>녹화를 버리는 중</value></data>
   <data name="RecordingStatus_Saved" xml:space="preserve"><value>저장됨</value></data>
   <data name="RecordingStatus_Interrupted" xml:space="preserve"><value>녹화가 중간에 멈춰 앞부분만 저장했습니다.</value></data>
   <data name="RecordingRecovered_Title" xml:space="preserve"><value>끊긴 녹화를 되살렸습니다</value></data>

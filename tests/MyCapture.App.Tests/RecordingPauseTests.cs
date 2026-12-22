@@ -192,7 +192,7 @@ public sealed class RecordingPauseTests : KoreanCaptionTest
             Assert.Contains("동영상에 포함되지 않습니다", AutomationProperties.GetHelpText(pause), StringComparison.Ordinal);
             // The status cell holds the state alone; how to finish is its tooltip and help text.
             Assert.DoesNotContain("Esc", status.Text, StringComparison.Ordinal);
-            Assert.Equal("Esc 키나 중지를 누르면 녹화를 끝냅니다.", AutomationProperties.GetHelpText(status));
+            Assert.Equal("중지 단추나 Ctrl+Shift+X 키를 누르면 녹화를 끝냅니다.", AutomationProperties.GetHelpText(status));
             Assert.Equal(AutomationProperties.GetHelpText(status), status.ToolTip);
             Brush recordingBrush = frame.BorderBrush;
 
@@ -208,7 +208,7 @@ public sealed class RecordingPauseTests : KoreanCaptionTest
             Assert.Equal("녹화 재개", AutomationProperties.GetName(pause));
             Assert.Equal("일시 정지됨", status.Text);
             Assert.Equal(status.Text, AutomationProperties.GetName(status));
-            Assert.Equal("재개를 누르면 이어서 녹화하고, Esc 키나 중지를 누르면 녹화를 끝냅니다.", AutomationProperties.GetHelpText(status));
+            Assert.Equal("재개를 누르면 이어서 녹화합니다. 중지 단추나 Ctrl+Shift+X 키를 누르면 녹화를 끝냅니다.", AutomationProperties.GetHelpText(status));
             Assert.Equal(AutomationProperties.GetHelpText(status), status.ToolTip);
             Assert.Equal("일시 정지됨", AutomationProperties.GetItemStatus(frame));
             Assert.IsType<LinearGradientBrush>(frame.BorderBrush);
@@ -230,7 +230,7 @@ public sealed class RecordingPauseTests : KoreanCaptionTest
             Assert.Equal("녹화 일시 정지", AutomationProperties.GetName(pause));
             Assert.Equal(string.Empty, AutomationProperties.GetItemStatus(frame));
             Assert.IsNotType<LinearGradientBrush>(frame.BorderBrush);
-            Assert.Equal("Esc 키나 중지를 누르면 녹화를 끝냅니다.", AutomationProperties.GetHelpText(status));
+            Assert.Equal("중지 단추나 Ctrl+Shift+X 키를 누르면 녹화를 끝냅니다.", AutomationProperties.GetHelpText(status));
             sink.WaitForCount(framesAtPause + 2);
 
             pause.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));

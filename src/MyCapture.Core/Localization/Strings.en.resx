@@ -3793,8 +3793,15 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="RecordingPause_PauseHelp" xml:space="preserve"><value>Pauses the recording. Paused time is not included in the video.</value></data>
   <data name="RecordingPause_ResumeHelp" xml:space="preserve"><value>Resumes the recording. The video continues from the point where it was paused.</value></data>
   <data name="RecordingPause_Status" xml:space="preserve"><value>Paused</value></data>
-  <data name="RecordingPause_StatusHelp" xml:space="preserve"><value>Select Resume to continue recording, or press Esc or select Stop to finish it.</value></data>
-  <data name="RecordingStatus_StopHelp" xml:space="preserve"><value>Press Esc or select Stop to finish the recording.</value></data>
+  <data name="RecordingPause_StatusHelp" xml:space="preserve"><value>Select Resume to continue recording. {0}</value></data>
+  <data name="RecordingStatus_StopHelp" xml:space="preserve"><value>Select Stop or press {0} to finish the recording.</value></data>
+  <data name="RecordingStatus_StopButtonHelp" xml:space="preserve"><value>Select Stop to finish the recording.</value></data>
+  <data name="RecordingCountdown_StartNow" xml:space="preserve"><value>Start now</value></data>
+  <data name="RecordingDiscard_Command" xml:space="preserve"><value>Discard recording</value></data>
+  <data name="RecordingDiscard_Title" xml:space="preserve"><value>Discard this recording?</value></data>
+  <data name="RecordingDiscard_Message" xml:space="preserve"><value>What you have recorded so far ({0}) goes to the Recycle Bin instead of the library.</value></data>
+  <data name="RecordingDiscard_Confirm" xml:space="preserve"><value>Discard</value></data>
+  <data name="RecordingDiscard_Status" xml:space="preserve"><value>Discarding the recording</value></data>
   <data name="RecordingStatus_Saved" xml:space="preserve"><value>Saved</value></data>
   <data name="RecordingStatus_Interrupted" xml:space="preserve"><value>The recording stopped early, so only the first part was saved.</value></data>
   <data name="RecordingRecovered_Title" xml:space="preserve"><value>Interrupted recording recovered</value></data>
