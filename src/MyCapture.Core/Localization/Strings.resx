@@ -653,7 +653,7 @@
     <comment>src\MyCapture.Platform\Shell\TrayIconService.cs</comment>
   </data>
   <data name="Text_39B10B03FD99" xml:space="preserve">
-    <value>화면 정합을 확인할 수 없어 검증된 부분까지만 열었습니다.</value>
+    <value>겹치는 부분을 찾지 못해 이어 붙인 부분까지만 열었습니다.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_39E626945336" xml:space="preserve">
@@ -1486,7 +1486,7 @@
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_815E84CD61AB" xml:space="preserve">
-    <value>스크롤 전후 화면의 겹치는 영역을 확인할 수 없어 캡처를 중단했습니다.</value>
+    <value>겹치는 부분을 찾지 못해 첫 화면만 열었습니다. 본문만 드래그해 다시 캡처할 수 있습니다.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_82B423E5AFB8" xml:space="preserve">

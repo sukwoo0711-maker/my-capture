@@ -653,7 +653,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.Platform\Shell\TrayIconService.cs</comment>
   </data>
   <data name="Text_39B10B03FD99" xml:space="preserve">
-    <value>Frame alignment could not be verified. Only the verified portion was opened.</value>
+    <value>No clear overlap was found, so only the part already stitched together was opened.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_39E626945336" xml:space="preserve">
@@ -1486,7 +1486,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_815E84CD61AB" xml:space="preserve">
-    <value>Capture stopped because the overlap between the frames could not be verified.</value>
+    <value>No clear overlap was found, so only the first screen was opened. Try dragging to select just the content.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_82B423E5AFB8" xml:space="preserve">

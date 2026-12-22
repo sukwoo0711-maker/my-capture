@@ -380,15 +380,11 @@ internal sealed class AdvancedCaptureService
                         break;
 
                     case ScrollAppendKind.NoOverlap:
-                        if (verifiedTransitions == 0)
-                        {
-                            return CaptureOutcome.Failed(
-                                UiText.Get("Text_815E84CD61AB"));
-                        }
-
-                        completionMessage = UiText.Get("Text_39B10B03FD99");
-                        ended = true;
-                        break;
+                        // The seed is a complete capture even when the first movement
+                        // cannot be verified. Never include the unaligned viewport.
+                        return await OpenVerifiedPartialAsync(frames,
+                            UiText.Get(verifiedTransitions == 0 ? "Text_815E84CD61AB" : "Text_39B10B03FD99"),
+                            cancellation, source);
 
                     case ScrollAppendKind.LimitReached:
                         if (verifiedTransitions == 0)
