@@ -4248,6 +4248,9 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Retention_Notice" xml:space="preserve"><value>보관 기간이 지난 이미지 {0}개를 삭제했습니다</value></data>
   <data name="Retention_NoticeAction" xml:space="preserve"><value>기간 변경</value></data>
   <data name="Retention_NoticeActionName" xml:space="preserve"><value>이미지 자동 삭제 기간 변경</value></data>
+  <data name="Capacity_Notice" xml:space="preserve"><value>최대 항목 수를 넘은 캡처 {0:N0}개를 휴지통으로 이동했습니다</value></data>
+  <data name="Capacity_NoticeAction" xml:space="preserve"><value>설정 열기</value></data>
+  <data name="Capacity_NoticeActionName" xml:space="preserve"><value>최대 항목 수 설정 열기</value></data>
   <data name="SettingsUx_RetentionSummary" xml:space="preserve"><value>만든 지 {0}이 지난 라이브러리 이미지를 오래된 것부터 자동으로 지웁니다. 보관한 이미지, 편집 중인 이미지, 동영상, 따로 저장하거나 내보낸 파일은 지우지 않습니다.</value></data>
   <data name="SettingsUx_RetentionRange" xml:space="preserve"><value>1 ~ 8760시간(365일) 사이로 입력하십시오.</value></data>
   <data name="SettingsUx_DurationDay" xml:space="preserve"><value>{0}일</value></data>

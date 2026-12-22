@@ -4248,6 +4248,9 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="Retention_Notice" xml:space="preserve"><value>Deleted {0} images past the retention period</value></data>
   <data name="Retention_NoticeAction" xml:space="preserve"><value>Change</value></data>
   <data name="Retention_NoticeActionName" xml:space="preserve"><value>Change when images are deleted automatically</value></data>
+  <data name="Capacity_Notice" xml:space="preserve"><value>Moved {0:N0} {0:plural:capture|captures} over the item limit to the Recycle Bin</value></data>
+  <data name="Capacity_NoticeAction" xml:space="preserve"><value>Open settings</value></data>
+  <data name="Capacity_NoticeActionName" xml:space="preserve"><value>Open the item limit setting</value></data>
   <data name="SettingsUx_RetentionSummary" xml:space="preserve"><value>Library images are deleted automatically, oldest first, {0} after they are created. Kept images, images being edited, videos, and files you saved or exported separately are never deleted.</value></data>
   <data name="SettingsUx_RetentionRange" xml:space="preserve"><value>Enter 1–8760 hours (365 days).</value></data>
   <data name="SettingsUx_DurationDay" xml:space="preserve"><value>{0} day</value></data>
