@@ -25,6 +25,9 @@ internal sealed partial class SettingsWindow
         }
     }
 
+    /// <summary>The app is deleting the text, perhaps on its own: an exit had interrupted it. Set by the app.</summary>
+    internal Func<bool>? IsDeletingStoredText { get; set; }
+
     /// <summary>Deletes the text kept with every capture. Set by the app.</summary>
     internal Func<CancellationToken, Task>? DeleteStoredText { get; set; }
 
@@ -47,16 +50,17 @@ internal sealed partial class SettingsWindow
             MessageBoxButton.OKCancel, MessageBoxResult.Cancel, okLabel: UiText.Get("Settings_StoredTextDelete"),
             destructive: true, cancelLabel: UiText.Get("Settings_StoredTextKeep"));
 
-    private void RefreshStoredText()
+    internal void RefreshStoredText()
     {
         bool stores = _currentSettings().Ocr.CacheResults;
         // Text recognised from now on belongs to the new choice, not to the deletion.
         if (stores) _storedTextDeletion?.Cancel();
         int captures = stores ? 0 : StoredTextCount?.Invoke() ?? 0;
         StoredTextField.Visibility = captures > 0 ? Visibility.Visible : Visibility.Collapsed;
-        KoreanWordWrap.Show(StoredTextStatus, _storedTextDeletion is null
-            ? UiText.Format("Settings_StoredTextCount", captures) : UiText.Get("Settings_StoredTextDeleting"));
-        StoredTextDelete.IsEnabled = _storedTextDeletion is null && DeleteStoredText is not null;
+        bool deleting = _storedTextDeletion is not null || IsDeletingStoredText?.Invoke() == true;
+        KoreanWordWrap.Show(StoredTextStatus, deleting
+            ? UiText.Get("Settings_StoredTextDeleting") : UiText.Format("Settings_StoredTextCount", captures));
+        StoredTextDelete.IsEnabled = !deleting && DeleteStoredText is not null;
     }
 
     /// <summary>Runs after a save that turned the setting off.</summary>

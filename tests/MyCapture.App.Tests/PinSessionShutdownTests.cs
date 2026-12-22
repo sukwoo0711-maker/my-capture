@@ -155,6 +155,62 @@ public sealed class PinSessionShutdownTests
         });
 
     [Fact]
+    public Task SetupRequest_WithdrawnWhileTheAppSavesLeavesItOpenUnlessThePersonAskedToo() =>
+        Isolated(nameof(SetupRequest_WithdrawnWhileTheAppSavesLeavesItOpenUnlessThePersonAskedToo), () =>
+        {
+            using var fixture = new ShutdownFixture();
+            PinWindow pin = fixture.OpenPin();
+            string name = @"Local\MyCapture.ExitTest." + Guid.NewGuid().ToString("N");
+            using var signal = new ExitRequestSignal(name);
+            fixture.SetAppField("_exitRequest", signal);
+            Task<bool>? exit = null;
+            signal.Listen(fixture.App.Dispatcher, () => exit = fixture.App.RequestSafeShutdownAsync(forSetup: true));
+            using EventWaitHandle setup = EventWaitHandle.OpenExisting(name);
+            var asked = new List<TaskCompletionSource<bool>>();
+            fixture.App.PrepareCapturePersistenceForExitAsync = () => { asked.Add(new()); return asked[^1].Task; };
+
+            setup.Set();
+            WindowDetectOverlayTests.PumpUntil(() => asked.Count == 1);
+            setup.Reset(); // Setup is cancelled and closes.
+            asked[0].SetResult(true);
+            Wait(exit!);
+            Assert.False(exit!.Result);
+            Assert.False(pin.IsClosed);
+
+            setup.Set();
+            WindowDetectOverlayTests.PumpUntil(() => asked.Count == 2);
+            Task<bool> tray = fixture.App.RequestSafeShutdownAsync();
+            Assert.Same(exit, tray);
+            setup.Reset();
+            asked[1].SetResult(true);
+            fixture.WaitForExit();
+            Assert.True(pin.IsClosed);
+        });
+
+    [Fact]
+    public Task AnotherExit_AskedForWhileTheFirstShowsAQuestionGetsItsAnswer() =>
+        Isolated(nameof(AnotherExit_AskedForWhileTheFirstShowsAQuestionGetsItsAnswer), () =>
+        {
+            using var fixture = new ShutdownFixture();
+            int questions = 0;
+            Task<bool>? second = null;
+            fixture.App.PrepareCapturePersistenceForExitAsync = () =>
+            {
+                questions++;
+                // A message box runs its own message loop, so the tray and setup are still answered.
+                second ??= fixture.App.RequestSafeShutdownAsync(forSetup: true);
+                return Task.FromResult(false);
+            };
+
+            Task<bool> first = fixture.App.RequestSafeShutdownAsync();
+            Wait(first);
+
+            Assert.Same(first, second);
+            Assert.False(first.Result);
+            Assert.Equal(1, questions);
+        });
+
+    [Fact]
     public Task LostRendering_KeepsPinsAsksWithoutAWindowAndStartsTheAppAgain() =>
         Isolated(nameof(LostRendering_KeepsPinsAsksWithoutAWindowAndStartsTheAppAgain), () => LoseRendering(startAgain: true));
 

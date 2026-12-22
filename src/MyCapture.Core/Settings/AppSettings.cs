@@ -533,6 +533,10 @@ public sealed class OcrSettings
 
     /// <summary>Cache the recognised text on the capture record.</summary>
     public bool CacheResults { get; set; } = true;
+
+    /// <summary>The user had the text kept with captures deleted, and an exit left some of it to the next launch.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool StoredTextDeletionPending { get; set; }
 }
 
 public enum AfterCaptureAction { Editor, QuickAccess, ClipboardOnly }

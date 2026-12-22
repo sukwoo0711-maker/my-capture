@@ -168,6 +168,7 @@ public static class AppSettingsClone
             ? OcrQualityProfile.UpscaleFactor(OcrQuality.Accurate)
             : s.UpscaleFactor,
         CacheResults = s.CacheResults,
+        StoredTextDeletionPending = s.StoredTextDeletionPending,
         AccuracySuggestionDismissed = s.AccuracySuggestionDismissed,
         TableCopyFormat = s.TableCopyFormat,
     };

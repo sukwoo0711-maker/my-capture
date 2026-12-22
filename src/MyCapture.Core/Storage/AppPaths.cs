@@ -220,9 +220,9 @@ public sealed class AppPaths
     /// <summary>
     /// A user profile or a data folder moved to another drive leaves a junction behind. The links that
     /// lead to a root the app keeps its own files in are followed here, once. Everything below the root
-    /// is still checked, and refused, as a link.
+    /// is still checked, and refused, as a link. A path written down before 7.0.0 still leads through them.
     /// </summary>
-    private static string FollowLinks(string root)
+    public static string FollowLinks(string root)
     {
         // From the drive down, so an unavailable one is asked once.
         string existing = Path.GetPathRoot(root)!;

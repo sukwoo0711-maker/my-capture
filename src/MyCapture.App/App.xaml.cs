@@ -251,7 +251,7 @@ public partial class App : Application
             InitializeShell(quietLaunch, FindSwitch(e.Args, SettingsCommandLineSwitch) >= 0, selectorVariants);
             if (s_residentProbe?.LibraryFirstPage == true) _libraryFirstPageShellFinished = System.Diagnostics.Stopwatch.GetTimestamp();
             StartActivationListener();
-            _exitRequest.Listen(Dispatcher, RequestSafeShutdownAsync);
+            _exitRequest.Listen(Dispatcher, () => RequestSafeShutdownAsync(forSetup: true));
             _residentReady.MarkReady();
             _launchStatus.Complete();
         }
@@ -260,6 +260,9 @@ public partial class App : Application
             _launchStatus?.Complete();
             AttachEarlyLaunchLog();
             _log?.LogCritical(ex, "Could not initialize the resident shell");
+            // Nobody answers setup while this message is up; without the event it closes the app as it closes older ones.
+            _exitRequest?.Dispose();
+            _exitRequest = null;
             MyCapture.App.Themes.ThemedDialog.StartupFailure(ex);
             Shutdown(2);
             return;
@@ -409,6 +412,7 @@ public partial class App : Application
         _historyMaintenance.Start();
         MaintainHistory();
         RequestAutomaticIndexing();
+        ResumeStoredTextDeletion();
         _ocrPresenter = new OcrResultPresenter(
             _ocrService,
             Dispatcher,

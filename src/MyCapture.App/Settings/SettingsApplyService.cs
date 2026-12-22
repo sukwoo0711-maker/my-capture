@@ -148,6 +148,7 @@ public sealed class SettingsApplyService
         next.General.LibraryDetailsCollapsed = previous.General.LibraryDetailsCollapsed;
         next.Ocr.AccuracySuggestionDismissed |= previous.Ocr.AccuracySuggestionDismissed;
         next.Ocr.TableCopyFormat = previous.Ocr.TableCopyFormat;
+        next.Ocr.StoredTextDeletionPending = previous.Ocr.StoredTextDeletionPending;
         next.Pin.ClickThroughHintShownCount = previous.Pin.ClickThroughHintShownCount;
         ReconcileFolderDestination(next.Queue, _queue, applyFolderDestination);
         var messages = new List<string>();

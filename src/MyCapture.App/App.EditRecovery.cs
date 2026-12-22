@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Threading;
 using System.Windows.Media.Imaging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -100,11 +101,19 @@ public partial class App
     /// <summary>The library thumbnail of the recording a video draft edits, when it is still there.</summary>
     private string? VideoDraftThumbnailPath(EditDraft draft)
     {
+        return FindVideoDraftRecord(draft) is { } record ? _queue!.GetFilePath(record, CaptureFileNames.Thumbnail) : null;
+    }
+
+    /// <summary>
+    /// The library recording a video draft edits. A draft from before 7.0.0 names it by a path that may still
+    /// lead through a link, which the library's own paths no longer do.
+    /// </summary>
+    private CaptureRecord? FindVideoDraftRecord(EditDraft draft)
+    {
         if (_queue is null || _videoLibrary is null || !draft.Metadata.TryGetValue("source", out string? source)) return null;
-        string full = Path.GetFullPath(source);
-        CaptureRecord? record = _queue.Records.FirstOrDefault(x => x.IsVideo
+        string full = AppPaths.FollowLinks(Path.GetFullPath(source));
+        return _queue.Records.FirstOrDefault(x => x.IsVideo
             && string.Equals(Path.GetFullPath(_videoLibrary.SourcePath(x)), full, StringComparison.OrdinalIgnoreCase));
-        return record is null ? null : _queue.GetFilePath(record, CaptureFileNames.Thumbnail);
     }
 
     /// <summary>Store API can install after this gate; the app remains alive to show progress.</summary>
@@ -112,15 +121,32 @@ public partial class App
 
     private Task<bool>? _safeShutdown;
 
+    /// <summary>Nobody but setup asked for the exit under way, so setup can also withdraw it.</summary>
+    private bool _exitIsForSetup;
+
+    internal Task<bool> RequestSafeShutdownAsync() => RequestSafeShutdownAsync(forSetup: false);
+
     /// <summary>One exit at a time: another request, from the tray or from setup, gets the answer of the first.</summary>
-    internal Task<bool> RequestSafeShutdownAsync() =>
-        _safeShutdown is { } exit && (!exit.IsCompleted || _shutdownRequested) ? exit : _safeShutdown = ExitSafelyAsync();
+    internal Task<bool> RequestSafeShutdownAsync(bool forSetup)
+    {
+        bool joins = _safeShutdown is { } exit && (!exit.IsCompleted || _shutdownRequested);
+        _exitIsForSetup = forSetup && (!joins || _exitIsForSetup);
+        return joins ? _safeShutdown! : _safeShutdown = ExitSafelyAsync();
+    }
 
     private async Task<bool> ExitSafelyAsync()
     {
+        // A question asked further down lets other requests in, and they must find this exit already under way.
+        await Dispatcher.Yield(DispatcherPriority.Normal);
         await StopLegacyImportForExitAsync();
         if (_storeInstallationPending) return false;
         if (!await PrepareForAppExitAsync(AppExitReason.Explicit)) return false;
+        // Setup was cancelled while the work was being saved. Nothing replaces the app, so it stays.
+        if (_exitIsForSetup && _exitRequest?.IsWaiting == false)
+        {
+            ResumeStoredTextDeletion();
+            return false;
+        }
         SavePinSessionForExit();
         _shutdownRequested = true;
         Shutdown(0); return true;
@@ -134,6 +160,7 @@ public partial class App
         bool? galleryEnabled = _galleryWindow?.IsEnabled;
         var settingsStates = new List<(Settings.SettingsWindow Window, bool Enabled)>();
         if (_galleryWindow is not null) _galleryWindow.IsEnabled = false;
+        bool prepared = false;
         try
         {
             if (_recorder?.RequiresCaptureExclusion == true
@@ -147,20 +174,20 @@ public partial class App
                 settingsStates.Add((settings, settings.IsEnabled));
                 settings.IsEnabled = false;
             }
-            // Asked for in the settings, perhaps just now: the text goes before the app does.
-            await _storedTextDeletion;
             foreach (Window window in Windows.Cast<Window>().ToArray())
             {
                 if (window is AnnotationEditorWindow image && !await image.PrepareForAppExitAsync()) return false;
                 if (window is VideoEditorWindow video && !await video.PrepareForAppExitAsync()) return false;
             }
+            await StopStoredTextDeletionForExitAsync();
             await EditDraftSession.WaitForFinalizationsAsync();
             await FlushPreferenceSavesForExitAsync();
-            // Only an explicit exit is final here. An import hold, or a Store update that fails, leaves the
-            // app running, so its notice only leaves the screen and the records stay for the next launch.
-            if (reason == AppExitReason.Explicit) await CloseUnexpectedExitNoticeAsync();
+            // Only an exit the person asked for is final here. An import hold, a Store update that fails and a
+            // setup that is cancelled leave the app running, so its notice only leaves the screen and the
+            // records stay for the next launch.
+            if (reason == AppExitReason.Explicit && !_exitIsForSetup) await CloseUnexpectedExitNoticeAsync();
             else WithdrawUnexpectedExitNotice();
-            return true;
+            return prepared = true;
         }
         catch (Exception error) { _log?.LogError(error, "Could not prepare app exit ({Reason})", reason); return false; }
         finally
@@ -168,6 +195,7 @@ public partial class App
             foreach (var (settings, settingsEnabled) in settingsStates) settings.IsEnabled = settingsEnabled;
             if (_galleryWindow is not null && galleryEnabled is { } enabled) _galleryWindow.IsEnabled = enabled;
             _preparingExit = false;
+            if (!prepared) ResumeStoredTextDeletion();
             RequestLibraryMaintenance();
         }
     }
@@ -296,10 +324,9 @@ public partial class App
         var original = JsonSerializer.Deserialize<RecordingResult>(draft.Metadata["recording"], JsonDefaults.Compact)
             ?? throw new IOException("Invalid recording draft.");
         // The draft references the immutable library original (path + hash); it holds no copy.
-        string source = Path.GetFullPath(draft.Metadata["source"]);
-        var record = _queue.Records.FirstOrDefault(x => x.IsVideo
-                && string.Equals(Path.GetFullPath(_videoLibrary.SourcePath(x)), source, StringComparison.OrdinalIgnoreCase))
+        CaptureRecord record = FindVideoDraftRecord(draft)
             ?? throw new IOException("The draft's library video is no longer available.");
+        string source = Path.GetFullPath(_videoLibrary.SourcePath(record));
         string sourceHash = await Task.Run(() => EditDraftStore.HashFile(source));
         if (sourceHash != draft.Metadata["sourceHash"]) throw new IOException("Draft recording changed.");
         var document = JsonSerializer.Deserialize<VideoEditDocument>(draft.Document, JsonDefaults.Compact)

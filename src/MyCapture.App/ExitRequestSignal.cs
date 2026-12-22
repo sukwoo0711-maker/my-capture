@@ -23,6 +23,9 @@ internal sealed class ExitRequestSignal : IDisposable
         _requested.Reset();
     }
 
+    /// <summary>False once setup has given up: it withdraws its request when it closes.</summary>
+    internal bool IsWaiting => _requested.WaitOne(0);
+
     /// <summary>A request made before this call is kept and answered now.</summary>
     /// <param name="exit">The app's own exit; false when the person cancelled it or work in progress forbids it.</param>
     internal void Listen(Dispatcher dispatcher, Func<Task<bool>> exit)
