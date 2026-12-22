@@ -95,6 +95,29 @@ public sealed class PracticeReviewFixProducerTests(ITestOutputHelper output)
         finally { application.Shutdown(); }
     }
 
+    [Fact]
+    public Task TheOpacityLetterWorksInHangulMode() => SettingsThemePreviewTests.RunIsolated(
+        nameof(TheOpacityLetterWorksInHangulMode), VerifyHangulLetter, typeof(PracticeReviewFixProducerTests));
+
+    private static void VerifyHangulLetter()
+    {
+        var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        foreach (string dictionary in new[] { "Tokens", "Symbols", "Controls" })
+            application.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri($"pack://application:,,,/MyCapture;component/Themes/{dictionary}.xaml") });
+        try
+        {
+            using var fixture = new PracticeReviewPinFixture();
+            fixture.Guide.Session.Skip();
+            // WPF gives a key that is still unhandled after this stage to the input method, so no KeyDown follows.
+            KeyEventArgs key = EditorKeysTests.KeyArgs(fixture.Pin, Key.O, ime: true, Keyboard.PreviewKeyDownEvent);
+            fixture.Pin.RaiseEvent(key);
+            Drain();
+            Assert.True(key.Handled);
+            Assert.True(OpenMenu(fixture.Pin).IsOpen);
+        }
+        finally { application.Shutdown(); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

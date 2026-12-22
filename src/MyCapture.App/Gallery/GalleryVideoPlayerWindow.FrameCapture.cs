@@ -184,6 +184,8 @@ internal sealed partial class GalleryVideoPlayerWindow
         _saveFrameText.Text = UiText.Get(ActualWidth is > 0 and < 680 ? "VideoFrame_SaveShort" : "VideoFrame_Save");
     }
 
+    internal ModifierKeys? KeyModifiersForTest { get; set; }
+
     internal bool HandleFrameShortcut(Key key, ModifierKeys modifiers, IInputElement? focusedElement, bool isRepeat = false)
     {
         if (key != Key.S || modifiers != ModifierKeys.Shift || isRepeat

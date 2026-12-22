@@ -146,6 +146,14 @@ public sealed partial class SettingsThemePreviewTests
                 Assert.False(PressLibraryKey(imageCard, Key.P, ime: true).Handled);
                 Assert.False(PressLibraryKey(imageCard, Key.K, ime: false).Handled);
                 Assert.Empty(commands);
+
+                // The folder list moves the open folder with the same letter. Busy folders keep its dialog away.
+                f.ViewModel.SelectScope(CaptureFolderScope.ForFolder(f.Design.Id));
+                SettleGalleryLayout(window);
+                typeof(GalleryWindow).GetField("_foldersBusy", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, true);
+                var folders = (TreeView)window.FindName("FolderTree");
+                Assert.True(PressLibraryKey(folders, Key.M, ime: true).Handled);
+                Assert.False(PressLibraryKey(folders, Key.K, ime: true).Handled);
             }
             finally
             {

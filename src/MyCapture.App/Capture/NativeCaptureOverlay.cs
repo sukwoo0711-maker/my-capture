@@ -64,6 +64,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             if (_borderPen == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
             int disabled = 1;
             _ = NativeSelectorInterop.DwmSetWindowAttribute(Handle, 3, ref disabled, sizeof(int));
+            ShortcutInput.DetachInputMethod(Handle);
             SelectorTimeline.Mark?.Invoke("native-window-ready");
         }
         catch { Close(); throw; }
@@ -738,7 +739,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 return IntPtr.Zero;
             case 0x0100:
                 if (wParam.ToInt32() is 0x10 or 0xA0 or 0xA1) { _ = Pointer(); _chrome?.Update(EffectivePointer, _selection); }
-                if (HandleKey(System.Windows.Input.KeyInterop.KeyFromVirtualKey(wParam.ToInt32()), System.Windows.Input.Keyboard.Modifiers))
+                if (HandleKey(System.Windows.Input.KeyInterop.KeyFromVirtualKey(ShortcutInput.VirtualKey(wParam, lParam)), System.Windows.Input.Keyboard.Modifiers))
                     return IntPtr.Zero;
                 break;
             case 0x0101:

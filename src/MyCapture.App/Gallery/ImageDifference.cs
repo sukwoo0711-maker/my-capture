@@ -5,8 +5,19 @@ using System.Windows.Media.Imaging;
 namespace MyCapture.App.Gallery;
 
 /// <summary>A shared, origin-aligned difference mask. Only the intersection needs pixel storage.</summary>
-internal sealed record ImageDifference(BitmapSource Mask, long Count, Int32Rect Bounds)
+internal sealed record ImageDifference(BitmapSource Mask, long Count, Int32Rect Bounds, long Area)
 {
+    /// <summary>How much of everything the two pictures cover changed; a trace never reads as none, nor a rest as all.</summary>
+    internal string Share
+    {
+        get
+        {
+            double percent = Count * 100.0 / Area;
+            if (percent < 0.1) return UiText.Get("Gallery.Compare.ShareTrace");
+            return UiText.Format("Gallery.Compare.Share", Count == Area ? 100 : Math.Min(percent, 99.9));
+        }
+    }
+
     internal static ImageDifference Compare(BitmapSource left, BitmapSource right, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -24,6 +35,7 @@ internal sealed record ImageDifference(BitmapSource Mask, long Count, Int32Rect 
         var first = new int[checked(width * rows)];
         var second = new int[first.Length];
         long count = (long)a.PixelWidth * a.PixelHeight + (long)b.PixelWidth * b.PixelHeight - 2L * width * height;
+        long area = count + (long)width * height;
         int minX = width, minY = height, maxX = -1, maxY = -1;
 
         for (int y = 0; y < height; y += rows)
@@ -55,7 +67,7 @@ internal sealed record ImageDifference(BitmapSource Mask, long Count, Int32Rect 
         var palette = new BitmapPalette([Colors.Transparent, Highlight]);
         var mask = BitmapSource.Create(width, height, 96, 96, PixelFormats.Indexed1, palette, bits, maskStride);
         mask.Freeze();
-        return new(mask, count, maxX < 0 ? Int32Rect.Empty : new Int32Rect(minX, minY, maxX - minX + 1, maxY - minY + 1));
+        return new(mask, count, maxX < 0 ? Int32Rect.Empty : new Int32Rect(minX, minY, maxX - minX + 1, maxY - minY + 1), area);
     }
 
     private static readonly Color Highlight = Color.FromArgb(62, 236, 31, 98);

@@ -156,6 +156,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
                 DesiredWidth, DesiredHeight, IntPtr.Zero, IntPtr.Zero,
                 NativePinWindowInterop.GetModuleHandleW(null), GCHandle.ToIntPtr(_self));
             if (Handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+            ShortcutInput.DetachInputMethod(Handle);
             _countedWindow = true;
             Interlocked.Increment(ref _liveWindows);
             // Pins stay in screen captures, as WPF pins do; only a leaving pin is excluded (CloseWithExit).
@@ -1717,7 +1718,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
                 break;
             case 0x0100: // WM_KEYDOWN, scoped to this HWND; no global hook or keyboard injection.
             {
-                int key = unchecked((int)wparam.ToInt64());
+                int key = ShortcutInput.VirtualKey(wparam, lparam);
                 // Escape and F5 are one-shot commands. Bit 30 marks an auto-repeat.
                 if (key is 0x1B or 0x74 && (lparam.ToInt64() & (1L << 30)) != 0) return IntPtr.Zero;
                 if (KeyHandler is { } handler)

@@ -4417,7 +4417,9 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="GifExport.CopiedFile" xml:space="preserve"><value>GIF file copied.</value></data>
   <data name="GifExport.CopyFailed" xml:space="preserve"><value>Couldn’t copy the GIF file.</value></data>
   <data name="Gallery.Compare.Diff" xml:space="preserve"><value>Highlight changes</value></data>
-  <data name="Gallery.Compare.Count" xml:space="preserve"><value>{0:N0} different pixels</value></data>
+  <data name="Gallery.Compare.Count" xml:space="preserve"><value>{0:N0} different pixels · {1}</value></data>
+  <data name="Gallery.Compare.Share" xml:space="preserve"><value>{0:0.#}%</value></data>
+  <data name="Gallery.Compare.ShareTrace" xml:space="preserve"><value>under 0.1%</value></data>
   <data name="Gallery.Compare.Same" xml:space="preserve"><value>Identical</value></data>
   <data name="Gallery.Compare.Calculating" xml:space="preserve"><value>Comparing</value></data>
   <data name="Combine.Width" xml:space="preserve"><value>Match width (px)</value></data>

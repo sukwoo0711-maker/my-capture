@@ -305,14 +305,16 @@ internal sealed partial class GalleryVideoPlayerWindow : Window, IGalleryVideoPl
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         UpdateFrameCaptureState();
+        ModifierKeys modifiers = KeyModifiersForTest ?? Keyboard.Modifiers;
+        // In Hangul mode a letter arrives as an IME key.
         Key key = ShortcutInput.Resolve(e.Key, e.ImeProcessedKey, Keyboard.FocusedElement is TextBoxBase);
-        if (HandleMuteShortcut(key, Keyboard.Modifiers, Keyboard.FocusedElement, e.IsRepeat)
-            || HandleFrameShortcut(key, Keyboard.Modifiers, Keyboard.FocusedElement, e.IsRepeat))
+        if (HandleMuteShortcut(key, modifiers, Keyboard.FocusedElement, e.IsRepeat)
+            || HandleFrameShortcut(key, modifiers, Keyboard.FocusedElement, e.IsRepeat))
         {
             e.Handled = true;
             return;
         }
-        if (Keyboard.Modifiers != ModifierKeys.None) return;
+        if (modifiers != ModifierKeys.None) return;
         if (e.Key == Key.F11)
         {
             if (!e.IsRepeat) SetFullScreen(!_fullScreen);

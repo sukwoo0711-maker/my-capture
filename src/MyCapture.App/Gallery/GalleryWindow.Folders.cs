@@ -493,7 +493,7 @@ internal sealed partial class GalleryWindow
         if (e.Key == Key.Enter && FolderTree.SelectedItem is GalleryFolderNode selected)
         { e.Handled = true; await SelectFolderScopeAsync(selected.Scope); }
         else if (e.Key == Key.Delete) { OnDeleteFolderClick(this, new RoutedEventArgs()); e.Handled = true; }
-        else if (e.Key == Key.M && _viewModel.HasFolderScope)
+        else if (ShortcutInput.Resolve(e.Key, e.ImeProcessedKey, textInputFocused: false) == Key.M && _viewModel.HasFolderScope)
         { OnMoveFolderClick(this, new RoutedEventArgs()); e.Handled = true; }
     }
 
