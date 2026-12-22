@@ -1,5 +1,6 @@
 using System.IO;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
@@ -246,9 +247,9 @@ public sealed class PinSessionShutdownTests
         var started = new List<(string File, string Arguments, bool Earlier)>();
         app.StartProcess = command => started.Add((command.FileName, command.Arguments, Mutex.TryOpenExisting(instance, out _)));
 
-        EndRenderThread();
-        app.Dispatcher.BeginInvoke(new Action(() =>
-            throw Marshal.GetExceptionForHR(unchecked((int)0x88980406))!));
+        Exception failure = EndRenderThread();
+        Assert.Equal(unchecked((int)0x88980406), failure.HResult);
+        app.Dispatcher.BeginInvoke(new Action(() => ExceptionDispatchInfo.Throw(failure)));
         fixture.WaitForExit();
 
         Assert.Equal([UiText.Get("Dialog.RenderingLost")], messages);
@@ -340,7 +341,11 @@ public sealed class PinSessionShutdownTests
         SettingsThemePreviewTests.RunIsolated(name, verify, typeof(PinSessionShutdownTests));
 
     /// <summary>Sends WPF's render thread a command it does not know. It gives up, for the whole process.</summary>
-    private static void EndRenderThread()
+    /// <returns>
+    /// The error WPF reports here once the render thread has given up, as after a failing driver. An exit that
+    /// starts before that closes the connection the render thread is still to report on, and the process crashes.
+    /// </returns>
+    private static Exception EndRenderThread()
     {
         const BindingFlags any = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         Type context = typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext", throwOnError: true)!;
@@ -349,7 +354,8 @@ public sealed class PinSessionShutdownTests
         byte[] command = Enumerable.Repeat((byte)0xEE, 16).ToArray();
         Marshal.ThrowExceptionForHR(SendCommand(command, command.Length, false,
             (IntPtr)channel.GetType().GetField("_hChannel", any)!.GetValue(channel)!));
-        channel.GetType().GetMethod("Commit", any)!.Invoke(channel, null);
+        return Assert.ThrowsAny<Exception>(() =>
+            channel.GetType().GetMethod("SyncFlush", any)!.Invoke(channel, BindingFlags.DoNotWrapExceptions, null, null, null));
     }
 
     [DllImport("wpfgfx_cor3.dll", EntryPoint = "MilResource_SendCommand")]
