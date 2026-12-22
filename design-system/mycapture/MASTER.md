@@ -262,7 +262,11 @@ Windows "Text size" (Settings, Accessibility): the settings, the library, the sh
 guide follow it up to 150 %. Such a window calls `TextScale.Follow`, which puts the larger `FontSize.*` values
 in that window's own resources, so its XAML takes sizes as `{DynamicResource FontSize.X}`, its code as
 `TextScale.Of(TypeScale.X)`, and a column that holds text is one of the window's lengths. At 100 % nothing is
-written. Every other window keeps the sizes above.
+written. The settings and the help grow with their text, because their rows need the least width in proportion to
+it; on a monitor too narrow for that width their text grows only as far as the width does. The library keeps its
+size, and in a low window it drops the hints of its empty sections. The shared 36-DIP button holds one line of the
+largest text; a button with more in it, such as the key caps of a shortcut, takes its height from its content.
+Every other window keeps the sizes above.
 
 `Space.Xs` / `Sm` / `Md` / `Lg` / `Xl` / `Xxl` are 4 / 8 / 12 / 16 / 24 / 32 DIP, respectively.
 `Padding.Control` is 12,8,12,8; `Padding.Panel` and `Padding.Card` are 16; `Padding.Toolbar` is 8.

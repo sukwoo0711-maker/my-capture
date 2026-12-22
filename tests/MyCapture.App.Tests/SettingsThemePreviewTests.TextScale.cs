@@ -10,7 +10,6 @@ using MyCapture.App.Settings;
 using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
 using MyCapture.Core.Settings;
-using MyCapture.Platform.Display;
 using Xunit;
 
 namespace MyCapture.App.Tests;
@@ -45,8 +44,11 @@ public sealed partial class SettingsThemePreviewTests
             FluidMotion.AnimationsEnabledOverrideForTest = false;
             int percentage = 100;
             TextScale.ReaderForTest = () => percentage;
+            var room = new Size(1920, 1040);
+            TextScale.RoomForTest = () => room;
             LibraryUxFixture library = CreateLibraryUxFixture("mc-text-scale-");
             SettingsWindow settings = TextScaleSettings();
+            using var tracking = new WindowTrackSizeScope(settings, new Size(1960, 1100));
             var other = new Window { Width = 400, Height = 300, Left = -10000, Top = -10000, ShowActivated = false, ShowInTaskbar = false };
             StandardWindowTheme.Apply(other);
             double leastWidth = settings.MinWidth;
@@ -62,8 +64,9 @@ public sealed partial class SettingsThemePreviewTests
                     Change(larger);
                     Assert.Equal((21d, 18d), (settings.FontSize, (double)settings.FindResource("FontSize.Caption")));
                     Assert.Equal((21d, 18d), (library.Window.FontSize, library.Window.TagEmptyHint.FontSize));
-                    double room = MonitorEnumerator.GetAll().Min(monitor => monitor.WorkArea.Width / monitor.ScaleFactor);
-                    Assert.Equal(Math.Max(leastWidth, Math.Min(leastWidth * 1.5, room)), settings.MinWidth);
+                    // The window takes the width its rows need.
+                    Assert.Equal(leastWidth * 1.5, settings.MinWidth);
+                    Assert.True(settings.ActualWidth >= settings.MinWidth);
                     // A window that does not follow the text size keeps the sizes it was drawn for.
                     Assert.Equal(14, other.FontSize);
                 }
@@ -71,6 +74,22 @@ public sealed partial class SettingsThemePreviewTests
                 Change(100);
                 Assert.Empty(OwnSizes(library.Window).Concat(OwnSizes(settings)));
                 Assert.Equal((14d, 14d, leastWidth), (settings.FontSize, library.Window.FontSize, settings.MinWidth));
+
+                // A monitor too narrow for the settings at 150 % gets the text that still fits it, or the normal text.
+                room = new Size(1000, 700);
+                Change(150);
+                Assert.Equal((1000, 14 * 1000 / leastWidth), (settings.MinWidth, settings.FontSize));
+                Assert.Equal(21, library.Window.FontSize);
+                settings.Hide();
+                room = new Size(768, 1318);
+                settings.ShowSettings();
+                Assert.Equal((leastWidth, 14d), (settings.MinWidth, settings.FontSize));
+
+                // Opened again on a wide monitor it takes the whole text size.
+                settings.Hide();
+                room = new Size(1920, 1040);
+                settings.ShowSettings();
+                Assert.Equal((leastWidth * 1.5, 21d), (settings.MinWidth, settings.FontSize));
             }
             finally
             {
@@ -78,6 +97,7 @@ public sealed partial class SettingsThemePreviewTests
                 settings.CloseForExit();
                 library.Window.CloseForExit();
                 TextScale.ReaderForTest = null;
+                TextScale.RoomForTest = null;
                 FluidMotion.AnimationsEnabledOverrideForTest = null;
                 application.Shutdown();
             }
@@ -105,14 +125,23 @@ public sealed partial class SettingsThemePreviewTests
             try
             {
                 foreach (string name in new[] { "ko-KR", "en-US" })
-                foreach (int percentage in new[] { 130, 150 })
+                foreach ((int percentage, string monitor, Size room) in new[]
+                {
+                    (130, "", new Size(1920, 1040)), (150, "", new Size(1920, 1040)),
+                    // Too narrow for the settings at 150 %, which take what fits.
+                    (150, "-1024", new Size(1024, 728)),
+                })
                 {
                     using var language = UiText.UseLanguage(name);
                     TextScale.ReaderForTest = () => percentage;
+                    TextScale.RoomForTest = () => room;
 
                     SettingsWindow settings = TextScaleSettings();
+                    using var settingsTracking = new WindowTrackSizeScope(settings, new Size(1960, 1100));
                     try
                     {
+                        Assert.True(settings.Width <= room.Width && settings.Height <= room.Height && settings.MinWidth <= room.Width);
+                        Assert.Equal(TypeScale.Body * Math.Min(percentage / 100d, room.Width / 780), settings.FontSize, 3);
                         (string, double, double)[] sizes = [("", settings.Width, settings.Height), ("-narrow", settings.MinWidth, settings.MinHeight)];
                         settings.Show();
                         foreach ((string size, double width, double height) in sizes)
@@ -124,22 +153,31 @@ public sealed partial class SettingsThemePreviewTests
                                 SettleGalleryLayout(settings);
                                 foreach (Expander group in Descendants(settings).OfType<Expander>()) group.IsExpanded = true;
                                 SettleGalleryLayout(settings);
-                                Check(settings, $"settings-{section.ToString().ToLowerInvariant()}-{name}-{percentage}{size}");
+                                Check(settings, $"settings-{section.ToString().ToLowerInvariant()}-{name}-{percentage}{monitor}{size}");
                             }
                         }
                     }
                     finally { settings.CloseForExit(); }
 
+                    // The library keeps its size on every monitor.
+                    if (monitor.Length > 0) continue;
                     LibraryUxFixture library = CreateLibraryUxFixture("mc-text-scale-layout-");
+                    using var libraryTracking = new WindowTrackSizeScope(library.Window, new Size(1320, 800));
                     try
                     {
                         library.Window.Show();
-                        foreach ((string size, double width, double height) in new[] { ("", 1280d, 760d), ("-narrow", library.Window.MinWidth, library.Window.MinHeight) })
+                        var searchHint = (TextBlock)library.Window.FindName("SavedSearchEmptyHint");
+                        foreach ((string size, double width, double height) in new[]
+                        {
+                            ("", 1280d, 760d), ("-narrow", library.Window.MinWidth, library.Window.MinHeight), ("-again", 1280d, 760d),
+                        })
                         {
                             (library.Window.Width, library.Window.Height) = (width, height);
                             SettleGalleryLayout(library.Window);
                             WaitForAestheticCards(library.Window, 1);
                             Check(library.Window, $"library-{name}-{percentage}{size}");
+                            // The lowest window gives the room of the two hints to the folders and the dates.
+                            Assert.Equal((size != "-narrow", size != "-narrow"), (library.Window.TagEmptyHint.IsVisible, searchHint.IsVisible));
                         }
                     }
                     finally { library.Window.CloseForExit(); }
@@ -169,16 +207,20 @@ public sealed partial class SettingsThemePreviewTests
             finally
             {
                 TextScale.ReaderForTest = null;
+                TextScale.RoomForTest = null;
                 FluidMotion.AnimationsEnabledOverrideForTest = null;
                 application.Shutdown();
             }
 
             void Check(Window window, string name)
             {
+                // Below the smallest size of the window's own scale, a text kept a size that does not follow it.
+                double smallest = TypeScale.Micro * window.FontSize / TypeScale.Body;
                 foreach (TextBlock text in Descendants(window).OfType<TextBlock>().Where(text => text.IsVisible && text.Text.Length > 0))
                 {
                     texts++;
                     if (CutBy(text) is { } element) cut.Add($"{name}: \"{text.Text}\" by {element.GetType().Name} {element.Name}");
+                    if (text.FontSize < smallest - 0.01) cut.Add($"{name}: \"{text.Text}\" stays at {text.FontSize:0.#}");
                 }
 
                 SaveEvidence(window, $"text-size-{name}.png");

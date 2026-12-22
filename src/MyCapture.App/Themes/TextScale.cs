@@ -1,6 +1,7 @@
 using System.IO;
 using System.Security;
 using System.Windows;
+using System.Windows.Interop;
 using Microsoft.Win32;
 using MyCapture.Platform.Display;
 
@@ -49,6 +50,10 @@ internal static class TextScale
         }
     }
 
+    /// <summary>Supplies the work area in DIPs that windows open in, on the current test thread only.</summary>
+    [field: ThreadStatic]
+    internal static Func<Size>? RoomForTest { get; set; }
+
     /// <summary>What the following windows use: the Windows setting up to <see cref="Maximum"/>.</summary>
     internal static double Current => s_current > 0 ? s_current : Reload();
 
@@ -63,7 +68,10 @@ internal static class TextScale
 
     /// <summary>Makes a window follow the setting, now and when it changes.</summary>
     /// <param name="window">A window whose own size is already set and whose content may still be missing.</param>
-    /// <param name="grow">Whether the window opens larger too, up to what every monitor can show.</param>
+    /// <param name="grow">
+    /// Whether the window grows too, for rows that need its least width in proportion to the text. It opens larger, up to
+    /// what its monitor shows; a monitor too narrow for that least width holds this window's text back, so no row is cut.
+    /// </param>
     /// <param name="changed">Runs after the sizes changed, for a layout measured in code.</param>
     /// <param name="lengths">Keys of the window's own lengths that hold text, such as a label column.</param>
     internal static void Follow(Window window, bool grow = true, Action? changed = null, params string[] lengths)
@@ -83,6 +91,13 @@ internal static class TextScale
         double scale = Reload();
         foreach (Window window in app.Windows)
             if (window.GetValue(FollowerProperty) is Follower follower) Apply(window, follower, scale);
+    }
+
+    /// <summary>Fits a window that is about to show again to its monitor, which may not be the one it opened on.</summary>
+    internal static void Refresh(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        if (window.GetValue(FollowerProperty) is Follower follower) Apply(window, follower, Current);
     }
 
     /// <summary>A missing, unreadable or foreign value means 100 %; Windows itself stores 100 to 225.</summary>
@@ -109,6 +124,14 @@ internal static class TextScale
 
     private static void Apply(Window window, Follower follower, double scale)
     {
+        OwnSize? own = follower.Size;
+        Size room = default;
+        if (own is not null && scale > 1)
+        {
+            room = Room(window);
+            scale = Math.Clamp(room.Width / own.MinWidth, 1, scale);
+        }
+
         if (follower.Applied == scale) return;
         follower.Applied = scale;
         foreach ((string key, double size) in Tokens)
@@ -125,29 +148,30 @@ internal static class TextScale
                 _ => length,
             };
         }
-        if (follower.Size is { } own) Grow(window, own, scale);
+        if (own is not null) Grow(window, own, scale, room);
         follower.Changed?.Invoke();
     }
 
-    private static void Grow(Window window, OwnSize own, double scale)
+    /// <summary>The work area in DIPs of the monitor a window is on or, before it has shown, the one it opens on.</summary>
+    private static Size Room(Window window)
     {
-        // A window can open on any monitor, so it grows only as far as the smallest one shows it whole.
-        double width = double.PositiveInfinity, height = double.PositiveInfinity;
-        foreach (MonitorInfo monitor in MonitorEnumerator.GetAll())
-        {
-            width = Math.Min(width, monitor.WorkArea.Width / monitor.ScaleFactor);
-            height = Math.Min(height, monitor.WorkArea.Height / monitor.ScaleFactor);
-        }
+        if (RoomForTest is { } room) return room();
+        IntPtr handle = new WindowInteropHelper(window).Handle;
+        MonitorInfo monitor = handle == IntPtr.Zero ? MonitorEnumerator.GetFromCursor() : MonitorEnumerator.GetFromWindow(handle);
+        return new Size(monitor.WorkArea.Width / monitor.ScaleFactor, monitor.WorkArea.Height / monitor.ScaleFactor);
+    }
 
-        double Larger(double length, double room) =>
-            double.IsFinite(length) ? Math.Max(length, Math.Min(length * scale, room)) : length;
+    private static void Grow(Window window, OwnSize own, double scale, Size room)
+    {
+        double Larger(double length, double most) =>
+            double.IsFinite(length) ? Math.Max(length, Math.Min(length * scale, most)) : length;
 
-        window.MinWidth = Larger(own.MinWidth, width);
+        window.MinWidth = Larger(own.MinWidth, room.Width);
         // Once shown, the size is the user's; only the least width still follows the text.
         if (window.IsLoaded) return;
-        window.MaxHeight = Larger(own.MaxHeight, height);
-        window.Width = Larger(own.Width, width);
-        window.Height = Larger(own.Height, height);
+        window.MaxHeight = Larger(own.MaxHeight, room.Height);
+        window.Width = Larger(own.Width, room.Width);
+        window.Height = Larger(own.Height, room.Height);
     }
 
     /// <summary>A window's own size at 100 %. A length it does not set is not a number and stays unset.</summary>

@@ -50,6 +50,11 @@
             <Setter Property="Margin" Value="0,0,0,4" />
         </Style>
 
+        <!-- What a value comes to, in the notes under it. -->
+        <Style x:Key="Settings.Preview" TargetType="TextBlock" BasedOn="{StaticResource Settings.Description}">
+            <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+        </Style>
+
         <!-- Heading of a second or later group inside a page. The first group of a page has
              no heading: the category name already says what it is, and the window title bar is
              the only window title. With the 12 below the field before it, groups sit 24 apart. -->
@@ -1222,12 +1227,13 @@
                         </settings:SettingsField>
 
                         <settings:SettingsField Header="{loc:Text SettingsUx_OcrLanguages}" Note="{loc:Text Text_2D7399F90B4F}">
-                            <WrapPanel Margin="0,0,0,-8">
-                                <ComboBox x:Name="RecognitionLanguageBox" MinWidth="144" Margin="0,0,8,8"
+                            <!-- The 8 between wrapped boxes sits above them, so the value ends where its note begins. -->
+                            <WrapPanel Margin="0,-8,0,0">
+                                <ComboBox x:Name="RecognitionLanguageBox" MinWidth="144" Margin="0,8,8,0"
                                           DisplayMemberPath="Name" SelectedValuePath="Tag"
                                           AutomationProperties.Name="{loc:Text SettingsUx_OcrLanguages}"
                                           SelectionChanged="OnRecognitionLanguageChanged" />
-                                <ComboBox x:Name="SecondRecognitionLanguageBox" MinWidth="144" Margin="0,0,0,8"
+                                <ComboBox x:Name="SecondRecognitionLanguageBox" MinWidth="144" Margin="0,8,0,0"
                                           DisplayMemberPath="Name" SelectedValuePath="Tag"
                                           AutomationProperties.Name="{loc:Text Settings_SecondLanguage}"
                                           SelectionChanged="OnRecognitionLanguageChanged" />
@@ -1308,8 +1314,7 @@
                         <settings:SettingsField Header="{loc:Text Text_72147902C22E}">
                             <settings:SettingsField.Note>
                                 <StackPanel>
-                                    <TextBlock x:Name="FileNamePreview" Style="{StaticResource Settings.Description}" Margin="0,0,0,2"
-                                               Foreground="{DynamicResource Text.Primary}" />
+                                    <TextBlock x:Name="FileNamePreview" Style="{StaticResource Settings.Preview}" Margin="0,0,0,2" />
                                     <TextBlock Style="{StaticResource Settings.Description}" Margin="0" Text="{loc:Text Text_3185888F798A}" />
                                 </StackPanel>
                             </settings:SettingsField.Note>

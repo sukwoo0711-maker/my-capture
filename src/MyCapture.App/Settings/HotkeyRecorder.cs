@@ -28,7 +28,7 @@ public sealed class HotkeyRecorder : StackPanel
     private const double RecordWidth = 210, NarrowRecordWidth = 150, ButtonHeight = 38, ButtonGap = 6;
     private readonly Button _record = new() { MinWidth = RecordWidth, MinHeight = ButtonHeight, HorizontalContentAlignment = HorizontalAlignment.Left };
     private readonly Button _clear, _reset;
-    private double _namedResetWidth;
+    private double _namedResetWidth, _measuredFontSize;
     // Collapsed while empty: an empty TextBlock still takes a line under every recorder. Normal
     // weight, not the row's: it must not read as the next shortcut's name.
     private readonly TextBlock _conflict = new() { TextWrapping = TextWrapping.Wrap, MaxWidth = 380, Margin = new Thickness(0, 4, 0, 0),
@@ -86,9 +86,23 @@ public sealed class HotkeyRecorder : StackPanel
             return button.DesiredSize.Width;
         }
 
+        // The lengths above hold text of the normal size. Larger text (TextScale) widens the box, and its keys set the
+        // height of the row: the shared button style's fixed height would cut them.
+        double growth = Math.Max(1, _record.FontSize / TypeScale.Body), height = ButtonHeight;
+        if (_measuredFontSize != _record.FontSize) (_measuredFontSize, _namedResetWidth) = (_record.FontSize, 0);
+        _record.Height = growth > 1 ? double.NaN : ButtonHeight;
+        if (growth > 1)
+        {
+            _ = Wanted(_record);
+            height = _record.DesiredSize.Height;
+        }
+
+        _clear.MinHeight = _reset.MinHeight = height;
+
         double clear = Wanted(_clear);
         // The icon is as wide as it is high; the last 2 allow for rounding to whole pixels.
-        _record.MinWidth = Math.Clamp(Math.Floor(constraint.Width - clear - ButtonGap - ButtonHeight - 2), NarrowRecordWidth, RecordWidth);
+        _record.MinWidth = Math.Clamp(Math.Floor(constraint.Width - clear - ButtonGap - height - 2),
+            NarrowRecordWidth * growth, RecordWidth * growth);
         double others = Wanted(_record) + clear;
         // The width of the name is known only while it is shown.
         if (others + _namedResetWidth <= constraint.Width)
@@ -98,6 +112,7 @@ public sealed class HotkeyRecorder : StackPanel
         }
 
         if (others + _namedResetWidth > constraint.Width) ShowResetName(false);
+        if (_reset.Content is SymbolIcon) _reset.Width = _reset.MinWidth = height;
         return base.MeasureOverride(constraint);
     }
 
@@ -119,7 +134,6 @@ public sealed class HotkeyRecorder : StackPanel
         icon.SetResourceReference(SymbolIcon.DataProperty, "Icon.Undo");
         _reset.Content = icon;
         _reset.ToolTip = name;
-        _reset.Width = _reset.MinWidth = ButtonHeight;
         _reset.Padding = default;
     }
 
