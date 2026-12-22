@@ -96,14 +96,17 @@ internal sealed class OverlayAdvancedCaptureEnvironment : IAdvancedCaptureEnviro
         return documents.GetValueOrDefault(window.Handle) ?? string.Empty;
     }
 
-    public RectD? ResolveRepeatRegion(RegionHistoryEntry entry)
+    public RectD? ResolveRepeatRegion(RegionHistoryEntry entry) =>
+        ResolveRegion(entry, MonitorEnumerator.GetAll(), MonitorEnumerator.GetVirtualDesktopBounds());
+
+    /// <summary>Where an earlier region lies on the given monitors now, or null when its monitor is gone.</summary>
+    internal static RectD? ResolveRegion(RegionHistoryEntry entry, IReadOnlyList<MonitorInfo> monitors, RectD desktop)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        IReadOnlyList<MonitorInfo> monitors = MonitorEnumerator.GetAll();
 
         if (string.IsNullOrWhiteSpace(entry.MonitorDeviceName))
         {
-            RectD legacy = Intersect(entry.ScreenRegion.ToPixelBounds(), MonitorEnumerator.GetVirtualDesktopBounds());
+            RectD legacy = Intersect(entry.ScreenRegion.ToPixelBounds(), desktop);
             return legacy.IsEmpty ? null : legacy;
         }
 

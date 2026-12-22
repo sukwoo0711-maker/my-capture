@@ -58,6 +58,9 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 IntPtr.Zero, IntPtr.Zero, NativeSelectorInterop.GetModuleHandle(null), IntPtr.Zero);
             if (Handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
             Owners[Handle] = this;
+            // The selector takes keys, never text. With an input method attached, a letter pressed in Hangul
+            // mode would start a composition instead of reaching the window.
+            _ = NativeSelectorInterop.ImmAssociateContext(Handle, IntPtr.Zero);
             _frameStroke = NativeSelectorFrame.ColorRef(_palette["CaptureGuide.SelectionBorder"], Colors.White);
             _frameKeyline = NativeSelectorFrame.ColorRef(_palette["CaptureGuide.CrosshairShadow"], Colors.Black);
             _borderPen = NativeSelectorInterop.CreatePen(0, 2, _frameStroke);
@@ -79,7 +82,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
     internal NativeSelectorChrome? Chrome => _chrome;
     internal RectD ScreenBounds => _bounds;
     internal Int32Rect SelectionRectangle => _selection;
-    internal PointD? SelectionAnchor => _dragging && !_closed ? _anchor : null;
+    internal PointD? SelectionAnchor => _dragging && _moveGrip is null && !_closed ? _anchor : null;
     internal CaptureGuideArea ChromeArea
     {
         get
@@ -319,6 +322,8 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             _dragBeyondClick = false;
             return;
         }
+        if (PickUpPlaced(Clamp(bitmapPoint))) return;
+        _placed = false;
         ResetRefitCycle();
         _lastDragChrome = null;
         _anchor = Clamp(bitmapPoint);
@@ -345,6 +350,12 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 _dragBeyondClick = true;
                 SetSelection(ScrollCaptureTarget.DragRegion(client, _anchor, end));
             }
+            return;
+        }
+        if (_moveGrip is { } grip && Selection is { } moved)
+        {
+            PointD point = Clamp(bitmapPoint);
+            SetSelection(new RectD(point.X - grip.X, point.Y - grip.Y, moved.Width, moved.Height));
             return;
         }
         if (_hoverRegion.HasValue && !_dragBeyondClick)
@@ -381,6 +392,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             return;
         }
         MoveSelection(bitmapPoint);
+        if (_moveGrip is not null) { PutDownPlaced(); return; }
         _dragging = false;
         StopDragChromeTimer();
         _lastDragChrome = null;
@@ -495,25 +507,14 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             RequestScroll(Clamp(EffectivePointer.Offset(-_bounds.Left, -_bounds.Top)));
             return;
         }
-        if (Selection is null && !_dragging)
-        {
-            RefreshHover();
-            if (_hoverRegion is { } hover)
-            {
-                _elements?.Stop(); _selectedWindow = _hoverWindow;
-                CompleteSelection(hover, _hoverWholeMonitor); return;
-            }
-        }
-        if (_selection.Width >= 2 && _selection.Height >= 2)
-            CompleteSelection(new RectD(_selection.X, _selection.Y, _selection.Width, _selection.Height));
+        ConfirmTarget(pinRequested: false);
     }
 
     internal void ConfirmSelectionAsPin()
     {
         if (TextCaptureMode || RecordingSelection || Mode == CaptureSelectorMode.Scroll) return;
         if (Mode == CaptureSelectorMode.Freeform) { CompleteFreeform(pinRequested: true); return; }
-        if (_selection.Width >= 2 && _selection.Height >= 2)
-            CompleteSelection(new RectD(_selection.X, _selection.Y, _selection.Width, _selection.Height), pinRequested: true);
+        ConfirmTarget(pinRequested: true);
     }
 
     internal void CompleteMonitor()
@@ -638,7 +639,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                     if (_freeformClosingPen != IntPtr.Zero) _ = NativeSelectorInterop.DeleteObject(_freeformClosingPen);
                     _ = NativeSelectorInterop.GdiFlush();
                     _borderPen = _freeformClosingPen = IntPtr.Zero;
-                    Frame = null;
+                    Frame = _otherFrame = null;
                     SourceWindows = [];
                     _sourceDetails = null;
                     _selectedWindow = null;
@@ -702,7 +703,8 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
             case 0x000F:
                 Paint(hwnd);
                 return IntPtr.Zero;
-            case 0x0020 when (lParam.ToInt64() & 0xffff) == 1 && Mode is CaptureSelectorMode.Scroll or CaptureSelectorMode.Color:
+            case 0x0020 when (lParam.ToInt64() & 0xffff) == 1
+                && (Mode is CaptureSelectorMode.Scroll or CaptureSelectorMode.Color || (_placed && OverPlaced(ReadCursor()))):
                 // Windows tracks the eyedropper even while the preview is still drawing.
                 // The message already names this window, so no lookup runs on the move path.
                 _ = NativeSelectorInterop.SetCursor(ModeCursor());
@@ -728,6 +730,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 return IntPtr.Zero;
             case 0x0215: // WM_CAPTURECHANGED: an interrupted drag must not complete later.
                 if (_dragging && DiscardFreeformStroke()) return IntPtr.Zero;
+                if (_moveGrip is not null) { PutDownPlaced(); return IntPtr.Zero; }
                 if (_dragging)
                 {
                     _dragging = false;
@@ -738,7 +741,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 return IntPtr.Zero;
             case 0x0100:
                 if (wParam.ToInt32() is 0x10 or 0xA0 or 0xA1) { _ = Pointer(); _chrome?.Update(EffectivePointer, _selection); }
-                if (HandleKey(System.Windows.Input.KeyInterop.KeyFromVirtualKey(wParam.ToInt32()), System.Windows.Input.Keyboard.Modifiers))
+                if (HandleKey(System.Windows.Input.KeyInterop.KeyFromVirtualKey(PressedKey(wParam, lParam)), System.Windows.Input.Keyboard.Modifiers))
                     return IntPtr.Zero;
                 break;
             case 0x0101:
@@ -769,6 +772,10 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         return NativeSelectorInterop.DefWindowProc(hwnd, message, wParam, lParam);
     }
 
+    // An input method may still claim a letter and report VK_PROCESSKEY. The scan code names the key.
+    private static int PressedKey(IntPtr wParam, IntPtr lParam) => wParam.ToInt32() == 0xE5
+        ? (int)NativeSelectorInterop.MapVirtualKey((uint)(lParam.ToInt64() >> 16) & 0xff, 1) : wParam.ToInt32();
+
     private static IntPtr _scrollCursor;
 
     /// <summary>The selector borrows the colour cursor from its per-monitor feedback profile.</summary>
@@ -777,7 +784,8 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         // The Windows vertical scroll (pan) cursor, else the vertical resize arrows.
         CaptureSelectorMode.Scroll => _scrollCursor != IntPtr.Zero ? _scrollCursor : _scrollCursor = LoadScrollCursor(),
         CaptureSelectorMode.Color when _visualFeedback is not null => _visualFeedback.ColorCursor(ReadCursor()),
-        _ => NativeSelectorInterop.LoadCursor(IntPtr.Zero, new IntPtr(32515)),
+        // The four-way move cursor over a placed region, else the crosshair.
+        _ => NativeSelectorInterop.LoadCursor(IntPtr.Zero, new IntPtr(OverPlaced(ReadCursor()) ? 32646 : 32515)),
     };
 
     /// <summary>Applies <see cref="ModeCursor"/> at once after a mode change, when the pointer is over the selector.</summary>

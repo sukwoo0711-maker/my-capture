@@ -494,6 +494,7 @@ public partial class App : Application
         _overlay.CommitRequested = HandleCommitAsync;
         // The selector's record switch and ⋯ menu run the same commands as the tray and the hotkeys.
         _overlay.CanRepeatLastRegion = () => _lastRegions?.Count > 0;
+        _overlay.ReadRecentRegions = () => _lastRegions?.SnapshotEntries() ?? [];
         _overlay.CanSwitchToRecording = CanSwitchToRecording;
         _overlay.SelectorActionRequested = request =>
         {

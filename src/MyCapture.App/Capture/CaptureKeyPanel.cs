@@ -12,7 +12,7 @@ namespace MyCapture.App.Capture;
 internal readonly record struct CaptureKeyPanelContext(bool Expanded, bool CanDrag, bool WindowDetection,
     bool HasSelection, bool Ratio, bool Color, bool Text, bool TextMode, bool PinAvailable, Hotkey PinKey,
     bool Freeform = false, bool FreeformMode = false, bool Scroll = false, bool ScrollMode = false, bool Delay = false,
-    bool ColorMode = false);
+    bool ColorMode = false, bool Recent = false, bool Pointer = false);
 
 /// <summary>Input-transparent key rows. A collapsed panel retains only the F1 discovery chip.</summary>
 internal sealed class CaptureKeyPanel : Border
@@ -82,20 +82,30 @@ internal sealed class CaptureKeyPanel : Border
             }
             if (context.WindowDetection && !context.HasSelection)
                 Add(UiText.Get("CaptureKeyPanel.ElementKeys"), "CaptureKeyPanel.ElementDepth");
-            if (context.HasSelection && !context.FreeformMode && !context.ColorMode && !context.ScrollMode)
+            bool rectangle = !context.FreeformMode && !context.ColorMode && !context.ScrollMode;
+            if (rectangle && context.HasSelection)
             {
                 Add("← ↑ → ↓", "CaptureKeyPanel.Move");
                 Add("Shift + ← ↑ → ↓", "CaptureKeyPanel.Resize");
+                Add("[ · ]", "CaptureKeyPanel.Inflate");
             }
-            if (!context.FreeformMode && !context.ScrollMode && !context.ColorMode) Add("Ctrl + A", "CaptureKeyPanel.All");
+            else if (rectangle) Add(UiText.Get("CaptureKeyPanel.ArrowKeys"), "CaptureKeyPanel.PointerMove");
+            if (rectangle) Add("Ctrl + A", "CaptureKeyPanel.All");
+            if (context.Recent) Add(", · .", "CaptureKeyPanel.Recent");
             if (context.Ratio && !context.ScrollMode) Add("R", "CaptureKeyPanel.Ratio");
-            if (context.Color) Add("C", context.ColorMode ? "CaptureKeyPanel.Image" : "CaptureKeyPanel.Color");
-            // One row for both, like "Enter · Esc", so the panel still fits short work areas.
+            // One row for two commands, like "Enter · Esc", so the panel still fits short work areas.
+            bool colorAndText = context.Color && context.Text && !context.ColorMode && !context.TextMode;
+            if (colorAndText) Add("C · T", "CaptureKeyPanel.ColorText");
+            else if (context.Color) Add("C", context.ColorMode ? "CaptureKeyPanel.Image" : "CaptureKeyPanel.Color");
             if (context.Scroll && context.Delay) Add("S · D", "CaptureKeyPanel.ScrollDelay");
             else if (context.Scroll) Add("S", context.ScrollMode ? "CaptureKeyPanel.Image" : "CaptureKeyPanel.Scroll");
             else if (context.Delay) Add("D", "CaptureKeyPanel.Delay");
-            if (context.Text) Add("T", context.TextMode ? "CaptureKeyPanel.Image" : "CaptureKeyPanel.Text");
-            if (context.HasSelection && !context.ScrollMode && context.PinAvailable && context.PinKey.IsAssigned) Add(context.PinKey.ToString(), "CaptureKeyPanel.Pin");
+            if (context.Text && !colorAndText) Add("T", context.TextMode ? "CaptureKeyPanel.Image" : "CaptureKeyPanel.Text");
+            if (context.Pointer) Add("M", "CaptureKeyPanel.Pointer");
+            // The pin key takes what Enter takes, except in the text mode, which has no picture to pin.
+            if ((context.HasSelection || context.WindowDetection) && !context.ScrollMode && !context.TextMode
+                && context.PinAvailable && context.PinKey.IsAssigned)
+                Add(context.PinKey.ToString(), context.HasSelection ? "CaptureKeyPanel.Pin" : "CaptureKeyPanel.PinWindow");
             if (context.FreeformMode && context.HasSelection) Add("Enter · Esc", "CaptureFreeform_ConfirmDiscard");
             else Add(context.HasSelection ? "Enter · Esc" : "Esc",
                 context.HasSelection ? "CaptureKeyPanel.ConfirmCancel" : "CaptureKeyPanel.Cancel");

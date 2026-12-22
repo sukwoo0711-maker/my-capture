@@ -6,6 +6,7 @@ using MyCapture.App.Diagnostics;
 using MyCapture.App.Editing;
 using MyCapture.App.Ocr;
 using MyCapture.App.Themes;
+using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
 using MyCapture.Core.Settings;
 using MyCapture.Platform.Capture;
@@ -244,6 +245,9 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
 
     /// <summary>Whether a previous region exists, for the ⋯ menu's previous-region entry.</summary>
     internal Func<bool> CanRepeatLastRegion { get; set; } = () => true;
+
+    /// <summary>The regions captured earlier in this session, newest first, for the selector's , and . keys. Null leaves them unbound.</summary>
+    internal Func<IReadOnlyList<RegionHistoryEntry>>? ReadRecentRegions { get; set; }
 
     /// <summary>Copies the overlay's sampled colour (C key). Null leaves the key unbound.</summary>
     internal Func<string, Task<bool>>? CopyColorText { get; set; }
@@ -551,6 +555,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             SelectorActionRequested = SelectorActionRequested,
             CanSwitchToRecording = CanSwitchToRecording,
             CanRepeatLastRegion = CanRepeatLastRegion,
+            ReadRecentRegions = ReadRecentRegions,
             CopyColorText = CopyColorText,
             ColorCopied = ColorCopied,
             ReadColorFormat = ReadColorFormat,
@@ -861,6 +866,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             // The screenshot selector always offers its modes as a bar; recording keeps the plain selector.
             overlay.ShowModeBar = true;
             overlay.CanRepeatLastRegion = CanRepeatLastRegion;
+            overlay.ReadRecentRegions = ReadRecentRegions;
             overlay.OffersOtherActions = SelectorActionRequested is not null;
             overlay.ShowStartGuide = ClaimStartGuide();
             overlay.ClaimKeyPanel = ClaimKeyPanel;
@@ -923,6 +929,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
         native.DetectWindows = AutoDetectWindows();
         native.OffersOtherActions = SelectorActionRequested is not null;
         native.CanRepeatLastRegion = CanRepeatLastRegion;
+        native.ReadRecentRegions = ReadRecentRegions;
         native.ShowSelectionGrid = presentation.ShowSelectionGrid;
         native.ArmedDelaySeconds = presentation.DelaySeconds;
         if (presentation.Mode == CaptureSelectorMode.Scroll) native.SelectMode(CaptureSelectorMode.Scroll);
@@ -1427,7 +1434,8 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
     /// <summary>The same region from a new picture of the desktop, taken off the dispatcher.</summary>
     private async Task<CaptureSelectionCompletedEventArgs> RetakeAsync(CaptureSelectionCompletedEventArgs selection)
     {
-        bool includeCursor = _includeCursor;
+        // The selector may have put the pointer into this capture or taken it out.
+        bool includeCursor = selection.Frame.Cursor is null ? _includeCursor : selection.Frame.ShowsCursor;
         FrozenFrame fresh = await Task.Run(() => _acquireFrame(includeCursor)).ConfigureAwait(true);
         if (fresh.ScreenBounds.ToPixelBounds() != selection.Frame.ScreenBounds.ToPixelBounds())
             throw new InvalidOperationException(UiText.Get("Capture.DisplayChanged"));

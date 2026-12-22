@@ -3981,6 +3981,11 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="CaptureKeyPanel.Window" xml:space="preserve"><value>창 선택</value></data>
   <data name="CaptureKeyPanel.Move" xml:space="preserve"><value>1픽셀 이동 · Ctrl과 함께 10픽셀</value></data>
   <data name="CaptureKeyPanel.Resize" xml:space="preserve"><value>크기 1픽셀 조정 · Ctrl과 함께 10픽셀</value></data>
+  <data name="CaptureKeyPanel.Inflate" xml:space="preserve"><value>사방 1픽셀 줄이기 · 늘리기</value></data>
+  <data name="CaptureKeyPanel.ArrowKeys" xml:space="preserve"><value>방향키</value></data>
+  <data name="CaptureKeyPanel.PointerMove" xml:space="preserve"><value>포인터 이동 · Shift와 함께 영역 시작</value></data>
+  <data name="CaptureKeyPanel.Recent" xml:space="preserve"><value>이전 · 다음 최근 영역</value></data>
+  <data name="CaptureKeyPanel.Pointer" xml:space="preserve"><value>마우스 커서 포함 · 제외</value></data>
   <data name="CaptureKeyPanel.All" xml:space="preserve"><value>화면 전체 선택</value></data>
   <data name="CaptureKeyPanel.Ratio" xml:space="preserve"><value>비율 바꾸기</value></data>
   <data name="CaptureKeyPanel.Delay" xml:space="preserve"><value>지연 시간 바꾸기</value></data>
@@ -3988,10 +3993,12 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="CaptureKeyPanel.Color" xml:space="preserve"><value>색상 복사로 전환</value></data>
   <data name="CaptureKeyPanel.ColorCopy" xml:space="preserve"><value>색상 복사</value></data>
   <data name="CaptureKeyPanel.Text" xml:space="preserve"><value>텍스트 복사로 전환</value></data>
+  <data name="CaptureKeyPanel.ColorText" xml:space="preserve"><value>색상 복사 · 텍스트 복사로 전환</value></data>
   <data name="CaptureKeyPanel.Scroll" xml:space="preserve"><value>스크롤 캡처로 전환</value></data>
   <data name="CaptureKeyPanel.ScrollWindow" xml:space="preserve"><value>이 창 스크롤 캡처</value></data>
   <data name="CaptureKeyPanel.Image" xml:space="preserve"><value>이미지 캡처로 전환</value></data>
   <data name="CaptureKeyPanel.Pin" xml:space="preserve"><value>고른 영역을 핀으로</value></data>
+  <data name="CaptureKeyPanel.PinWindow" xml:space="preserve"><value>이 창을 핀으로</value></data>
   <data name="CaptureKeyPanel.ConfirmCancel" xml:space="preserve"><value>확정 · 취소</value></data>
   <data name="CaptureKeyPanel.Cancel" xml:space="preserve"><value>취소</value></data>
   <data name="CaptureKeyPanel.Hide" xml:space="preserve"><value>안내판 숨기기</value></data>
@@ -5573,7 +5580,12 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="CaptureRatio_Help" xml:space="preserve"><value>영역의 가로세로 비율을 고정하거나 정해진 크기로 놓습니다.</value></data>
   <data name="CaptureRatio_Changed" xml:space="preserve"><value>비율: {0}</value></data>
   <data name="CaptureRatio_FixedSize" xml:space="preserve"><value>크기 고정 {0}</value></data>
-  <data name="CaptureRatio_FixedHint" xml:space="preserve"><value>방향키로 옮기고 Enter로 확정합니다.</value></data>
+  <data name="CaptureRatio_FixedHint" xml:space="preserve"><value>드래그나 방향키로 옮기고 Enter로 확정합니다.</value></data>
+  <data name="CaptureRecent_Position" xml:space="preserve"><value>최근 영역 {0}/{1}</value></data>
+  <data name="CaptureRecent_None" xml:space="preserve"><value>최근 영역이 없습니다.</value></data>
+  <data name="CapturePointer_Shown" xml:space="preserve"><value>마우스 커서 포함</value></data>
+  <data name="CapturePointer_Hidden" xml:space="preserve"><value>마우스 커서 제외</value></data>
+  <data name="CapturePointer_None" xml:space="preserve"><value>화면에 마우스 커서가 없습니다.</value></data>
   <data name="CaptureRatio_HelpLabel" xml:space="preserve"><value>선택 중 비율 고정 전환</value></data>
   <data name="Stamp_Name" xml:space="preserve"><value>워터마크</value></data>
   <data name="Stamp_SearchAliases" xml:space="preserve"><value>도장 스탬프 로고 서명 워터마크</value></data>
@@ -5662,16 +5674,28 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
     <value>화면 전체 선택</value>
   </data>
   <data name="Shortcuts.SelectionMove1" xml:space="preserve">
-    <value>캡처 영역 1px 이동</value>
+    <value>캡처 영역 1px 이동 (영역이 없으면 포인터 이동)</value>
   </data>
   <data name="Shortcuts.SelectionMove10" xml:space="preserve">
-    <value>캡처 영역 10px 이동</value>
+    <value>캡처 영역 10px 이동 (영역이 없으면 포인터 이동)</value>
   </data>
   <data name="Shortcuts.SelectionResize1" xml:space="preserve">
-    <value>캡처 영역 크기 1px 조절</value>
+    <value>캡처 영역 크기 1px 조절 (영역이 없으면 포인터에서 시작)</value>
   </data>
   <data name="Shortcuts.SelectionResize10" xml:space="preserve">
-    <value>캡처 영역 크기 10px 조절</value>
+    <value>캡처 영역 크기 10px 조절 (영역이 없으면 포인터에서 시작)</value>
+  </data>
+  <data name="Shortcuts.SelectionInflate1" xml:space="preserve">
+    <value>캡처 영역 사방 1px 줄이기 · 늘리기</value>
+  </data>
+  <data name="Shortcuts.SelectionInflate10" xml:space="preserve">
+    <value>캡처 영역 사방 10px 줄이기 · 늘리기</value>
+  </data>
+  <data name="Shortcuts.SelectionRecent" xml:space="preserve">
+    <value>이전 · 다음 최근 캡처 영역 불러오기</value>
+  </data>
+  <data name="Shortcuts.SelectionPointer" xml:space="preserve">
+    <value>이번 캡처에 마우스 커서 포함 · 제외</value>
   </data>
   <data name="Shortcuts.LibraryCopy" xml:space="preserve">
     <value>이미지 복사</value>

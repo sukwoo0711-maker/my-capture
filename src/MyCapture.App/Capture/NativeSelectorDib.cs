@@ -108,6 +108,25 @@ internal sealed class NativeSelectorDib : IDisposable
         return _revealDamage;
     }
 
+    /// <summary>
+    /// Shows another picture of the same moment, which differs only inside <paramref name="changed"/>, and
+    /// returns the pixels to paint again.
+    /// </summary>
+    internal Int32Rect ReplaceSource(BitmapSource source, Int32Rect changed)
+    {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        if (source.PixelWidth != Width || source.PixelHeight != Height || source.Format != PixelFormats.Bgr32 || !source.IsFrozen)
+            throw new ArgumentException("The picture does not fit this display.", nameof(source));
+        _source = source;
+        if (_freeformSource is not null) _freeformSource = new FreeformPixelCache(source);
+        changed = NativeSelectorDirtyRegions.Clip(changed, Width, Height);
+        if (changed.Width == 0 || changed.Height == 0) return Int32Rect.Empty;
+        _ = NativeSelectorInterop.GdiFlush();
+        Update(changed);
+        CompositeStamps(changed);
+        return changed;
+    }
+
     private readonly List<Int32Rect> _revealDamage = new(16);
 
     /// <summary>

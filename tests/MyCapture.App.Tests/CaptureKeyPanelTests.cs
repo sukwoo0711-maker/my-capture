@@ -18,6 +18,7 @@ using MyCapture.Core.Primitives;
 using MyCapture.Core.Settings;
 using MyCapture.Core.Storage;
 using MyCapture.Core.Themes;
+using MyCapture.Platform.Capture;
 using MyCapture.Platform.Display;
 using Xunit;
 using Xunit.Abstractions;
@@ -764,6 +765,33 @@ public sealed class CaptureKeyPanelTests(ITestOutputHelper output)
             }
         }
         finally { view.ReleaseResources(); }
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EveryRowTogetherStillFitsAFullHdScreenAtTwiceTheSize(bool native) => StaTestHost.Run(() =>
+    {
+        using var language = UiText.UseLanguage("ko-KR");
+        // 1920 x 1080 at 200 percent leaves 960 x 492 for the mode bar and the panel. Too tall a panel is not shown.
+        const double scale = 672.0 / 492;
+        using var view = new KeyPanelSelector(native, pointer: new CapturedCursor(new Int32Rect(4, 4, 1, 1), new byte[4], new byte[4]));
+        view.ReadRecentRegions = () => [];
+        view.PasteToScreenHotkey = new Hotkey(HotkeyModifiers.None, Hotkey.VkF3);
+        view.PinSelectionAvailable = true;
+        view.ShowKeyPanel = true;
+        view.Render(scale);
+        view.NotifyFirstFramePresented();
+        view.Render(scale);
+        string[] ready = [", · . —", "C · T — 색상 복사 · 텍스트 복사로 전환", "S · D —", "M —", "F3 — 이 창을 핀으로"];
+        Assert.All(ready, row => Assert.Contains(Panel(view).RowTexts, text => text.StartsWith(row, StringComparison.Ordinal)));
+        Assert.NotNull(view.KeyPanelBoundsForTest);
+        view.HandleKeyDown(Overlay.KeyArgs(Key.A), ModifierKeys.Control);
+        view.Render(scale);
+        string[] selected = ["← ↑ → ↓ —", "Shift + ← ↑ → ↓ —", "[ · ] —", ", · . —", "M —", "F3 — 고른 영역을 핀으로", "Enter · Esc —"];
+        Assert.All(selected, row => Assert.Contains(Panel(view).RowTexts, text => text.StartsWith(row, StringComparison.Ordinal)));
+        Assert.NotNull(view.KeyPanelBoundsForTest);
+        output.WriteLine($"{Panel(view).RowTexts.Count} rows, {Panel(view).DesiredSize}, {view.KeyPanelBoundsForTest}");
     });
 
     [Theory]

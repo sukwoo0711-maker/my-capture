@@ -2,9 +2,11 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Input;
 using MyCapture.App.Capture;
+using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
 using MyCapture.Core.Settings;
 using MyCapture.Core.Themes;
+using MyCapture.Platform.Capture;
 using MyCapture.Platform.Display;
 
 namespace MyCapture.App.Tests;
@@ -16,10 +18,12 @@ internal sealed class KeyPanelSelector : IDisposable
     private readonly NativeCaptureOverlay? _native;
 
     // shown: the fixture shows the real native window, which must fit on the CI desktop.
-    internal KeyPanelSelector(bool native, bool magnifier = false, bool shown = false)
+    // pointer: the mouse pointer the frame was taken with, which gives its key a row.
+    internal KeyPanelSelector(bool native, bool magnifier = false, bool shown = false, CapturedCursor? pointer = null)
     {
         bool fit = native && shown;
         var frame = fit ? CaptureCueEvidenceTests.ShownDesktop() : CaptureCueEvidenceTests.Desktop();
+        if (pointer is not null) frame = frame with { Cursor = pointer };
         IReadOnlyList<MonitorInfo> monitors = fit ? CaptureCueEvidenceTests.ShownMonitors : CaptureCueEvidenceTests.Monitors;
         if (native)
         {
@@ -73,6 +77,10 @@ internal sealed class KeyPanelSelector : IDisposable
     internal bool TextCaptureMode
     {
         set { if (_native is { } native) native.TextCaptureMode = value; else _wpf!.TextCaptureMode = value; }
+    }
+    internal Func<IReadOnlyList<RegionHistoryEntry>>? ReadRecentRegions
+    {
+        set { if (_native is { } native) native.ReadRecentRegions = value; else _wpf!.ReadRecentRegions = value; }
     }
     internal bool PinSelectionAvailable
     {

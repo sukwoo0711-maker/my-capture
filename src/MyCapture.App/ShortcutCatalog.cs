@@ -135,6 +135,14 @@ internal static class ShortcutCatalog
             Add(ShortcutScope.Selector, "Resize", key, "Shift+" + hint, ModifierKeys.Shift);
             Add(ShortcutScope.Selector, "ResizeFast", key, "Ctrl+Shift+" + hint, ModifierKeys.Control | ModifierKeys.Shift);
         }
+        foreach (var (command, key, hint) in new[] { ("Shrink", Key.OemOpenBrackets, "["), ("Grow", Key.OemCloseBrackets, "]") })
+        {
+            Add(ShortcutScope.Selector, command, key, hint);
+            Add(ShortcutScope.Selector, command + "Fast", key, "Ctrl+" + hint, ModifierKeys.Control);
+        }
+        Add(ShortcutScope.Selector, "Pointer", Key.M, "M");
+        Add(ShortcutScope.Selector, "RecentOlder", Key.OemComma, ",");
+        Add(ShortcutScope.Selector, "RecentNewer", Key.OemPeriod, ".");
         foreach (var (command, key, hint) in new[] { ("Pin", Key.P, "P"), ("Open", Key.Enter, "Enter"),
             ("Preview", Key.Space, "Space"), ("Rename", Key.F2, "F2"), ("Keep", Key.K, "K"), ("Move", Key.M, "M"),
             ("Text", Key.T, "T"), ("Gif", Key.G, "G"), ("Delete", Key.Delete, "Del"), ("Menu", Key.Apps, "Menu"),
@@ -204,7 +212,9 @@ internal static class ShortcutCatalog
                 Row("CaptureKeyPanel.Scroll", "Scroll"), Row("CaptureKeyPanel.Delay", "Delay"), Row("Shortcuts.CaptureConfirm", "Confirm"),
                 Row("Shortcuts.CaptureCancel", "Cancel"), Row("Shortcuts.CaptureAll", "SelectAll"),
                 Row("Shortcuts.SelectionMove1", "Move"), Row("Shortcuts.SelectionMove10", "MoveFast"),
-                Row("Shortcuts.SelectionResize1", "Resize"), Row("Shortcuts.SelectionResize10", "ResizeFast")],
+                Row("Shortcuts.SelectionResize1", "Resize"), Row("Shortcuts.SelectionResize10", "ResizeFast"),
+                Row("Shortcuts.SelectionInflate1", "Shrink", "Grow"), Row("Shortcuts.SelectionInflate10", "ShrinkFast", "GrowFast"),
+                Row("Shortcuts.SelectionRecent", "RecentOlder", "RecentNewer"), Row("Shortcuts.SelectionPointer", "Pointer")],
             ShortcutScope.Library => [Row("Gallery.Float", "Pin"), Row("Shortcuts.LibraryCopy", "Copy"),
                 Row("Shortcuts.LibraryOpen", "Open"), Row("Shortcuts.LibraryPreview", "Preview"), Row("MediaInfo.Title", "Info"),
                 Row("Folder410.Rename", "Rename"), Row("LibraryUx_KeepToggleName", "Keep"),

@@ -98,7 +98,8 @@ internal sealed class CaptureOverlayWindow : Window
         Height = Math.Max(1, screenBounds.Height / scale);
     }
 
-    internal FrozenFrame? CurrentFrame => _frame;
+    /// <summary>The picture on the screen; the view can swap it for the same moment with or without the pointer.</summary>
+    internal FrozenFrame? CurrentFrame => _view.Frame ?? _frame;
 
     internal void AttachFrame(FrozenFrame frame)
     {
@@ -317,6 +318,13 @@ internal sealed class CaptureOverlayWindow : Window
         set => _view.CanRepeatLastRegion = value ?? (() => true);
     }
 
+    /// <summary>The regions captured earlier in this session, newest first; null leaves the , and . keys unbound.</summary>
+    internal Func<IReadOnlyList<MyCapture.Core.Capture.RegionHistoryEntry>>? ReadRecentRegions
+    {
+        get => _view.ReadRecentRegions;
+        set => _view.ReadRecentRegions = value;
+    }
+
     /// <summary>
     /// Raised when the record switch or a ⋯ command was chosen. The selector then closes without a
     /// capture, like a cancel, and the owner starts the command once it is gone.
@@ -496,7 +504,7 @@ internal sealed class CaptureOverlayWindow : Window
             finally { Close(); }
             return;
         }
-        FrozenFrame frame = _frame ?? throw new InvalidOperationException("A frozen capture frame is required.");
+        FrozenFrame frame = CurrentFrame ?? throw new InvalidOperationException("A frozen capture frame is required.");
         System.Windows.Media.Imaging.BitmapSource crop = freeformMask is null
             ? ScreenCaptureEngine.Crop(frame, bitmapRegion) : FreeformCapture.Crop(frame, freeformMask);
         var selectedScreenRegion = new RectD(_screenBounds.Left + bitmapRegion.Left, _screenBounds.Top + bitmapRegion.Top,
