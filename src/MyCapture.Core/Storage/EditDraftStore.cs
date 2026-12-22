@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using MyCapture.Core.Serialization;
@@ -9,17 +10,18 @@ public sealed record EditDraft(Guid SessionId, long Revision, string Kind, strin
 
 /// <summary>
 /// Immutable revisions become recoverable only after their durable ready marker exists.
-/// Retired draft sessions move to the Recycle Bin. A video draft references its immutable
-/// library original by path and
-/// hash instead of copying it.
+/// Retired sessions are the app's own copies and are deleted, not recycled. A video draft
+/// references its immutable library original by path and hash instead of copying it.
 /// </summary>
 public sealed class EditDraftStore
 {
+    // A retired session under this name is no draft any more; only its files are left to delete.
+    private const string RemovedPrefix = ".removed-";
     private readonly string _root;
     private readonly Action<string> _deleteSessionDirectory;
     private readonly Action<string, string> _publishReadyMarker;
 
-    /// <param name="deleteSessionDirectory">Test seam that replaces the recycling of a
+    /// <param name="deleteSessionDirectory">Test seam that replaces the removal of a
     /// retired session directory. Production omits it.</param>
     /// <param name="publishReadyMarker">Test seam that replaces the atomic rename of a revision's
     /// durable <c>ready.pending</c> marker to <c>ready.json</c>. Production omits it.</param>
@@ -128,6 +130,10 @@ public sealed class EditDraftStore
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 
+    /// <summary>
+    /// Marks a session as finished, which keeps it from ever being recovered, and removes it. A failure
+    /// after the mark only leaves files behind; <see cref="DeleteRetired"/> removes them at the next start.
+    /// </summary>
     public async Task RetireAsync(Guid session)
     {
         string directory = SessionPath(session);
@@ -140,9 +146,54 @@ public sealed class EditDraftStore
         _deleteSessionDirectory(directory);
     }
 
-    /// <summary>Recycles a retired session as one item, preserving its tombstone on failure.</summary>
-    private static void DeleteSessionDirectory(string directory)
-        => OwnedFileRemoval.DeleteDirectory(directory, recursive: true);
+    /// <summary>
+    /// One rename removes the session, however many revisions a long edit has written. The save or close
+    /// that retired it does not wait for its files to be deleted.
+    /// </summary>
+    private void DeleteSessionDirectory(string directory)
+    {
+        if (SetAside(directory) is not { } removed) return;
+        _ = Task.Run(() =>
+        {
+            try { OwnedFileRemoval.DeleteDirectory(removed, recursive: true); }
+            catch (IOException) { } // The next start deletes what is still in use.
+        });
+    }
+
+    // Null when another cleanup has already taken the session.
+    private string? SetAside(string directory)
+    {
+        string removed = Path.Combine(_root, RemovedPrefix + Guid.NewGuid().ToString("N"));
+        try { Directory.Move(directory, removed); }
+        catch (DirectoryNotFoundException) { return null; }
+        return removed;
+    }
+
+    /// <summary>
+    /// Deletes what earlier runs left: retired sessions that were still in use, and removals that the end
+    /// of the app cut short. Recoverable drafts stay. Every entry is tried before the first failure is thrown.
+    /// </summary>
+    public void DeleteRetired()
+    {
+        if (!Directory.Exists(_root)) return;
+        AssertNoLinks(_root);
+        IOException? failure = null;
+        foreach (string directory in Directory.GetDirectories(_root))
+        {
+            string name = Path.GetFileName(directory);
+            bool removed = name.StartsWith(RemovedPrefix, StringComparison.Ordinal)
+                && Guid.TryParseExact(name.AsSpan(RemovedPrefix.Length), "N", out _);
+            if (!removed && !(Guid.TryParseExact(name, "N", out Guid session) && IsRetired(session))) continue;
+            try
+            {
+                AssertNoLinks(directory);
+                if ((removed ? directory : SetAside(directory)) is { } target)
+                    OwnedFileRemoval.DeleteDirectory(target, recursive: true);
+            }
+            catch (IOException error) { failure ??= error; }
+        }
+        if (failure is not null) ExceptionDispatchInfo.Throw(failure);
+    }
 
     public bool IsRetired(Guid session) => File.Exists(Path.Combine(SessionPath(session), "retired"));
 

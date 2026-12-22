@@ -93,10 +93,12 @@ internal sealed class EditDraftSession
         }
         catch (Exception error)
         {
+            // Once the tombstone is there, the draft is finished and only its files are left for the next
+            // start to delete. The save or discard succeeded, so nothing is reported as failed.
+            if (_store.IsRetired(Id)) return true;
             await _dispatcher.InvokeAsync(() => _failed(error));
-            bool completed = _store.IsRetired(Id);
-            if (!completed) _retired = false;
-            return completed;
+            _retired = false;
+            return false;
         }
         finally { _writer.Release(); }
     }
