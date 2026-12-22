@@ -2397,15 +2397,16 @@
         <Grid x:Name="LibraryStatusBar" Grid.Row="3" MinHeight="32" Margin="4,3,2,-3"
               SizeChanged="OnStatusBarSizeChanged"
               AutomationProperties.Name="{loc:Text LibraryUx_StatusName}">
-            <!-- Widths: the summary takes at most 55% of the bar (see OnStatusBarSizeChanged) and the version or
-                 update button at most 200 DIPs, so a long folder name or update label never squeezes the message
-                 out; a notice is one trimmed line, so it never grows the bar. -->
+            <!-- Widths: the summary takes at most 55% of the bar (see OnStatusBarSizeChanged) and the update
+                 button at most 188 DIPs, so a long folder name or update label never squeezes the message out; a
+                 notice is one trimmed line, so it never grows the bar. The update column itself has no limit,
+                 which would cut the Cancel or Close button beside a long update label. -->
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="SummaryColumn" Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" MaxWidth="200" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ClipToBounds="True">
                 <TextBlock x:Name="SummaryLabel" Text="{Binding SummaryText}" Style="{StaticResource StatusBar.Text}"

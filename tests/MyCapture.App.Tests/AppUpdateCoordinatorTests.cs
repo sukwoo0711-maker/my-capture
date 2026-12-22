@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -266,7 +265,7 @@ public sealed class AppUpdateCoordinatorTests
         Func<Window?, IStorePackageUpdateService>? store = null, Action<Uri>? open = null) =>
         new(channel, Current, () => state, save ?? (() => { }), prepare ?? (() => Task.FromResult(true)),
             release ?? (() => { }), () => throw new InvalidOperationException("Unexpected exit"), log ?? new(),
-            AppContext.BaseDirectory, Path.GetTempPath(), github: network, store: store,
+            AppContext.BaseDirectory, AppContext.BaseDirectory, github: network, store: store,
             open: open ?? (_ => throw new InvalidOperationException("Unexpected browser")));
 
     private static UpdatePackageInfo Package(string version, string? url = null)
