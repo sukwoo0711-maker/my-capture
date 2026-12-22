@@ -22,7 +22,8 @@ public sealed class JpegOrientationTests
 
         using (var stream = new MemoryStream(photo))
         {
-            BitmapFrame frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+            // As the import reads it: a decoder that loads everything at once refuses damaged camera details.
+            BitmapFrame frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.None).Frames[0];
             BitmapSource imported = GalleryImportService.OrientJpeg(frame);
             Assert.Equal((width, height), (imported.PixelWidth, imported.PixelHeight));
         }

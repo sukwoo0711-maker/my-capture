@@ -836,8 +836,11 @@ public sealed class RecordingAudioCaptureTests
     private static RegionRecorder NewRecorder(Func<FakeEncoder> sink, Action<VideoEncoderOptions> options,
         RecordingAudioSourceFactory factory, Action? beforeFrame = null, TimeProvider? clock = null)
     {
-        var grabber = new RegionFrameGrabber(new ScreenCaptureEngine(NullLogger<ScreenCaptureEngine>.Instance),
-            false, false, null, null, (pixels, _, _, _) => { beforeFrame?.Invoke(); Array.Fill(pixels, (byte)30); });
+        // Like the screen, and unlike the one-time synthetic source, it can be opened again after a preparation.
+        var grabber = new RegionFrameGrabber(new ScreenCaptureEngine(NullLogger<ScreenCaptureEngine>.Instance), includeCursor: false)
+        {
+            CaptureFrameForTest = pixels => { beforeFrame?.Invoke(); Array.Fill(pixels, (byte)30); },
+        };
         return new(grabber, value => { options(value); return sink(); }, NullLogger.Instance, clock, factory);
     }
 

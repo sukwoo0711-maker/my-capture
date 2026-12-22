@@ -542,6 +542,7 @@ public sealed class CaptureFolderTests
             Paths = AppPaths.CreateForRoot(ValidatedFilePaths.DirectoryWithinRoot(root, "core-" + Guid.NewGuid().ToString("N")));
             Paths.EnsureCreated();
             Queue = NewQueue();
+            Queue.Load(); // As the app does before anything else, so the index names the folder it lists.
             // Retain every synthetic payload for diagnostics, including logically removed ones.
             Queue.Evicted += (_, args) =>
             {

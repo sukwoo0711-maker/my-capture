@@ -124,7 +124,11 @@ public sealed class AppActivityTests
             case "recording": Set(recorder, "_finishing", true); break;
             case "completing a recording": Set(recorder, "_completionInProgress", true); break;
             case "editing a recording": SetNew(recorder, "_editor"); break;
-            case "pasting to the screen": Set(app, "_pasteToScreenInFlight", true); break;
+            case "pasting to the screen":
+                var opening = new PinPasteQueue(_ => new TaskCompletionSource().Task);
+                _ = opening.PressAsync();
+                Set(app, "_pasteToScreen", opening);
+                break;
             case "uploading": Set(app, "_gitHubUploadInFlight", true); break;
             case "recognizing text": Set(app, "_ocrMemoryBusy", true); break;
             case "indexing": Set(app, "_indexingRunning", true); break;
