@@ -684,7 +684,8 @@ internal sealed class VideoLibraryService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // It plays without that index too.
+            // A finished recording opens without it. An unfinished one then has no length: the check
+            // below fails, which keeps the file, and the next start tries again.
             _log.LogWarning(ex, "Could not index the finished recording; it stays a fragmented MP4");
         }
 
@@ -719,7 +720,10 @@ internal sealed class VideoLibraryService
         VideoMediaInfo info;
         try
         {
-            info = await ProbeOnStaAsync(stagePath, VideoFrameRenderPipeline.Probe, cancellationToken);
+            // The application's start waits for this on its own dispatcher thread, so what follows
+            // must not need that thread.
+            info = await ProbeOnStaAsync(stagePath, VideoFrameRenderPipeline.Probe, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException
                                    or InvalidOperationException

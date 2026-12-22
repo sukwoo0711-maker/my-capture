@@ -44,16 +44,17 @@ public sealed class FragmentedMp4Tests : IDisposable
         Assert.Equal(clip.Written(1), table.Samples(after));
         Assert.Equal([1000, 1000, 1000, 1000, 1500, 1000, 1000], table.Durations);
         Assert.Equal([1, 5], table.SyncSamples);
-        Assert.Equal(7500u, table.MediaDuration);
-        Assert.Equal(7500u, table.TrackDuration);
-        Assert.Equal(7500u, table.MovieDuration);
+        // One tick before the last frame ends, as Media Foundation rounds the length of its own files.
+        Assert.Equal(7499u, table.MediaDuration);
+        Assert.Equal(7499u, table.TrackDuration);
+        Assert.Equal(7499u, table.MovieDuration);
         Assert.DoesNotContain("ctts", table.Boxes);
         Assert.DoesNotContain("mvex", Boxes(after, boxes[3].Start + 8, boxes[3].End).Select(box => box.Type));
         // The duration the editor reads is there again; a fragmented file declares none.
         using var original = new MemoryStream(before);
         using var converted = new MemoryStream(after);
         Assert.Null(Mp4VideoTrackDuration.ReadMilliseconds(original));
-        Assert.Equal(250, Mp4VideoTrackDuration.ReadMilliseconds(converted));
+        Assert.Equal(7499 / 30.0, Mp4VideoTrackDuration.ReadMilliseconds(converted)!.Value, 6);
     }
 
     [Fact]
@@ -97,7 +98,7 @@ public sealed class FragmentedMp4Tests : IDisposable
         byte[] after = File.ReadAllBytes(path);
         Table table = ReadTable(after, track: 0);
         Assert.Equal(clip.Written(1)[..2], table.Samples(after));
-        Assert.Equal(2000u, table.MovieDuration);
+        Assert.Equal(1999u, table.MovieDuration);
     }
 
     [Theory]
@@ -148,8 +149,8 @@ public sealed class FragmentedMp4Tests : IDisposable
         Assert.Equal([1], video.SyncSamples);
         // Without the box a player can start from every sample, as in ordinary audio.
         Assert.DoesNotContain("stss", audio.Boxes);
-        Assert.Equal(5120u, audio.MediaDuration);
-        Assert.Equal(5120u, audio.MovieDuration);
+        Assert.Equal(5119u, audio.MediaDuration);
+        Assert.Equal(5119u, audio.MovieDuration);
     }
 
     [Theory]

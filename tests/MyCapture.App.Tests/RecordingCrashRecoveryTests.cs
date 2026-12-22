@@ -109,6 +109,37 @@ public sealed class RecordingCrashRecoveryTests : IDisposable
     }
 
     [Fact]
+    public void AStartThatRecoversARecordingDoesNotWaitForItsOwnThread()
+    {
+        LeaveInterruptedRecording(FrameIndexClip.Constant(30, 30));
+        int recovered = 0;
+        Exception? failure = null;
+        // The application opens its library within an operation of its UI dispatcher.
+        var start = new Thread(() =>
+        {
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+                recovered = Restart(out _).RecoveredRecordings;
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        })
+        {
+            IsBackground = true,
+        };
+        start.SetApartmentState(ApartmentState.STA);
+        start.Start();
+
+        Assert.True(start.Join(TimeSpan.FromSeconds(60)), "The start waited for a continuation on its own thread.");
+        Assert.Null(failure);
+        Assert.Equal(1, recovered);
+    }
+
+    [Fact]
     public void ARecordingAnEarlierVersionCouldNotFinishIsKeptAndReportedOnce()
     {
         CaptureRecord abandoned = LeaveInterruptedRecording(FrameIndexClip.Constant(30, 30), recording: false);
@@ -171,31 +202,91 @@ public sealed class RecordingCrashRecoveryTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
     [InlineData(true)]
-    public async Task ARecordingTheEncoderCouldNotIndexStillReachesTheLibrary(bool writable)
+    [InlineData(false)]
+    public async Task ARecordingTheEncoderCouldNotIndexStillReachesTheLibrary(bool finalized)
     {
+        const int Frames = 60;
         CaptureQueue queue = NewQueue();
         var library = new VideoLibraryService(queue, _paths, NullLogger<VideoLibraryService>.Instance,
             recoverableRemovalForTest: RemoveInFixture);
         VideoCaptureWriteSession session = library.BeginCapture();
-        string encoding = Path.Combine(_root, "encoding.mp4");
-        FrameIndexClip.Encode(encoding, 320, 180, 30, FrameIndexClip.Constant(30, 60), recording: true,
-            beforeComplete: () => File.WriteAllBytes(session.StagingOutputPath, Snapshot(encoding)));
-        // Another program that still keeps the file from being changed, or no longer does.
-        if (!writable) File.SetAttributes(session.StagingOutputPath, FileAttributes.ReadOnly);
+        string writing = session.StagingOutputPath;
+        // Another program keeps the file from being changed just when the encoder is done with it,
+        // or the disk was too full to finish it at all.
+        string encoding = finalized ? writing : Path.Combine(_root, "encoding.mp4");
+        FrameIndexClip.Encode(encoding, 320, 180, 30, FrameIndexClip.Constant(30, Frames), recording: true, beforeComplete: () =>
+        {
+            if (finalized) File.SetAttributes(writing, FileAttributes.ReadOnly);
+            else File.WriteAllBytes(writing, Snapshot(encoding));
+        });
+        Assert.Contains("moof", TopLevelBoxes(File.ReadAllBytes(writing)));
+        File.SetAttributes(writing, FileAttributes.Normal);
 
         VideoLibraryItem item = await library.CompleteCaptureAsync(
-            session, new RecordingResult(session.StagingOutputPath, 2000, 30, 60, 320, 180));
+            session, new RecordingResult(writing, 2000, 30, Frames, 320, 180));
+
+        AssertWholeUpTo(library.SourcePath(item.Record), item.Record, finalized ? Frames : Frames - 30, Frames);
+    }
+
+    [Fact]
+    public async Task AFinishedRecordingThatNobodyMayChangeIsSavedWithItsFragments()
+    {
+        const int Frames = 60;
+        CaptureQueue queue = NewQueue();
+        var library = new VideoLibraryService(queue, _paths, NullLogger<VideoLibraryService>.Instance,
+            recoverableRemovalForTest: RemoveInFixture);
+        VideoCaptureWriteSession session = library.BeginCapture();
+        string writing = session.StagingOutputPath;
+        FrameIndexClip.Encode(writing, 320, 180, 30, FrameIndexClip.Constant(30, Frames), recording: true,
+            beforeComplete: () => File.SetAttributes(writing, FileAttributes.ReadOnly));
+
+        VideoLibraryItem item = await library.CompleteCaptureAsync(
+            session, new RecordingResult(writing, 2000, 30, Frames, 320, 180));
 
         string source = library.SourcePath(item.Record);
         File.SetAttributes(source, FileAttributes.Normal);
-        List<string> boxes = TopLevelBoxes(File.ReadAllBytes(source));
-        Assert.Equal(writable ? "moov" : "moof", boxes.Last(type => type is "moov" or "moof"));
+        Assert.Contains("moof", TopLevelBoxes(File.ReadAllBytes(source)));
+        Assert.Equal(Enumerable.Range(0, Frames), Decode(source));
+        Assert.Equal(2000, item.Record.DurationMs, tolerance: 1);
+    }
+
+    [Fact]
+    public async Task AnUnfinishedRecordingThatNobodyMayChangeYetWaitsForTheNextStart()
+    {
+        const int Frames = 60;
+        CaptureQueue queue = NewQueue();
+        var library = new VideoLibraryService(queue, _paths, NullLogger<VideoLibraryService>.Instance,
+            recoverableRemovalForTest: RemoveInFixture);
+        VideoCaptureWriteSession session = library.BeginCapture();
+        string writing = session.StagingOutputPath;
+        string encoding = Path.Combine(_root, "encoding.mp4");
+        FrameIndexClip.Encode(encoding, 320, 180, 30, FrameIndexClip.Constant(30, Frames), recording: true,
+            beforeComplete: () => File.WriteAllBytes(writing, Snapshot(encoding)));
+        File.SetAttributes(writing, FileAttributes.ReadOnly);
+
+        // Without an index Media Foundation cannot tell how long it is.
+        await Assert.ThrowsAsync<InvalidDataException>(() => library.CompleteCaptureAsync(
+            session, new RecordingResult(writing, 2000, 30, Frames, 320, 180)));
+        session.Dispose();
+
+        Assert.True(session.IsRetainedForRecovery);
+        Assert.Empty(queue.Records);
+        File.SetAttributes(writing, FileAttributes.Normal);
+        VideoLibraryService next = Restart(out queue);
+        CaptureRecord recovered = Assert.Single(queue.Records);
+        Assert.Equal(1, next.RecoveredRecordings);
+        AssertWholeUpTo(next.SourcePath(recovered), recovered, Frames - 30, Frames);
+    }
+
+    /// <summary>An ordinary MP4 whose frames run from the first one on without a gap.</summary>
+    private static void AssertWholeUpTo(string source, CaptureRecord record, int least, int most)
+    {
+        Assert.Equal(["ftyp", "uuid", "mdat", "moov"], TopLevelBoxes(File.ReadAllBytes(source)));
         int[] frames = Decode(source);
-        Assert.InRange(frames.Length, 30, 60);
+        Assert.InRange(frames.Length, least, most);
         Assert.Equal(Enumerable.Range(0, frames.Length), frames);
-        Assert.Equal(frames.Length * 1000.0 / 30, item.Record.DurationMs, tolerance: 1);
+        Assert.Equal(frames.Length * 1000.0 / 30, record.DurationMs, tolerance: 1);
     }
 
     [Theory]

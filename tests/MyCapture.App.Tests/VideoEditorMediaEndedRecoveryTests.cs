@@ -103,16 +103,19 @@ public sealed class VideoEditorMediaEndedRecoveryTests
     /// runners). That seek reports its frame at once and is then watched until the position stays
     /// put; seeks before the end, and after a watched seek landed, are not. Any paused seek stops
     /// up to a millisecond past its position and a seek closer than that does not move the
-    /// player, so the landing is checked to the player's resolution.
+    /// player, so the landing is checked to the player's resolution. A recording is written in
+    /// fragments and indexed afterwards; the player must treat its end like that of any other clip.
     /// </summary>
-    [Fact]
-    public void FirstSeekAfterPlaybackEnd_StaysAtTheRequestedPosition() => StaTestHost.Run(() =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FirstSeekAfterPlaybackEnd_StaysAtTheRequestedPosition(bool recording) => StaTestHost.Run(() =>
     {
         string dir = OwnedTestDirectory.Create("mc-media-after-end-");
         VideoEditorWindow? editor = null;
         try
         {
-            string clip = EncodeClip(dir, out double containerMs);
+            string clip = EncodeClip(dir, out double containerMs, recording);
             editor = OpenEditor(clip, containerMs, dir);
             MediaElementPreviewEngine engine = editor.PreviewEngineForTest;
             using var export = new MediaFoundationVideoFrameReader(clip);
@@ -263,10 +266,10 @@ public sealed class VideoEditorMediaEndedRecoveryTests
         RangePatternClip.Pump(TimeSpan.FromMilliseconds(300));
     }
 
-    private static string EncodeClip(string dir, out double containerMs)
+    private static string EncodeClip(string dir, out double containerMs, bool recording = false)
     {
         string clip = Path.Combine(dir, "clip.mp4");
-        FrameIndexClip.Encode(clip, 320, 240, Fps, FrameIndexClip.Constant(Fps, Frames));
+        FrameIndexClip.Encode(clip, 320, 240, Fps, FrameIndexClip.Constant(Fps, Frames), recording);
         containerMs = MediaFoundationVideoFrameReader.ReadContainerDurationMs(clip);
         return clip;
     }
