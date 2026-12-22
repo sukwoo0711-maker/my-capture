@@ -161,6 +161,9 @@ public sealed class GalleryController
         }, cancellation);
     }
 
+    internal bool MatchesSearch(CaptureRecord record, CaptureSearchQuery query) =>
+        MatchesSearch(record, query, out _, collectFields: false);
+
     private bool MatchesSearch(CaptureRecord record, CaptureSearchQuery query, out CaptureMatchField fields,
         bool collectFields)
     {

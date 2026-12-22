@@ -184,12 +184,29 @@ internal sealed partial class GalleryWindow : Window
     internal void OpenCapture(Guid id, bool edit)
     {
         ShowGallery();
-        // "Show in library" must find the capture even when another folder is open, and a filed
-        // capture is listed only in its own folder while browsing.
-        if (_controller.Find(id) is { } record && !_viewModel.ListsLocation(record))
-            ShowScope(record.FolderId is { } folderId ? CaptureFolderScope.ForFolder(folderId) : CaptureFolderScope.All);
+        if (_controller.Find(id) is { } record) RevealCapture(record);
         _viewModel.Select(id);
         if (edit && _viewModel.FindTile(id) is { } tile) OpenReedit(tile);
+    }
+
+    /// <summary>
+    /// "Show in library" must find the capture even when another folder, another view or a search left in the
+    /// box hides it. A filed capture is listed only in its own folder while browsing.
+    /// </summary>
+    private void RevealCapture(CaptureRecord record)
+    {
+        // A search still waiting for the typing delay would hide the capture again after it is shown.
+        _searchInput?.Cancel();
+        _viewModel.SearchQuery = SearchBox.Text;
+        _folderNavigationUpdating = true;
+        try
+        {
+            if (_viewModel.Reveal(record, CurrentRowsOffset)) CloseInlinePlayer();
+            SearchBox.Text = _viewModel.SearchQuery;
+        }
+        finally { _folderNavigationUpdating = false; }
+        if (_viewModel.Rows.OfType<GalleryTileRow>().FirstOrDefault(row => row.Tiles.Any(tile => tile.Id == record.Id))
+            is { } shown) RowsList.ScrollIntoView(shown);
     }
 
     /// <summary>
