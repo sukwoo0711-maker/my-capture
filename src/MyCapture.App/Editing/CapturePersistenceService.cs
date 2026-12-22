@@ -1255,7 +1255,7 @@ internal sealed class CapturePersistenceService
                     if (File.Exists(file.TargetPath))
                     {
                         // This transaction created the file; rolling it back removes it.
-                        global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(file.TargetPath);
+                        global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(file.TargetPath);
                     }
 
                     continue;
@@ -2143,7 +2143,7 @@ internal sealed class CapturePersistenceService
     /// <summary>
     /// Removes an app-owned transaction directory (.cleanup-*, retired stage) from disk. These
     /// hold superseded copies the transaction already replaced, never the user's capture, so
-    /// they move to the Recycle Bin. Nested links move without entering their targets.
+    /// they are deleted. Nested links are removed without entering their targets.
     /// </summary>
     private static void TryDeleteDirectory(string directory)
     {
@@ -2152,7 +2152,7 @@ internal sealed class CapturePersistenceService
             if (Directory.Exists(directory)
                 && (File.GetAttributes(directory) & FileAttributes.ReparsePoint) == 0)
             {
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(directory, recursive: true);
+                global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(directory, recursive: true);
             }
         }
         catch (IOException)
@@ -2167,10 +2167,10 @@ internal sealed class CapturePersistenceService
     {
         try
         {
-            // Preserve recoverability for markers and backups, including failed saves.
+            // Markers, and backups the transaction no longer needs, are the app's own files.
             if (File.Exists(path))
             {
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);
+                global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(path);
             }
         }
         catch (IOException)

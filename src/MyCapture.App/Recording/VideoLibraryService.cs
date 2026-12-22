@@ -1738,11 +1738,11 @@ internal sealed class VideoLibraryService
         }
         else if (isDirectory)
         {
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(path);
+            global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(path);
         }
         else
         {
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);
+            global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(path);
         }
     }
 

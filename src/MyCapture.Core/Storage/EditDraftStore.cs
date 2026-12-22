@@ -142,7 +142,7 @@ public sealed class EditDraftStore
 
     /// <summary>Recycles a retired session as one item, preserving its tombstone on failure.</summary>
     private static void DeleteSessionDirectory(string directory)
-        => RecoverableFileRemoval.DeleteDirectory(directory, recursive: true);
+        => OwnedFileRemoval.DeleteDirectory(directory, recursive: true);
 
     public bool IsRetired(Guid session) => File.Exists(Path.Combine(SessionPath(session), "retired"));
 

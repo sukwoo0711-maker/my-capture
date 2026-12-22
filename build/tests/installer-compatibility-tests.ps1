@@ -122,9 +122,9 @@ function Remove-LegacyFixtureItem {
     $recycler = New-Object MyCapture.Core.Storage.RecoverableFileRemoval
     $identity = $recycler.GetIdentity($full)
     if ($target.PSIsContainer) {
-        [MyCapture.Core.Storage.RecoverableFileRemoval]::DeleteDirectory($full, [bool]$Recurse, $identity)
+        [MyCapture.Core.Storage.OwnedFileRemoval]::DeleteDirectory($full, [bool]$Recurse, $identity)
     }
-    else { [MyCapture.Core.Storage.RecoverableFileRemoval]::DeleteFile($full, $identity) }
+    else { [MyCapture.Core.Storage.OwnedFileRemoval]::DeleteFile($full, $identity) }
     if (Test-Path -LiteralPath $full -ErrorAction Stop) { throw "Legacy recycle did not remove its original path: $full" }
 }
 '@

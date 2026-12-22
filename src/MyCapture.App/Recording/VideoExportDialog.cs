@@ -1306,7 +1306,7 @@ internal sealed class VideoExportDialog : Window
 
     private static void TryDelete(string path)
     {
-        try { if (File.Exists(path)) global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path); }
+        try { if (File.Exists(path)) global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(path); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }

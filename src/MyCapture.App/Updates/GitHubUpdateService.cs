@@ -758,7 +758,7 @@ public sealed class GitHubUpdateService : IUpdateService
                         continue;
                     }
 
-                    global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(filePath);
+                    global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(filePath);
                 }
                 catch
                 {
@@ -767,7 +767,7 @@ public sealed class GitHubUpdateService : IUpdateService
 
             try
             {
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(sessionDirectory, recursive: false);
+                global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(sessionDirectory, recursive: false);
             }
             catch
             {

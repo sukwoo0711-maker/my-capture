@@ -110,7 +110,7 @@ public sealed class RecoverableLibraryServiceTests
     }
 
     [Fact]
-    public async Task AutomaticRetention_DeletesFromDiskOffTheOwnerWithoutTheRecycleBin()
+    public async Task AutomaticRetention_MovesToTheRecycleBinOffTheOwnerWithoutARestoreEntry()
     {
         var fixture = new Fixture();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -120,20 +120,21 @@ public sealed class RecoverableLibraryServiceTests
         fixture.Service.ConnectAutomaticMaintenance(completed: result => completed = result);
         Assert.Equal(0, fixture.Queue.ExpireHistory(DateTimeOffset.Now));
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        // The index publication finished before file deletion; the deletion holds no queue lock.
+        // The index publication finished before the move; the move holds no queue lock.
         Assert.Null(fixture.Queue.Find(fixture.Record.Id));
         Assert.Empty(fixture.Service.RecentDeleted());
         release.Set();
         await fixture.Service.MaintenanceCompletion.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.False(Directory.Exists(fixture.Original)); // disk space is actually freed
-        Assert.Equal(0, fixture.Trash.Attempts);
+        Assert.False(Directory.Exists(fixture.Original));
+        Assert.Equal("original pixels", File.ReadAllText(Path.Combine(fixture.Trash.Receipt!.RecycledPath, CaptureFileNames.Original)));
+        Assert.Equal((1, 1), (fixture.Trash.Attempts, fixture.Trash.Moves));
         Assert.Equal(1, completed!.RemovedCount);
         Assert.Equal(0, completed.CleanupPendingCount);
         Assert.Empty(fixture.JournalFiles());
     }
 
     [Fact]
-    public async Task AutomaticEviction_DeletionFailureLeavesAnOrphanWithoutRetryingOrRecycling()
+    public async Task AutomaticEviction_FailedMoveLeavesAnOrphanWithoutRetrying()
     {
         var fixture = new Fixture();
         CaptureBatchRemovalResult? completed = null;
@@ -148,7 +149,7 @@ public sealed class RecoverableLibraryServiceTests
         Assert.Null(fixture.Queue.Find(fixture.Record.Id));
         Assert.Equal(1, attempts);
         Assert.Equal(1, completed!.CleanupPendingCount);
-        Assert.Equal(0, fixture.Trash.Attempts);
+        Assert.Equal((1, 0), (fixture.Trash.Attempts, fixture.Trash.Moves));
     }
 
     [Fact]
@@ -195,7 +196,7 @@ public sealed class RecoverableLibraryServiceTests
         Assert.False(Directory.Exists(fixture.Original));
         Assert.False(Directory.Exists(middleDirectory));
         Assert.Equal(2, deletions);
-        Assert.Equal(0, fixture.Trash.Moves);
+        Assert.Equal(2, fixture.Trash.Moves);
     }
 
     [Fact]
@@ -300,7 +301,7 @@ public sealed class RecoverableLibraryServiceTests
     {
         var fixture = new Fixture(); Assert.True(fixture.Queue.Remove(fixture.Record.Id));
         Assert.Single(fixture.Service.RecentDeleted());
-        global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(fixture.Trash.Receipt!.RecycledPath, recursive: true); // the user emptied the bin
+        global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(fixture.Trash.Receipt!.RecycledPath, recursive: true); // the user emptied the bin
         Assert.Empty(fixture.Service.RecentDeleted());
         await fixture.Service.RecoverInterruptedRestoresAsync();
         Assert.Empty(fixture.JournalFiles());
@@ -353,7 +354,7 @@ public sealed class RecoverableLibraryServiceTests
         CaptureRecord[] records = [fixture.Record, fixture.AddRecord(3), fixture.AddRecord(2), fixture.AddRecord(1)];
         string[] originals = records.Select(fixture.Queue.GetDirectory).ToArray();
         var retired = new List<string[]>();
-        fixture.Service.BeforeRetiredFolderRecycleForTest = folder => retired.Add(Directory.GetFiles(folder));
+        fixture.Service.BeforeRetiredFolderDeleteForTest = folder => retired.Add(Directory.GetFiles(folder));
         var reported = new List<int>();
         Guid batch = Guid.NewGuid();
         Task<CaptureBatchRemovalResult> move;
@@ -374,7 +375,7 @@ public sealed class RecoverableLibraryServiceTests
         Assert.All(originals, path => Assert.True(File.Exists(Path.Combine(path, CaptureFileNames.Original))));
         Assert.Equal(4, fixture.Queue.Count);
         Assert.Empty(fixture.JournalFiles());
-        // Every finished journal (intent, receipt and completion marker) left in one Recycle Bin item.
+        // Every finished journal (intent, receipt and completion marker) left in one folder.
         Assert.Equal(12, Assert.Single(retired).Length);
     }
 
@@ -385,7 +386,7 @@ public sealed class RecoverableLibraryServiceTests
         fixture.Queue.PrepareRemovals = fixture.Service.PrepareRemovals;
         CaptureRecord[] records = [fixture.Record, fixture.AddRecord(3), fixture.AddRecord(2), fixture.AddRecord(1)];
         var retired = new List<string[]>();
-        fixture.Service.BeforeRetiredFolderRecycleForTest = folder => retired.Add(Directory.GetFiles(folder));
+        fixture.Service.BeforeRetiredFolderDeleteForTest = folder => retired.Add(Directory.GetFiles(folder));
         Assert.Equal(4, (await fixture.Queue.RemoveManyAsync(records.Select(record => record.Id))).RemovedCount);
         Assert.Equal(2, fixture.Service.RecentDeleted().Count);
         Assert.Equal(2, fixture.JournalFiles().Count(file => file.EndsWith(".intent.json", StringComparison.Ordinal)));

@@ -297,7 +297,7 @@ public sealed class TranslationNativeLoadPathBoundaryTests(ITestOutputHelper out
         catch (Exception error) { observationError = error; }
         finally
         {
-            cleanup = RecycleLink(root, link, target, boundary != Boundary.Leaf);
+            cleanup = DeleteLink(root, link, target, boundary != Boundary.Leaf);
             try { afterCleanup = Snapshot(outside); }
             catch (Exception error) { observationError ??= error; }
             WriteJson(root, "receipt.json", new { directionFactory, boundary = boundary.ToString(), setupComplete,
@@ -325,8 +325,7 @@ public sealed class TranslationNativeLoadPathBoundaryTests(ITestOutputHelper out
         Assert.Equal(before, afterCleanup);
         Assert.NotNull(cleanup);
         Assert.Null(cleanup.Error);
-        Assert.Equal("Windows Recycle Bin move confirmed", cleanup.Status);
-        Assert.NotNull(cleanup.Receipt);
+        Assert.Equal("Link deletion confirmed", cleanup.Status);
     }
 
     private static TranslationModelStore CreateStore(AppPaths paths, HttpClient http, TranslationModelSpec spec,
@@ -343,18 +342,18 @@ public sealed class TranslationNativeLoadPathBoundaryTests(ITestOutputHelper out
         foreach (TranslationModelFile file in files) WriteNew(DiagnosticOutputPaths.Child(directory, file.FileName), Payload);
     }
 
-    private static LinkCleanup RecycleLink(string root, string link, string target, bool directory)
+    private static LinkCleanup DeleteLink(string root, string link, string target, bool directory)
     {
         try
         {
             VerifyLink(root, link, target, directory);
-            var removal = new RecoverableFileRemoval();
-            CleanupReceipt receipt = directory ? removal.RecycleDirectory(link) : removal.RecycleFile(link);
-            if (File.Exists(link) || Directory.Exists(link)) throw new IOException("Link remains after recycling.");
+            if (directory) OwnedFileRemoval.DeleteDirectory(link);
+            else OwnedFileRemoval.DeleteFile(link);
+            if (File.Exists(link) || Directory.Exists(link)) throw new IOException("Link remains after its deletion.");
             if (directory ? !Directory.Exists(target) : !File.Exists(target)) throw new IOException("The owned target disappeared.");
-            return new("Windows Recycle Bin move confirmed", receipt, null);
+            return new("Link deletion confirmed", null);
         }
-        catch (Exception error) { return new("Cleanup not confirmed; original entry preserved without fallback", null, Error(error)); }
+        catch (Exception error) { return new("Cleanup not confirmed; original entry preserved", Error(error)); }
     }
 
     private static void VerifyLink(string root, string link, string target, bool directory)
@@ -415,7 +414,7 @@ public sealed class TranslationNativeLoadPathBoundaryTests(ITestOutputHelper out
         error.HResult, error.Message, error.StackTrace };
     private enum Boundary { Root, Folder, Leaf }
     private sealed record FileEvidence(string Path, bool IsDirectory, long Bytes, string? Sha256, DateTime? LastWriteUtc);
-    private sealed record LinkCleanup(string Status, CleanupReceipt? Receipt, object? Error);
+    private sealed record LinkCleanup(string Status, object? Error);
     private sealed class RejectingHandler : HttpMessageHandler
     {
         internal int Calls { get; private set; }

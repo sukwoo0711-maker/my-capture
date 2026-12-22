@@ -101,7 +101,7 @@ public sealed class ModelDownloadPathBoundaryTests(ITestOutputHelper output)
         catch (Exception error) { observationError = error; }
         finally
         {
-            cleanup = RecycleOwnedLink(root, link, outside, directory: true);
+            cleanup = DeleteOwnedLink(root, link, outside, directory: true);
             try { afterCleanup = Snapshot(outside); }
             catch (Exception error) { observationError ??= error; }
             WriteJson(root, "receipt.json", new { scenario = "translation-model-folder-junction",
@@ -206,7 +206,7 @@ public sealed class ModelDownloadPathBoundaryTests(ITestOutputHelper output)
         catch (Exception error) { observationError = error; }
         finally
         {
-            cleanup = RecycleOwnedLink(root, modelRoot, outside, directory: true);
+            cleanup = DeleteOwnedLink(root, modelRoot, outside, directory: true);
             try { afterCleanup = Snapshot(outside); }
             catch (Exception error) { observationError ??= error; }
             WriteJson(root, "receipt.json", new { scenario = "cached-root-replacement", translation,
@@ -292,7 +292,7 @@ public sealed class ModelDownloadPathBoundaryTests(ITestOutputHelper output)
         catch (Exception error) { observationError = error; }
         finally
         {
-            cleanup = RecycleOwnedLink(root, modelRoot, outside, directory: true);
+            cleanup = DeleteOwnedLink(root, modelRoot, outside, directory: true);
             try { afterCleanup = Snapshot(outside); }
             catch (Exception error) { observationError ??= error; }
             WriteJson(root, "receipt.json", new { scenario = "root-cleanup", translation, hashes, httpCalls = handler.Calls,
@@ -398,7 +398,7 @@ public sealed class ModelDownloadPathBoundaryTests(ITestOutputHelper output)
             // preserve any ordinary replacement and never recurse through the root junction.
             string[] possibleLinks = boundary == Boundary.Root ? [link] : [temp, destination];
             foreach (string possibleLink in possibleLinks)
-                cleanup.Add(RecycleOwnedLink(root, possibleLink, expectedLinkTarget, boundary == Boundary.Root));
+                cleanup.Add(DeleteOwnedLink(root, possibleLink, expectedLinkTarget, boundary == Boundary.Root));
             try { afterCleanup = Snapshot(outside); }
             catch (Exception error) { observationError ??= error; }
             WriteJson(root, "receipt.json", new
@@ -419,7 +419,7 @@ public sealed class ModelDownloadPathBoundaryTests(ITestOutputHelper output)
         Assert.NotNull(afterOperation);
         Assert.NotNull(afterCleanup);
         Assert.Equal(before, afterOperation);
-        Assert.Equal(afterOperation, afterCleanup); // Recycling the link must not touch its target.
+        Assert.Equal(afterOperation, afterCleanup); // Deleting the link must not touch its target.
         Assert.True(File.Exists(target), $"Owned target disappeared. See {root}");
         Assert.Equal(original, File.ReadAllBytes(target));
         Assert.Equal(unrelated, File.ReadAllBytes(other));
@@ -437,25 +437,25 @@ public sealed class ModelDownloadPathBoundaryTests(ITestOutputHelper output)
         }
     }
 
-    private static LinkCleanup RecycleOwnedLink(string root, string link, string target, bool directory)
+    private static LinkCleanup DeleteOwnedLink(string root, string link, string target, bool directory)
     {
         try
         {
             FileAttributes attributes;
             try { attributes = File.GetAttributes(link); }
-            catch (FileNotFoundException) { return new(link, "Absent after product operation", null, null); }
-            catch (DirectoryNotFoundException) { return new(link, "Absent after product operation", null, null); }
+            catch (FileNotFoundException) { return new(link, "Absent after product operation", null); }
+            catch (DirectoryNotFoundException) { return new(link, "Absent after product operation", null); }
             if ((attributes & FileAttributes.ReparsePoint) == 0)
-                return new(link, "Ordinary entry preserved", null, null);
+                return new(link, "Ordinary entry preserved", null);
             VerifyLink(root, link, target, directory);
-            var removal = new RecoverableFileRemoval();
-            CleanupReceipt receipt = directory ? removal.RecycleDirectory(link) : removal.RecycleFile(link);
-            if (File.Exists(link) || Directory.Exists(link)) throw new IOException("Link remains after recycling.");
+            if (directory) OwnedFileRemoval.DeleteDirectory(link);
+            else OwnedFileRemoval.DeleteFile(link);
+            if (File.Exists(link) || Directory.Exists(link)) throw new IOException("Link remains after its deletion.");
             if (directory ? !Directory.Exists(target) : !File.Exists(target))
-                throw new IOException("Link target disappeared during recycling.");
-            return new(link, "Windows Recycle Bin move confirmed", receipt, null);
+                throw new IOException("Link target disappeared with the link.");
+            return new(link, "Link deletion confirmed", null);
         }
-        catch (Exception error) { return new(link, "Cleanup failed; no permanent-delete fallback", null, Error(error)); }
+        catch (Exception error) { return new(link, "Cleanup failed", Error(error)); }
     }
 
     private static void VerifyLink(string root, string link, string target, bool directory)
@@ -521,7 +521,7 @@ public sealed class ModelDownloadPathBoundaryTests(ITestOutputHelper output)
     private enum Boundary { Root, Download, Final }
     private sealed record FileEvidence(string Path, bool IsDirectory, long Bytes, string? Sha256);
     private sealed record ErrorEvidence(string Type, int HResult, string Message);
-    private sealed record LinkCleanup(string Path, string Status, CleanupReceipt? Receipt, ErrorEvidence? Error);
+    private sealed record LinkCleanup(string Path, string Status, ErrorEvidence? Error);
 
     private sealed class PayloadHandler(byte[] payload) : HttpMessageHandler
     {

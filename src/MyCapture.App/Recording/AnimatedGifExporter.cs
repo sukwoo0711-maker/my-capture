@@ -203,12 +203,7 @@ internal static class AnimatedGifExporter
                 try
                 {
                     // Only the exporter-created GUID temporary sibling can reach this cleanup path.
-                    // codeql[cs/path-injection]
-                    if (File.Exists(temporary))
-                    {
-                        // codeql[cs/path-injection]
-                        global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(temporary);
-                    }
+                    global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(temporary);
                 }
                 catch (IOException)
                 {

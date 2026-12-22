@@ -23,7 +23,7 @@ public static class FileRemoval
         var root = new DirectoryInfo(path);
         if (!root.Exists) return;
         Prepare(root);
-        global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(root.FullName, recursive: true);
+        global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(root.FullName, recursive: true);
     }
     public static void DeleteDirectoryWithRetry(string path, Action<int>? sleep = null)
     {
@@ -80,9 +80,9 @@ public static class FileRemoval
                 {
                     PathSafety.NotLink(entry);
                     File.SetAttributes(entry, FileAttributes.Normal);
-                    global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(entry);
+                    global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(entry);
                 }
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(directory, false);
+                global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(directory, false);
                 info("Removed a previous cleanup worker folder: " + directory);
             }
             catch (Exception e) { info("Kept a cleanup worker folder that is in use or inaccessible: " + directory + " (" + e.Message + ")"); }
@@ -99,7 +99,7 @@ public static class FileRemoval
             {
                 // .NET Framework's recursive delete reports a nested junction as access denied
                 // (it tries to unmount it as a volume), so remove nested directory links first.
-                if ((child.Attributes & FileAttributes.ReparsePoint) != 0) global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(child.FullName);
+                if ((child.Attributes & FileAttributes.ReparsePoint) != 0) global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(child.FullName);
                 else Prepare(child);
             }
             else if ((entry.Attributes & FileAttributes.ReadOnly) != 0) entry.Attributes &= ~FileAttributes.ReadOnly;

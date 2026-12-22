@@ -122,7 +122,7 @@ public sealed class VerifiedUpdatePackage
                         continue;
                     }
 
-                    global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(filePath);
+                    global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(filePath);
                 }
                 catch
                 {
@@ -133,7 +133,7 @@ public sealed class VerifiedUpdatePackage
             // Remove the staging session directory only if empty (non-recursive)
             try
             {
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(StagingDirectory, recursive: false);
+                global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(StagingDirectory, recursive: false);
             }
             catch
             {

@@ -8,7 +8,7 @@ public sealed record CaptureImportResult(int Imported, int Duplicates, int Faile
 /// <summary>Copy-only import. Call on the queue owner; all payload I/O runs on workers.</summary>
 public sealed class CaptureImportService(CaptureQueue queue,
     Func<CaptureRecord, string, CancellationToken, Task> prepareMedia,
-    Func<string, Task>? recycleIncomplete = null)
+    Func<string, Task>? deleteIncomplete = null)
 {
     public const long MaximumFileBytes = 2L * 1024 * 1024 * 1024;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -80,7 +80,7 @@ public sealed class CaptureImportService(CaptureQueue queue,
                 catch (ImportRollbackException)
                 {
                     // A durable snapshot may still reference the record. Preserve its files
-                    // until recovery can resolve publication, even if the recycler is available.
+                    // until recovery can resolve publication.
                     incompleteDirectory = null;
                     failed++;
                 }
@@ -90,10 +90,10 @@ public sealed class CaptureImportService(CaptureQueue queue,
                 { failed++; }
                 finally
                 {
-                    // Only the newly allocated managed directory is eligible. The source is
-                    // never removed; unavailable recycling preserves the incomplete copy.
-                    if (incompleteDirectory is not null && recycleIncomplete is not null)
-                        await recycleIncomplete(incompleteDirectory);
+                    // Only the newly allocated managed directory is eligible: the app's own copy.
+                    // The source is never removed.
+                    if (incompleteDirectory is not null && deleteIncomplete is not null)
+                        await deleteIncomplete(incompleteDirectory);
                     progress?.Report(new(i + 1, paths.Count, Path.GetFileName(path)));
                 }
             }

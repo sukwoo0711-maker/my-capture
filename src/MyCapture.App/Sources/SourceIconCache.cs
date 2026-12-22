@@ -16,18 +16,17 @@ namespace MyCapture.App.Sources;
 /// icon. Reads run on one background STA thread: first the disk cache, then the shell. A read that
 /// outlives <see cref="ReadDeadline"/> is abandoned with its thread, and that application keeps its
 /// glyph for the session. Icons are frozen before they leave the thread. Nothing per capture is
-/// stored: the disk cache holds one small PNG per application, and the icons it outgrows go to the
-/// Recycle Bin from a thread of their own.
+/// stored: the disk cache holds one small PNG per application, and the icons it outgrows are deleted
+/// on a thread of their own.
 /// </summary>
 internal sealed class SourceIconCache : IDisposable
 {
     internal const int MemoryCapacity = 128;
     internal const int DiskFileLimit = 300;
     internal const long DiskByteLimit = 4L * 1024 * 1024;
-    /// <summary>How many icons one pruning pass tries to move; a new icon puts the cache one over.</summary>
-    internal const int PruneMoveLimit = 4;
+    /// <summary>How many icons one pruning pass tries to delete; a new icon puts the cache one over.</summary>
+    internal const int PruneLimit = 4;
     internal static readonly TimeSpan ReadDeadline = TimeSpan.FromSeconds(2);
-    private static readonly RecoverableFileRemoval Removal = new();
 
     internal readonly record struct FileStamp(long WriteTicksUtc, long Length);
 
@@ -40,7 +39,7 @@ internal sealed class SourceIconCache : IDisposable
     private readonly Func<string, BitmapSource?> _readPackagedApp;
     private readonly Func<string, FileStamp?> _stamp;
     private readonly Func<long> _now;
-    private readonly Func<string, CleanupReceipt>? _recycle;
+    private readonly Action<string>? _delete;
     private readonly object _gate = new();
     private readonly Dictionary<string, LinkedListNode<Entry>> _memory = new(StringComparer.Ordinal);
     private readonly LinkedList<Entry> _order = new();
@@ -66,14 +65,14 @@ internal sealed class SourceIconCache : IDisposable
 
     internal SourceIconCache(string? diskRoot, Func<string, BitmapSource?>? readExecutable = null,
         Func<string, BitmapSource?>? readPackagedApp = null, Func<string, FileStamp?>? stamp = null, Func<long>? now = null,
-        Func<string, CleanupReceipt>? recycle = null)
+        Action<string>? delete = null)
     {
         _diskRoot = ValidatedRoot(diskRoot);
         _readExecutable = readExecutable ?? SourceAppIconReader.ReadExecutable;
         _readPackagedApp = readPackagedApp ?? SourceAppIconReader.ReadPackagedApp;
         _stamp = stamp ?? ReadStamp;
         _now = now ?? (static () => Environment.TickCount64);
-        _recycle = recycle;
+        _delete = delete;
     }
 
     /// <summary>The application a source's icon belongs to; empty when none is known.</summary>
@@ -234,10 +233,10 @@ internal sealed class SourceIconCache : IDisposable
     }
 
     /// <summary>
-    /// Runs once the icon is on its way, outside the read that <see cref="ReadDeadline"/> times: a move
-    /// to the Recycle Bin is a Shell operation, and a slow one must not cost the application its icon.
-    /// It runs on its own STA thread so a move that does not return holds up no other application's
-    /// read. One pass at a time: while one is out, a new icon leaves pruning due for the next read.
+    /// Runs once the icon is on its way, outside the read that <see cref="ReadDeadline"/> times: a slow
+    /// disk must not cost the application its icon. It runs on its own thread so a deletion that does
+    /// not return holds up no other application's read. One pass at a time: while one is out, a new
+    /// icon leaves pruning due for the next read.
     /// </summary>
     private void PruneAfterStore()
     {
@@ -247,7 +246,6 @@ internal sealed class SourceIconCache : IDisposable
             if (_disposed || _pruner is not null) return;
             _pruneDue = false;
             var pruner = new Thread(PruneRun) { IsBackground = true, Name = "MyCapture source icon pruning", Priority = ThreadPriority.BelowNormal };
-            pruner.SetApartmentState(ApartmentState.STA);
             _pruner = pruner;
             pruner.Start();
         }
@@ -255,7 +253,7 @@ internal sealed class SourceIconCache : IDisposable
 
     private void PruneRun()
     {
-        try { Prune(_diskRoot!, DiskFileLimit, DiskByteLimit, _recycle); }
+        try { Prune(_diskRoot!, DiskFileLimit, DiskByteLimit, _delete); }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Upkeep only: what is still over a limit is tried again after the next new icon.
@@ -344,15 +342,14 @@ internal sealed class SourceIconCache : IDisposable
     }
 
     /// <summary>
-    /// Moves the least recently used icons beyond the file count or total size to the Recycle Bin, the
-    /// oldest first, and returns what was moved. Nothing is deleted outright: an icon Windows cannot
-    /// recycle stays in the folder. One pass tries at most <see cref="PruneMoveLimit"/> icons, so a
-    /// Recycle Bin that refuses them costs each new icon no more than that many attempts.
+    /// Deletes the least recently used icons beyond the file count or total size, the oldest first, and
+    /// returns their paths. An icon that cannot be deleted stays in the folder. One pass tries at most
+    /// <see cref="PruneLimit"/> icons, so a folder that refuses them costs each new icon no more than
+    /// that many attempts.
     /// </summary>
-    internal static IReadOnlyList<CleanupReceipt> Prune(string root, int fileLimit, long byteLimit,
-        Func<string, CleanupReceipt>? recycle = null)
+    internal static IReadOnlyList<string> Prune(string root, int fileLimit, long byteLimit, Action<string>? delete = null)
     {
-        recycle ??= Removal.RecycleFile;
+        delete ??= static path => OwnedFileRemoval.DeleteFile(path);
         var files = new DirectoryInfo(ValidatedFilePaths.DirectoryRoot(root)).GetFiles("*.png").OrderByDescending(f => f.LastWriteTimeUtc).ToList();
         // Newest first: from the first icon over a limit to the end, every icon is over it.
         int kept = 0;
@@ -362,13 +359,17 @@ internal sealed class SourceIconCache : IDisposable
             total += files[kept].Length;
             if (total > byteLimit) break;
         }
-        var moved = new List<CleanupReceipt>();
-        for (int index = files.Count - 1, tried = 0; index >= kept && tried < PruneMoveLimit; index--, tried++)
+        var deleted = new List<string>();
+        for (int index = files.Count - 1, tried = 0; index >= kept && tried < PruneLimit; index--, tried++)
         {
-            try { moved.Add(recycle(files[index].FullName)); }
+            try
+            {
+                delete(files[index].FullName);
+                deleted.Add(files[index].FullName);
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
-        return moved;
+        return deleted;
     }
 
     /// <summary>The cache folder only when it is a plain local path; otherwise the cache stays in memory.</summary>

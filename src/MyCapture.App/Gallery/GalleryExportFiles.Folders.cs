@@ -92,8 +92,8 @@ internal static partial class GalleryExportFiles
                 string identity = $"{info.VolumeSerialNumber:X8}:{info.FileIndexHigh:X8}{info.FileIndexLow:X8}";
                 output.Dispose();
                 handle.Dispose();
-                try { MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(stage, identity); }
-                catch (IOException) { } // Preserve the staging file if it cannot be recycled.
+                try { MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(stage, identity); }
+                catch (IOException) { } // The staging file stays if it cannot be deleted.
             }
         }
     }
@@ -156,7 +156,7 @@ internal static partial class GalleryExportFiles
             FileInformation info = Information(directory);
             string identity = $"{info.VolumeSerialNumber:X8}:{info.FileIndexHigh:X8}{info.FileIndexLow:X8}";
             directory.Dispose();
-            MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(path, expectedIdentity: identity);
+            MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(path, expectedIdentity: identity);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }

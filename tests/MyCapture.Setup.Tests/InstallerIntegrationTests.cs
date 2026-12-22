@@ -398,7 +398,7 @@ public sealed class InstallerIntegrationTests
             File.WriteAllText(Path.Combine(stage, "MyCapture.exe"), "verified replacement");
             // install.ps1 Preserve-UserInstallFiles: without a marker only installer names are owned.
             SetupContractsTests.Code(20, () => PathSafety.PreserveUserFiles(f.Install, stage));
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(Path.Combine(stage, "notes.txt"));
+            global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(Path.Combine(stage, "notes.txt"));
             File.WriteAllText(Path.Combine(f.Install, "install-manifest.json"), "{\"Product\":\"MyCapture\"}");
             Assert.Equal(f.Install, PathSafety.InstallRoot(f.Install, f.Manifest));
             // An existing marker must be a valid inventory (Read-And-ValidateManifest, exit 14).

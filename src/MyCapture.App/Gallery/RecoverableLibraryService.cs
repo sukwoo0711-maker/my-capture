@@ -56,7 +56,7 @@ public sealed class RecoverableLibraryService
     private readonly AsyncLocal<Guid?> _batch = new();
     private readonly AsyncLocal<Action<int>?> _recycleProgress = new();
     private static readonly string[] JournalPhases = ["intent", "recycled", "restored"];
-    /// <summary>Retired journal files wait in a folder with this name prefix for one Recycle Bin move.</summary>
+    /// <summary>Retired journal files wait in a folder with this name prefix until they are deleted.</summary>
     private const string RetiredFolderPrefix = "retired-";
     private readonly HashSet<string> _retiringFolders = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _retentionNoticeFile;
@@ -64,8 +64,8 @@ public sealed class RecoverableLibraryService
     public Task MaintenanceCompletion { get; private set; } = Task.CompletedTask;
     internal Action<string>? BeforeJournalWriteForTest { get; set; }
     internal Action<Guid>? BeforePermanentDeleteForTest { get; set; }
-    /// <summary>Sees each folder of retired journals just before it goes to the Recycle Bin.</summary>
-    internal Action<string>? BeforeRetiredFolderRecycleForTest { get; set; }
+    /// <summary>Sees each folder of retired journals just before it is deleted.</summary>
+    internal Action<string>? BeforeRetiredFolderDeleteForTest { get; set; }
     internal int JournalCapacity { get; set; } = MaxJournalEntries;
 
     public RecoverableLibraryService(CaptureQueue queue, AppPaths paths, IRecoverableTrash trash, ILogger log)
@@ -263,8 +263,8 @@ public sealed class RecoverableLibraryService
     /// <summary>
     /// Removes journals that can no longer restore anything (restores reconciled into the index,
     /// and items emptied from the Recycle Bin) and keeps at most <see cref="MaxJournalEntries"/>
-    /// of the newest. Retired journals move to the Recycle Bin. Runs off the queue owner, so
-    /// it never reads the index itself; the owner passes the tokens it reconciled.
+    /// of the newest. Runs off the queue owner, so it never reads the index itself; the owner
+    /// passes the tokens it reconciled.
     /// </summary>
     internal int PurgeJournal(IReadOnlySet<Guid>? reconciled = null)
     {
@@ -306,12 +306,12 @@ public sealed class RecoverableLibraryService
             orphans.Add((token, [file]));
         }
         RetireFiles(orphans);
-        // A retirement whose Recycle Bin move failed left its folder behind; move it now.
+        // A retirement whose folder could not be deleted left it behind; delete it now.
         string[] leftovers;
         lock (_gate)
             leftovers = Directory.EnumerateDirectories(_journalRoot, RetiredFolderPrefix + "*")
                 .Where(folder => !_retiringFolders.Contains(Path.GetFileName(folder))).ToArray();
-        foreach (string folder in leftovers) RecycleRetiredFolder(folder);
+        foreach (string folder in leftovers) DeleteRetiredFolder(folder);
         return purged;
     }
 
@@ -353,9 +353,9 @@ public sealed class RecoverableLibraryService
     }
 
     /// <summary>
-    /// Recycles an evicted capture directory after the index stopped
-    /// naming it. <see cref="CaptureQueue.GetDirectory"/> already confined the path to the
-    /// captures root without links below it. Nested links move without entering their targets.
+    /// Moves an evicted capture directory to the Recycle Bin after the index stopped naming it: it
+    /// holds the user's own capture. <see cref="CaptureQueue.GetDirectory"/> already confined the
+    /// path to the captures root without links below it.
     /// </summary>
     private bool DeleteCaptureDirectory(Guid id, string? directory)
     {
@@ -366,7 +366,7 @@ public sealed class RecoverableLibraryService
             _log.LogWarning("Capture {Id} directory became a link; leaving it in place", id);
             return false;
         }
-        global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(directory, recursive: true);
+        _trash.RecycleDirectory(directory);
         return !Directory.Exists(directory);
     }
 
@@ -806,11 +806,10 @@ public sealed class RecoverableLibraryService
 
     /// <summary>
     /// Retires the journals of deletions with nothing left to restore. Their files move into one
-    /// app-owned folder, which then goes to the Recycle Bin as a single item: one Shell operation
-    /// per file cost a hundred-capture Undo hundreds of Shell operations and left as many small
-    /// files in the user's Recycle Bin. Each intent moves first, so a partial failure leaves only
-    /// an invisible receipt, which a later purge removes, never a restore entry that lost its
-    /// completion marker. Returns the tokens whose files all left the journal folder.
+    /// app-owned folder, which is then deleted outside the gate. Each intent moves first, so a
+    /// partial failure leaves only an invisible receipt, which a later purge removes, never a
+    /// restore entry that lost its completion marker. Returns the tokens whose files all left the
+    /// journal folder.
     /// </summary>
     private HashSet<Guid> RetireJournals(IEnumerable<Guid> tokens) =>
         RetireFiles(tokens.Distinct().Select(token => (token, JournalPhases.Select(phase => JournalPath(token, phase)))));
@@ -842,23 +841,23 @@ public sealed class RecoverableLibraryService
                 { _log.LogWarning(ex, "Could not delete deleted-capture journal {Token}", token); }
             }
         }
-        // The Shell move runs outside the gate; nothing else touches this uniquely named folder.
-        if (folder is not null) RecycleRetiredFolder(folder);
+        // Nothing else touches this uniquely named folder.
+        if (folder is not null) DeleteRetiredFolder(folder);
         return retired;
     }
 
-    private void RecycleRetiredFolder(string folder)
+    private void DeleteRetiredFolder(string folder)
     {
         try
         {
             if (Directory.Exists(folder))
             {
-                BeforeRetiredFolderRecycleForTest?.Invoke(folder);
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(folder, recursive: true);
+                BeforeRetiredFolderDeleteForTest?.Invoke(folder);
+                OwnedFileRemoval.DeleteDirectory(folder, recursive: true);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        { _log.LogWarning(ex, "Could not move retired deleted-capture journals to the Recycle Bin"); } // the next purge retries
+        { _log.LogWarning(ex, "Could not delete retired deleted-capture journals"); } // the next purge retries
         finally { lock (_gate) _retiringFolders.Remove(Path.GetFileName(folder)); }
     }
 

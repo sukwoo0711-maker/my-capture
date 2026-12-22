@@ -54,7 +54,7 @@ internal static class GalleryArchiveExporter
         {
             if (ownsStage)
             {
-                try { global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(stage); }
+                try { global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(stage); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }

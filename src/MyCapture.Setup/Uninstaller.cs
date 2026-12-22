@@ -192,7 +192,7 @@ public static class Uninstaller
             string path = Path.GetFullPath(Path.Combine(ownDirectory, name));
             if (!path.StartsWith(ownDirectory + "\\", StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Cleanup companion escaped its worker directory.");
-            try { if (File.Exists(path)) { File.SetAttributes(path, FileAttributes.Normal); global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path); } }
+            try { if (File.Exists(path)) { File.SetAttributes(path, FileAttributes.Normal); global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(path); } }
             catch (Exception e) { log.Write("WARN", "Could not delete cleanup worker file " + path + ": " + e.Message); }
         }
         log.Write("INFO", "Cleanup worker folder retained until the next MyCapture setup or uninstall run: " + directory);

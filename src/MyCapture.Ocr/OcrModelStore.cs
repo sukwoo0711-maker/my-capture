@@ -185,9 +185,9 @@ internal sealed class OcrModelStore
             string path = Path.Combine(_paths.OcrModelsRoot, name);
             try
             {
-                _ = ValidateModelPath(path);
+                path = ValidateModelPath(path);
                 if (!File.Exists(path)) continue;
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);
+                File.Delete(path);
                 InvalidateVerification(path);
                 _log.LogInformation("Removed retired super-resolution model file {File}", name);
             }
@@ -437,7 +437,7 @@ internal sealed class OcrModelStore
             path = ValidateModelPath(path);
             if (File.Exists(path))
             {
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);
+                File.Delete(path);
             }
         }
         catch (IOException)

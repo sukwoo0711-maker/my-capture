@@ -53,7 +53,7 @@ internal static class DiagnosticBundle
         {
             if (ownsStage)
             {
-                try { global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(stage); }
+                try { global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(stage); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }

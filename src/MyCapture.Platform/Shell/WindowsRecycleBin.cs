@@ -58,8 +58,9 @@ public interface IRecoverableTrash
 }
 
 /// <summary>
-/// Windows Shell recycling for captures the user deletes from the library, with no
-/// permanent-delete fallback and identity-bound restoration. App-owned files never come here.
+/// Windows Shell recycling for captures that leave the library, deleted by the user or cleaned up
+/// automatically, with no permanent-delete fallback and identity-bound restoration. App-owned
+/// files never come here.
 /// </summary>
 public sealed class WindowsRecycleBin : IRecoverableTrash
 {

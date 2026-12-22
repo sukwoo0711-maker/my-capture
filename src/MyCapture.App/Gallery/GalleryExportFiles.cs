@@ -102,7 +102,7 @@ internal static partial class GalleryExportFiles
             if (cutoff is not null && DateTime.FromFileTimeUtc(timestamp) >= cutoff.Value.UtcDateTime) return;
             string identity = $"{info.VolumeSerialNumber:X8}:{info.FileIndexHigh:X8}{info.FileIndexLow:X8}";
             file.Dispose();
-            MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path, identity);
+            MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(path, identity);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
