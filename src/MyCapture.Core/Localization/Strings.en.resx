@@ -5765,6 +5765,7 @@ Install the model?</value></data>
   <data name="GifExport_FrameRateSummary" xml:space="preserve"><value> · {0:0.##} fps</value></data>
   <data name="GifExport_PreviewMemoryLimit" xml:space="preserve"><value>Preview memory limit reached. Reduce the size or selected range.</value></data>
   <data name="GifExport_SavedSize" xml:space="preserve"><value>Saved · {0} · {1}</value></data>
+  <data name="GifExport_Fitting" xml:space="preserve"><value>Fitting the GIF under the share limit</value></data>
   <data name="GifExport_SavedAdjusted" xml:space="preserve"><value>Saved · {0} · {1} · Lowered to {3} px wide at {4} fps to stay under the {2} share limit.</value></data>
   <data name="GifExport_ShareLimitUnmet" xml:space="preserve"><value>Even the smallest GIF setting cannot stay under the {0} share limit (result {1}). Export MP4, or trim the range.</value></data>
   <data name="GifExport_SizeEstimate" xml:space="preserve"><value>Estimated size about {0} ({3}) · {1:N0} frames · playback {2:N1} s</value></data>
