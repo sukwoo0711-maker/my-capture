@@ -140,7 +140,7 @@ public sealed class RollingFileLogTests
             Assert.True(log.Flush(TimeSpan.FromSeconds(5)));
             Assert.True(File.Exists(folder));
 
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(folder);
+            global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(folder);
             now += TimeSpan.FromSeconds(31);
             log.Append(SafeLogLine.Format(now, LogLevel.Information, "MyCapture.App.App", 9, "Resumed", null));
             log.Dispose();

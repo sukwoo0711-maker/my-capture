@@ -310,11 +310,11 @@ internal sealed class VideoLibraryService
             _queue.Save();
             if (!CleanupPublishedCaptureSidecars(directory))
             {
+                // The index and meta.json already hold the whole recording, so the leftovers cost
+                // only their bytes; the next start removes them.
                 _log.LogWarning(
-                    "Video publication cleanup remains incomplete for {Id}; the record is " +
-                    "blocked until startup recovery retries it",
+                    "Video publication cleanup remains incomplete for {Id}; the next start retries it",
                     record.Id);
-                BlockRecord(record);
             }
 
             session.MarkCompleted(this);
@@ -564,7 +564,7 @@ internal sealed class VideoLibraryService
 
         // Keep the discovery sidecar if a sharing/ACL failure prevents payload deletion. Startup
         // can then retry instead of leaking an undiscoverable private recording indefinitely.
-        if (DeleteVerified(session.StagingOutputPath)
+        if (RemoveRecording(session.StagingOutputPath)
             && CleanupPendingCaptureSidecars(
                 Path.Combine(directory, CaptureFileNames.VideoPending)))
         {
@@ -1105,6 +1105,14 @@ internal sealed class VideoLibraryService
                     throw new InvalidDataException("The recovered video directory is outside the capture root.");
                 }
 
+                if (_queue.Find(recovered.Id) is { } listed
+                    && listed.Width == recovered.Width && listed.Height == recovered.Height)
+                {
+                    // The recording was published in full and only this marker could not be deleted.
+                    // The user may have renamed or edited it since, so the marker's values are old.
+                    continue;
+                }
+
                 recovered.RelativeDirectory = relative;
                 string source = Path.Combine(directory, CaptureFileNames.VideoSource);
                 string writing = Path.Combine(directory, CaptureFileNames.VideoWriting);
@@ -1205,7 +1213,9 @@ internal sealed class VideoLibraryService
                         ImageCodec.ThumbnailJpegQuality);
                 }
 
-                _queue.UpdateByteCount(record.Id, MeasureMediaBytes(directory));
+                long bytes = MeasureMediaBytes(directory);
+                // This also stamps the record as just updated, which leftover sidecars alone are not.
+                if (bytes != record.TotalBytes) _queue.UpdateByteCount(record.Id, bytes);
                 _queue.SaveRecordMetaOrThrow(record);
                 completedDirectories.Add(directory);
                 changed = true;
@@ -1223,17 +1233,11 @@ internal sealed class VideoLibraryService
             _queue.Save();
             foreach (string directory in completedDirectories)
             {
-                CaptureRecord? record = _queue.Records.FirstOrDefault(
-                    candidate => string.Equals(
-                        _queue.GetDirectory(candidate),
-                        directory,
-                        StringComparison.Ordinal));
-                if (!CleanupPublishedCaptureSidecars(directory) && record is not null)
+                if (!CleanupPublishedCaptureSidecars(directory))
                 {
                     _log.LogWarning(
-                        "Recovered video publication cleanup remains incomplete for {Id}",
-                        record.Id);
-                    BlockRecord(record);
+                        "Recovered video publication cleanup remains incomplete; the next start retries it: {Path}",
+                        LogText.SingleLine(directory));
                 }
             }
         }
@@ -1676,7 +1680,7 @@ internal sealed class VideoLibraryService
     private bool CleanupCorruptAbandonedCapture(string writing, string pending)
     {
         // Do not erase the only discovery sidecar until the payload is confirmed gone.
-        return DeleteVerified(writing) && CleanupPendingCaptureSidecars(pending);
+        return RemoveRecording(writing) && CleanupPendingCaptureSidecars(pending);
     }
 
     private static bool IsValidPendingCaptureJson(string json)
@@ -1851,7 +1855,32 @@ internal sealed class VideoLibraryService
             : boxSize >= 8 && boxSize <= stream.Length;
     }
 
-    private bool DeleteVerified(string path)
+    /// <summary>Deletes a file the library wrote for itself: a sidecar, a stage or a replaced render.</summary>
+    private bool DeleteVerified(string path) =>
+        RemoveVerified(path, static file => OwnedFileRemoval.DeleteFile(file));
+
+    /// <summary>
+    /// Removes the encoder's private file. What it holds is the user's own recording, so it goes to
+    /// the Recycle Bin; a file that never received a byte has nothing to bring back.
+    /// </summary>
+    private bool RemoveRecording(string path) =>
+        RemoveVerified(path, static file =>
+        {
+            if (new FileInfo(file).Length == 0)
+            {
+                OwnedFileRemoval.DeleteFile(file);
+            }
+            else
+            {
+                new RecoverableFileRemoval().RecycleFile(file);
+            }
+        });
+
+    /// <summary>
+    /// Runs one removal and confirms that the file is gone. A test can stand in for it to count
+    /// every removal, so it can prove that a kept recording was not touched at all.
+    /// </summary>
+    private bool RemoveVerified(string path, Action<string> remove)
     {
         try
         {
@@ -1862,7 +1891,7 @@ internal sealed class VideoLibraryService
 
             if (File.Exists(path))
             {
-                RemoveRecoverably(path, isDirectory: false);
+                (_recoverableRemovalForTest ?? remove)(path);
             }
 
             return !PathExists(path);
@@ -1883,7 +1912,7 @@ internal sealed class VideoLibraryService
         {
             if (Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
             {
-                RemoveRecoverably(directory, isDirectory: true);
+                (_recoverableRemovalForTest ?? (static path => OwnedFileRemoval.DeleteDirectory(path)))(directory);
             }
         }
         catch (IOException)
@@ -1891,26 +1920,6 @@ internal sealed class VideoLibraryService
         }
         catch (UnauthorizedAccessException)
         {
-        }
-    }
-
-    /// <summary>
-    /// Moves one file or empty directory to the Recycle Bin. A test can stand in for the Recycle
-    /// Bin to count every move, so it can prove that a kept recording was not moved at all.
-    /// </summary>
-    private void RemoveRecoverably(string path, bool isDirectory)
-    {
-        if (_recoverableRemovalForTest is { } remove)
-        {
-            remove(path);
-        }
-        else if (isDirectory)
-        {
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(path);
-        }
-        else
-        {
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);
         }
     }
 

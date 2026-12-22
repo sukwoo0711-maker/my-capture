@@ -315,6 +315,7 @@ internal sealed class GalleryFolderExportService
         internal string BatchRoot { get; }
         internal GalleryFolderExportPlan Plan { get; }
         internal IReadOnlyList<string> Paths { get; }
+        internal Task Cleanup { get; private set; } = Task.CompletedTask;
 
         internal PreparedFolderExport(string batchRoot, GalleryFolderExportPlan plan, List<IDisposable> leases)
         {
@@ -326,7 +327,9 @@ internal sealed class GalleryFolderExportService
         {
             if (_disposed) return;
             _disposed = true;
-            GalleryExportFiles.DeleteFolderBatchBestEffort(BatchRoot);
+            // The library window ends an export here: only the leases belong to its thread, and it
+            // must not stand still while the staged copies are deleted.
+            Cleanup = Task.Run(() => GalleryExportFiles.DeleteFolderBatchBestEffort(BatchRoot));
             foreach (IDisposable lease in _leases) lease.Dispose();
             _leases.Clear();
         }

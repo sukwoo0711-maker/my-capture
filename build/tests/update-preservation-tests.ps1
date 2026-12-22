@@ -41,9 +41,9 @@ try {
 }
 finally {
     $env:MYCAPTURE_DATA_ROOT = $previousData
-    # Recycle only the junction before recycling its fixture, including the target.
+    # Delete only the junction before deleting its fixture, including the target.
     if ($link -and (Test-Path -LiteralPath $link)) {
-        [MyCapture.Core.Storage.RecoverableFileRemoval]::DeleteDirectory($link, $false)
+        [MyCapture.Core.Storage.OwnedFileRemoval]::DeleteDirectory($link, $false)
         if ([IO.File]::ReadAllText((Join-Path $outside 'keep.txt')) -ne 'linked user data') { throw 'Cleanup followed the junction.' }
     }
     Remove-TestItem -Path $testRoot

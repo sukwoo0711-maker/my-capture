@@ -214,9 +214,7 @@ public sealed partial class SettingsThemePreviewTests
         var trash = new EvidenceTrash(Path.Combine(root, "fake-trash"));
         var recovery = new RecoverableLibraryService(queue, paths, trash, NullLogger.Instance)
         {
-            // Retired journals, which the library sends to the Recycle Bin as one folder, go to the
-            // fake trash too; the library then finds nothing left to move.
-            BeforeRetiredFolderRecycleForTest = trash.TakeRetiredJournals,
+            BeforeRetiredFolderDeleteForTest = trash.CountRetiredJournals,
         };
         // As in the app, a delete of several captures is prepared as one batch.
         queue.PrepareRemoval = recovery.PrepareRemoval;
@@ -307,7 +305,7 @@ public sealed partial class SettingsThemePreviewTests
         /// <summary>The time of each Shell operation; null moves at once.</summary>
         public EvidenceShell? Shell { get; set; }
 
-        /// <summary>Folders of retired journals the library sent to the Recycle Bin and this trash took.</summary>
+        /// <summary>Folders of retired journals the library deleted.</summary>
         public int RetiredJournalFolders => Volatile.Read(ref _retiredJournals);
 
         private readonly List<EvidenceShellRun> _runs = [];
@@ -418,26 +416,7 @@ public sealed partial class SettingsThemePreviewTests
             Directory.Move(receipt.RecycledPath, receipt.OriginalPath);
         }
 
-        /// <summary>
-        /// Takes a folder of retired journals just before the library moves it to the Recycle Bin, in
-        /// the time of one Shell operation: the folder moves here, and the library finds nothing left.
-        /// </summary>
-        public void TakeRetiredJournals(string folder)
-        {
-            EvidenceShellOperation? operation = Shell is { } shell
-                ? new EvidenceShellOperation("retire", shell.RecycleStart, shell.RecycleItem) : null;
-            try
-            {
-                operation?.Item();
-                string journals = Directory.CreateDirectory(Path.Combine(root, "retired-journals")).FullName;
-                Directory.Move(folder, Path.Combine(journals, Path.GetFileName(folder)));
-                Interlocked.Increment(ref _retiredJournals);
-            }
-            finally
-            {
-                if (operation is not null) Ran(operation);
-            }
-        }
+        public void CountRetiredJournals(string folder) => Interlocked.Increment(ref _retiredJournals);
         public RecycledPathReceipt? FindRecycledDirectory(string originalPath, string identity)
         {
             lock (_receipts)

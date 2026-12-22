@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Threading;
 using MyCapture.App.Capture;
 using MyCapture.App.Editing;
 using MyCapture.App.Gallery;
@@ -92,9 +93,17 @@ public sealed class CaptureCardDeletionTests : KoreanCaptionTest
         fixture.Trash.Failure = new RecycleBinUnavailableException();
         CaptureRecord record = Assert.Single(shell.Queue.Records);
         QuickAccessWindow card = shell.Card!;
+        // The capture can only be deleted for good here, so the card asks first. Closing the question is a No.
+        int asked = 0;
+        var answer = new DispatcherTimer(TimeSpan.FromMilliseconds(20), DispatcherPriority.Input, (_, _) =>
+        {
+            foreach (ThemedDialog question in card.OwnedWindows.OfType<ThemedDialog>().ToArray()) { asked++; question.Close(); }
+        }, Dispatcher.CurrentDispatcher);
         card.HandleShortcut(Key.Delete, ModifierKeys.None);
         shell.PumpUntil(() => card.StatusForTest.Kind != FeedbackKind.Progress);
+        answer.Stop();
 
+        Assert.Equal(1, asked);
         Assert.Same(record, Assert.Single(shell.Queue.Records));
         Assert.True(card.IsOpen);
         Assert.Equal((LibraryPermanentDeletion.KeptStatus(1), FeedbackKind.ActionRequired), (card.StatusForTest.Text, card.StatusForTest.Kind));

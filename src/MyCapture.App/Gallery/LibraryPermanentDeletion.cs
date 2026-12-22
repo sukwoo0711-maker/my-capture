@@ -3,7 +3,7 @@ using MyCapture.App.Themes;
 
 namespace MyCapture.App.Gallery;
 
-/// <summary>Library deletion prompts and the preservation policy for unavailable recycling.</summary>
+/// <summary>Library deletion prompts, with the permanent deletion offered only where the Recycle Bin refuses.</summary>
 internal static class LibraryPermanentDeletion
 {
     /// <summary>
@@ -25,12 +25,25 @@ internal static class LibraryPermanentDeletion
     internal static string RecyclePrompt(int count, bool entireLibrary) =>
         UiText.Format(entireLibrary ? "LibrarySelection_ClearConfirm" : "LibrarySelection_DeleteConfirm", count);
 
-    // Kept for the existing gallery call boundary. Refused recycling never prompts for or
-    // invokes permanent deletion, including when an older caller supplies those delegates.
-    internal static Task<T?> ResolveAsync<T>(IReadOnlyList<Guid> recycleUnavailable, Func<int, bool> confirm,
-        Func<IReadOnlyList<Guid>, Task<T>> deletePermanently) where T : class => Task.FromResult<T?>(null);
+    /// <summary>
+    /// Asks once about the captures Windows would not move to the Recycle Bin and deletes them
+    /// permanently only on that answer; null keeps every one of them.
+    /// </summary>
+    internal static async Task<T?> ResolveAsync<T>(IReadOnlyList<Guid> recycleUnavailable, Func<int, bool> confirm,
+        Func<IReadOnlyList<Guid>, Task<T>> deletePermanently) where T : class
+    {
+        if (recycleUnavailable.Count == 0 || !confirm(recycleUnavailable.Count)) return null;
+        return await deletePermanently(recycleUnavailable);
+    }
 
-    internal static bool Confirm(Window owner, int count) => false;
+    /// <summary>The danger button names the outcome, and Enter keeps the captures.</summary>
+    internal static bool Confirm(Window owner, int count) =>
+        ThemedDialog.Present(owner, CreatePermanentConfirmation(count), MessageBoxImage.Warning) == MessageBoxResult.OK;
+
+    internal static ThemedDialog CreatePermanentConfirmation(int count) =>
+        new(UiText.Format("LibrarySelection_RecycleUnavailableMessage", count),
+            UiText.Get("LibrarySelection_RecycleUnavailableTitle"), MessageBoxButton.OKCancel,
+            MessageBoxResult.Cancel, okLabel: UiText.Get("LibrarySelection_PermanentDelete"), destructive: true);
 
     internal static string KeptStatus(int count) => UiText.Format("LibrarySelection_RecycleUnavailableKept", count);
 }

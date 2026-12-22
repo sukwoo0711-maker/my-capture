@@ -712,7 +712,7 @@ internal sealed partial class GalleryContactSheetDialog : Window
             acceptingProgress = false;
             if (created)
             {
-                try { await Task.Run(() => global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(stage)); }
+                try { await Task.Run(() => global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(stage)); }
                 catch (Exception ex) when (IsExportError(ex))
                 {
                     _log?.LogWarning(ex, "Could not remove the temporary contact sheet file");

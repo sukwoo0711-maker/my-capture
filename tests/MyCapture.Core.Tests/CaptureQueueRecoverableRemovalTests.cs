@@ -59,8 +59,33 @@ public sealed class CaptureQueueRecoverableRemovalTests
     [InlineData(CaptureQueue.ManualPermanentReason, false)]
     [InlineData("manual", false)]
     [InlineData("manual-batch", false)]
-    public void OnlyAutomaticEvictionDefersCleanupUntilAfterIndexPublication(string reason, bool permanent) =>
-        Assert.Equal(permanent, CaptureQueue.IsPermanentRemovalReason(reason));
+    public void OnlyTheItemCapAndTheRetentionPeriodRemoveWithoutARequest(string reason, bool automatic) =>
+        Assert.Equal(automatic, CaptureQueue.IsAutomaticRemovalReason(reason));
+
+    [Theory]
+    [InlineData("capacity")]
+    [InlineData("retention-age")]
+    public async Task AutomaticRemoval_TakesTheOldestInLimitedSteps(string reason)
+    {
+        const int kept = 3, extra = CaptureQueue.AutomaticRemovalBatch + 10;
+        var queue = CreateQueue(new QueueSettings { MaxItems = reason == "capacity" ? kept : 1000 });
+        queue.PrepareRemoval = (_, _) => new Transaction();
+        CaptureRecord[] records = Enumerable.Range(0, extra + kept)
+            .Select(index => Record(reason == "capacity" || index < extra ? extra + 60 - index : 0)).ToArray();
+        using (queue.SuspendEviction())
+        {
+            // The newest first, so the order of the list is not the order of age.
+            foreach (CaptureRecord record in records.Reverse()) queue.Add(record);
+            queue.ScheduleAutomaticRemoval = (_, _) => { };
+        }
+
+        Guid[] ids = records.Select(record => record.Id).ToArray();
+        Assert.Equal(CaptureQueue.AutomaticRemovalBatch, (await queue.RemoveAutomaticallyAsync(ids, reason)).RemovedCount);
+        Assert.Equal(records.Skip(CaptureQueue.AutomaticRemovalBatch).Select(record => record.Id).Order(), queue.Records.Select(record => record.Id).Order());
+        Assert.Equal(10, (await queue.RemoveAutomaticallyAsync(ids, reason)).RemovedCount);
+        Assert.Equal(records.Skip(extra).Select(record => record.Id).Order(), queue.Records.Select(record => record.Id).Order());
+        Assert.Equal(0, (await queue.RemoveAutomaticallyAsync(ids, reason)).RemovedCount);
+    }
 
     private static CaptureRecord LargeRecord(int minutesOld) => new()
     {

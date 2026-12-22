@@ -152,7 +152,7 @@ public static class Uninstaller
                 // Never traverse a link added under the installation after it was installed.
                 AssertTreeNoLinks(request.Root);
                 progress.Stage(SetupStage.RemovingFiles);
-                if (!FileRemoval.RemoveTarget(request.Root, message => log.Write("WARN", message)))
+                if (!FileRemoval.RemoveTarget(request.Root, message => log.Write("WARN", message), recycle: PathSafety.MayHoldUserFiles(request.Root)))
                     throw new IOException("Installation directory remained after all removal retries: " + request.Root);
                 // Shell and startup records are removed only after the payload directory is gone. If
                 // deletion fails, Apps & Features remains available for a retry.
@@ -186,13 +186,13 @@ public static class Uninstaller
             return;
         }
         PathSafety.NoLinks(ownDirectory);
-        // Its running image remains until a later setup can recycle the whole worker folder.
+        // Its running image remains until a later setup can delete the whole worker folder.
         foreach (string name in FileRemoval.WorkerFiles.Skip(1))
         {
             string path = Path.GetFullPath(Path.Combine(ownDirectory, name));
             if (!path.StartsWith(ownDirectory + "\\", StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Cleanup companion escaped its worker directory.");
-            try { if (File.Exists(path)) { File.SetAttributes(path, FileAttributes.Normal); global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path); } }
+            try { if (File.Exists(path)) { File.SetAttributes(path, FileAttributes.Normal); global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(path); } }
             catch (Exception e) { log.Write("WARN", "Could not delete cleanup worker file " + path + ": " + e.Message); }
         }
         log.Write("INFO", "Cleanup worker folder retained until the next MyCapture setup or uninstall run: " + directory);

@@ -2990,7 +2990,7 @@ internal sealed partial class VideoEditorWindow : Window
 
             if (File.Exists(fullPath))
             {
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(fullPath);
+                global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(fullPath);
             }
         }
         catch (IOException)

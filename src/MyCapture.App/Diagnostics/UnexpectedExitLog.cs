@@ -25,7 +25,7 @@ internal sealed partial class UnexpectedExitLog
     internal UnexpectedExitLog(string folder, Action<string>? deleteFile = null)
     {
         Folder = Path.GetFullPath(folder);
-        _deleteFile = deleteFile ?? (static path => global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path));
+        _deleteFile = deleteFile ?? (static path => global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(path));
     }
 
     internal string Folder { get; }

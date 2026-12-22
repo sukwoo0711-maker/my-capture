@@ -335,6 +335,7 @@ public sealed class GalleryFolderTests
         File.WriteAllText(keep, "unrelated");
         UpdatePathsTests.CreateJunction(f.Staging, outside);
         prepared.Dispose();
+        await prepared.Cleanup;
         GalleryExportFiles.CleanupFolderBatches(f.Staging, DateTimeOffset.Now.AddDays(1));
         Assert.Equal("unrelated", File.ReadAllText(keep));
         Assert.True(f.Queue.Remove(record.Id));

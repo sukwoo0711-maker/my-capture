@@ -190,7 +190,8 @@ public static class AtomicFile
         {
             // A denied destination or failed volume swap must not leave an opaque .tmp beside
             // the user's chosen file. The temp is this write's own sibling, never user content,
-            // so cleanup recycles it. Settings recovery still uses the separate .bak path.
+            // so it is deleted: a full disk needs its space back. Settings recovery still uses
+            // the separate .bak path.
             TryDelete(tempPath);
         }
     }
@@ -313,11 +314,8 @@ public static class AtomicFile
     {
         try
         {
-            // Recycle the link itself while preserving its target.
-            if (File.Exists(path))
-            {
-                global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);
-            }
+            // Deletes the link itself while preserving its target.
+            OwnedFileRemoval.DeleteFile(path);
         }
         catch (IOException)
         {

@@ -64,8 +64,7 @@ public sealed class DialogActionOrderTests
             [UiText.Get("LibrarySelection_MoveToRecycleBin"), UiText.Get("Dialog.Cancel")], defaultIndex: 1, language, dangerIndex: 0,
             defaultFilled: false);
         // Deleting permanently when the Recycle Bin cannot take the items.
-        Verify(new ThemedDialog(UiText.Format("LibrarySelection_RecycleUnavailableMessage", 2), UiText.Get("LibrarySelection_RecycleUnavailableTitle"),
-                MessageBoxButton.OKCancel, MessageBoxResult.Cancel, okLabel: UiText.Get("LibrarySelection_PermanentDelete"), destructive: true),
+        Verify(LibraryPermanentDeletion.CreatePermanentConfirmation(2),
             [UiText.Get("LibrarySelection_PermanentDelete"), UiText.Get("Dialog.Cancel")], defaultIndex: 1, language, dangerIndex: 0,
             defaultFilled: false);
         var folder = new GalleryFolderDeletionDialog("Review", new CaptureFolderDeletionPreview(3, 2, 4, 1));

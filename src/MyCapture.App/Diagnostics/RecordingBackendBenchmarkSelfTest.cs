@@ -806,7 +806,7 @@ internal static class RecordingBackendBenchmarkSelfTest
     {
         try
         {
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(path);
+            global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

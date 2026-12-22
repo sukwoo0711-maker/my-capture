@@ -1,6 +1,5 @@
 using System;
 using System.Threading;
-using System.Linq;
 using System.IO;
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
@@ -21,36 +20,13 @@ public sealed class CleanupReceipt
 }
 
 /// <summary>
-/// Recoverable cleanup shared by the application and its .NET Framework installer.
-/// Windows must confirm a Recycle Bin move; no permanent-delete fallback is allowed.
+/// Moves the user's own files to the Recycle Bin, for the application and its .NET Framework installer.
+/// Windows must confirm the move; no permanent-delete fallback is allowed. What the app made for itself
+/// is deleted by <see cref="OwnedFileRemoval"/> instead.
 /// </summary>
 public sealed class RecoverableFileRemoval
 {
-    private static readonly RecoverableFileRemoval Cleanup = new();
     private static readonly object ShellGate = new();
-
-    public static void DeleteFile(string path, string? expectedIdentity = null)
-    {
-        path = ValidatePath(path);
-        if (!File.Exists(path)) return;
-        Cleanup.Recycle(path, false, expectedIdentity);
-    }
-
-    public static void DeleteDirectory(string path, bool recursive = false, string? expectedIdentity = null)
-    {
-        path = ValidatePath(path);
-        if (!Directory.Exists(path)) throw new DirectoryNotFoundException(path);
-        bool link = (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
-        if (!recursive && !link && Directory.EnumerateFileSystemEntries(path).Any())
-            throw new IOException("A nonempty directory requires recursive consent.");
-        Cleanup.Recycle(path, true, expectedIdentity);
-    }
-
-    public static void DeleteEntry(FileSystemInfo entry)
-    {
-        if (entry is DirectoryInfo) DeleteDirectory(entry.FullName);
-        else DeleteFile(entry.FullName);
-    }
     [ThreadStatic] private static bool _insideShellThread;
 
     /// <summary>
@@ -80,6 +56,11 @@ public sealed class RecoverableFileRemoval
     {
         path = ValidatePath(path);
         using SafeFileHandle handle = CreateFileW(NativePath(path), 0, 7, 0, 3, 0x02200000, 0);
+        return GetIdentity(handle);
+    }
+
+    internal static string GetIdentity(SafeFileHandle handle)
+    {
         if (handle.IsInvalid || !GetFileInformationByHandle(handle, out FileInformation info))
             throw new IOException("Could not verify the filesystem identity.", Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error()));
         return $"{info.VolumeSerial:X8}:{info.IndexHigh:X8}{info.IndexLow:X8}";
@@ -90,13 +71,11 @@ public sealed class RecoverableFileRemoval
     public void RestoreDirectory(CleanupReceipt receipt) => Restore(receipt);
     public void RestoreFile(CleanupReceipt receipt) => Restore(receipt);
 
-    private CleanupReceipt Recycle(string path, bool directory, string? expectedIdentity = null)
+    private CleanupReceipt Recycle(string path, bool directory)
     {
         path = ValidatePath(path);
         if (directory ? !Directory.Exists(path) : !File.Exists(path)) throw new IOException("The recycle target does not exist.");
         string identity = GetIdentity(path);
-        if (expectedIdentity is not null && identity != expectedIdentity)
-            throw new IOException("The cleanup target was replaced; preserving it.");
         return OnSta(() =>
         {
             IFileOperation? operation = null;
@@ -302,7 +281,7 @@ public sealed class RecoverableFileRemoval
         return new string(reader.ReadChars(characters)).TrimEnd('\0');
     }
 
-    private static string ValidatePath(string path)
+    internal static string ValidatePath(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathRooted(path) || Path.GetPathRoot(path)!.Length < 3) throw new IOException("A fully qualified filesystem path is required.");
         path = Path.GetFullPath(path);
@@ -313,23 +292,27 @@ public sealed class RecoverableFileRemoval
             if (!ancestor.Exists || (ancestor.Attributes & FileAttributes.ReparsePoint) == 0) continue;
             // Redirected Windows profiles are supported. Resolve the parent by handle while
             // retaining the final component itself (which may be an owned link).
-            string parent = Path.GetDirectoryName(path)!;
-            using SafeFileHandle handle = CreateFileW(NativePath(parent), 0, 7, 0, 3, 0x02000000, 0);
-            if (handle.IsInvalid) throw new IOException("Cannot resolve the cleanup parent.");
-            var buffer = new System.Text.StringBuilder(32768);
-            uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0);
-            if (length == 0 || length >= buffer.Capacity) throw new IOException("Cannot resolve the cleanup parent.");
-            string resolved = buffer.ToString();
-            if (resolved.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) resolved = @"\\" + resolved.Substring(8);
-            else if (resolved.StartsWith(@"\\?\", StringComparison.Ordinal)) resolved = resolved.Substring(4);
-            return Path.Combine(resolved, Path.GetFileName(path));
+            return Path.Combine(FinalPath(Path.GetDirectoryName(path)!), Path.GetFileName(path));
         }
         return path;
     }
 
+    /// <summary>The path of an existing directory without the links on the way to it.</summary>
+    internal static string FinalPath(string directory)
+    {
+        using SafeFileHandle handle = CreateFileW(NativePath(directory), 0, 7, 0, 3, 0x02000000, 0);
+        if (handle.IsInvalid) throw new IOException("Cannot resolve the linked directory.");
+        var buffer = new System.Text.StringBuilder(32768);
+        uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0);
+        if (length == 0 || length >= buffer.Capacity) throw new IOException("Cannot resolve the linked directory.");
+        string resolved = buffer.ToString();
+        if (resolved.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return @"\\" + resolved.Substring(8);
+        return resolved.StartsWith(@"\\?\", StringComparison.Ordinal) ? resolved.Substring(4) : resolved;
+    }
+
     // Native handle validation must support long staging paths even when the caller's
     // process manifest does not opt into Win32 long paths.
-    private static string NativePath(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal)
+    internal static string NativePath(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal)
         ? path : path.StartsWith(@"\\", StringComparison.Ordinal)
             ? @"\\?\UNC\" + path.Substring(2) : @"\\?\" + path;
 
@@ -455,7 +438,7 @@ public sealed class RecoverableFileRemoval
         public int ResumeTimer() => 0;
     }
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, nint security, uint creation, uint flags, nint template);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern SafeFileHandle CreateFileW(string path, uint access, uint share, nint security, uint creation, uint flags, nint template);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, System.Text.StringBuilder path, uint size, uint flags);
     [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation info);
     [StructLayout(LayoutKind.Sequential)] private struct FileInformation

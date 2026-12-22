@@ -12,8 +12,8 @@ using Xunit;
 namespace MyCapture.App.Tests;
 
 /// <summary>
-/// Source application icons: one read per application, memory first, a disk cache pruned into the
-/// Recycle Bin, a deadline.
+/// Source application icons: one read per application, memory first, a disk cache pruned to its
+/// limits, a deadline.
 /// </summary>
 public sealed class SourceIconCacheTests
 {
@@ -142,76 +142,51 @@ public sealed class SourceIconCacheTests
                 File.SetLastWriteTimeUtc(file, now.AddMinutes(index));
             }
             File.WriteAllText(Path.Combine(root, "keep.txt"), "not an icon");
-            // No recycler is given: this is the application's own path, Windows' Recycle Bin.
-            IReadOnlyList<CleanupReceipt> overCount = SourceIconCache.Prune(root, fileLimit: 4, byteLimit: 1_000_000);
+            // No deletion is given: this is the application's own path.
+            IReadOnlyList<string> overCount = SourceIconCache.Prune(root, fileLimit: 4, byteLimit: 1_000_000);
             Assert.Equal(new[] { 2, 3, 4, 5 }.Select(i => $"{i:x32}.png"),
                 Directory.GetFiles(root, "*.png").Select(Path.GetFileName).Order());
-            IReadOnlyList<CleanupReceipt> overSize = SourceIconCache.Prune(root, fileLimit: 100, byteLimit: 2_500);
+            IReadOnlyList<string> overSize = SourceIconCache.Prune(root, fileLimit: 100, byteLimit: 2_500);
             Assert.Equal(new[] { 4, 5 }.Select(i => $"{i:x32}.png"),
                 Directory.GetFiles(root, "*.png").Select(Path.GetFileName).Order());
             // Only the icons over a limit went, the oldest first; what stays keeps its bytes.
-            Assert.Equal(new[] { 0, 1 }.Select(i => $"{i:x32}.png"), overCount.Select(receipt => Path.GetFileName(receipt.OriginalPath)));
-            Assert.Equal(new[] { 2, 3 }.Select(i => $"{i:x32}.png"), overSize.Select(receipt => Path.GetFileName(receipt.OriginalPath)));
+            Assert.Equal(new[] { 0, 1 }.Select(i => $"{i:x32}.png"), overCount.Select(Path.GetFileName));
+            Assert.Equal(new[] { 2, 3 }.Select(i => $"{i:x32}.png"), overSize.Select(Path.GetFileName));
             Assert.Equal("not an icon", File.ReadAllText(Path.Combine(root, "keep.txt")));
             foreach (int kept in new[] { 4, 5 })
                 Assert.Equal(IconBytes(kept), File.ReadAllBytes(Path.Combine(root, $"{kept:x32}.png")));
-            // Each icon that went is in the Recycle Bin, and comes back whole.
-            var trash = new RecoverableFileRemoval();
-            foreach (CleanupReceipt receipt in overCount.Concat(overSize))
-            {
-                Assert.False(File.Exists(receipt.OriginalPath));
-                Assert.True(File.Exists(receipt.RecycledPath));
-                trash.RestoreFile(receipt);
-            }
-            for (int index = 0; index < 6; index++)
-                Assert.Equal(IconBytes(index), File.ReadAllBytes(Path.Combine(root, $"{index:x32}.png")));
         }
         finally { OwnedTestDirectory.Delete(root); }
     }
 
     [Fact]
-    public void PruningMovesTheOldestFirstAndOnlyAFewInOnePass()
+    public void PruningDeletesTheOldestFirstAndOnlyAFewInOnePass()
     {
         string root = OwnedTestDirectory.Create("mc-srcicons");
-        string aside = OwnedTestDirectory.Create("mc-srcicons-aside");
         try
         {
             DateTime now = DateTime.UtcNow;
-            int count = SourceIconCache.PruneMoveLimit + 3;
+            int count = SourceIconCache.PruneLimit + 3;
             for (int index = 0; index < count; index++)
             {
                 string file = Path.Combine(root, $"{index:x32}.png");
                 File.WriteAllBytes(file, IconBytes(index));
                 File.SetLastWriteTimeUtc(file, now.AddMinutes(index));
             }
-            var moved = new List<string>();
-            CleanupReceipt MoveAside(string path)
-            {
-                string target = Path.Combine(aside, Path.GetFileName(path));
-                File.Move(path, target);
-                moved.Add(Path.GetFileName(path));
-                return new CleanupReceipt(path, target, string.Empty, string.Empty, isDirectory: false);
-            }
-
-            // One icon may stay, so all but the newest are over the limit: more than one pass can move.
-            Assert.Equal(SourceIconCache.PruneMoveLimit,
-                SourceIconCache.Prune(root, fileLimit: 1, byteLimit: 1_000_000, MoveAside).Count);
-            Assert.Equal(Enumerable.Range(0, SourceIconCache.PruneMoveLimit).Select(i => $"{i:x32}.png"), moved);
-            moved.Clear();
-            Assert.Equal(2, SourceIconCache.Prune(root, fileLimit: 1, byteLimit: 1_000_000, MoveAside).Count);
-            Assert.Equal(new[] { SourceIconCache.PruneMoveLimit, SourceIconCache.PruneMoveLimit + 1 }.Select(i => $"{i:x32}.png"), moved);
+            // One icon may stay, so all but the newest are over the limit: more than one pass can delete.
+            Assert.Equal(Enumerable.Range(0, SourceIconCache.PruneLimit).Select(i => $"{i:x32}.png"),
+                SourceIconCache.Prune(root, fileLimit: 1, byteLimit: 1_000_000).Select(Path.GetFileName));
+            Assert.Equal(count - SourceIconCache.PruneLimit, Directory.GetFiles(root).Length);
+            Assert.Equal(new[] { SourceIconCache.PruneLimit, SourceIconCache.PruneLimit + 1 }.Select(i => $"{i:x32}.png"),
+                SourceIconCache.Prune(root, fileLimit: 1, byteLimit: 1_000_000).Select(Path.GetFileName));
             Assert.Equal($"{count - 1:x32}.png", Path.GetFileName(Assert.Single(Directory.GetFiles(root))));
-            Assert.Empty(SourceIconCache.Prune(root, fileLimit: 1, byteLimit: 1_000_000, MoveAside));
+            Assert.Empty(SourceIconCache.Prune(root, fileLimit: 1, byteLimit: 1_000_000));
         }
-        finally
-        {
-            OwnedTestDirectory.Delete(root);
-            OwnedTestDirectory.Delete(aside);
-        }
+        finally { OwnedTestDirectory.Delete(root); }
     }
 
     [Fact]
-    public void AnIconThatCannotBeRecycledStaysAndTheCacheGoesOn() => StaTestHost.Run(() =>
+    public void AnIconThatCannotBeDeletedStaysAndTheCacheGoesOn() => StaTestHost.Run(() =>
     {
         string root = OwnedTestDirectory.Create("mc-srcicons");
         try
@@ -224,16 +199,16 @@ public sealed class SourceIconCacheTests
                 File.WriteAllBytes(file, [(byte)index]);
                 File.SetLastWriteTimeUtc(file, old.AddSeconds(index));
             }
-            // Windows refuses every move, as it does with the Recycle Bin turned off.
+            // Windows refuses every deletion, as it does while another program has the file open.
             int refused = 0;
-            CleanupReceipt Refuse(string path)
+            void Refuse(string path)
             {
                 Interlocked.Increment(ref refused);
-                throw new IOException("Windows cannot move this item to the Recycle Bin; it was left in place.");
+                throw new IOException("The process cannot access the file because it is being used by another process.");
             }
             CaptureProvenance source = App(1);
             using (var first = new SourceIconCache(root, readExecutable: _ => Icon(Colors.SeaGreen), readPackagedApp: _ => null,
-                stamp: _ => Stamp, recycle: Refuse))
+                stamp: _ => Stamp, delete: Refuse))
             {
                 bool done = false;
                 first.Request(source, _ => done = true);
@@ -246,7 +221,7 @@ public sealed class SourceIconCacheTests
 
             // The icon that was stored is read back from the folder, with no shell read.
             using var second = new SourceIconCache(root, readExecutable: _ => throw new InvalidOperationException("read the shell"),
-                readPackagedApp: _ => null, stamp: _ => Stamp, recycle: Refuse);
+                readPackagedApp: _ => null, stamp: _ => Stamp, delete: Refuse);
             ImageSource? loaded = null;
             second.Request(source, icon => loaded = icon);
             PumpUntil(() => loaded is not null);
@@ -257,7 +232,7 @@ public sealed class SourceIconCacheTests
     });
 
     [Fact]
-    public void AMoveToTheRecycleBinThatDoesNotReturnHoldsUpNoOtherApplication() => StaTestHost.Run(() =>
+    public void ADeletionThatDoesNotReturnHoldsUpNoOtherApplication() => StaTestHost.Run(() =>
     {
         string root = OwnedTestDirectory.Create("mc-srcicons");
         using var entered = new ManualResetEventSlim(false);
@@ -272,18 +247,18 @@ public sealed class SourceIconCacheTests
                 File.WriteAllBytes(file, [(byte)index]);
                 File.SetLastWriteTimeUtc(file, old.AddSeconds(index));
             }
-            // The first move hangs in the Shell until released; every move is then refused.
-            int moves = 0;
-            var movers = new List<Thread>();
-            CleanupReceipt Recycle(string path)
+            // The first deletion hangs until released; every deletion is then refused.
+            int deletions = 0;
+            var pruners = new List<Thread>();
+            void Delete(string path)
             {
-                lock (movers) movers.Add(Thread.CurrentThread);
-                if (Interlocked.Increment(ref moves) == 1)
+                lock (pruners) pruners.Add(Thread.CurrentThread);
+                if (Interlocked.Increment(ref deletions) == 1)
                 {
                     entered.Set();
                     release.Wait(TimeSpan.FromSeconds(20));
                 }
-                throw new IOException("Windows cannot move this item to the Recycle Bin; it was left in place.");
+                throw new IOException("The process cannot access the file because it is being used by another process.");
             }
             long clock = 0;
             var reads = new List<string>();
@@ -291,11 +266,11 @@ public sealed class SourceIconCacheTests
             {
                 lock (reads) reads.Add(Path.GetFileName(path));
                 return Icon(Colors.SeaGreen);
-            }, readPackagedApp: _ => null, stamp: _ => Stamp, now: () => Interlocked.Read(ref clock), recycle: Recycle);
+            }, readPackagedApp: _ => null, stamp: _ => Stamp, now: () => Interlocked.Read(ref clock), delete: Delete);
 
             int first = 0;
             cache.Request(App(1), _ => Interlocked.Increment(ref first));
-            // The stored icon puts the folder over the limit; its pruning reaches the hung move.
+            // The stored icon puts the folder over the limit; its pruning reaches the hung deletion.
             PumpUntil(() => Volatile.Read(ref first) == 1 && entered.IsSet);
             // Even past the read deadline, which only abandons a read in progress.
             Interlocked.Add(ref clock, (long)SourceIconCache.ReadDeadline.TotalMilliseconds + 1);
@@ -304,26 +279,25 @@ public sealed class SourceIconCacheTests
             cache.Request(App(2), _ => Interlocked.Increment(ref second));
             PumpUntil(() => Volatile.Read(ref second) == 1, TimeSpan.FromSeconds(5));
             Assert.False(release.IsSet);
-            Assert.Equal(1, Volatile.Read(ref moves));
+            Assert.Equal(1, Volatile.Read(ref deletions));
             Assert.Equal(new[] { "app1.exe", "app2.exe" }, reads);
-            Thread mover;
-            lock (movers) mover = Assert.Single(movers);
-            Assert.Equal(ApartmentState.STA, mover.GetApartmentState());
+            Thread pruner;
+            lock (pruners) pruner = Assert.Single(pruners);
 
             // Released, the pass tries the second icon over the limit, leaves both, and its thread ends.
             release.Set();
-            Assert.True(mover.Join(TimeSpan.FromSeconds(5)));
-            Assert.Equal(2, Volatile.Read(ref moves));
+            Assert.True(pruner.Join(TimeSpan.FromSeconds(5)));
+            Assert.Equal(2, Volatile.Read(ref deletions));
             Assert.Equal(SourceIconCache.DiskFileLimit + 3, Directory.GetFiles(root, "*.png").Length);
 
             // The icon stored during that pass left pruning due: the next new icon tries again, at most a few.
             int third = 0;
             cache.Request(App(3), _ => Interlocked.Increment(ref third));
-            PumpUntil(() => Volatile.Read(ref third) == 1 && Volatile.Read(ref moves) == 2 + SourceIconCache.PruneMoveLimit);
+            PumpUntil(() => Volatile.Read(ref third) == 1 && Volatile.Read(ref deletions) == 2 + SourceIconCache.PruneLimit);
             Thread next;
-            lock (movers) next = movers[^1];
+            lock (pruners) next = pruners[^1];
             Assert.True(next.Join(TimeSpan.FromSeconds(5)));
-            Assert.Equal(2 + SourceIconCache.PruneMoveLimit, Volatile.Read(ref moves));
+            Assert.Equal(2 + SourceIconCache.PruneLimit, Volatile.Read(ref deletions));
             Assert.Equal(1, Volatile.Read(ref first));
             Assert.Equal(1, Volatile.Read(ref second));
             Assert.Equal(new[] { "app1.exe", "app2.exe", "app3.exe" }, reads);
@@ -401,7 +375,7 @@ public sealed class SourceIconCacheTests
     internal static CaptureProvenance App(int index) =>
         CaptureProvenance.Create(appName: "App " + index, appExecutablePath: $@"C:\Apps\app{index}.exe");
 
-    /// <summary>1,000 bytes that differ from one icon to the next, so a restored file is known by its content.</summary>
+    /// <summary>1,000 bytes that differ from one icon to the next, so a kept file is known by its content.</summary>
     private static byte[] IconBytes(int index) =>
         Enumerable.Range(0, 1000).Select(offset => (byte)(index * 37 + offset)).ToArray();
 

@@ -35,11 +35,12 @@ public partial class App
     internal async Task InitializeEditRecoveryAsync()
     {
         if (DraftStore is not null || _services is null) return;
-        // Retired draft sessions move to the Recycle Bin with their durable tombstone.
+        // Drafts are the app's own working copies; finished ones are deleted, not recycled.
         DraftStore = new EditDraftStore(Path.Combine(_services.GetRequiredService<AppPaths>().DataRoot, "edit-drafts"));
         IReadOnlyList<(EditDraft Draft, string Directory)> available;
         try { available = await Task.Run(DraftStore.ReadAvailable); }
         catch (Exception error) { _log?.LogError(error, "Could not enumerate editing drafts"); return; }
+        _ = DeleteFinishedDraftsAsync(DraftStore);
         if (available.Count == 0) return;
 
         // One dialog lists every draft, newest first. It keeps initial recovery pending until it
@@ -57,6 +58,16 @@ public partial class App
         await dialog.Completion;
     }
 
+    /// <summary>Finished drafts whose files were still in use, or whose deletion the last exit cut short.</summary>
+    private async Task DeleteFinishedDraftsAsync(EditDraftStore store)
+    {
+        try { await Task.Run(store.DeleteRetired); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            _log?.LogWarning(error, "Could not delete every finished editing draft; the next start tries again");
+        }
+    }
+
     /// <summary>Recovers or discards one draft; a failure is reported and keeps the draft.</summary>
     private async Task<bool> ResolveDraftAsync(EditDraft draft, DraftRecoveryChoice choice, Window? owner)
     {
@@ -69,6 +80,12 @@ public partial class App
             }
             if (draft.Kind == "image") await OpenRecoveredImageAsync(draft);
             else await OpenRecoveredVideoAsync(draft);
+            return true;
+        }
+        catch (Exception error) when (choice == DraftRecoveryChoice.Discard && DraftStore!.IsRetired(draft.SessionId))
+        {
+            // It cannot come back; only files still in use are left, for the next start to delete.
+            _log?.LogWarning(error, "Discarded editing draft {SessionId} still has files", draft.SessionId);
             return true;
         }
         catch (Exception error)

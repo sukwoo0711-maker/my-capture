@@ -190,7 +190,7 @@ internal sealed class VideoExportCalculation : IDisposable
         finally
         {
             // The staged sibling is this export's own partial copy, never the user's file.
-            if (File.Exists(temporary)) global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(temporary);
+            if (File.Exists(temporary)) global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(temporary);
         }
     }
 
@@ -210,12 +210,12 @@ internal sealed class VideoExportCalculation : IDisposable
 
     public void Dispose()
     {
-        // Recycle only the size-calculation renders owned by this operation.
+        // Delete only the size-calculation renders owned by this operation.
         try
         {
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(OwnedPath("standard"));
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteFile(OwnedPath("reduced"));
-            global::MyCapture.Core.Storage.RecoverableFileRemoval.DeleteDirectory(_directory.FullName); // Never recursively remove unexpected files.
+            global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(OwnedPath("standard"));
+            global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteFile(OwnedPath("reduced"));
+            global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(_directory.FullName); // Never recursively remove unexpected files.
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }

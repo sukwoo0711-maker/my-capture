@@ -31,6 +31,9 @@ internal static class StampStore
     /// <summary>The longest side kept, in pixels. A larger logo is scaled down once, when registered.</summary>
     internal const int MaxLongEdge = 1024;
 
+    /// <summary>Stands in for the Recycle Bin in a test, so that nothing reaches the user's own.</summary>
+    internal static Action<string>? RecycleForTest { get; set; }
+
     /// <summary>The stamp folder, or <see langword="null"/> where the host provides none.</summary>
     internal static string? Folder => AnnotationEditorPreferences.StampFolder?.Invoke();
 
@@ -68,14 +71,18 @@ internal static class StampStore
         return (stored.PixelWidth, stored.PixelHeight);
     }
 
-    /// <summary>Recycles the stored picture. Returns true only after a confirmed recoverable move.</summary>
+    /// <summary>
+    /// Recycles the stored picture: once the user's original file is gone, it is the only copy.
+    /// Returns true only after a confirmed recoverable move.
+    /// </summary>
     internal static bool Delete(string folder)
     {
         string? path = RegisteredPath(folder);
         if (path is null) return false;
         try
         {
-            RecoverableFileRemoval.DeleteFile(path);
+            if (RecycleForTest is { } recycle) recycle(path);
+            else new RecoverableFileRemoval().RecycleFile(path);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException)

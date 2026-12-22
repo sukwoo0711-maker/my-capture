@@ -7,7 +7,7 @@ namespace MyCapture.App.Tests;
 public sealed class OwnedMediaFixtureLifetimeTests
 {
     [Fact]
-    public void WaitsForTheMediaHandleToCloseBeforeRecyclingTheFixture() => StaTestHost.Run(() =>
+    public void WaitsForTheMediaHandleToCloseBeforeDeletingTheFixture() => StaTestHost.Run(() =>
     {
         string root = OwnedTestDirectory.Create("mc-media-release-");
         string path = Path.Combine(root, "source.mp4");
@@ -73,9 +73,9 @@ public sealed class OwnedMediaFixtureLifetimeTests
     });
 
     [Fact]
-    public void RecyclesTheFixtureOnceAFileUnderItCloses() => StaTestHost.Run(() =>
+    public void DeletesTheFixtureOnceAFileUnderItCloses() => StaTestHost.Run(() =>
     {
-        string root = OwnedTestDirectory.Create("mc-held-recycle-");
+        string root = OwnedTestDirectory.Create("mc-held-delete-");
         string path = Path.Combine(root, "frames", "frame.png");
         FileStream? holder = null;
         var release = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(200) };
@@ -84,10 +84,9 @@ public sealed class OwnedMediaFixtureLifetimeTests
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, "owned frame bytes");
-            // Even a handle that shares delete access stops the Shell moving the folder, as on CI.
-            holder = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            holder = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             IOException held = Assert.Throws<IOException>(() => TestRecycleBin.DeleteDirectory(root, recursive: true));
-            Assert.Equal(unchecked((int)0x80270021), held.InnerException?.HResult);
+            Assert.Equal(unchecked((int)0x80070020), held.HResult);
             release.Tick += (_, _) =>
             {
                 release.Stop();
@@ -110,9 +109,9 @@ public sealed class OwnedMediaFixtureLifetimeTests
     });
 
     [Fact]
-    public void AFileThatStaysOpenStopsTheRecycleAndNamesIt() => StaTestHost.Run(() =>
+    public void AFileThatStaysOpenStopsTheDeletionAndNamesIt() => StaTestHost.Run(() =>
     {
-        string root = OwnedTestDirectory.Create("mc-held-recycle-timeout-");
+        string root = OwnedTestDirectory.Create("mc-held-delete-timeout-");
         string path = Path.Combine(root, "source.mp4");
         FileStream? holder = null;
         try
@@ -123,8 +122,7 @@ public sealed class OwnedMediaFixtureLifetimeTests
             IOException failure = Assert.Throws<IOException>(() => OwnedTestDirectory.Delete(root, TimeSpan.FromMilliseconds(200)));
 
             Assert.Contains("source.mp4 (open by", failure.Message);
-            // A holder without delete sharing gets the Shell's other in-use code.
-            Assert.Equal(unchecked((int)0x80270028), failure.InnerException?.InnerException?.HResult);
+            Assert.Equal(unchecked((int)0x80070020), failure.InnerException?.HResult);
             Assert.Equal("preserve held media bytes", File.ReadAllText(path));
         }
         finally

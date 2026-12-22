@@ -29,11 +29,11 @@ public sealed class AppPaths
     private AppPaths(string dataRoot, string capturesRoot, string quickSaveRoot, string ocrModelsRoot,
         string translationModelsRoot)
     {
-        DataRoot = CanonicalizeRoot(dataRoot, nameof(dataRoot));
-        CapturesRoot = CanonicalizeRoot(capturesRoot, nameof(capturesRoot));
+        DataRoot = FollowLinks(CanonicalizeRoot(dataRoot, nameof(dataRoot)));
+        CapturesRoot = FollowLinks(CanonicalizeRoot(capturesRoot, nameof(capturesRoot)));
         QuickSaveRoot = CanonicalizeRoot(quickSaveRoot, nameof(quickSaveRoot));
-        OcrModelsRoot = CanonicalizeRoot(ocrModelsRoot, nameof(ocrModelsRoot));
-        TranslationModelsRoot = CanonicalizeRoot(translationModelsRoot, nameof(translationModelsRoot));
+        OcrModelsRoot = FollowLinks(CanonicalizeRoot(ocrModelsRoot, nameof(ocrModelsRoot)));
+        TranslationModelsRoot = FollowLinks(CanonicalizeRoot(translationModelsRoot, nameof(translationModelsRoot)));
     }
 
     /// <summary>
@@ -215,5 +215,32 @@ public sealed class AppPaths
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path, parameterName);
         return Path.GetFullPath(path);
+    }
+
+    /// <summary>
+    /// A user profile or a data folder moved to another drive leaves a junction behind. The links that
+    /// lead to a root the app keeps its own files in are followed here, once. Everything below the root
+    /// is still checked, and refused, as a link.
+    /// </summary>
+    private static string FollowLinks(string root)
+    {
+        // From the drive down, so an unavailable one is asked once.
+        string existing = Path.GetPathRoot(root)!;
+        bool linked = false;
+        foreach (string segment in root[existing.Length..].Split(
+                     [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var directory = new DirectoryInfo(Path.Combine(existing, segment));
+            if (!directory.Exists) break;
+            linked |= (directory.Attributes & FileAttributes.ReparsePoint) != 0;
+            existing = directory.FullName;
+        }
+        if (!linked) return root;
+        try
+        {
+            return Path.Combine(RecoverableFileRemoval.FinalPath(existing),
+                root[existing.Length..].TrimStart(Path.DirectorySeparatorChar));
+        }
+        catch (IOException) { return root; } // The drive behind the link is not there.
     }
 }
