@@ -351,6 +351,36 @@ public sealed partial class SettingsInstantSaveTests
             source.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, Environment.TickCount, from, to) { RoutedEvent = moved });
     }
 
+    [Fact]
+    public Task AnIndexThatCouldNotBeWrittenIsReportedOnceItIsKnown() => Isolated(nameof(AnIndexThatCouldNotBeWrittenIsReportedOnceItIsKnown), () =>
+    {
+        using var language = UiText.UseLanguage("ko-KR");
+        Application app = CreateApplication();
+        AppSettings saved = NewInstallDefaults.Create();
+        var clock = new ManualDelayClock();
+        var write = new TaskCompletionSource<string?>();
+        var window = new SettingsWindow(() => saved, candidate =>
+        {
+            saved = candidate;
+            return new SettingsApplyResult(true, true, true, false, []) { LibraryNotice = write.Task };
+        }, NullLogger.Instance) { ScheduleDelay = clock.Schedule };
+        string Status() => KoreanWordWrap.Strip(((TextBlock)window.FindName("SettingsStatus")).Text);
+        try
+        {
+            ((SettingsDraft)window.DataContext).MaxItems = "40";
+            clock.Advance(400);
+            Pump(20);
+            Assert.Equal("저장됨", Status());
+            // The index is written after the settings, so its failure arrives later and outlives "저장됨".
+            write.SetResult(UiText.Get("Text_6DDE7DF5BF97"));
+            Pump(20);
+            Assert.Equal(UiText.Get("Text_6DDE7DF5BF97"), Status());
+            clock.Advance(5000);
+            Assert.Equal(UiText.Get("Text_6DDE7DF5BF97"), Status());
+        }
+        finally { window.CloseForExit(); app.Shutdown(); }
+    });
+
     /// <summary>A shown settings window over a real library of images, evenly spaced, newest last added.</summary>
     private sealed class LibraryLimitHost : IDisposable
     {

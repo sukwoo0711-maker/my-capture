@@ -151,6 +151,23 @@ public sealed class GlobalHotkeyService : IDisposable
 
     public Hotkey? GetAssigned(GlobalHotkeyCommand command) => (_suspended ?? _assignedByCommand).GetValueOrDefault(command);
 
+    /// <summary>
+    /// Whether every shortcut and exception of <paramref name="settings"/> is already in effect, so
+    /// <see cref="Reconfigure"/> would only release and claim the same set. A chord that could not be
+    /// registered is not in effect: saving any setting tries it again.
+    /// </summary>
+    public bool IsInEffect(HotkeySettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (!_initialized || _failures.Count > 0 || settings.ForceCoreShortcuts != _forceCoreShortcuts) return false;
+        string[] excluded = HotkeySettings.TryParseExcludedPrograms(settings.ExcludedPrograms, out string[] parsed) ? parsed : [];
+        if (!excluded.SequenceEqual(_excludedPrograms, StringComparer.OrdinalIgnoreCase)) return false;
+        Dictionary<GlobalHotkeyCommand, Hotkey> current = _suspended ?? _assignedByCommand;
+        (GlobalHotkeyCommand Command, Hotkey Hotkey)[] wanted = Enumerate(settings).Where(entry => entry.Hotkey.IsAssigned).ToArray();
+        return wanted.Length == current.Count
+            && wanted.All(entry => current.GetValueOrDefault(entry.Command) == entry.Hotkey);
+    }
+
     public bool CanRegister(Hotkey hotkey)
     {
         if (!hotkey.IsSafeGlobalShortcut) return false;

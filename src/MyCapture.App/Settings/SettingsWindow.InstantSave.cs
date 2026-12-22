@@ -234,10 +234,19 @@ internal sealed partial class SettingsWindow
                     // A later import or storage failure owns the status line now.
                     if (KoreanWordWrap.Strip(SettingsStatus.Text) == UiText.Get("Settings_Saved")) SetStatusMessage(string.Empty);
                 });
+            _ = ShowLibraryNoticeAsync(result.LibraryNotice);
             RefreshErrorSummary();
             return !_draft.HasErrors;
         }
         finally { _saving = false; }
+    }
+
+    /// <summary>The library index is written after the settings; only a failure replaces the line above.</summary>
+    private async Task ShowLibraryNoticeAsync(Task<string?> written)
+    {
+        if (await written is not { } notice) return;
+        CancelSavedNotice();
+        SetStatusMessage(notice);
     }
 
     private void StopInstantSave()

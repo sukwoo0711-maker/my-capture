@@ -276,29 +276,20 @@ internal sealed partial class GalleryWindow
     {
         if (targets.Count == 0 || _keepingSelection) return;
         if (targets.Any(tile => !EnsureRecordReady(tile.Id))) return;
-        GalleryItemViewModel[] changing = (targets.All(tile => tile.IsPinned) ? targets : targets.Where(tile => !tile.IsPinned)).ToArray();
+        bool keep = !targets.All(tile => tile.IsPinned);
+        GalleryItemViewModel[] changing = targets.Where(tile => tile.IsPinned != keep).ToArray();
         _keepingSelection = true;
-        bool changed = false;
-        try
+        int changed;
+        try { changed = await _queue.SetLibraryPinsAsync(changing.Select(tile => tile.Id), keep); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or AggregateException)
         {
-            foreach (GalleryItemViewModel tile in changing)
-            {
-                bool? pinned;
-                try { pinned = await _queue.ToggleLibraryPinAsync(tile.Id); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or AggregateException)
-                {
-                    ShowActionStatus(UiText.Get("Library.Organize.Failed"));
-                    break;
-                }
-
-                if (pinned is null) continue;
-                changed = true;
-                tile.RaiseMetaChanged();
-            }
+            ShowActionStatus(UiText.Get("Library.Organize.Failed"));
+            return;
         }
         finally { _keepingSelection = false; }
 
-        if (!changed) return;
+        if (changed == 0) return;
+        foreach (GalleryItemViewModel tile in changing) tile.RaiseMetaChanged();
         _viewModel.Refresh();
         RaiseCaptureChanged();
     }
