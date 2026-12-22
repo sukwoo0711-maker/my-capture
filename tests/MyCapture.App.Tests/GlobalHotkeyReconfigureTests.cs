@@ -265,6 +265,31 @@ public sealed class GlobalHotkeyReconfigureTests
         });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheReopenKeyGivenToAnExistingUserLeavesAnotherProgramItsChord(bool assignedOnLoad)
+    {
+        RunSta(() =>
+        {
+            Hotkey reopen = new(HotkeyModifiers.Control | HotkeyModifiers.Shift, Hotkey.VkF3);
+            foreach (bool taken in new[] { false, true })
+            {
+                using var window = new NativeMessageWindow();
+                using var service = new GlobalHotkeyService(window, new FakeRegistrar(taken ? [reopen] : null), NullLogger<GlobalHotkeyService>.Instance);
+                var keys = new HotkeySettings { RestoreClosedPin = reopen };
+
+                App.GiveWayToOtherPrograms(keys, assignedOnLoad, service.CanRegister);
+                service.Initialize(keys);
+
+                // A key the user chose is still reported when another program holds it.
+                Assert.Equal(taken && assignedOnLoad ? Hotkey.None : reopen, keys.RestoreClosedPin);
+                Assert.Equal(taken && !assignedOnLoad ? [GlobalHotkeyCommand.RestoreClosedPin] : [], service.Failures.Select(failure => failure.Command));
+                Assert.Equal(!taken, service.RegisteredCommands.Contains(GlobalHotkeyCommand.RestoreClosedPin));
+            }
+        });
+    }
+
     [Fact]
     public void RecorderProbeLeavesBindingsIntactAndNewCaptureCommandsRegister()
     {

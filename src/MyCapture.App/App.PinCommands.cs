@@ -33,6 +33,13 @@ public partial class App
             || Windows.OfType<CaptureOverlayWindow>().Any(window => window.IsVisible),
         () => _overlay?.ConfirmSelectionAsPin(), ForegroundPreviewPin, HandlePasteToScreen);
 
+    // Existing users got the reopen key without choosing it, so a program that already holds the chord keeps it
+    // and nothing is reported: the command stays in the tray menu and in Settings.
+    internal static void GiveWayToOtherPrograms(HotkeySettings keys, bool assignedOnLoad, Func<Hotkey, bool> canRegister)
+    {
+        if (assignedOnLoad && !canRegister(keys.RestoreClosedPin)) keys.RestoreClosedPin = Hotkey.None;
+    }
+
     // "Close all" sits right under "Close", so its answer says how to take it back.
     private void NotifyAllPinsClosed(int count)
     {

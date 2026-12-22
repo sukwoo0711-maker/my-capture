@@ -566,6 +566,9 @@ public partial class App : Application
         // Answers the record command while the previous recording is still being saved.
         _recorder.FinishingBusyFeedback += () => ShowCommandNotice("MyCapture", UiText.Get("Recording.FinishingBusy"));
         ApplySelectorVariants(selectorVariants);
+        if (s_residentProbe is null)
+            GiveWayToOtherPrograms(_settings.Hotkeys,
+                _services.GetRequiredService<SettingsStore>().LastLoadAssignedRestoreClosedPin, _hotkeys.CanRegister);
 
         // Add the icon first so registration failures have a non-modal place to be
         // reported. A tray utility must not interrupt logon with a message box merely
