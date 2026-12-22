@@ -76,6 +76,7 @@ internal sealed class OcrImageOverlay : FrameworkElement
         AutomationProperties.SetName(this, UiText.Get("OCR410_OriginalImage"));
         AutomationProperties.SetHelpText(this, UiText.Get("OCR410_SelectionHelp"));
         ToolTip = UiText.Get("OCR410_SelectionHelp");
+        KeyboardFocusCue.AddVisibilityChangedHandler(this, (_, _) => { if (IsKeyboardFocused) InvalidateVisual(); });
     }
 
     internal void SetImage(BitmapSource? image)
