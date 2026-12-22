@@ -13,8 +13,12 @@ using Xunit;
 
 namespace MyCapture.App.Tests;
 
-public sealed class CaptureFolderPersistenceTests
+public sealed class CaptureFolderPersistenceTests : IDisposable
 {
+    private readonly string _root = OwnedTestDirectory.Create("capture-folder-");
+
+    public void Dispose() => OwnedTestDirectory.Delete(_root);
+
     [Fact]
     public Task SynchronousCapturePersistsFolderAndKeepsItsPhysicalDirectory() => RunStaAsync(async () =>
     {
@@ -67,11 +71,9 @@ public sealed class CaptureFolderPersistenceTests
         Assert.Equal(folder.Id, pending.FolderId);
     });
 
-    private static (AppPaths Paths, CaptureQueue Queue, CapturePersistenceService Persistence) Create()
+    private (AppPaths Paths, CaptureQueue Queue, CapturePersistenceService Persistence) Create()
     {
-        string data = Environment.GetEnvironmentVariable("MYCAPTURE_DATA_ROOT") ??
-            Path.Combine(Path.GetTempPath(), "MyCapture-Folder410-tests");
-        var paths = AppPaths.CreateForRoot(Path.Combine(data, "persistence-" + Guid.NewGuid().ToString("N")));
+        var paths = AppPaths.CreateForRoot(_root);
         paths.EnsureCreated();
         var settings = new QueueSettings();
         var queue = new CaptureQueue(paths, settings, NullLogger<CaptureQueue>.Instance);

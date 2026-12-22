@@ -26,7 +26,13 @@ public sealed class Fixture : IDisposable
     }
     private static string RepositoryFromSource([System.Runtime.CompilerServices.CallerFilePath] string source = "") =>
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "../.."));
-    public string Root { get; } = Path.Combine(Path.GetTempPath(), "MyCapture-SetupTests-" + Guid.NewGuid().ToString("N"));
+    public string Root { get; } = NewRoot();
+    private static string NewRoot()
+    {
+        string temp = Path.GetTempPath();
+        if (string.IsNullOrWhiteSpace(temp)) throw new InvalidOperationException("The temporary folder is not set.");
+        return Path.Combine(temp, "MyCapture-SetupTests-" + Guid.NewGuid().ToString("N"));
+    }
     public string Package => Path.Combine(Root, "package");
     // Settable so a test can install below a junction; the default has Unicode and shell metacharacters.
     public string Install { get; set; }
