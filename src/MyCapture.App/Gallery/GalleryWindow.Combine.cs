@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using Microsoft.Extensions.Logging;
+using MyCapture.App.Capture;
 using MyCapture.Core.Queue;
 using MyCapture.Platform.Imaging;
 
@@ -65,7 +66,11 @@ internal sealed partial class GalleryWindow
             if (!StillCurrent()) return;
             if (images is null) { ShowStatus(ImageCombineDialog.InputLimit); return; }
             ShowStatus(string.Empty);
-            if (choose(images) is { } result && StillCurrent()) ImagesCombined?.Invoke(result);
+            if (choose(images) is { } result && StillCurrent())
+                ImagesCombined?.Invoke(result with
+                {
+                    Source = Task.FromResult(CaptureSelectionSource.Shared(records.Select(CaptureSelectionSource.FromRecord))),
+                });
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

@@ -294,6 +294,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
     internal Task LastPreparationForTest { get; private set; } = Task.CompletedTask;
 
     internal ScreenCaptureEngine Engine => _captureEngine;
+    internal RectD DesktopBounds => _desktopBounds();
     internal bool IsSelecting => _preparation is not null || _activeOverlay is not null || _nativeOverlay is not null || _editorScreenCapture?.IsSelecting == true;
     internal AnnotationEditorControl? CurrentEditor => _activeEditor?.Editor;
     internal void ConfirmSelectionAsPin()
@@ -1523,8 +1524,86 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
     private void OnOverlayActionRequested(object? sender, CaptureSelectorRequest request)
     {
         if (request.Action is CaptureSelectorAction.MultipleRegions or CaptureSelectorAction.Continuous)
-            request = request with { BatchFrame = sender is NativeCaptureOverlay n ? n.Frame : (sender as CaptureOverlayWindow)?.CurrentFrame };
+        {
+            request = sender is NativeCaptureOverlay native
+                ? request with { BatchFrame = native.Frame, BatchWindows = native.SourceWindows, PendingBatchWindows = native.PendingSourceWindows }
+                : sender is CaptureOverlayWindow window
+                    ? request with { BatchFrame = window.CurrentFrame, BatchWindows = window.SourceWindows, PendingBatchWindows = window.PendingSourceWindows }
+                    : request;
+        }
         _pendingSelectorAction = request;
+    }
+
+    /// <summary>Reads the pixels of one region of the screen. Tests replace it.</summary>
+    internal Func<RectD, bool, System.Windows.Media.Imaging.BitmapSource> ReadRegion
+    {
+        get => _readRegion ??= _captureEngine.CaptureRegion;
+        set => _readRegion = value;
+    }
+
+    private Func<RectD, bool, System.Windows.Media.Imaging.BitmapSource>? _readRegion;
+
+    /// <summary>The windows of the latest region, with their details once those are known.</summary>
+    private Task<IReadOnlyList<WindowCandidate>> _regionDetails = Task.FromResult<IReadOnlyList<WindowCandidate>>([]);
+
+    /// <summary>
+    /// A region of the screen as it is now and the windows it shows, for <see cref="CaptureRegionSource"/>.
+    /// The pictures of a series follow each other without a selector, and the page or window may change
+    /// between them, so each reads its own. The reading never runs on the dispatcher.
+    /// </summary>
+    internal async Task<(FrozenFrame Frame, IReadOnlyList<WindowCandidate> Windows, Task<IReadOnlyList<WindowCandidate>> Confirmed)>
+        CaptureRegionAsync(RectD region, bool includeCursor)
+    {
+        VerifyDispatcherAccess();
+        Task<IReadOnlyList<WindowCandidate>> earlier = _regionDetails;
+        bool readersFree = earlier.IsCompleted;
+        var capture = AcquireRegionAsync(region, _desktopBounds(), includeCursor);
+        Task<IReadOnlyList<WindowCandidate>> details = _regionDetails = DetailsAsync();
+        (FrozenFrame frame, IReadOnlyList<WindowCandidate> windows, _) = await capture.ConfigureAwait(false);
+        return (frame, windows, details);
+
+        async Task<IReadOnlyList<WindowCandidate>> DetailsAsync()
+        {
+            try
+            {
+                var (_, _, confirmed) = await capture.ConfigureAwait(false);
+                IReadOnlyList<WindowCandidate> own = await confirmed.ConfigureAwait(false);
+                // The readers answer one capture at a time. While they still read for the picture before, this
+                // one's first read started after its pixels, so it cannot tell a page turned in between.
+                return readersFree ? own : CapturePageContext.KeepShownBefore(own, await earlier.ConfigureAwait(false));
+            }
+            catch (Exception error) when (error is not OutOfMemoryException) { return []; } // The caller gets the failure.
+        }
+    }
+
+    private async Task<(FrozenFrame Frame, IReadOnlyList<WindowCandidate> Windows, Task<IReadOnlyList<WindowCandidate>> Confirmed)>
+        AcquireRegionAsync(RectD region, RectD desktop, bool includeCursor)
+    {
+        // Only a window the region shows can be its source or change what it shows.
+        IReadOnlyList<WindowCandidate> Read() => _readWindowCandidates(desktop)
+            .Where(window => CapturePageContext.Touches(window.ScreenBounds, region)).ToArray();
+        IReadOnlyList<WindowCandidate> windows = await Task.Run(() =>
+        {
+            try { return Read(); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                // The picture matters more than where it came from.
+                _log.LogWarning(error, "Could not read the windows of a captured region");
+                return [];
+            }
+        }).ConfigureAwait(false);
+        // The list just read is already the one right before the pixels: only the one after is read again.
+        bool before = true;
+        IReadOnlyList<WindowCandidate> Refresh()
+        {
+            if (!before) return Read();
+            before = false;
+            return windows;
+        }
+        (FrozenFrame frame, Task<IReadOnlyList<WindowCandidate>> confirmed) = await CapturePageContext.AcquireFrameAsync(windows,
+            () => new FrozenFrame(ReadRegion(region, includeCursor), region, null, 0), ReadPageUrls, Refresh,
+            ReadWindowSources, pixelsNotBefore: null, ReadEditorDocuments).ConfigureAwait(false);
+        return (frame, windows, confirmed);
     }
 
     private void OnOverlayClosed(object? sender, EventArgs e)

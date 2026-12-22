@@ -113,6 +113,9 @@ public partial class App
         {
             switch (block)
             {
+                case CaptureBlock.CaptureStarting when _series is not null:
+                    ShowCommandNotice(mode, UiText.Get("CaptureBlocked_Series"));
+                    return;
                 case CaptureBlock.None:
                 case CaptureBlock.CaptureStarting:
                 case CaptureBlock.EditorOpening:

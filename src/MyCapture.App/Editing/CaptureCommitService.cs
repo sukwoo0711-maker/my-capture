@@ -147,9 +147,14 @@ internal sealed class CaptureCommitService
     /// persistence in every after-capture mode, independently of quick-save preferences
     /// and later editor actions.
     /// </summary>
+    /// <param name="requestedAt">
+    /// The clipboard version the copy may replace; a newer copy by the user or another app is kept.
+    /// Null takes the version at the call.
+    /// </param>
     internal async Task<CaptureCopyResult> CopyCapturedRegionAsync(BitmapSource capturedBitmap, string? sourceWindowTitle = null,
         bool? showSourceWindowTitle = null, string? sourcePageUrl = null, CaptureProvenance? provenance = null,
-        Task<CaptureProvenance>? pendingProvenance = null, CapturePng? png = null, Action<uint>? copiedToClipboard = null)
+        Task<CaptureProvenance>? pendingProvenance = null, CapturePng? png = null, Action<uint>? copiedToClipboard = null,
+        uint? requestedAt = null)
     {
         ArgumentNullException.ThrowIfNull(capturedBitmap);
 
@@ -158,8 +163,8 @@ internal sealed class CaptureCommitService
             Task<BitmapSource> rendering = RenderCapturedImageAsync(capturedBitmap, sourceWindowTitle, showSourceWindowTitle, png);
             bool keptNewer = false;
             bool copied = _copyOverride is null
-                ? await ClipboardImageService.CopyCaptureAsync(rendering, sourcePageUrl, provenance, pendingProvenance, png, copiedToClipboard,
-                    keptNewer: () => keptNewer = true)
+                ? await ClipboardImageService.CopyCaptureAsync(rendering, sourcePageUrl, provenance, pendingProvenance, png,
+                    copiedToClipboard, requestedAt, keptNewer: () => keptNewer = true)
                 : await _copyOverride(await rendering, sourcePageUrl);
             if (keptNewer)
             {
