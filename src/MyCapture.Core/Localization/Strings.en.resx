@@ -5849,6 +5849,9 @@ Install the model?</value></data>
   <data name="RecordingAudio_InUse" xml:space="preserve">
     <value>Another app has exclusive use of the playback device, so sound is not recorded. Recording continues.</value>
   </data>
+  <data name="RecordingAudio_Muted" xml:space="preserve">
+    <value>Output is muted, so the recording may have no sound.</value>
+  </data>
   <data name="RecordingAudio_Failed" xml:space="preserve">
     <value>System audio cannot be recorded. Recording continues.</value>
   </data>

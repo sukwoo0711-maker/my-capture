@@ -10,9 +10,14 @@ namespace MyCapture.Platform.Recording;
 /// </summary>
 public sealed class RecordingAudioSession : IDisposable
 {
-    public const int CaptureLookbehindMilliseconds = 40;
-    public const int MaximumBufferedSourceFrames = RecordingAudioFormat.SampleRate / 5;
+    /// <summary>How long the writer waits for packets on their way before it takes a span for silence.</summary>
+    public const int CaptureLookbehindMilliseconds = 250;
+    /// <summary>What the ring holds while the writer, which also grabs and encodes the picture, is busy.</summary>
+    public const int MaximumBufferedSourceFrames = RecordingAudioFormat.SampleRate * 2;
     public const int SourceJoinBudgetMilliseconds = 100;
+    // A device that worked this long is opened again at once and without a word. One that fails
+    // sooner is unavailable, and is tried again at growing intervals.
+    private static readonly TimeSpan SteadyRun = TimeSpan.FromSeconds(1);
     private readonly object _gate = new();
     private readonly RecordingAudioTimeline _timeline;
     private readonly RecordingAudioSourceFactory _factory;
@@ -21,7 +26,7 @@ public sealed class RecordingAudioSession : IDisposable
     private readonly long _epoch, _frequency;
     private bool _stopping;
     private long _stopTimestamp;
-    private long _outputFrames, _silentFrames;
+    private long _outputFrames, _silentFrames, _trailingSilentFrames;
     private double _joinWait;
 
     private sealed class Source(bool enabled)
@@ -33,7 +38,8 @@ public sealed class RecordingAudioSession : IDisposable
         public Thread? Thread;
         public CancellationTokenSource? Cancellation;
         public Pipeline? Pipeline;
-        public long Opened, Active, Packets, Silent, Rejected, Overflow, TimestampErrors, Failures;
+        public long Opened, Active, Packets, Silent, Rejected, Overflow, TimestampErrors, Failures, Realignments;
+        public bool OutputMuted;
         public string? LastFailure;
         public double LastDriftPpm;
         public int PeakPendingCorrectedFrames;
@@ -45,14 +51,49 @@ public sealed class RecordingAudioSession : IDisposable
     {
         public MediaFoundationRecordingResampler? Resampler;
         public RecordingAudioDriftEstimator? Drift;
-        public readonly RecordingAudioDriftCorrector Corrector = new();
+        public RecordingAudioDriftCorrector Corrector = new();
         public long Cursor, ExpectedInputStart, ExpectedDevicePosition;
+        private long _runStart;
         public long Generation;
         // A command seals the already accepted input's tail at this generation's boundary.
         // New callbacks remain rejected. Later resume/unmute commands may never widen it.
         public long DrainThroughSample = -1;
         public readonly List<float> PendingCorrected = [];
-        public void Dispose() => Resampler?.Dispose();
+
+        /// <summary>Starts a run of uninterrupted sound at the place its first sample was played.</summary>
+        public void BeginRun(int sampleRate, long outputSample, long devicePosition)
+        {
+            Resampler = new(sampleRate);
+            Drift = new(sampleRate);
+            Corrector = new();
+            Cursor = ExpectedInputStart = _runStart = outputSample;
+            ExpectedDevicePosition = devicePosition;
+        }
+
+        /// <summary>
+        /// Whether input goes on where the run has got to. Up to 40 ms, missing frames are filled
+        /// with silence and a time stamp that disagrees is only unsteady; the drift correction
+        /// evens that out. Beyond it something else was played in between, or nothing was.
+        /// </summary>
+        public bool Continues(long outputSample, long devicePosition)
+        {
+            int rate = Resampler!.SampleRate;
+            long missing = devicePosition - ExpectedDevicePosition;
+            if (missing < 0 || missing > rate / 25) return false;
+            double reached = _runStart + Corrector.OutputFrames
+                + ((Resampler.InputFrames + missing) * (double)RecordingAudioFormat.SampleRate / rate
+                    - Corrector.NextInputPosition) / Drift!.RateRatio;
+            return Math.Abs(outputSample - reached) <= RecordingAudioFormat.SampleRate / 25;
+        }
+
+        public void EndRun()
+        {
+            Resampler?.Dispose();
+            Resampler = null;
+            PendingCorrected.Clear();
+        }
+
+        public void Dispose() => EndRun();
     }
 
     public RecordingAudioSession(long epochTimestamp, long timestampFrequency,
@@ -145,7 +186,11 @@ public sealed class RecordingAudioSession : IDisposable
         {
             if (block.StartSample != _outputFrames) throw new InvalidOperationException("Audio commits must be contiguous.");
             for (int i = 0; i < block.Samples.Length; i += 2)
-                if (block.Samples.Span[i] == 0 && block.Samples.Span[i + 1] == 0) _silentFrames++;
+            {
+                bool silent = block.Samples.Span[i] == 0 && block.Samples.Span[i + 1] == 0;
+                if (silent) _silentFrames++;
+                _trailingSilentFrames = silent ? _trailingSilentFrames + 1 : 0;
+            }
             _outputFrames = block.EndSample;
             _source.Gate.ConsumeThrough(_outputFrames);
         }
@@ -165,6 +210,7 @@ public sealed class RecordingAudioSession : IDisposable
             return new(AudioEncoderState.Available, Snapshot(_source),
                 _outputFrames, _silentFrames, _joinWait, _source.Thread?.IsAlive == true ? 1 : 0)
             {
+                TrailingSilentFrames = _trailingSilentFrames,
                 EpochTimestamp = _epoch, TimestampFrequency = _frequency,
                 StopElapsed100ns = _timeline.Elapsed100ns(_stopping ? _stopTimestamp : _time.GetTimestamp()),
                 ActiveSampleBudget = RecordingAudioFormat.SampleAt100ns(_timeline.Active100ns(_time.GetTimestamp())),
@@ -183,7 +229,10 @@ public sealed class RecordingAudioSession : IDisposable
     private static RecordingAudioSourceDiagnostics Snapshot(Source source) => new(source.State.Status,
         source.Opened, source.Active, source.Packets, source.Silent, source.Rejected, source.Overflow,
         source.TimestampErrors, source.Failures, source.LastDriftPpm, source.LastFailure)
-    { PeakPendingCorrectedFrames = source.PeakPendingCorrectedFrames };
+    {
+        PeakPendingCorrectedFrames = source.PeakPendingCorrectedFrames, Realignments = source.Realignments,
+        OutputMuted = source.OutputMuted,
+    };
 
     private void ChangePause(Source source, bool paused, long boundary)
     {
@@ -221,7 +270,7 @@ public sealed class RecordingAudioSession : IDisposable
         int retryMs = 0;
         while (true)
         {
-            long generation;
+            long generation, openedAt = 0;
             CancellationTokenSource cancellation;
             Pipeline pipeline;
             lock (_gate)
@@ -255,28 +304,36 @@ public sealed class RecordingAudioSession : IDisposable
                 {
                     lock (_gate)
                     {
+                        if (state != RecordingAudioSourceEvent.Closed)
+                            source.OutputMuted = state == RecordingAudioSourceEvent.OutputMuted;
                         if (state == RecordingAudioSourceEvent.Opened)
                         {
                             source.Opened++;
+                            openedAt = _time.GetTimestamp();
                             source.State.TrySetCapturing(generation);
                         }
                     }
                 }, cancellation.Token);
-                if (!cancellation.IsCancellationRequested) throw new InvalidOperationException("Audio source ended unexpectedly.");
-                retryMs = 0;
+                lock (_gate) retryMs = cancellation.IsCancellationRequested || Reopen(source, generation, openedAt) ? 0 : 500;
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { retryMs = 0; }
             catch (Exception ex)
             {
                 lock (_gate)
                 {
+                    source.Failures++;
+                    source.LastFailure = $"{ex.GetType().Name}: 0x{ex.HResult:X8}";
+                    if (WasSteady(openedAt))
+                    {
+                        Reopen(source, generation, openedAt);
+                        retryMs = 0;
+                        continue;
+                    }
                     // Run may fail and then spend time releasing a native device before this
                     // catch executes. A concurrent Pause/Stop can already have advanced the
                     // public generation and granted a command tail permit. Failure revokes
                     // that permit unconditionally, independently of current session state.
                     pipeline.DrainThroughSample = -1;
-                    source.Failures++;
-                    source.LastFailure = $"{ex.GetType().Name}: 0x{ex.HResult:X8}";
                     if (ReferenceEquals(source.Pipeline, pipeline))
                     {
                         for (int i = 0; i < source.Positions.Length; i++)
@@ -314,34 +371,45 @@ public sealed class RecordingAudioSession : IDisposable
         }
     }
 
+    private bool WasSteady(long openedAt) => openedAt != 0 && _time.GetElapsedTime(openedAt) >= SteadyRun;
+
+    /// <summary>
+    /// The device was unplugged, or the sound moved to another one. What it played until now stays;
+    /// the next one is opened under a new generation. Returns whether that may happen at once.
+    /// </summary>
+    private bool Reopen(Source source, long generation, long openedAt)
+    {
+        if (!_stopping && generation == source.State.Status.Generation && source.State.BeginRestart())
+            Invalidate(source, RecordingAudioFormat.SampleAt100ns(_timeline.Active100ns(_time.GetTimestamp())));
+        return WasSteady(openedAt);
+    }
+
     private void Receive(Source source, Pipeline pipeline, long generation, RecordingAudioPacket packet)
     {
+        int frames = packet.Stereo.Length / 2;
+        long qpc100ns = packet.Qpc100ns;
+        bool timed = (packet.Flags & RecordingAudioPacketFlags.TimestampError) == 0;
         IReadOnlyList<RecordingAudioSlice> slices;
         lock (_gate)
         {
             if (_stopping || generation != source.State.Status.Generation
                 || source.State.Status.State is AudioSourceState.Off or AudioSourceState.Paused or AudioSourceState.Unavailable)
             { source.Rejected++; return; }
-            if ((packet.Flags & RecordingAudioPacketFlags.TimestampError) != 0 || packet.Qpc100ns < 0
-                || packet.DevicePosition < 0)
-            { source.TimestampErrors++; throw new InvalidOperationException("Invalid device timestamp."); }
-            if ((packet.Flags & RecordingAudioPacketFlags.Discontinuity) != 0 && pipeline.Drift is not null)
-                throw new InvalidOperationException("Device clock discontinuity.");
             if (packet.SampleRate is < 8_000 or > 192_000 || packet.Stereo.Length % 2 != 0
-                || packet.Stereo.Length > packet.SampleRate * 2)
-                throw new InvalidOperationException("Invalid device PCM format or packet size.");
+                || frames > packet.SampleRate || qpc100ns < 0 || packet.DevicePosition < 0)
+                throw new InvalidOperationException("Invalid device PCM format, packet size or position.");
+            if (pipeline.Resampler is { } resampler && resampler.SampleRate != packet.SampleRate)
+                throw new InvalidOperationException("Device format changed.");
             source.Packets++;
             if ((packet.Flags & RecordingAudioPacketFlags.Silent) != 0) source.Silent++;
-            if (pipeline.Drift is not null && pipeline.Drift.NominalSampleRate != packet.SampleRate)
-                throw new InvalidOperationException("Device format changed.");
-            pipeline.Drift ??= new(packet.SampleRate);
-            if (!pipeline.Drift.Observe(packet.DevicePosition, packet.Qpc100ns))
-            { source.TimestampErrors++; throw new InvalidOperationException("Device clock moved discontinuously."); }
-            source.LastDriftPpm = pipeline.Drift.PartsPerMillion;
-            if (Math.Abs(source.LastDriftPpm) > RecordingAudioDriftCorrector.MaximumCorrectionPpm)
-            { source.TimestampErrors++; throw new InvalidOperationException("Device clock drift exceeds the correction range."); }
-            long packetStart = _timeline.ElapsedFromPacketQpc100ns(packet.Qpc100ns);
-            slices = _timeline.SplitPacket(packetStart, packet.Stereo.Length / 2, packet.SampleRate);
+            if (!timed)
+            {
+                // The device could not tell when this was played: just before it arrived, then.
+                source.TimestampErrors++;
+                qpc100ns = checked((long)((Int128)_time.GetTimestamp() * RecordingAudioFormat.TicksPerSecond / _frequency)
+                    - frames * RecordingAudioFormat.TicksPerSecond / packet.SampleRate);
+            }
+            slices = _timeline.SplitPacket(_timeline.ElapsedFromPacketQpc100ns(qpc100ns), frames, packet.SampleRate);
         }
         // Native DSP work is deliberately outside the command lock: even a stalled MF call
         // cannot delay cancellation, pause or the session's bounded stop join.
@@ -356,27 +424,21 @@ public sealed class RecordingAudioSession : IDisposable
                 }
                 continue;
             }
+            // The device's own counters decide what follows what. Its DISCONTINUITY flag does not:
+            // it is also set where nothing is missing, and gaps occur without it.
             long firstDeviceFrame = checked(packet.DevicePosition + slice.InputOffsetFrames);
+            if (pipeline.Resampler is not null && !pipeline.Continues(slice.OutputStartSample, firstDeviceFrame)
+                && !EndRun(source, pipeline, generation)) return;
             if (pipeline.Resampler is null)
-            {
-                pipeline.Resampler = new(packet.SampleRate);
-                pipeline.Cursor = slice.OutputStartSample;
-                pipeline.ExpectedInputStart = slice.OutputStartSample;
-                pipeline.ExpectedDevicePosition = firstDeviceFrame;
-            }
-            long outputGap = slice.OutputStartSample - pipeline.ExpectedInputStart;
-            long nativeGap = firstDeviceFrame - pipeline.ExpectedDevicePosition;
-            // An advancing, internally consistent QPC/device-position pair can contain a
-            // dropped packet without DISCONTINUITY. Preserve that interval through both
-            // continuous filters as zero PCM; appending the next packet directly compresses
-            // time and makes every later signal early by the accumulated gaps.
-            if (Math.Abs(outputGap) > RecordingAudioFormat.SampleRate / 25 || nativeGap < 0
-                || nativeGap > packet.SampleRate / 25
-                || Math.Abs(outputGap - nativeGap * (double)RecordingAudioFormat.SampleRate
-                    / (packet.SampleRate * pipeline.Drift!.RateRatio)) > 2)
-                throw new InvalidOperationException("Device timestamp jumped.");
-            if (nativeGap > 0 && !ConvertAndPut(new float[checked((int)nativeGap * 2)], slice.OutputStartSample))
-                return;
+                pipeline.BeginRun(packet.SampleRate, slice.OutputStartSample, firstDeviceFrame);
+            // The estimator leaves out a reading it cannot use; what follows decides whether the run goes on.
+            if (timed) _ = pipeline.Drift!.Observe(firstDeviceFrame,
+                qpc100ns + slice.InputOffsetFrames * RecordingAudioFormat.TicksPerSecond / packet.SampleRate);
+            // Preserve a dropped packet's interval through both continuous filters as zero PCM;
+            // appending the next packet directly compresses time and makes every later signal
+            // early by the accumulated gaps.
+            long missing = firstDeviceFrame - pipeline.ExpectedDevicePosition;
+            if (missing > 0 && !ConvertAndPut(new float[checked((int)missing * 2)], slice.OutputStartSample)) return;
             pipeline.ExpectedInputStart = slice.OutputEndSample;
             pipeline.ExpectedDevicePosition = checked(firstDeviceFrame + slice.InputFrameCount);
             ReadOnlySpan<float> input = packet.Stereo.Span.Slice(slice.InputOffsetFrames * 2, slice.InputFrameCount * 2);
@@ -389,6 +451,19 @@ public sealed class RecordingAudioSession : IDisposable
             float[] nominal = pipeline.Resampler!.Process(input);
             return PublishConverted(source, pipeline, generation, nominal, outputEnd);
         }
+    }
+
+    /// <summary>
+    /// The next packet was played at another time: many devices deliver nothing between two sounds,
+    /// and a glitch or a reset counter looks the same. The run keeps its place to its last sample.
+    /// </summary>
+    private bool EndRun(Source source, Pipeline pipeline, long generation)
+    {
+        float[] nominal = pipeline.Resampler!.Process([], drain: true);
+        if (!PublishConverted(source, pipeline, generation, nominal, pipeline.ExpectedInputStart, finalDrain: true)) return false;
+        pipeline.EndRun();
+        lock (_gate) source.Realignments++;
+        return true;
     }
 
     private void DrainAcceptedTail(Source source, Pipeline pipeline)
@@ -414,6 +489,7 @@ public sealed class RecordingAudioSession : IDisposable
         for (int index = 0; index < count * 2; index++) pipeline.PendingCorrected.Add(corrected[index]);
         lock (_gate)
         {
+            source.LastDriftPpm = pipeline.Drift.PartsPerMillion;
             bool sealedGeneration = _stopping || generation != source.State.Status.Generation;
             if (sealedGeneration)
             {

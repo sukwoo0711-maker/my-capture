@@ -13,8 +13,8 @@ internal sealed class MediaFoundationRecordingResampler : IDisposable
     private readonly int _owner = Environment.CurrentManagedThreadId;
     private readonly MediaFoundationLifetime.Lease _lease;
     private IRecordingResamplerTransform? _transform;
-    private long _inputFrames;
     internal int SampleRate { get; }
+    internal long InputFrames { get; private set; }
     internal long OutputFrames { get; private set; }
 
     internal MediaFoundationRecordingResampler(int sampleRate)
@@ -56,10 +56,10 @@ internal sealed class MediaFoundationRecordingResampler : IDisposable
                 Check(inputBuffer.SetCurrentLength((uint)(stereo.Length * sizeof(float))));
                 Check(MFCreateSample(out input));
                 Check(input.AddBuffer(inputBuffer));
-                Check(input.SetSampleTime((long)((Int128)_inputFrames * 10_000_000 / SampleRate)));
+                Check(input.SetSampleTime((long)((Int128)InputFrames * 10_000_000 / SampleRate)));
                 Check(input.SetSampleDuration((long)((Int128)(stereo.Length / 2) * 10_000_000 / SampleRate)));
                 Check(_transform.ProcessInput(0, input, 0));
-                _inputFrames += stereo.Length / 2;
+                InputFrames += stereo.Length / 2;
             }
             finally { Release(input); Release(inputBuffer); }
         }

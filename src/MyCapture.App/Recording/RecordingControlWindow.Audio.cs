@@ -16,7 +16,7 @@ internal sealed partial class RecordingControlWindow
 {
     private static readonly TimeSpan AudioMessageTime = TimeSpan.FromSeconds(8);
     private readonly Button _audioButton = new();
-    private readonly HashSet<string> _reportedAudioFailures = [];
+    private readonly HashSet<string> _reportedAudioProblems = [];
     private bool _systemAudioRequested, _systemAudioUnavailable;
     private bool _audioSessionStarted, _audioStartedWithSound;
     private string? _audioMessage;
@@ -56,7 +56,7 @@ internal sealed partial class RecordingControlWindow
         _audioSessionStarted = true;
         _audioStartedWithSound = _systemAudioRequested;
         _systemAudioUnavailable = false;
-        _reportedAudioFailures.Clear();
+        _reportedAudioProblems.Clear();
         _audioMessage = null;
         UpdateAudioButton();
     }
@@ -100,6 +100,9 @@ internal sealed partial class RecordingControlWindow
         bool unavailable = source.Enabled && (source.State == AudioSourceState.Unavailable
             || source.State == AudioSourceState.Starting && _systemAudioUnavailable);
         if (unavailable) ReportAudioFailure(diagnostics);
+        // Muted, some devices record nothing and others everything, so silence has to agree.
+        else if (source.State == AudioSourceState.Capturing && diagnostics.System.OutputMuted
+            && diagnostics.TrailingSilentFrames >= RecordingAudioFormat.SampleRate) ReportAudioProblem("RecordingAudio_Muted");
         if (unavailable == _systemAudioUnavailable) return;
         _systemAudioUnavailable = unavailable;
         PresentAudioButton();
@@ -142,8 +145,13 @@ internal sealed partial class RecordingControlWindow
             : failure.Contains("88890004", StringComparison.OrdinalIgnoreCase) ? "RecordingAudio_Disconnected"
             : failure.Contains("8889000A", StringComparison.OrdinalIgnoreCase) ? "RecordingAudio_InUse"
             : "RecordingAudio_Failed";
-        // Once per reason: a device that keeps failing must not cover the recording state again.
-        if (_reportedAudioFailures.Add(key)) ShowAudioMessage(UiText.Get(key));
+        ReportAudioProblem(key);
+    }
+
+    /// <summary>Once per reason: a device that keeps failing must not cover the recording state again.</summary>
+    private void ReportAudioProblem(string key)
+    {
+        if (_reportedAudioProblems.Add(key)) ShowAudioMessage(UiText.Get(key));
     }
 
     /// <summary>Takes the status cell for a few seconds; the bar is wide enough for the words meanwhile.</summary>

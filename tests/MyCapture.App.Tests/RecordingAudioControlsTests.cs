@@ -131,6 +131,30 @@ public sealed class RecordingAudioControlsTests
     });
 
     [Fact]
+    public void AMutedOutputIsMentionedOnceWhenNothingHasBeenHeardForASecond() => StaTestHost.Run(() =>
+    {
+        using var language = UiText.UseLanguage("ko-KR");
+        var window = Create(new RecordingSettings { RecordSystemAudio = true });
+        var messages = new List<string>();
+        window.AudioMessageShown += messages.Add;
+        RecordingAudioDiagnostics capturing = Snapshot(1);
+        RecordingAudioDiagnostics muted = capturing with { System = capturing.System with { OutputMuted = true } };
+        try
+        {
+            window.PreviewAudioSessionForTest(true, capturing with { TrailingSilentFrames = 480_000 });
+            window.PresentAudioState(muted with { TrailingSilentFrames = 47_999 });
+            Assert.Empty(messages); // quiet is fine, and so is a device that records before its volume
+            window.PresentAudioState(muted with { TrailingSilentFrames = 48_000 });
+            window.PresentAudioState(muted with { TrailingSilentFrames = 96_000 });
+            Assert.Equal(["소리 출력이 음소거되어 있어 녹화에 소리가 담기지 않을 수 있습니다."], messages);
+            // The recording itself has sound switched on and goes on.
+            Assert.Equal("시스템 소리", AutomationProperties.GetName(window.AudioButtonForTest));
+            Assert.True(window.AudioButtonForTest.IsEnabled);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public void StartedWithSoundTurnsItOffAndOnImmediately() => StaTestHost.Run(() =>
     {
         var sources = new FakeSources();
