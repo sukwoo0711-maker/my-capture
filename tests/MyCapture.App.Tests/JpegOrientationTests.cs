@@ -4,6 +4,7 @@ using System.Windows.Media.Imaging;
 using MyCapture.App.Editing;
 using MyCapture.App.Gallery;
 using MyCapture.App.Pinning;
+using Xunit;
 
 namespace MyCapture.App.Tests;
 
