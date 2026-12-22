@@ -119,6 +119,28 @@ public sealed partial class LegacyLibraryMigrationTests
     }
 
     [Fact]
+    public async Task UnfinishedImport_StaysOutWhileTheLibraryTakesBackUnlistedCaptures()
+    {
+        // The index names no folder, as in 6.6.0, so a start looks through the captures folder.
+        using var fixture = new Fixture(); fixture.AddSourceImage("Interrupted"); fixture.SaveSource();
+        CaptureRecord unlisted = fixture.AddUnlistedTargetImage("Unlisted");
+        var service = new LegacyLibraryMigrationService { CheckpointForTest = phase =>
+        {
+            if (phase == "AfterPayloadPublication") throw new SimulatedProcessCrash();
+        } };
+        await Assert.ThrowsAsync<SimulatedProcessCrash>(() => service.ImportAsync(fixture.SourcePaths.DataRoot,
+            fixture.TargetPaths, fixture.TargetQueue, fixture.TargetSettings));
+        Guid[] expected = [.. new[] { fixture.Existing.Id, unlisted.Id }.Order()];
+
+        Assert.Equal(expected, fixture.ReopenTarget().Records.Select(record => record.Id).Order());
+        LegacyRecoveryResult abandoned = await new LegacyLibraryMigrationService().AbandonPendingAsync(fixture.BaseTargetPaths);
+
+        Assert.Equal(1, abandoned.RolledBackCount);
+        AssertNoImportLeftovers(fixture);
+        Assert.Equal(expected, fixture.ReopenTarget().Records.Select(record => record.Id).Order());
+    }
+
+    [Fact]
     public async Task CompletedImport_KeepsOnlyACompactReceiptAndTheSettingsBackups()
     {
         using var fixture = new Fixture(); fixture.AddSourceImage("Receipt"); fixture.AddSourceVideo(); fixture.SaveSource();

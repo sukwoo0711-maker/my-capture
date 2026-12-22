@@ -449,11 +449,12 @@ public sealed class CaptureRecordPublicationSnapshotTests(ITestOutputHelper outp
     }
 
     [Theory]
-    [InlineData(300, 0)]
-    [InlineData(300, 4 * 1024)]
-    [InlineData(1000, 0)]
-    [InlineData(100, 64 * 1024)]
-    public async Task Writer_SerializesTheIndexIntoOneBufferOfAboutItsLength(int records, int ocrChars)
+    [InlineData(300, 0, 'a')]
+    [InlineData(300, 4 * 1024, 'a')]
+    [InlineData(300, 4 * 1024, '가')]
+    [InlineData(1000, 0, 'a')]
+    [InlineData(100, 64 * 1024, 'a')]
+    public async Task Writer_SerializesTheIndexIntoOneBufferOfAboutItsLength(int records, int ocrChars, char letter)
     {
         // Each job runs on a new thread whose pools start empty: SerializeToUtf8Bytes grew a pooled
         // buffer from 16 KB to the index size and then copied it out, two to three index lengths a
@@ -462,7 +463,7 @@ public sealed class CaptureRecordPublicationSnapshotTests(ITestOutputHelper outp
         using var workspace = new TempWorkspace();
         var limits = new QueueSettings { MaxItems = 5_000, MaxBytes = 1024L * 1024 * 1024 };
         var queue = new CaptureQueue(workspace.Paths, limits, NullLogger<CaptureQueue>.Instance);
-        string ocr = new('a', ocrChars);
+        string ocr = new(letter, ocrChars);
         CaptureRecord record = null!;
         for (int i = 0; i < records; i++)
         {

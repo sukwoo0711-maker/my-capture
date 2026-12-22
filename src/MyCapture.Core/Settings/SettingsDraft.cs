@@ -95,6 +95,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     private string _maxItems = string.Empty;
     private string _thumbnailLongEdge = string.Empty;
     private string _capturesDirectoryOverride = string.Empty;
+    private string _savedCapturesDirectory = string.Empty;
     private string _imageRetentionHours = string.Empty;
     private string _folderFilePrefix = MyCapture.Core.Queue.CaptureFolderNaming.DefaultPrefix;
     private bool _useCurrentFolderForNewCaptures;
@@ -413,7 +414,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     public string CapturesDirectoryOverride
     {
         get => _capturesDirectoryOverride;
-        set { if (Set(ref _capturesDirectoryOverride, value)) ValidateOptionalDirectory(value, nameof(CapturesDirectoryOverride)); }
+        set { if (Set(ref _capturesDirectoryOverride, value)) ValidateCapturesDirectory(value); }
     }
 
     public string FolderFilePrefix
@@ -683,7 +684,9 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     /// <summary>Advances the saved baseline without replacing text or moving the editing caret.</summary>
     public void AcceptSaved(AppSettings saved, bool acceptReplacement = true)
     {
-        _baseline = new SettingsDraft(saved).CaptureState();
+        var accepted = new SettingsDraft(saved);
+        _baseline = accepted.CaptureState();
+        _savedCapturesDirectory = accepted._savedCapturesDirectory;
         if (acceptReplacement) ExportOptionsReplaced = false;
         FolderDestinationEdited = UseCurrentFolderForNewCaptures != saved.Queue.UseCurrentFolderForNewCaptures;
         RaisePropertyChanged(nameof(HasUnappliedChanges));
@@ -774,6 +777,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _capturesDirectoryOverride = DisplayDirectory(
             s.Queue.CapturesDirectoryOverride,
             AppPaths.CreateDefault().CapturesRoot);
+        _savedCapturesDirectory = _capturesDirectoryOverride;
         _imageRetentionHours = Int(s.Queue.ImageRetentionHours);
         _folderFilePrefix = s.Queue.FolderFilePrefix;
         FolderDestinationEdited = false;
@@ -1152,7 +1156,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         ValidateInt(_thumbnailLongEdge, SettingsRanges.ThumbnailLongEdge, nameof(ThumbnailLongEdge));
         ValidateRetention(_imageRetentionHours);
         ValidateFolderFilePrefix(_folderFilePrefix);
-        ValidateOptionalDirectory(_capturesDirectoryOverride, nameof(CapturesDirectoryOverride));
+        ValidateCapturesDirectory(_capturesDirectoryOverride);
         ValidateOptionalDirectory(_quickSaveDirectoryOverride, nameof(QuickSaveDirectoryOverride));
         ValidateGitHubIssueUrl(_gitHubIssueUrl);
         ValidateFileNamePattern(_fileNamePattern);
@@ -1353,6 +1357,34 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         catch (PathTooLongException) { ok = false; }
 
         SetErrorState(property, ok, UiText.Get("Text_F64AB9FE8BCD"));
+    }
+
+    /// <summary>
+    /// The library moves to this folder at the next start, so an edit must name a full path on a drive
+    /// this PC has. The saved folder passes as it is: its drive may only be unplugged today, and an
+    /// error in a field nobody touched would keep every other setting from being saved.
+    /// </summary>
+    private void ValidateCapturesDirectory(string value)
+    {
+        string trimmed = value?.Trim() ?? string.Empty;
+        if (trimmed.Length > 0 && trimmed != _savedCapturesDirectory)
+        {
+            if (!Path.IsPathFullyQualified(trimmed))
+            {
+                SetError(nameof(CapturesDirectoryOverride), UiText.Get("Storage_FolderNotFullPath"));
+                return;
+            }
+
+            // A network path is not looked up here: an unreachable server would hold the window.
+            if (trimmed[1] == Path.VolumeSeparatorChar
+                && !Environment.GetLogicalDrives().Any(drive => char.ToUpperInvariant(drive[0]) == char.ToUpperInvariant(trimmed[0])))
+            {
+                SetError(nameof(CapturesDirectoryOverride), UiText.Format("Storage_DriveMissing", trimmed[..2].ToUpperInvariant()));
+                return;
+            }
+        }
+
+        ValidateOptionalDirectory(value!, nameof(CapturesDirectoryOverride));
     }
 
     private void ValidateNonEmpty(string value, string property, string message) =>

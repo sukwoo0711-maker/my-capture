@@ -1188,7 +1188,6 @@ internal sealed partial class GalleryWindow : Window
 
         OcrSettings settings = _ocrSettings();
         string renderedPath = _queue.GetFilePath(record, CaptureFileNames.Rendered);
-        Guid id = record.Id;
         long requestedContentRevision = record.ContentRevision;
         string context = tile.ContextLabel;
 
@@ -1199,15 +1198,7 @@ internal sealed partial class GalleryWindow : Window
             // Cache and re-filter only when the setting allows and there is text to store.
             if (settings.CacheResults && result.Status == OcrStatus.Success)
             {
-                if (_controller.CacheOcr(
-                        id,
-                        result.Text,
-                        result.LanguageTag,
-                        requestedContentRevision, result.Quality))
-                {
-                    tile.RaiseMetaChanged();
-                    _viewModel.Refresh();
-                }
+                _ = CacheRecognizedTextAsync(tile, requestedContentRevision, result);
             }
         }
 
@@ -1225,6 +1216,26 @@ internal sealed partial class GalleryWindow : Window
         }
 
         _ocrPresenter.ShowRecognized(RequestFactory, context, OnFresh);
+    }
+
+    /// <summary>
+    /// Stores freshly recognised text without holding this thread for the disk: the index of a
+    /// large library takes long enough to write that the result window would stop responding.
+    /// </summary>
+    internal async Task CacheRecognizedTextAsync(GalleryItemViewModel tile, long contentRevision, OcrResult result)
+    {
+        try
+        {
+            if (!await _controller.CacheOcrAsync(tile.Id, result.Text, result.LanguageTag, contentRevision,
+                    quality: result.Quality)) return;
+            tile.RaiseMetaChanged();
+            RefreshFromQueue();
+        }
+        catch (Exception ex)
+        {
+            // The text is already on screen; only its copy in the library is missing.
+            _log.LogWarning(ex, "Could not store recognised text for {Id}", tile.Id);
+        }
     }
 
     private async void OnCompareExecuted(object sender, ExecutedRoutedEventArgs e)

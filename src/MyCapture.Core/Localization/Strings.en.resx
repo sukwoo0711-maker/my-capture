@@ -2064,7 +2064,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_B62C5C65821E" xml:space="preserve">
-    <value>Leave blank for the default location. Folder changes take effect after restart; existing files will not be moved or deleted.</value>
+    <value>Leave blank for the default location. Folder changes take effect after restart; existing files will not be moved or deleted. The library shows only the captures in the new folder. To keep seeing existing captures, copy them to the new folder before you change it.</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_B64A6FFA1008" xml:space="preserve">
@@ -2297,6 +2297,11 @@ This cannot be undone.</value>
   <data name="Storage_OpenCaptureFolderName" xml:space="preserve"><value>Open capture folder</value></data>
   <data name="Storage_OpenFolderFailed" xml:space="preserve"><value>Could not open the folder. Check that it exists.</value></data>
   <data name="Storage_DefaultRemovedOnUninstall" xml:space="preserve"><value>The default location is removed when you uninstall MyCapture.</value></data>
+  <data name="Storage_FolderNotFullPath" xml:space="preserve"><value>Enter a full path that starts with a drive letter.</value></data>
+  <data name="Storage_DriveMissing" xml:space="preserve"><value>Drive {0} was not found. Choose a folder on a connected drive.</value></data>
+  <data name="Storage_FolderUnavailableTitle" xml:space="preserve"><value>The capture folder is unavailable</value></data>
+  <data name="Storage_FolderUnavailable" xml:space="preserve"><value>MyCapture could not open {0} and started with the default folder. Connect the drive and restart MyCapture to see your existing captures again. Captures saved until then stay in the default folder.</value></data>
+  <data name="Storage_FolderUnavailableAction" xml:space="preserve"><value>Open settings</value></data>
   <data name="Text_C5AC44062ACA" xml:space="preserve">
     <value>The recording and its recovery marker were retained, but could not be added to the library. MyCapture will retry recovery on the next start.
 
@@ -2506,7 +2511,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_D8538A946A6C" xml:space="preserve">
-    <value>The capture folder change takes effect after restart. Existing files will not be moved or deleted.</value>
+    <value>The capture folder change takes effect after restart. Existing files will not be moved or deleted. The library will show only the captures in the new folder. To keep seeing existing captures, copy them to the new folder before you restart.</value>
     <comment>src\MyCapture.App\Settings\SettingsApplyService.cs</comment>
   </data>
   <data name="Text_D8A09D5BCDCB" xml:space="preserve">
@@ -3705,6 +3710,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Folder410.Destination" xml:space="preserve"><value>Destination</value></data>
   <data name="Folder410.Unassigned" xml:space="preserve"><value>Unassigned (capture date)</value></data>
   <data name="Folder410.RootLocation" xml:space="preserve"><value>Top level (folder creation date)</value></data>
+  <data name="Folder410.Returned" xml:space="preserve"><value>Recovered captures</value></data>
   <data name="Folder410.CurrentFolderOption" xml:space="preserve"><value>Save new captures in the selected folder</value></data>
   <data name="Folder410.DestinationHeader" xml:space="preserve"><value>New capture destination: {0}</value></data>
   <data name="Folder410.DefaultDestination" xml:space="preserve"><value>Library by date</value></data>
