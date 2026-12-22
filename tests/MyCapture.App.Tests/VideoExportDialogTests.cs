@@ -32,10 +32,12 @@ public sealed class VideoExportDialogTests
         try
         {
             string path = Path.Combine(dir, "test.GIF");
-            Assert.Throws<FileNotFoundException>(() => VideoExportDialog.GifFileData(path));
+            long writes = MyCapture.Tests.RecordingClipboard.WriteCount;
+            Assert.False(MyCapture.App.Editing.ClipboardImageService.CopyFilesAsync([path]).GetAwaiter().GetResult());
+            Assert.Equal(writes, MyCapture.Tests.RecordingClipboard.WriteCount);
             File.WriteAllBytes(path, "GIF89a"u8.ToArray());
-            var data = VideoExportDialog.GifFileData(path);
-            Assert.Equal(path, Assert.Single(data.GetFileDropList().Cast<string>()));
+            Assert.True(MyCapture.App.Editing.ClipboardImageService.CopyFilesAsync([path]).GetAwaiter().GetResult());
+            Assert.Equal(path, Assert.Single((string[])MyCapture.Tests.RecordingClipboard.LastWrite!.Formats[System.Windows.DataFormats.FileDrop]!));
         }
         finally { TestRecycleBin.DeleteDirectory(dir, true); }
     });

@@ -175,6 +175,10 @@ internal sealed partial class GalleryWindow
                 OpenVideoEditor(tile, exportGifWhenReady: true);
                 e.Handled = true;
                 break;
+            case GalleryKeyCommand.Copy when tile is { IsVideo: true }:
+                e.Handled = true;
+                await CopyFilesAsync(tile, source: null);
+                break;
             case GalleryKeyCommand.Copy when tile is { IsImage: true }:
                 e.Handled = true;
                 if (await CopyRenderedAsync(tile)) ConfirmCopy(source: null);

@@ -3148,6 +3148,9 @@
   <data name="MediaExport_Percent" xml:space="preserve"><value>{0}%</value></data>
   <data name="MediaExport_Remaining" xml:space="preserve"><value>남은 시간 약 {0:N0}초</value></data>
   <data name="MediaExport_OpenFolder" xml:space="preserve"><value>폴더 열기</value></data>
+  <data name="MediaExport_CopyHelp" xml:space="preserve"><value>저장 위치를 고르지 않고 파일을 만들어 클립보드에 넣습니다. 파일은 2일 동안 보관합니다.</value></data>
+  <data name="MediaExport_Copied" xml:space="preserve"><value>복사됨 · {0} · {1}</value></data>
+  <data name="MediaExport_CopiedAdjusted" xml:space="preserve"><value>복사됨 · {0} · {1} · 공유 목표 {2} 미만에 맞추려고 가로 {3}px, 초당 {4}프레임으로 낮췄습니다.</value></data>
   <data name="MediaExport_EditedSuffix" xml:space="preserve"><value>_편집</value></data>
   <data name="MediaExport_Hint" xml:space="preserve"><value>원본 동영상은 변경되지 않습니다.</value></data>
   <data name="MediaExport_AdviceCurrentShort" xml:space="preserve"><value>권장 설정 · 목표 {0} 미만</value></data>
@@ -3356,6 +3359,11 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Library.Source.ShowLess" xml:space="preserve"><value>접기</value></data>
   <data name="Library.Source.PathCopied" xml:space="preserve"><value>경로 복사됨</value></data>
   <data name="Library.Image.Copied" xml:space="preserve"><value>이미지 복사됨</value></data>
+  <data name="Library.File.Copy" xml:space="preserve"><value>파일 복사</value></data>
+  <data name="Library.File.CopyHint" xml:space="preserve"><value>파일 복사 (Ctrl+C)</value></data>
+  <data name="Library.File.Copying" xml:space="preserve"><value>파일 복사 중</value></data>
+  <data name="Library.File.Copied" xml:space="preserve"><value>파일 {0}개 복사됨</value></data>
+  <data name="Library.File.CopyFailed" xml:space="preserve"><value>파일을 복사하지 못했습니다. 다시 시도하십시오.</value></data>
   <data name="Library.Source.CopyPathFailed" xml:space="preserve"><value>경로를 복사하지 못했습니다. 다시 시도하십시오.</value></data>
   <data name="Library.Source.OpenFolderFailed" xml:space="preserve"><value>폴더를 열지 못했습니다.</value></data>
   <data name="Library.Source.FolderMissing" xml:space="preserve"><value>폴더를 찾을 수 없습니다. 옮겨졌거나 삭제되었을 수 있습니다.</value></data>
@@ -4342,9 +4350,6 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Combine.Height" xml:space="preserve"><value>높이 맞춤 (px)</value></data>
   <data name="Combine.InvalidHeight" xml:space="preserve"><value>높이는 1~{0}px 사이의 정수로 입력합니다.</value></data>
   <data name="Gallery.Preview.Hint" xml:space="preserve"><value>← → 이미지 이동    F3 핀    E 편집    Esc 닫기</value></data>
-  <data name="GifExport.CopyFile" xml:space="preserve"><value>GIF 파일 복사</value></data>
-  <data name="GifExport.CopiedFile" xml:space="preserve"><value>GIF 파일을 복사했습니다.</value></data>
-  <data name="GifExport.CopyFailed" xml:space="preserve"><value>GIF 파일을 복사하지 못했습니다.</value></data>
   <data name="Gallery.Compare.Diff" xml:space="preserve"><value>차이 강조</value></data>
   <data name="Gallery.Compare.Count" xml:space="preserve"><value>다른 픽셀 {0:N0}개</value></data>
   <data name="Gallery.Compare.Same" xml:space="preserve"><value>일치</value></data>
@@ -5692,7 +5697,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
     <value>캡처 영역 크기 10px 조절</value>
   </data>
   <data name="Shortcuts.LibraryCopy" xml:space="preserve">
-    <value>이미지 복사</value>
+    <value>이미지·동영상 복사</value>
   </data>
   <data name="Shortcuts.LibraryOpen" xml:space="preserve">
     <value>이미지 다시 편집·동영상 재생</value>

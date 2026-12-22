@@ -125,6 +125,18 @@ internal static class ClipboardImageService
     }
 
     /// <summary>
+    /// Copies files as Explorer does, so a paste makes a copy of each. False when a file is gone or
+    /// another program held the clipboard.
+    /// </summary>
+    internal static Task<bool> CopyFilesAsync(IReadOnlyList<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        long request = Interlocked.Increment(ref _nextWrite);
+        return RunCopySerializedAsync(() => StaThreadTask.RunAsync(
+            () => TrySetFilesOnce(paths, request), "MyCapture clipboard writer"));
+    }
+
+    /// <summary>
     /// Preserves user invocation order across independent encodes and OLE retries, so a slow
     /// earlier copy can never overwrite a newer clipboard selection after it completes.
     /// </summary>
@@ -264,6 +276,21 @@ internal static class ClipboardImageService
         catch (COMException)
         {
             return false;
+        }
+        catch (ExternalException)
+        {
+            return false;
+        }
+    }
+
+    private static bool TrySetFilesOnce(IReadOnlyList<string> paths, long request)
+    {
+        if (paths.Count == 0 || !paths.All(File.Exists)) return false;
+        try
+        {
+            ClipboardWriter.SetDataObject(Gallery.GalleryDragExportService.CreateFileDropData(paths), copy: true);
+            _lastWrite = new ClipboardWrite(request, ClipboardWriter.GetVersion(), Image: false);
+            return true;
         }
         catch (ExternalException)
         {

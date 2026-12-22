@@ -114,11 +114,13 @@ internal static partial class GalleryExportFiles
         try
         {
             using DirectoryLease parents = DirectoryLease.Open(root, create: false);
-            foreach (string file in Directory.EnumerateFiles(root, "MyCapture_*.*"))
+            // ".export-" is the unfinished file of an export that was made here to be copied.
+            foreach (string file in Directory.EnumerateFiles(root, "MyCapture_*.*").Concat(Directory.EnumerateFiles(root, ".export-*.*")))
             {
                 string extension = Path.GetExtension(file);
                 if (extension.Equals(".png", StringComparison.OrdinalIgnoreCase)
-                    || extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase))
+                    || extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase)
+                    || extension.Equals(".gif", StringComparison.OrdinalIgnoreCase))
                     DeleteBestEffort(WithinRoot(root, file), cutoff);
             }
         }
