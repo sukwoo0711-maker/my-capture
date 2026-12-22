@@ -161,7 +161,7 @@ public sealed class TrayIconFailureTests
         Set(app, "_commit", RuntimeHelpers.GetUninitializedObject(typeof(CaptureCommitService)));
         Set(app, "_queue", RuntimeHelpers.GetUninitializedObject(typeof(CaptureQueue)));
         // A frame of another desktop ends the command before its window opens.
-        var request = new CaptureSelectorRequest(CaptureSelectorAction.MultipleRegions) { BatchFrame = Frame() };
+        var request = new CaptureSelectorRequest(CaptureSelectorAction.MultipleRegions) { BatchFrame = Frame(left: 8) };
         var run = (Task)typeof(App).GetMethod("RunBatchAsync", Private)!.Invoke(app, [request])!;
         PumpUntil(() => run.IsCompleted);
         Assert.True(run.IsCompletedSuccessfully);
@@ -233,11 +233,11 @@ public sealed class TrayIconFailureTests
         ApplyCaptureExclusion = _ => true,
     };
 
-    private static FrozenFrame Frame()
+    private static FrozenFrame Frame(double left = 0)
     {
         BitmapSource image = BitmapSource.Create(32, 20, 96, 96, PixelFormats.Bgr32, null, new byte[32 * 20 * 4], 32 * 4);
         image.Freeze();
-        return new FrozenFrame(image, new RectD(0, 0, 32, 20), null, 0);
+        return new FrozenFrame(image, new RectD(left, 0, 32, 20), null, 0);
     }
 
     private static void Set(App app, string name, object value) => typeof(App).GetField(name, Private)!.SetValue(app, value);
