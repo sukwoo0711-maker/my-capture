@@ -152,7 +152,7 @@ internal sealed class BatchSelectionWindow : Window
         Redraw();
     }
 
-    private void Confirm(bool combine)
+    internal void Confirm(bool combine)
     {
         if (!_accept.IsEnabled || combine && _combine?.IsEnabled != true) return;
         Combine = combine;

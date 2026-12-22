@@ -6,6 +6,7 @@ using MyCapture.App.Diagnostics;
 using MyCapture.App.Themes;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
+using MyCapture.Core.Queue;
 using MyCapture.Platform.Capture;
 using MyCapture.Platform.Display;
 
@@ -152,6 +153,9 @@ internal sealed class CaptureOverlayWindow : Window
     }
 
     internal bool SourceDetailsPendingForTest => _pendingSourceWindows is not null;
+
+    /// <summary>The window list with its page and application details, while those are still being read.</summary>
+    internal Task<IReadOnlyList<WindowCandidate>>? PendingSourceWindows => _pendingSourceWindows;
 
     private void CompletePendingSelection()
     {
@@ -573,7 +577,7 @@ internal sealed class CaptureOverlayWindow : Window
         return new CaptureSelectionSource(sourceTitle, sourcePageUrl, sourceDetails);
     }
 
-    private static async Task<CaptureSelectionSource> ResolveWhenConfirmedAsync(
+    internal static async Task<CaptureSelectionSource> ResolveWhenConfirmedAsync(
         Task<IReadOnlyList<WindowCandidate>> confirmed, RectD selectedScreenRegion, WindowCandidate? detectedWindow,
         bool wholeMonitor)
     {
@@ -729,4 +733,57 @@ internal sealed record CaptureSelectionSource(string Title, string PageUrl, Capt
 
     /// <summary>True when there is neither a page nor an application/folder to record.</summary>
     internal bool HasNoDetails => PageUrl.Length == 0 && Details.IsEmpty;
+
+    internal static CaptureSelectionSource FromRecord(CaptureRecord record) =>
+        new(record.SourceWindowTitle, record.SourcePageUrl, record.SourceDetails);
+
+    /// <summary>
+    /// The source of one picture made of several. It keeps a page and application only when every image
+    /// has the same ones, and a title only when they also share it; otherwise it names nothing.
+    /// </summary>
+    internal static CaptureSelectionSource Shared(IEnumerable<CaptureSelectionSource> sources)
+    {
+        CaptureSelectionSource? shared = null;
+        foreach (CaptureSelectionSource source in sources)
+        {
+            if (shared is null) shared = source;
+            // How the document was found is a diagnosis, not part of where the image came from.
+            else if (source.PageUrl != shared.PageUrl
+                || (source.Details with { DocumentOrigin = shared.Details.DocumentOrigin }) != shared.Details) return Empty;
+            else if (source.Title != shared.Title) shared = shared with { Title = string.Empty };
+        }
+        return shared ?? Empty;
+    }
+}
+
+/// <summary>
+/// The source of one region of a picture: what the window list says now, and the same source with its
+/// page and application details while those are still being read. <paramref name="Late"/> never faults.
+/// </summary>
+internal sealed record CaptureRegionSource(CaptureSelectionSource Now, Task<CaptureSelectionSource>? Late)
+{
+    internal static CaptureRegionSource Empty { get; } = new(CaptureSelectionSource.Empty, null);
+
+    /// <param name="region">In virtual-desktop pixels.</param>
+    internal static CaptureRegionSource Resolve(IReadOnlyList<WindowCandidate> windows,
+        Task<IReadOnlyList<WindowCandidate>>? pending, RectD region)
+    {
+        if (pending is { IsCompletedSuccessfully: true } confirmed) windows = confirmed.Result;
+        return new CaptureRegionSource(CaptureOverlayWindow.ResolveSelectionSource(windows, region, null, wholeMonitor: false),
+            pending is { IsCompleted: false }
+                ? CaptureOverlayWindow.ResolveWhenConfirmedAsync(pending, region, null, wholeMonitor: false) : null);
+    }
+
+    /// <summary>What is known at this moment: the late details as soon as they are read.</summary>
+    internal CaptureSelectionSource Current => Late is { IsCompletedSuccessfully: true, Result: { HasNoDetails: false } read } ? read : Now;
+
+    /// <summary>The details still to come; null once <see cref="Current"/> is final.</summary>
+    internal Task<CaptureSelectionSource>? Pending => Late is { IsCompleted: false } ? Late : null;
+
+    /// <summary>The source one picture made of all these regions keeps, once their details have been read.</summary>
+    internal static async Task<CaptureSelectionSource> SharedAsync(IReadOnlyCollection<CaptureRegionSource> regions)
+    {
+        await Task.WhenAll(regions.Select(region => region.Late ?? Task.CompletedTask)).ConfigureAwait(false);
+        return CaptureSelectionSource.Shared(regions.Select(region => region.Current));
+    }
 }

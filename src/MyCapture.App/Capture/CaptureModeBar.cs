@@ -74,6 +74,12 @@ internal enum CaptureSelectorAction
 internal sealed record CaptureSelectorRequest(CaptureSelectorAction Action, MyCapture.Core.Primitives.PointD? ScreenPoint = null)
 {
     internal MyCapture.Platform.Capture.FrozenFrame? BatchFrame { get; init; }
+
+    /// <summary>The windows <see cref="BatchFrame"/> shows, for the source of each region taken from it.</summary>
+    internal IReadOnlyList<MyCapture.Platform.Capture.WindowCandidate> BatchWindows { get; init; } = [];
+
+    /// <summary>The same windows with their page and application details, while those are still being read.</summary>
+    internal Task<IReadOnlyList<MyCapture.Platform.Capture.WindowCandidate>>? PendingBatchWindows { get; init; }
     internal ScrollCaptureTarget? ScrollTarget { get; init; }
 
     internal bool CanLeave(Func<bool>? canSwitchToRecording)

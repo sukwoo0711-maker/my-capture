@@ -156,6 +156,29 @@ internal static class CapturePageContext
         IReadOnlyDictionary<IntPtr, BrowserDocumentSnapshot> after) =>
         StableDocument(candidate, before, after)?.LocalFilePath ?? string.Empty;
 
+    /// <summary>
+    /// For a picture whose first read could not start before its pixels: keeps the page and document of a
+    /// window only when the picture before it had confirmed the same ones. The application itself cannot
+    /// change under one window.
+    /// </summary>
+    internal static IReadOnlyList<WindowCandidate> KeepShownBefore(IReadOnlyList<WindowCandidate> windows,
+        IReadOnlyList<WindowCandidate> earlier)
+    {
+        WindowCandidate[] kept = windows.Select(window =>
+        {
+            WindowCandidate? before = earlier.FirstOrDefault(candidate => candidate.Handle == window.Handle
+                && candidate.ProcessId == window.ProcessId);
+            string document = window.Source?.DocumentPath ?? string.Empty;
+            return window with
+            {
+                SourcePageUrl = before?.SourcePageUrl == window.SourcePageUrl ? window.SourcePageUrl : string.Empty,
+                Source = document.Length == 0 || before?.Source?.DocumentPath == document ? window.Source
+                    : window.Source! with { DocumentPath = string.Empty, DocumentOrigin = string.Empty },
+            };
+        }).ToArray();
+        return new ConfirmedWindows(kept, windows is not ConfirmedWindows { LayoutHeld: false });
+    }
+
     private static readonly IReadOnlyDictionary<IntPtr, WindowSourceSnapshot> NoSources =
         new Dictionary<IntPtr, WindowSourceSnapshot>();
 
@@ -245,7 +268,7 @@ internal static class CapturePageContext
         && string.IsNullOrWhiteSpace(first.Title) == string.IsNullOrWhiteSpace(last.Title);
 
     // Shared edges count: RectD.Contains puts a selection's centre on an edge in both windows.
-    private static bool Touches(RectD a, RectD b) =>
+    internal static bool Touches(RectD a, RectD b) =>
         a.Left <= b.Right && a.Right >= b.Left && a.Top <= b.Bottom && a.Bottom >= b.Top;
 
     private static bool SameLayout(WindowCandidate[] original, WindowCandidate[]? current)

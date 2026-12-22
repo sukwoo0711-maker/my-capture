@@ -100,6 +100,8 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         + (_dib?.Bitmap != IntPtr.Zero && _dib is not null ? 1 : 0) + (_dib?.Dc != IntPtr.Zero && _dib is not null ? 1 : 0)
         + (_visualFeedback?.LiveHandles ?? 0);
     internal IReadOnlyList<WindowCandidate> SourceWindows { get; set; } = [];
+    /// <summary>The window list with its page and application details, while those are still being read.</summary>
+    internal Task<IReadOnlyList<WindowCandidate>>? PendingSourceWindows => _sourceDetails;
     internal event EventHandler<CaptureSelectionCompletedEventArgs>? SelectionCompleted;
     internal event EventHandler? Closed;
     internal event EventHandler? InputReady;

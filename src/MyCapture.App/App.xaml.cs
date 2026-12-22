@@ -1246,6 +1246,12 @@ public partial class App : Application
         await _initialLibraryRecoveryTask;
         if (_overlay?.IsSelecting == true || _overlay?.IsCountingDown == true || _scrollCancellation is not null
             || _preparingAdvancedCapture || _pasteToScreenInFlight || _gitHubUploadInFlight) return false;
+        // Regions picked for one combined picture exist only in its window until they are saved.
+        if (Windows.OfType<ImageCombineDialog>().FirstOrDefault(dialog => dialog.IsModeless) is { } combining)
+        {
+            WindowForeground.BringForward(combining);
+            return false;
+        }
         await _capturePersistenceTask;
         await _combinedSaves;
         // Late page/application details normally land within the readers' deadlines; never hold exit longer.

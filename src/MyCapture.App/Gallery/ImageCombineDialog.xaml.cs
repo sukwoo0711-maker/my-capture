@@ -22,6 +22,25 @@ internal sealed partial class ImageCombineDialog : Window
     private bool _rendering;
     private bool _closed;
     internal ImageCombineResult? Result { get; private set; }
+    internal bool IsModeless { get; private set; }
+
+    /// <summary>
+    /// Opens it as an ordinary window: pins, the library and the next capture keep working beside it.
+    /// <see cref="Result"/> holds the choice once it has closed.
+    /// </summary>
+    internal void ShowModeless()
+    {
+        IsModeless = true;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        ShowInTaskbar = true;
+        Show();
+    }
+
+    // IsCancel closes only a modal dialog.
+    private void OnCancel(object sender, RoutedEventArgs e)
+    {
+        if (IsModeless) Close();
+    }
 
     internal ImageCombineDialog(string title, IReadOnlyList<BitmapSource> images)
     {
@@ -181,7 +200,8 @@ internal sealed partial class ImageCombineDialog : Window
             ImageCombineResult result = await layout.RenderAsync(ReferenceEquals(sender, Edit));
             if (_closed) return;
             Result = result;
-            DialogResult = true;
+            if (IsModeless) Close();
+            else DialogResult = true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

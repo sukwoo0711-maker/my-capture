@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using MyCapture.App.Capture;
 using MyCapture.App.Editing;
 using MyCapture.App.Threading;
 using MyCapture.Core.Annotations;
@@ -11,7 +12,11 @@ using MyCapture.Core.Primitives;
 namespace MyCapture.App.Gallery;
 
 internal sealed record ImageCombineResult(BitmapSource Image, BitmapSource Background,
-    AnnotationDocument Document, IReadOnlyDictionary<string, BitmapSource> Assets, bool EditAfterSave);
+    AnnotationDocument Document, IReadOnlyDictionary<string, BitmapSource> Assets, bool EditAfterSave)
+{
+    /// <summary>The source the combined images share (<see cref="CaptureSelectionSource.Shared"/>). Never faults.</summary>
+    internal Task<CaptureSelectionSource> Source { get; init; } = Task.FromResult(CaptureSelectionSource.Empty);
+}
 
 internal enum ImageArrangement { Vertical, Horizontal, Grid }
 internal readonly record struct ImageCombineOptions(ImageArrangement Arrangement, int Columns, int Gap,
