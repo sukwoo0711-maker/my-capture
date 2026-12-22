@@ -3136,10 +3136,11 @@ Actual reduction {2}% · {3}</value></data>
   <data name="MediaExport_SizeOriginal" xml:space="preserve"><value>Original quality</value></data>
   <data name="MediaExport_SizeSmaller" xml:space="preserve"><value>Smaller</value></data>
   <data name="MediaExport_SizeSmallest" xml:space="preserve"><value>Smallest</value></data>
-  <data name="MediaExport_SizeOriginalHelp" xml:space="preserve"><value>Encodes at the standard bitrate. Resolution and frame rate stay unchanged.</value></data>
+  <data name="MediaExport_SizeOriginalHelp" xml:space="preserve"><value>Keeps the resolution and frame rate. A recording without edits is copied instead of being encoded again.</value></data>
   <data name="MediaExport_SizePresetHelp" xml:space="preserve"><value>Lowers the bitrate by about {0}%. Resolution and frame rate stay unchanged; quality may decrease.</value></data>
   <data name="MediaExport_Advanced" xml:space="preserve"><value>Advanced</value></data>
   <data name="MediaExport_Mp4Summary" xml:space="preserve"><value>Estimated size about {0} · {1} · {2} × {3}</value></data>
+  <data name="MediaExport_CopySummary" xml:space="preserve"><value>Size {0} · {1} · {2} × {3}</value></data>
   <data name="MediaExport_GifSummary" xml:space="preserve"><value>Estimated size {0} · {1:N0} frames · playback {2:N1} s</value></data>
   <data name="MediaExport_SizeMb" xml:space="preserve"><value>{0:0.0} MB</value></data>
   <data name="MediaExport_SizeKb" xml:space="preserve"><value>{0:N0} KB</value></data>

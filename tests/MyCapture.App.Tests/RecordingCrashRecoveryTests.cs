@@ -483,7 +483,7 @@ public sealed class RecordingCrashRecoveryTests : IDisposable
 
     private static int Index(DecodedVideoFrame frame) => FrameIndexClip.Read(frame.Pixels, frame.Width, frame.Height, frame.Stride);
 
-    private static List<string> TopLevelBoxes(byte[] file)
+    internal static List<string> TopLevelBoxes(byte[] file)
     {
         var types = new List<string>();
         for (long at = 0; at + 8 <= file.Length;)

@@ -102,6 +102,8 @@ internal sealed class VideoExportDialog : Window
     // A sample that covered the whole kept range already is the exact GIF: exporting copies it.
     private VideoExportCalculation? _result;
     private string? _savedPath;
+    // An unedited recording is exported as the file it is, so its size is known; zero until it is read.
+    private long _sourceBytes;
     private bool _working;
     private bool _closeRequested;
     private bool _closed;
@@ -323,6 +325,7 @@ internal sealed class VideoExportDialog : Window
         {
             if (IsGif) { if (_sample is null) RequestSample(immediately: true); }
             else RequestSourcePreview();
+            _ = ReadSourceSizeAsync();
         };
         SourceInitialized += (_, _) => FitMaximumToMonitor();
         SizeChanged += (_, e) => { if (e.HeightChanged) KeepInsideWorkArea(); };
@@ -891,6 +894,20 @@ internal sealed class VideoExportDialog : Window
         }
     }
 
+    private async Task ReadSourceSizeAsync()
+    {
+        if (_sourceBytes > 0 || !SourceVideoCopy.Applies(_document, reductionPercent: 0)) return;
+        string path = _recording.OutputPath;
+        long bytes = await Task.Run(() =>
+        {
+            try { return new FileInfo(path).Length; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return 0L; }
+        });
+        if (_closed || bytes <= 0) return;
+        _sourceBytes = bytes;
+        if (!IsGif) UpdateGuidance();
+    }
+
     /// <summary>Refreshes the summary line, the one-line recommendation and the 권장 mark.</summary>
     private void UpdateGuidance()
     {
@@ -903,7 +920,11 @@ internal sealed class VideoExportDialog : Window
         {
             DisplayedFrameCount = 0;
             long bytes = EstimateMp4Bytes(_recording.Width, _recording.Height, _recording.Fps, span, TargetReductionPercent);
-            KoreanWordWrap.Show(_estimate, UiText.Format("MediaExport_Mp4Summary", FormatSize(bytes), FormatClock(span), _recording.Width, _recording.Height));
+            bool copied = _sourceBytes > 0 && SourceVideoCopy.Applies(_document, TargetReductionPercent);
+            // A still screen takes far less than the standard bitrate, and a lower one never takes more.
+            if (_sourceBytes > 0) bytes = copied ? _sourceBytes : Math.Min(bytes, _sourceBytes);
+            KoreanWordWrap.Show(_estimate, UiText.Format(copied ? "MediaExport_CopySummary" : "MediaExport_Mp4Summary",
+                FormatSize(bytes), FormatClock(span), _recording.Width, _recording.Height));
             foreach (TextBlock reserve in _estimateReserves) KoreanWordWrap.Show(reserve, string.Empty);
             _adviceRow.Visibility = Visibility.Collapsed;
             MarkRecommended(null);
@@ -1167,7 +1188,8 @@ internal sealed class VideoExportDialog : Window
 
     /// <summary>
     /// Asks where to save, then encodes once into a temporary sibling of that file and gives it
-    /// the chosen name. A cancelled or failed export leaves nothing behind.
+    /// the chosen name; a recording without edits is copied. A cancelled or failed export leaves
+    /// nothing behind.
     /// </summary>
     internal async Task ExportAsync()
     {
@@ -1213,6 +1235,7 @@ internal sealed class VideoExportDialog : Window
             cancellation.Token.ThrowIfCancellationRequested();
             (double trimIn, double trimOut) = KeptRange;
             string temp = temporary;
+            bool copies = !gif && SourceVideoCopy.Applies(_document, target);
             int bitrate = gif ? 0 : BitrateFor(target);
             List<TimedTextOverlay> overlays = _document.TextOverlays;
             List<FrameEditLayer> layers = _document.FrameEditLayers;
@@ -1228,6 +1251,11 @@ internal sealed class VideoExportDialog : Window
                 else if (gif)
                 {
                     _gifSession.Export(temp, quality, speed, progress, token);
+                }
+                else if (copies)
+                {
+                    int frames = (int)Math.Clamp(Math.Round(trimOut * _recording.Fps / 1000), 1, int.MaxValue);
+                    SourceVideoCopy.Copy(source, temp, frames, trimOut, _logs.CreateLogger("VideoExport"), progress, token);
                 }
                 else
                 {
