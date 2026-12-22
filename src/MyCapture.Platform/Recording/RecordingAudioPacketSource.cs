@@ -9,7 +9,8 @@ public enum RecordingAudioPacketFlags { None = 0, Silent = 1, Discontinuity = 2,
 public readonly record struct RecordingAudioPacket(ReadOnlyMemory<float> Stereo, int SampleRate,
     long DevicePosition, long Qpc100ns, RecordingAudioPacketFlags Flags = RecordingAudioPacketFlags.None);
 
-public enum RecordingAudioSourceEvent { Opened, Closed }
+/// <summary>Muted also stands for a volume of zero: some devices record what comes after their volume.</summary>
+public enum RecordingAudioSourceEvent { Opened, Closed, OutputMuted, OutputAudible }
 
 /// <summary>
 /// Run owns every native object on its calling MTA thread. Cancellation requests release; it
@@ -33,6 +34,8 @@ public sealed record RecordingAudioSourceDiagnostics(RecordingAudioSourceStatus 
     public int PeakPendingCorrectedFrames { get; init; }
     /// <summary>Times the sound was picked up again at a new place, as after a spell without packets.</summary>
     public long Realignments { get; init; }
+    /// <summary>The playback device itself is muted, or its volume is zero.</summary>
+    public bool OutputMuted { get; init; }
 }
 
 public sealed record RecordingAudioDiagnostics(AudioEncoderState EncoderState,
@@ -41,6 +44,8 @@ public sealed record RecordingAudioDiagnostics(AudioEncoderState EncoderState,
 {
     public long LastVideoTimestamp100ns { get; init; } = -1;
     public bool AllSilence => OutputFrames > 0 && SilentFrames == OutputFrames;
+    /// <summary>Unbroken silence up to the last frame written.</summary>
+    public long TrailingSilentFrames { get; init; }
     public long EpochTimestamp { get; init; }
     public long TimestampFrequency { get; init; }
     public long ActiveSampleBudget { get; init; }

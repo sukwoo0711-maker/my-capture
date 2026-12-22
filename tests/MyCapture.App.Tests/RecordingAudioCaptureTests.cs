@@ -314,6 +314,29 @@ public sealed class RecordingAudioCaptureTests
     }
 
     [Fact]
+    public void AMutedOutputAndTheSilenceThatFollowsAreReported()
+    {
+        var clock = new ManualClock(); var sources = new FakeSources();
+        using var session = new RecordingAudioSession(clock.GetTimestamp(), clock.TimestampFrequency, sources.Create, clock);
+        FakeSource source = sources.Get();
+        source.Send(Packet(clock, 0, .5f)); source.Send(Packet(clock, 480, 0)); source.Send(Packet(clock, 960, 0));
+        Assert.False(session.Snapshot().System.OutputMuted);
+        source.Report(RecordingAudioSourceEvent.OutputMuted);
+        Assert.True(session.Snapshot().System.OutputMuted);
+        clock.Advance(30);
+        session.Commit(session.RenderNext(1_440, 1_440));
+        Assert.InRange(session.Snapshot().TrailingSilentFrames, 960 - 96, 960);
+        source.Report(RecordingAudioSourceEvent.OutputAudible);
+        Assert.False(session.Snapshot().System.OutputMuted);
+        source.Report(RecordingAudioSourceEvent.OutputMuted);
+        // The next device starts out audible; it says so itself when it is not.
+        source.Fail(new COMException("unplug", unchecked((int)0x88890004)));
+        _ = sources.Get(2);
+        Assert.False(session.Snapshot().System.OutputMuted);
+        Stop(session, clock);
+    }
+
+    [Fact]
     public void ADeviceThatCannotBeOpenedAgainIsReportedAsUnavailable()
     {
         var clock = new ManualClock(); var sources = new FakeSources();
@@ -775,11 +798,12 @@ public sealed class RecordingAudioCaptureTests
         private readonly BlockingCollection<Action> _commands = new();
         private readonly ManualResetEventSlim _started = new();
         private Action<RecordingAudioPacket>? _callback;
+        private Action<RecordingAudioSourceEvent>? _state;
         public ManualResetEventSlim? ExitEntered;
         public ManualResetEventSlim? ReleaseExit;
         public void Run(Action<RecordingAudioPacket> packet, Action<RecordingAudioSourceEvent> state, CancellationToken cancellationToken)
         {
-            _callback = packet; state(RecordingAudioSourceEvent.Opened); _started.Set();
+            _callback = packet; _state = state; state(RecordingAudioSourceEvent.Opened); _started.Set();
             try { foreach (Action command in _commands.GetConsumingEnumerable(cancellationToken)) command(); }
             finally
             {
@@ -788,10 +812,12 @@ public sealed class RecordingAudioCaptureTests
             }
         }
         public void WaitStarted() => Assert.True(_started.Wait(TimeSpan.FromSeconds(5)));
-        public void Send(RecordingAudioPacket packet)
+        public void Send(RecordingAudioPacket packet) => Do(() => _callback!(packet));
+        public void Report(RecordingAudioSourceEvent change) => Do(() => _state!(change));
+        private void Do(Action action)
         {
             using var complete = new ManualResetEventSlim();
-            _commands.Add(() => { try { _callback!(packet); } finally { complete.Set(); } });
+            _commands.Add(() => { try { action(); } finally { complete.Set(); } });
             Assert.True(complete.Wait(TimeSpan.FromSeconds(5)));
         }
         public void Fail(Exception error) => _commands.Add(() => throw error);

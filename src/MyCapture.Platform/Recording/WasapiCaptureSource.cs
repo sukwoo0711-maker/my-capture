@@ -19,6 +19,7 @@ internal sealed class WasapiCaptureSource : IRecordingAudioPacketSource
         IRecordingDevice? device = null;
         IRecordingAudioClient? client = null;
         IRecordingCaptureClient? capture = null;
+        IRecordingEndpointVolume? volume = null;
         IntPtr formatPointer = IntPtr.Zero;
         EndpointNotification? notification = null;
         bool started = false, registered = false;
@@ -52,6 +53,12 @@ internal sealed class WasapiCaptureSource : IRecordingAudioPacketSource
             iid = new("c8adbd64-e71e-48a0-a4de-185c395cd317");
             Check(client.GetService(ref iid, out object service));
             capture = (IRecordingCaptureClient)service;
+            // The volume is only ever read. A device without one is simply never reported as muted.
+            iid = new("5cdf2c82-841e-4546-9722-0cf74078229a");
+            if (device.Activate(ref iid, 23, IntPtr.Zero, out object endpointVolume) >= 0)
+                volume = endpointVolume as IRecordingEndpointVolume;
+            bool muted = false;
+            long nextVolumeCheck = 0;
             cancellationToken.ThrowIfCancellationRequested();
             Check(client.Start());
             started = true;
@@ -61,6 +68,14 @@ internal sealed class WasapiCaptureSource : IRecordingAudioPacketSource
             {
                 // Windows now plays to another device or in another format; the session opens that one.
                 if (notification.Changed) return;
+                if (volume is not null && Environment.TickCount64 >= nextVolumeCheck)
+                {
+                    nextVolumeCheck = Environment.TickCount64 + 1_000;
+                    bool now = volume.GetMute(out int mute) >= 0 && mute != 0
+                        || volume.GetMasterVolumeLevelScalar(out float level) >= 0 && level <= 0;
+                    if (now != muted) state(now ? RecordingAudioSourceEvent.OutputMuted : RecordingAudioSourceEvent.OutputAudible);
+                    muted = now;
+                }
                 for (int drained = 0; drained < 64 && !cancellationToken.IsCancellationRequested; drained++)
                 {
                     Check(capture.GetNextPacketSize(out uint available));
@@ -92,7 +107,7 @@ internal sealed class WasapiCaptureSource : IRecordingAudioPacketSource
             {
                 if (registered && notification is not null && enumerator is not null)
                     _ = enumerator.UnregisterEndpointNotificationCallback(notification);
-                Release(capture); Release(client); Release(device); Release(enumerator);
+                Release(volume); Release(capture); Release(client); Release(device); Release(enumerator);
                 if (formatPointer != IntPtr.Zero) Marshal.FreeCoTaskMem(formatPointer);
                 if (started) state(RecordingAudioSourceEvent.Closed);
                 if (initialized >= 0) CoUninitialize();
@@ -224,4 +239,22 @@ internal interface IRecordingCaptureClient
     [PreserveSig] int GetBuffer(out IntPtr data, out uint frames, out uint flags, out ulong position, out ulong qpc);
     [PreserveSig] int ReleaseBuffer(uint frames);
     [PreserveSig] int GetNextPacketSize(out uint frames);
+}
+/// <summary>Only the two getters are used. The other entries keep their places in the native table.</summary>
+[ComImport, Guid("5cdf2c82-841e-4546-9722-0cf74078229a"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IRecordingEndpointVolume
+{
+    [PreserveSig] int Unused0();
+    [PreserveSig] int Unused1();
+    [PreserveSig] int Unused2();
+    [PreserveSig] int Unused3();
+    [PreserveSig] int Unused4();
+    [PreserveSig] int Unused5();
+    [PreserveSig] int GetMasterVolumeLevelScalar(out float level);
+    [PreserveSig] int Unused7();
+    [PreserveSig] int Unused8();
+    [PreserveSig] int Unused9();
+    [PreserveSig] int Unused10();
+    [PreserveSig] int Unused11();
+    [PreserveSig] int GetMute(out int mute);
 }

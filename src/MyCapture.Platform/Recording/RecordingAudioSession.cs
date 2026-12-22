@@ -26,7 +26,7 @@ public sealed class RecordingAudioSession : IDisposable
     private readonly long _epoch, _frequency;
     private bool _stopping;
     private long _stopTimestamp;
-    private long _outputFrames, _silentFrames;
+    private long _outputFrames, _silentFrames, _trailingSilentFrames;
     private double _joinWait;
 
     private sealed class Source(bool enabled)
@@ -39,6 +39,7 @@ public sealed class RecordingAudioSession : IDisposable
         public CancellationTokenSource? Cancellation;
         public Pipeline? Pipeline;
         public long Opened, Active, Packets, Silent, Rejected, Overflow, TimestampErrors, Failures, Realignments;
+        public bool OutputMuted;
         public string? LastFailure;
         public double LastDriftPpm;
         public int PeakPendingCorrectedFrames;
@@ -185,7 +186,11 @@ public sealed class RecordingAudioSession : IDisposable
         {
             if (block.StartSample != _outputFrames) throw new InvalidOperationException("Audio commits must be contiguous.");
             for (int i = 0; i < block.Samples.Length; i += 2)
-                if (block.Samples.Span[i] == 0 && block.Samples.Span[i + 1] == 0) _silentFrames++;
+            {
+                bool silent = block.Samples.Span[i] == 0 && block.Samples.Span[i + 1] == 0;
+                if (silent) _silentFrames++;
+                _trailingSilentFrames = silent ? _trailingSilentFrames + 1 : 0;
+            }
             _outputFrames = block.EndSample;
             _source.Gate.ConsumeThrough(_outputFrames);
         }
@@ -205,6 +210,7 @@ public sealed class RecordingAudioSession : IDisposable
             return new(AudioEncoderState.Available, Snapshot(_source),
                 _outputFrames, _silentFrames, _joinWait, _source.Thread?.IsAlive == true ? 1 : 0)
             {
+                TrailingSilentFrames = _trailingSilentFrames,
                 EpochTimestamp = _epoch, TimestampFrequency = _frequency,
                 StopElapsed100ns = _timeline.Elapsed100ns(_stopping ? _stopTimestamp : _time.GetTimestamp()),
                 ActiveSampleBudget = RecordingAudioFormat.SampleAt100ns(_timeline.Active100ns(_time.GetTimestamp())),
@@ -223,7 +229,10 @@ public sealed class RecordingAudioSession : IDisposable
     private static RecordingAudioSourceDiagnostics Snapshot(Source source) => new(source.State.Status,
         source.Opened, source.Active, source.Packets, source.Silent, source.Rejected, source.Overflow,
         source.TimestampErrors, source.Failures, source.LastDriftPpm, source.LastFailure)
-    { PeakPendingCorrectedFrames = source.PeakPendingCorrectedFrames, Realignments = source.Realignments };
+    {
+        PeakPendingCorrectedFrames = source.PeakPendingCorrectedFrames, Realignments = source.Realignments,
+        OutputMuted = source.OutputMuted,
+    };
 
     private void ChangePause(Source source, bool paused, long boundary)
     {
@@ -295,6 +304,8 @@ public sealed class RecordingAudioSession : IDisposable
                 {
                     lock (_gate)
                     {
+                        if (state != RecordingAudioSourceEvent.Closed)
+                            source.OutputMuted = state == RecordingAudioSourceEvent.OutputMuted;
                         if (state == RecordingAudioSourceEvent.Opened)
                         {
                             source.Opened++;
