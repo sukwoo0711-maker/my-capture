@@ -6,21 +6,46 @@ namespace MyCapture.Ocr;
 /// <summary>Read overlapping margins, but give each source pixel just one owner.</summary>
 internal readonly record struct OcrTile(Int32Rect Crop, Int32Rect Core)
 {
-    internal static IEnumerable<OcrTile> Split(int width, int height, int limit)
+    /// <summary>
+    /// Equal tiles within the given size. Readers ask for their full width: a cut between rows leaves every row
+    /// whole in one of the two readings, while a cut through the rows can fall inside a word longer than the margins.
+    /// A row too tall for the margins moves the cut to its nearer edge.
+    /// </summary>
+    internal static IEnumerable<OcrTile> Split(int width, int height, int maxWidth, int maxHeight,
+        IReadOnlyList<(int Top, int Bottom)>? tallRows = null)
     {
-        int margin = Math.Min(64, limit / 8);
-        int step = limit - 2 * margin;
-        int Count(int size) => size <= limit ? 1 : (size + step - 1) / step;
-        int columns = Count(width), rows = Count(height);
+        // Words are far longer than rows are tall.
+        int marginX = Math.Min(400, maxWidth / 8), marginY = Math.Min(64, maxHeight / 8);
+        static int Count(int size, int limit, int margin) =>
+            size <= limit ? 1 : (size + limit - 2 * margin - 1) / (limit - 2 * margin);
+        int columns = Count(width, maxWidth, marginX), rows = Count(height, maxHeight, marginY);
         // Equal cores avoid a very narrow final strip. Crops stay within the engine limit.
-        for (int row = 0; row < rows; row++)
+        var cuts = new List<int> { 0 };
+        for (int row = 1; row < rows; row++)
+        {
+            // Two cuts that moved to one gap between rows are one.
+            int cut = Clear(height * row / rows);
+            if (cut - cuts[^1] > marginY && height - cut > marginY) cuts.Add(cut);
+        }
+        cuts.Add(height);
+        for (int row = 0; row < cuts.Count - 1; row++)
         for (int column = 0; column < columns; column++)
         {
-            int x = width * column / columns, y = height * row / rows;
-            int right = width * (column + 1) / columns, bottom = height * (row + 1) / rows;
-            int left = Math.Max(0, x - margin), top = Math.Max(0, y - margin);
-            yield return new OcrTile(new Int32Rect(left, top, Math.Min(width, right + margin) - left,
-                Math.Min(height, bottom + margin) - top), new Int32Rect(x, y, right - x, bottom - y));
+            int x = width * column / columns, y = cuts[row];
+            int right = width * (column + 1) / columns, bottom = cuts[row + 1];
+            int left = Math.Max(0, x - marginX), top = Math.Max(0, y - marginY);
+            yield return new OcrTile(new Int32Rect(left, top, Math.Min(width, right + marginX) - left,
+                Math.Min(height, bottom + marginY) - top), new Int32Rect(x, y, right - x, bottom - y));
+        }
+
+        int Clear(int cut)
+        {
+            if (tallRows is null) return cut;
+            return tallRows.SelectMany(row => new[] { row.Top, row.Bottom })
+                .Where(edge => Math.Abs(edge - cut) <= maxHeight / 2)
+                .Prepend(cut).OrderBy(edge => Math.Abs(edge - cut))
+                .Where(edge => tallRows.All(row => row.Top >= edge - marginY || row.Bottom <= edge + marginY))
+                .FirstOrDefault(cut);
         }
     }
 
@@ -34,14 +59,20 @@ internal readonly record struct OcrTile(Int32Rect Crop, Int32Rect Core)
     }
 }
 
-/// <summary>Only reconcile rows along seams. Interior neural blocks can be separate table cells.</summary>
+/// <summary>
+/// Puts the readings of overlapping tiles together. Away from the cuts a line stays as its tile read it: the
+/// separate blocks of one row can be the cells of a table.
+/// </summary>
 internal sealed class OcrTileResults
 {
+    /// <summary>In rows from this height on, the detector takes the space between two words for the gap between two columns.</summary>
+    private const double TallRow = 64;
+
     private readonly List<OcrLine> _interior = [];
-    private readonly List<OcrLine> _joined = [];
-    private readonly List<OcrLine> _seams = [];
-    private readonly List<OcrLine> _margins = [];
-    private readonly List<OcrWord> _rightEdges = [];
+    // Tiles above each other read the same rows at their cut, tiles beside each other parts of the same rows.
+    private readonly List<(OcrLine Line, OcrTile Tile, bool Margin)> _rows = [];
+    private readonly List<OcrLine> _sides = [];
+    private readonly List<OcrLine> _sideMargins = [];
 
     internal void Add(OcrTile tile, IReadOnlyList<OcrLine> lines, int insetX = 0, int insetY = 0)
     {
@@ -59,73 +90,70 @@ internal sealed class OcrTileResults
             if (margin && ((core.Y > crop.Y && box.Y <= crop.Y)
                 || (bottom < cropBottom && box.Bottom >= cropBottom))) continue;
 
-            // A horizontal seam can split a long row. Remove only the clipped word.
+            // A cut through a long row clips its last word here, and the neighboring tile has that word whole.
+            // The cut can fall between two letters, so the rest of the word starts a little inside.
             var words = new List<OcrWord>(line.Words.Count);
-            bool joined = false;
             foreach (OcrWord word in line.Words)
             {
                 OcrRect bounds = Offset(word.Bounds);
-                double x = bounds.X + bounds.Width / 2;
-                if (x < core.X && bounds.X <= crop.X || x >= right && bounds.Right >= cropRight) continue;
-                OcrWord mapped = word with { Bounds = bounds };
-                if (core.X > crop.X && bounds.X <= crop.X + 2 && JoinAtEdge(mapped) is { } whole)
-                {
-                    mapped = whole;
-                    joined = true;
-                }
-                if (right < cropRight && bounds.Right >= cropRight - 2) _rightEdges.Add(mapped);
-                words.Add(mapped);
+                double x = bounds.X + bounds.Width / 2, letter = bounds.Height / 2;
+                if (x < core.X && bounds.X <= crop.X + letter || x >= right && bounds.Right >= cropRight - letter) continue;
+                words.Add(word with { Bounds = bounds });
             }
             if (words.Count == 0) continue;
-            string text = line.Text;
-            if (joined || words.Count < line.Words.Count)
-            {
-                box = words.Select(word => word.Bounds).Aggregate(OcrRect.Union);
-                text = OcrPlanner.BuildLineText(words.Select(word => word.Text));
-            }
+            OcrLine found = words.Count < line.Words.Count ? Line(words) : new OcrLine(line.Text, box, words);
+            box = found.Bounds;
 
             margin |= box.X + box.Width / 2 < core.X || box.X + box.Width / 2 >= right;
-            bool alongSeam = (core.X > crop.X && box.X <= 2 * core.X - crop.X)
-                || (right < cropRight && box.Right >= 2 * right - cropRight)
-                || (core.Y > crop.Y && box.Y <= 2 * core.Y - crop.Y)
-                || (bottom < cropBottom && box.Bottom >= 2 * bottom - cropBottom);
-            var mappedLine = new OcrLine(text, box, words);
-            // A punctuation-only suffix ties a clipped prefix on alphanumeric quality.
-            // Give the verified join precedence when MergeLines breaks that tie.
-            if (joined) _joined.Add(mappedLine);
-            else (margin ? _margins : alongSeam ? _seams : _interior).Add(mappedLine);
+            if ((core.X > crop.X && box.X <= 2 * core.X - crop.X) || (right < cropRight && box.Right >= 2 * right - cropRight))
+                (margin ? _sideMargins : _sides).Add(found);
+            else if ((core.Y > crop.Y && box.Y <= 2 * core.Y - crop.Y) || (bottom < cropBottom && box.Bottom >= 2 * bottom - cropBottom))
+                _rows.Add((found, tile, margin));
+            else
+                _interior.Add(found);
         }
     }
 
-    // A token wider than both margins can be truncated in both readings. A normal
-    // collision would pick one half. Require the same row and matching overlapping text.
-    private OcrWord? JoinAtEdge(OcrWord right)
+    internal IReadOnlyList<OcrLine> Finish()
     {
-        OcrRect b = right.Bounds;
-        foreach (OcrWord left in _rightEdges)
+        // The tile that holds the center of a row comes first. Another tile only adds the words that one missed.
+        var rows = new List<(OcrLine Line, OcrTile Tile)>();
+        foreach ((OcrLine line, OcrTile tile, _) in _rows.OrderBy(row => row.Margin))
         {
-            OcrRect a = left.Bounds;
-            if (a.X >= b.X || a.Right <= b.X || a.Right >= b.Right
-                || Math.Abs((a.Y + a.Height / 2) - (b.Y + b.Height / 2)) > Math.Min(a.Height, b.Height) / 2)
-                continue;
-
-            // Repeated characters can have many matching suffixes. Prefer the length
-            // predicted by the two measured character densities.
-            double expected = (a.Right - b.X) * (left.Text.Length / a.Width + right.Text.Length / b.Width) / 2;
-            int match = 0;
-            for (int length = 2; length < Math.Min(left.Text.Length, right.Text.Length); length++)
-            {
-                if (Math.Abs(length - expected) <= Math.Max(2, expected / 2)
-                    && (match == 0 || Math.Abs(length - expected) < Math.Abs(match - expected))
-                    && left.Text.AsSpan(^length..).SequenceEqual(right.Text.AsSpan(..length)))
-                    match = length;
-            }
-            if (match > 0)
-                return new OcrWord(left.Text + right.Text[match..], OcrRect.Union(a, b));
+            OcrWord[] missed = [.. line.Words.Where(word => !rows.Any(row => row.Tile != tile && Holds(row.Line.Bounds, word.Bounds)))];
+            if (missed.Length == line.Words.Count) rows.Add((line, tile));
+            else if (missed.Any(word => word.Text.Any(char.IsLetterOrDigit))) rows.Add((Line(missed), tile));
         }
-        return null;
+
+        var lines = new List<OcrLine>();
+        foreach (OcrLine line in OcrResultMerger.OrderLines(
+            [.. _interior, .. rows.Select(row => row.Line), .. OcrPlanner.MergeLines(_sides, _sideMargins)], default))
+        {
+            if (lines.Count > 0 && Continue(lines[^1], line) is { } whole) lines[^1] = whole;
+            else lines.Add(line);
+        }
+        return lines;
     }
 
-    internal IReadOnlyList<OcrLine> Finish() => _interior.Concat(OcrPlanner.MergeLines(_joined.Concat(_seams), _margins))
-        .OrderBy(line => line.Bounds.Y).ThenBy(line => line.Bounds.X).ToArray();
+    /// <summary>The next words of a tall row, or null if this line stands for itself.</summary>
+    private static OcrLine? Continue(OcrLine line, OcrLine next)
+    {
+        double height = Math.Min(line.Bounds.Height, next.Bounds.Height), gap = next.Bounds.X - line.Bounds.Right;
+        if (height < TallRow || gap > height / 2 || !OcrResultMerger.SameRow(line.Bounds, next.Bounds)) return null;
+        OcrRect bounds = OcrRect.Union(line.Bounds, next.Bounds);
+        // The boxes are wider than their text, so those of two words can touch. Within a word they overlap clearly.
+        if (gap > -height / 5) return new OcrLine($"{line.Text} {next.Text}", bounds, [.. line.Words, .. next.Words]);
+        OcrWord last = line.Words[^1], first = next.Words[0];
+        return new OcrLine(line.Text + next.Text, bounds,
+            [.. line.Words.SkipLast(1), new OcrWord(last.Text + first.Text, OcrRect.Union(last.Bounds, first.Bounds)), .. next.Words.Skip(1)]);
+    }
+
+    private static OcrLine Line(IReadOnlyList<OcrWord> words) => new(OcrPlanner.BuildLineText(words.Select(word => word.Text)),
+        words.Select(word => word.Bounds).Aggregate(OcrRect.Union), words);
+
+    private static bool Holds(OcrRect line, OcrRect word)
+    {
+        double x = word.X + word.Width / 2, y = word.Y + word.Height / 2;
+        return x >= line.X && x < line.Right && y >= line.Y && y < line.Bottom;
+    }
 }

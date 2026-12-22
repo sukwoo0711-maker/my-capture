@@ -261,7 +261,8 @@ public sealed class WindowsOcrService : IOcrService
         var combined = new OcrTileResults();
         var angles = new List<double?>();
         OrientationResult? dominant = null;
-        foreach (OcrTile tile in OcrTile.Split(width, height, Math.Min(3200, _recognizer.MaxImageDimension)))
+        int max = _recognizer.MaxImageDimension;
+        foreach (OcrTile tile in OcrTile.Split(width, height, max, Math.Min(max, 3200)))
         {
             cancellationToken.ThrowIfCancellationRequested();
             OrientationResult region = await RecognizeRegionAsync(tile.Read(source, rotation), 1, rotation,

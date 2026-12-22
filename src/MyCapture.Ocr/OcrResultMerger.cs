@@ -619,7 +619,7 @@ internal static class OcrResultMerger
         return intersection / minimumArea >= .5 || intersection / unionArea >= .3;
     }
 
-    private static bool SameRow(OcrRect left, OcrRect right)
+    internal static bool SameRow(OcrRect left, OcrRect right)
     {
         if (!HasArea(left) || !HasArea(right)) return false;
         double minimumHeight = Math.Min(left.Height, right.Height);
@@ -640,7 +640,7 @@ internal static class OcrResultMerger
         double.IsFinite(bounds.X) && double.IsFinite(bounds.Y) &&
         double.IsFinite(bounds.Right) && double.IsFinite(bounds.Bottom);
 
-    private static OcrLine[] OrderLines(IEnumerable<OcrLine> source, OcrReadingOrientation orientation)
+    internal static OcrLine[] OrderLines(IEnumerable<OcrLine> source, OcrReadingOrientation orientation)
     {
         var rows = new List<List<(OcrLine Line, OcrRect Bounds)>>();
         foreach (var entry in source.Select(line => (Line: line, Bounds: orientation.ToReading(line.Bounds)))
