@@ -4,6 +4,7 @@ using System.Windows.Media.Imaging;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
 using MyCapture.App.Editing;
+using MyCapture.App.Threading;
 using MyCapture.Core.Diagnostics;
 using MyCapture.Core.Settings;
 using MyCapture.Core.Storage;
@@ -185,12 +186,12 @@ string message = UiText.Get("Text_932DB1A4ED7F");
 
         try
         {
-            long bytes = await Task.Run(() =>
+            long bytes = await StaThreadTask.RunAsync(() =>
             {
                 byte[] encoded = ImageExportEncoder.EncodePngCopy(frozen, options, sourcePageUrl);
                 AtomicFile.WriteExportBytes(path, encoded);
                 return encoded.LongLength;
-            })
+            }, "MyCapture image export")
                 .ConfigureAwait(false);
             _log.LogInformation("Saved pinned image ({Bytes} bytes) to {Path}", bytes, LogText.SingleLine(path));
             return new PinSaveResult(PinSaveStatus.Saved, path);

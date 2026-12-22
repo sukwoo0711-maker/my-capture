@@ -564,9 +564,14 @@ public static class ImageCodec
     /// <summary>
     /// Composites <paramref name="bitmap"/> over a solid colour.
     /// </summary>
+    /// <remarks>
+    /// Draws with WPF, which keeps resources for every thread that has drawn. Call it on a thread
+    /// that shuts its dispatcher down, never on the thread pool.
+    /// </remarks>
     public static BitmapSource FlattenOnto(BitmapSource bitmap, Color background)
     {
         ArgumentNullException.ThrowIfNull(bitmap);
+        System.Diagnostics.Debug.Assert(!Thread.CurrentThread.IsThreadPoolThread, "WPF drawing on the thread pool is never released.");
 
         int width = bitmap.PixelWidth;
         int height = bitmap.PixelHeight;

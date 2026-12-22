@@ -253,9 +253,9 @@ internal sealed class ImageReductionExportDialog : Window
             _original ??= Task.Run(() => ImageCodec.EncodePng(_image, _sourcePageUrl));
             byte[] original = await _original;
             cancellation.Token.ThrowIfCancellationRequested();
-            ImageExportResult result = await Task.Run(() => encode is null
+            ImageExportResult result = await StaThreadTask.RunAsync(() => encode is null
                 ? ImageExportEncoder.Encode(_image, original, options, accent, _sourcePageUrl, cancellation.Token)
-                : encode(_image, original, target, cancellation.Token));
+                : encode(_image, original, target, cancellation.Token), "MyCapture image export");
             cancellation.Token.ThrowIfCancellationRequested();
             BitmapSource preview = await Task.Run(() =>
             {
