@@ -3059,6 +3059,17 @@ internal sealed partial class VideoEditorWindow : Window
             return;
         }
 
+        if (_recording.Interrupted)
+        {
+            // The colour belongs to these words, so the next status keeps its own.
+            _statusLabel.Text = string.Empty;
+            _statusLabel.Inlines.Add(new System.Windows.Documents.Run(UiText.Get("RecordingStatus_Interrupted"))
+            {
+                Foreground = TryBrush("Text.Warning", Colors.Orange),
+            });
+            return;
+        }
+
         _statusLabel.Text = _recording.DroppedFrames > 0 ? RecordingHealth() : string.Empty;
 
     }

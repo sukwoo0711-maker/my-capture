@@ -282,7 +282,9 @@ internal sealed class VideoLibraryService
                 record.DurationMs,
                 record.TotalBytes);
             openLatency?.Mark(RecordingOpenStage.Publish);
-            return new VideoLibraryItem(record, ToRecordingResult(record, document), document);
+            // The record describes only the saved clip; the editor opened next says it is not all of it.
+            RecordingResult recording = ToRecordingResult(record, document) with { Interrupted = result.Interrupted };
+            return new VideoLibraryItem(record, recording, document);
         }
         catch (Exception ex)
         {

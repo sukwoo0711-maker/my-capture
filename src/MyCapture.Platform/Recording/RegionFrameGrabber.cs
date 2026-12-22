@@ -55,6 +55,8 @@ public sealed class RegionFrameGrabber : IDisposable
     private WgcRegionCaptureSession? _wgc;
     private Task<WgcRegionCaptureSession>? _wgcOpening;
     private WgcCaptureDiagnostics? _wgcDiagnostics;
+    private bool _hasFrame;
+    private int _failedGdiGrabs;
 
     public RegionFrameGrabber(
         ScreenCaptureEngine engine,
@@ -122,6 +124,9 @@ public sealed class RegionFrameGrabber : IDisposable
     /// <summary>Supplies synthetic pixels to lifecycle tests without opening a desktop capture session.</summary>
     internal Action<byte[]>? CaptureFrameForTest { get; init; }
 
+    /// <summary>Runs before each GDI copy, where a test throws the failure a locked desktop causes.</summary>
+    internal Action? BeforeGdiCopyForTest { get; init; }
+
     /// <summary>
     /// Fixes the capture region and frame size. Width/height are forced even and
     /// clamped to the region.
@@ -152,6 +157,8 @@ public sealed class RegionFrameGrabber : IDisposable
         Height = height;
         _region = new RectD(pixels.Left, pixels.Top, width, height);
         _buffer = new byte[Stride * Height];
+        _hasFrame = false;
+        _failedGdiGrabs = 0;
         if (_syntheticFrame is not null) _syntheticOpened = true;
         if (_syntheticFrame is null && CaptureFrameForTest is null && RequestedBackend == RecordingCaptureBackend.WindowsGraphicsCapture)
         {
@@ -186,7 +193,7 @@ public sealed class RegionFrameGrabber : IDisposable
             return _buffer;
         }
 
-        if (_session is null && _wgc is null)
+        if (_session is null && _wgc is null && !_hasFrame)
         {
             OpenBackend();
         }
@@ -208,16 +215,47 @@ public sealed class RegionFrameGrabber : IDisposable
                 or NotSupportedException or ObjectDisposedException)
             {
                 FallBackToGdi($"WGC capture failed: {ex.GetType().Name}: {ex.Message}", ex);
-                _session!.CaptureInto(_buffer, Stride);
+                CaptureWithGdi();
             }
         }
         else
         {
-            _session!.CaptureInto(_buffer, Stride);
+            CaptureWithGdi();
         }
 
+        _hasFrame = true;
         FrameCaptureTimed?.Invoke(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         return _buffer;
+    }
+
+    /// <summary>
+    /// Copies the region with GDI. After the first frame a failed copy keeps the last picture, as
+    /// WGC does when no new frame arrives: the desktop cannot be read while the session is locked
+    /// or an elevation prompt is up, and that must not end the recording.
+    /// </summary>
+    private void CaptureWithGdi()
+    {
+        try
+        {
+            BeforeGdiCopyForTest?.Invoke();
+            (_session ??= CreateSession()).CaptureInto(_buffer, Stride);
+            if (_failedGdiGrabs > 0)
+            {
+                _log?.LogInformation("GDI recording capture resumed after {Failed} repeated frame(s)", _failedGdiGrabs);
+                _failedGdiGrabs = 0;
+            }
+        }
+        catch (InvalidOperationException ex) when (_hasFrame)
+        {
+            if (_failedGdiGrabs++ == 0)
+            {
+                _log?.LogWarning(ex, "GDI recording capture failed; repeating the last frame until it works again");
+            }
+
+            // The next frame starts from fresh device contexts.
+            _session?.Dispose();
+            _session = null;
+        }
     }
 
     private void OpenBackend()
@@ -309,7 +347,6 @@ public sealed class RegionFrameGrabber : IDisposable
             _wgc = null;
         }
 
-        _session ??= CreateSession();
         ActiveBackend = RecordingCaptureBackend.Gdi;
     }
 
