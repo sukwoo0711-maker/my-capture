@@ -20,6 +20,17 @@ internal sealed class CaptureIndexFile
 
     public List<CaptureRecord> Records { get; set; } = [];
 
+    /// <summary>
+    /// The captures folder these records are in. 6.6.0 and earlier neither write nor keep it, so an
+    /// index they saved makes the next start look through the folder once.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CapturesRoot { get; set; }
+
+    /// <summary>The drive and directory that path led to, see <see cref="DirectoryIdentity"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CapturesRootIdentity { get; set; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CaptureFolderState? FolderState { get; set; }
 
@@ -247,6 +258,7 @@ public sealed partial class CaptureQueue
         EnsureMigrationCanLoad();
         _paths.EnsureCreated();
         AtomicFile.CleanUpTemp(_paths.IndexFile);
+        RemoveExpiredIndexCopy();
 
         CaptureIndexFile? acceptedIndex = null;
         string? text = AtomicFile.ReadAllTextWithRecovery(
@@ -256,10 +268,15 @@ public sealed partial class CaptureQueue
                 if (!TryParseIndex(candidate, out CaptureIndexFile? parsed)) return false;
                 acceptedIndex = parsed;
                 return true;
-            });
+            },
+            out bool fromBackup);
 
+        string? folderIdentity = DirectoryIdentity.TryRead(_paths.CapturesRoot);
         List<CaptureRecord> records;
         CaptureFolderState? loadedFolderState = null;
+        int listedCount = 0;
+        bool folderMayHoldMore = false;
+        bool folderRead;
         RestoreSavedSearches(null);
 
         if (text is not null && acceptedIndex is { } index)
@@ -269,16 +286,21 @@ public sealed partial class CaptureQueue
             records = index.Records;
             loadedFolderState = index.FolderState;
             RestoreSavedSearches(index.SavedSearches);
+            listedCount = records.Count;
             HashSet<Guid> indexedIds = records.Select(record => record.Id).ToHashSet();
             // A v1 build did not understand video records and could rewrite index.json without
-            // them. On the first v2 load, merge every durable meta sidecar once; later v2 loads
-            // keep the fast pending-only startup path.
-            bool legacyIndex = index.SchemaVersion == 1;
-            foreach (CaptureRecord recovered in RebuildFromDisk(pendingOnly: !legacyIndex))
+            // them. On the first v2 load, merge every durable meta sidecar once, and do the same
+            // when the index may not list what this folder holds; every other load keeps the fast
+            // pending-only startup path.
+            folderMayHoldMore = FolderMayHoldMore(index, folderIdentity);
+            bool addUnlisted = folderMayHoldMore || fromBackup || index.SchemaVersion == 1;
+            foreach (CaptureRecord recovered in RebuildFromDisk(
+                         out folderRead, pendingOnly: !addUnlisted, addUnlisted ? StaysClosed(records) : null))
             {
                 if (indexedIds.Add(recovered.Id))
                 {
                     records.Add(recovered);
+                    if (folderMayHoldMore) continue; // counted together below
                     _log.LogWarning(
                         "Recovered unindexed capture {Id} from its durable sidecar",
                         recovered.Id);
@@ -292,7 +314,7 @@ public sealed partial class CaptureQueue
                 _log.LogWarning("Capture index unreadable; rebuilding from capture directories");
             }
 
-            records = RebuildFromDisk();
+            records = RebuildFromDisk(out folderRead);
         }
 
         // Drop records whose files are gone. This happens when a user clears the
@@ -313,6 +335,8 @@ public sealed partial class CaptureQueue
             return File.Exists(Path.Combine(directory, primaryFile));
         });
         var kept = new List<CaptureRecord>(records.Count);
+        var returned = new List<CaptureRecord>();
+        int missing = 0;
         for (int i = 0; i < records.Count; i++)
         {
             bool? exists = present[i].GetValue();
@@ -321,14 +345,23 @@ public sealed partial class CaptureQueue
                 _log.LogWarning(
                     "Dropped capture {Id} because its storage path escaped the captures root",
                     records[i].Id);
-                continue;
             }
 
-            if (exists.Value)
+            if (exists is true)
             {
                 kept.Add(records[i]);
+                if (folderMayHoldMore && i >= listedCount) returned.Add(records[i]);
+            }
+            else if (i < listedCount)
+            {
+                missing++;
             }
         }
+
+        if (missing > 0) KeepIndexOfMissingCaptures(text!, missing);
+        bool complete = folderRead && missing == 0;
+        _listedFolder = complete ? _paths.CapturesRoot : null;
+        _listedFolderIdentity = complete ? folderIdentity : null;
 
         records = kept
             .OrderByDescending(r => r.CreatedAt)
@@ -342,6 +375,7 @@ public sealed partial class CaptureQueue
         }
         // Copies of the records this load replaced would only hold their text alive.
         lock (_writeGate) _publicationCopies.Clear();
+        KeepReturnedCaptures(returned);
 
         RecalculateTotalBytes();
         ResumeAfterMigrationLoad();
@@ -1227,9 +1261,13 @@ public sealed partial class CaptureQueue
     /// This is why each capture carries a metadata copy. Without it, an unreadable
     /// index would mean the user's entire history becomes a folder of anonymous PNGs.
     /// </remarks>
-    private List<CaptureRecord> RebuildFromDisk(bool pendingOnly = false)
+    /// <param name="complete">False when a directory or a file could not be read.</param>
+    /// <param name="staysClosed">Metadata files that need no look; they are not opened.</param>
+    private List<CaptureRecord> RebuildFromDisk(
+        out bool complete, bool pendingOnly = false, Predicate<string>? staysClosed = null)
     {
         var recovered = new Dictionary<Guid, CaptureRecord>();
+        complete = false;
 
         if (!Directory.Exists(_paths.CapturesRoot))
         {
@@ -1265,12 +1303,18 @@ public sealed partial class CaptureQueue
             return [];
         }
 
-        foreach (string metaPath in sidecarFiles)
+        complete = true;
+        if (staysClosed is not null) sidecarFiles.RemoveAll(staysClosed);
+        // A folder that lost its whole list has every file read here, on the way to the first window.
+        ParallelOutcome<CaptureRecord?>[] read = ParallelFileScan.InspectEach(sidecarFiles, static metaPath =>
+            JsonSerializer.Deserialize<CaptureRecord>(File.ReadAllText(metaPath), SerializerOptions));
+        for (int i = 0; i < sidecarFiles.Count; i++)
         {
+            string metaPath = sidecarFiles[i];
+            MetadataReadForTest?.Invoke(metaPath);
             try
             {
-                string json = File.ReadAllText(metaPath);
-                CaptureRecord? record = JsonSerializer.Deserialize<CaptureRecord>(json, SerializerOptions);
+                CaptureRecord? record = read[i].GetValue();
                 if (record is null)
                 {
                     continue;
@@ -1303,9 +1347,11 @@ public sealed partial class CaptureQueue
             }
             catch (IOException)
             {
+                complete = false; // locked or offline now; the next start reads it again
             }
             catch (UnauthorizedAccessException)
             {
+                complete = false;
             }
         }
 

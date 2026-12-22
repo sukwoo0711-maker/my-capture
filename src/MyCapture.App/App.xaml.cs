@@ -624,6 +624,7 @@ public partial class App : Application
         };
 
         ShowLaunchPresentation(quietLaunch, openSettings);
+        if (_unavailableCapturesFolder is not null) _ = Dispatcher.BeginInvoke(new Action(ShowUnavailableCapturesFolder));
     }
 
     private void OnGlobalHotkeyPressed(object? sender, GlobalHotkeyPressedEventArgs e)
@@ -1865,13 +1866,8 @@ public partial class App : Application
             return;
         }
 
-        AppPaths paths = _services.GetRequiredService<AppPaths>();
-
         // Honour a relocated captures directory before anything reads or writes it.
-        if (!string.IsNullOrWhiteSpace(_settings.Queue.CapturesDirectoryOverride))
-        {
-            paths = paths.WithCapturesRoot(_settings.Queue.CapturesDirectoryOverride);
-        }
+        AppPaths paths = ResolveCapturePaths(_services.GetRequiredService<AppPaths>(), _settings.Queue);
 
         var queue = new CaptureQueue(
             paths,

@@ -212,11 +212,19 @@ public static class AtomicFile
     /// The recovered text, or <see langword="null"/> when neither the primary nor
     /// the backup is usable.
     /// </returns>
-    public static string? ReadAllTextWithRecovery(string path, Func<string, bool> validate)
+    public static string? ReadAllTextWithRecovery(string path, Func<string, bool> validate) =>
+        ReadAllTextWithRecovery(path, validate, out _);
+
+    /// <param name="fromBackup">
+    /// True when the text is the previous generation, which misses everything the last write added.
+    /// </param>
+    /// <inheritdoc cref="ReadAllTextWithRecovery(string, Func{string, bool})"/>
+    public static string? ReadAllTextWithRecovery(string path, Func<string, bool> validate, out bool fromBackup)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(validate);
 
+        fromBackup = false;
         foreach (string candidate in new[] { path, path + BackupSuffix })
         {
             if (!File.Exists(candidate))
@@ -250,6 +258,7 @@ public static class AtomicFile
 
             if (ok)
             {
+                fromBackup = candidate != path;
                 return text;
             }
         }

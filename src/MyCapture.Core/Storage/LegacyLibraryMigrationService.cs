@@ -167,18 +167,26 @@ public sealed class LegacyLibraryMigrationService : ILegacyLibraryMigrationServi
         Task.Run(() => Settle(targetPaths, null, SettleMode.Abandon, cancellationToken), cancellationToken);
 
     /// <summary>True while a publication journal awaits recovery; a blocked queue must not reload until then.</summary>
-    internal static bool HasPendingPublication(AppPaths paths)
+    internal static bool HasPendingPublication(AppPaths paths) =>
+        ReadJournals(paths).Any(item => item.Journal.Phase == Phases.Publishing
+            && !File.Exists(Path.Combine(item.Operation, RolledBackMarker)));
+
+    /// <summary>The folders, with a trailing separator, of imports that a start still finishes or rolls back.</summary>
+    internal static string[] UnfinishedImportFolders(AppPaths paths) =>
+        ReadJournals(paths).Where(item => item.Journal.Phase != Phases.Completed)
+            .Select(item => Path.Join(paths.CapturesRoot, ImportDirectoryPrefix + Path.GetFileName(item.Operation))
+                + Path.DirectorySeparatorChar).ToArray();
+
+    private static IEnumerable<(string Operation, Journal Journal)> ReadJournals(AppPaths paths)
     {
         string operations = OperationsRoot(paths);
-        if (!Directory.Exists(operations)) return false;
+        if (!Directory.Exists(operations)) yield break;
         foreach (string candidate in Directory.EnumerateDirectories(operations))
         {
             if (!Guid.TryParseExact(Path.GetFileName(candidate), "N", out _)) continue;
             string operation = ValidatedFilePaths.DirectoryWithinRoot(operations, candidate);
-            if (TryReadJournal(operation, out _) is { Phase: Phases.Publishing }
-                && !File.Exists(Path.Combine(operation, RolledBackMarker))) return true;
+            if (TryReadJournal(operation, out _) is { } journal) yield return (operation, journal);
         }
-        return false;
     }
 
     private static LegacyMigrationResult Completed(OperationState operation)

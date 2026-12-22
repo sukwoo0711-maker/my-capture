@@ -468,7 +468,8 @@ public sealed partial class CaptureQueue
 
     private CaptureIndexFile CreateIndexSnapshot() => new()
     {
-        Records = [.. _records], FolderState = _folderStateActivated ? CreateFolderState() : null,
+        Records = [.. _records], CapturesRoot = _listedFolder, CapturesRootIdentity = _listedFolderIdentity,
+        FolderState = _folderStateActivated ? CreateFolderState() : null,
         SavedSearches = _savedSearches.Count == 0 ? null : JsonSerializer.SerializeToElement(_savedSearches, SerializerOptions),
     };
 
@@ -503,7 +504,8 @@ public sealed partial class CaptureQueue
         }
         var index = new CaptureIndexFile
         {
-            Records = records, FolderState = folderState,
+            Records = records, CapturesRoot = _listedFolder, CapturesRootIdentity = _listedFolderIdentity,
+            FolderState = folderState,
             SavedSearches = _savedSearches.Count == 0 ? null : JsonSerializer.SerializeToElement(_savedSearches, SerializerOptions),
         };
         var indexWrite = new DetachedWrite(_paths.IndexFile, () => SerializeIndex(index));

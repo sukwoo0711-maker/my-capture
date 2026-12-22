@@ -163,6 +163,27 @@ public sealed class AppPaths
         return new AppPaths(DataRoot, capturesRoot, QuickSaveRoot, OcrModelsRoot, TranslationModelsRoot);
     }
 
+    /// <summary>
+    /// <see cref="WithCapturesRoot"/> when that folder can be opened or created now. Otherwise returns
+    /// this instance and the reason: an unplugged or offline drive must not keep the app from starting.
+    /// </summary>
+    public AppPaths WithAvailableCapturesRoot(string capturesRoot, out Exception? failure)
+    {
+        failure = null;
+        try
+        {
+            AppPaths relocated = WithCapturesRoot(capturesRoot);
+            Directory.CreateDirectory(relocated.CapturesRoot);
+            return relocated;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                                       or NotSupportedException or System.Security.SecurityException)
+        {
+            failure = ex;
+            return this;
+        }
+    }
+
     public AppPaths WithQuickSaveRoot(string quickSaveRoot)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(quickSaveRoot);
