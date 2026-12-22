@@ -134,6 +134,7 @@ internal sealed partial class SettingsWindow : Window
     {
         if (!IsVisible)
         {
+            TextScale.Refresh(this);
             ReloadDraft();
             Show();
         }

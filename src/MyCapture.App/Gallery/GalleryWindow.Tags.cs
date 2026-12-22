@@ -1,13 +1,17 @@
 using System.Windows;
+using MyCapture.App.Themes;
 using MyCapture.Core.Queue;
 
 namespace MyCapture.App.Gallery;
 
 internal sealed partial class GalleryWindow
 {
-    private void OnTagNavigationSizeChanged(object sender, SizeChangedEventArgs e)
+    private void OnTagNavigationSizeChanged(object sender, SizeChangedEventArgs e) => LimitTagSection(e.NewSize.Height);
+
+    // At least the header and a hint of two lines, which are 72 high at the normal text size.
+    private void LimitTagSection(double navigationHeight)
     {
-        if (TagSection is not null) TagSection.MaxHeight = Math.Max(72, e.NewSize.Height - 500);
+        if (TagSection is not null) TagSection.MaxHeight = Math.Max(32 + 40 * TextScale.Current, navigationHeight - 500);
     }
 
     private async void OnTagClick(object sender, RoutedEventArgs e)
