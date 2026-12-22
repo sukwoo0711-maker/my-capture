@@ -39,13 +39,7 @@ public partial class App
     }
 
     private bool CanReclaimIdleMemory() =>
-        !_shutdownRequested && !_preparingExit && !_storeInstallationPending
-        && _overlay?.IsActive != true && _recorder?.IsActive != true
-        && !_preparingAdvancedCapture && _overlay?.IsCountingDown != true && _scrollCancellation is null
-        && !_pasteToScreenInFlight && !_gitHubUploadInFlight && !_ocrMemoryBusy && !_indexingRunning
-        && _textCaptureCancellation is null
-        && _capturePersistenceTask.IsCompleted && _sourceBackfillTask.IsCompleted
-        && _pins?.IsInteractionActive != true
+        !IsBusy(HeldBackBy.IdleMemory)
         && Mouse.LeftButton != MouseButtonState.Pressed && Mouse.RightButton != MouseButtonState.Pressed
         && !Windows.Cast<Window>().Any(window => window.IsVisible && window is not PinWindow);
 

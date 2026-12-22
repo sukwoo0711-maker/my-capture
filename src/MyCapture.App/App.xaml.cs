@@ -1247,8 +1247,7 @@ public partial class App : Application
     {
         await _initialEditRecoveryTask;
         await _initialLibraryRecoveryTask;
-        if (_overlay?.IsSelecting == true || _overlay?.IsCountingDown == true || _scrollCancellation is not null
-            || _preparingAdvancedCapture || _pasteToScreenInFlight || _gitHubUploadInFlight) return false;
+        if (IsBusy(HeldBackBy.Exit)) return false;
         await _capturePersistenceTask;
         await _combinedSaves;
         // Late page/application details normally land within the readers' deadlines; never hold exit longer.
