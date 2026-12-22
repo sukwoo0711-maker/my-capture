@@ -43,10 +43,13 @@ Windows 10 버전 22H2의 32비트(x86) 호환판은 Windows 기본 OCR을 사�
 | `Ctrl+C` | 원문이 있는 핀은 원문 텍스트와 이미지, 그림 핀은 이미지 복사 |
 | `Ctrl+더블클릭` | 원문 텍스트만 복사. 이미지 핀은 이 PC에서 인식한 글자를 복사 |
 | `Ctrl+E` | 이미지 핀을 편집기로 열기. 편집기에서 `Ctrl+S`로 저장하면 같은 핀에 반영 |
+| `F2` | 글자 선택. 고른 부분만 `Ctrl+C`로 복사하고 `Esc`로 끝냄. 표 핀에서는 `Shift+Space`가 행, `Ctrl+Space`가 열 선택 |
+| `F5` | 화면에서 캡처해 띄운 핀을 같은 자리의 지금 화면으로 바꾸기. `Ctrl+Z`로 되돌리기 |
 | `Shift+더블클릭` | 작은 미리 보기로 접기·펼치기 |
-| 접힌 핀 더블클릭 | 원래 크기로 펼치기 |
+| 접힌 핀 더블클릭 | 원래 크기로 펼치기. `Alt`를 누른 채 마우스를 올리면 잠시 미리 보기 |
 | `Ctrl+휠` | 불투명도 20–100% |
 | 휠, `+`·`-` | 확대·축소 10–800%, 100%에서 한 번 정지 |
+| 가운데 클릭 | 100% 크기와 처음 불투명도로 되돌리기 |
 | 드래그 | 화면 가장자리와 다른 핀에 붙여 이동. `Shift`를 누르면 붙이기 해제 |
 | 오른쪽 클릭 | 이미지 편집, 접기·펼치기, 뒤 창 클릭 허용, 원문 텍스트 복사, 닫은 핀 다시 열기, 저장, 모두 닫기 |
 | `Esc` | 닫기 |
@@ -128,6 +131,8 @@ Hold `Space` and drag to pan the image. The default shortcuts are `V` for select
 
 Editing a pin again returns to the open editor. Saving a crop keeps the visible image area in place where possible. If the original pin closed or changed, choose **Open as new pin** to bring the saved edit back from the library.
 
+**Several captures at once.** Press `Ctrl+Shift+C`, open **More** and choose **Multiple regions** or **Continuous capture**. In the library, select two or more pictures to combine them side by side, stacked or in a grid.
+
 **Markup and redaction before you share.** Add arrows, text and step numbers in the editor, and blur or mosaic parts of the image. Press `Ctrl+Shift+R` and Auto-redact covers email addresses, card numbers, IP addresses, Korean phone and resident registration numbers, and secrets such as GitHub tokens, AWS access keys and API keys that start with `sk-`. You can move or delete each cover before you save.
 
 ### Pin controls
@@ -136,10 +141,14 @@ Editing a pin again returns to the open editor. Saving a crop keeps the visible 
 |---|---|
 | `Ctrl+C` | Copy the original text and the image on a pin that keeps its source, only the image on an image pin |
 | `Ctrl`+double-click | Copy only the original text; on an image pin, copy text recognized on this PC |
+| `Ctrl+E` | Open an image pin in the editor; saving there with `Ctrl+S` updates the same pin |
+| `F2` | Select text; `Ctrl+C` copies only the selection and `Esc` ends it. On a table pin, `Shift+Space` takes the row and `Ctrl+Space` the column |
+| `F5` | Replace a pin captured from the screen with what is there now; `Ctrl+Z` takes it back |
 | `Shift`+double-click | Collapse to a thumbnail or expand |
-| Double-click a collapsed pin | Expand to the original size |
+| Double-click a collapsed pin | Expand to the original size; hold `Alt` over it for a short preview |
 | `Ctrl`+wheel | Opacity, 20–100% |
 | Wheel, `+` / `-` | Zoom, 10–800%; stop once at 100% |
+| Middle-click | Back to 100% and the initial opacity |
 | Drag | Snap to screen edges and other pins; hold `Shift` to bypass snapping |
 | Right-click | Collapse or expand, Click through to windows behind, Copy original text, Reopen closed pin, Save, Close all |
 | `Esc` | Close |
