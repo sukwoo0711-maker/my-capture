@@ -1297,6 +1297,10 @@
                                               Width="18" Height="18"
                                               HorizontalAlignment="Center"
                                               VerticalAlignment="Center" />
+                            <!-- An item that is on says so where its icon would be. -->
+                            <themes:SymbolIcon x:Name="CheckMark" Size="16" Data="{DynamicResource Icon.Check}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Visibility="Collapsed" />
                             <ContentPresenter Grid.Column="1"
                                               Margin="8,0,22,0"
                                               ContentSource="Header"
@@ -1353,6 +1357,13 @@
                             <Setter TargetName="SubmenuArrow" Property="UIElement.Visibility" Value="Visible" />
                             <Setter TargetName="GestureText" Property="UIElement.Visibility" Value="Collapsed" />
                         </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsChecked" Value="True" />
+                                <Condition Property="Icon" Value="{x:Null}" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="CheckMark" Property="UIElement.Visibility" Value="Visible" />
+                        </MultiTrigger>
                         <MultiTrigger><MultiTrigger.Conditions><Condition Property="IsKeyboardFocusWithin" Value="True" /><Condition Property="themes:KeyboardFocusCue.IsVisible" Value="True" /></MultiTrigger.Conditions>
                             <Setter TargetName="FocusRing" Property="Opacity" Value="1" />
                         </MultiTrigger>

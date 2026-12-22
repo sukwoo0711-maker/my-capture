@@ -108,6 +108,23 @@ MyCapture는 윈도우용 무료 화면 캡처(캡쳐)·화면 고정·이미지
 8. 공유하기 전에 단계 번호와 화살표를 넣고, 이메일·토큰·카드번호를 Ctrl+Shift+R로 가린 화면입니다.
 9. 영역·창·전체 화면 캡처, 클립보드 복사, 이미지 속 글자 복사는 Windows 캡처 도구와 같습니다. 영역 녹화에는 시스템 소리도 담을 수 있습니다. 여기에 원문을 보관하는 표·코드 핀, 반투명·클릭 허용 핀, 닫은 핀 다시 열기, 스크롤 캡처가 더해집니다.
 
+### 이 버전의 새로운 기능 (7.0.0)
+
+입력 한도는 1,500자입니다. Store의 6.6.0에서 바뀐 내용을 담았습니다. 아래 항목을 Store에 입력합니다.
+
+- 캡처 저장 폴더를 바꾸거나 설정을 초기화해도 라이브러리 목록을 잃지 않습니다. 이전 버전에서 사라진 캡처도 처음 시작할 때 목록으로 돌아옵니다.
+- 녹화에 컴퓨터에서 나는 소리를 담을 수 있습니다. 기본값은 꺼짐이며 마이크는 녹음하지 않습니다.
+- 녹화 단추를 누른 순간부터 녹화하고, 앱이나 PC가 꺼져도 그때까지 녹화한 영상을 남깁니다.
+- 선택 화면에서 F3을 누르면 저장을 기다리지 않고 핀이 바로 나타납니다.
+- 방향키와 Shift만으로 캡처 영역을 지정하고, 앞서 캡처한 영역을 다시 불러옵니다.
+- 화면 아래에 고정된 막대가 있어도 스크롤 캡처를 이어 붙입니다.
+- 복사해서 띄운 핀과 다중 영역·연속 캡처에도 출처를 남깁니다. Excel에서는 캡처할 때 보이던 시트와 셀로 돌아갑니다.
+- 확대해 둔 글·코드·표 핀은 다시 시작해도 선명하고, 모두 닫은 핀은 한 번에 다시 엽니다.
+- 편집기는 긴 캡처를 폭에 맞춰 열고, 새로 쓴 글을 Esc로 마치며, 이미지를 WebP로 내보냅니다.
+- 큰 화면과 긴 캡처의 작은 글자, 빈칸이 많은 표를 더 정확하게 읽습니다.
+- 편집하지 않은 녹화는 원본 그대로 내보내고, GIF를 1280px이나 원본 크기로 만들 수 있습니다.
+- Windows의 텍스트 크기를 설정과 라이브러리에 반영하고, 한글 입력 상태에서도 한 글자 단축키가 동작합니다.
+
 ### 이 버전의 새로운 기능 (6.0.0)
 
 입력 한도는 1,500자입니다. Store의 5.5.0에서 바뀐 내용을 담았습니다. 아래 항목을 Store에 입력합니다.
@@ -294,6 +311,23 @@ Enter them in screenshot order. Each caption is 200 characters or fewer.
 7. Library search finds an error message inside an image. Window titles are searchable too.
 8. Step numbers and an arrow added before sharing, with an email address, token and card number covered by Ctrl+Shift+R.
 9. Like Snipping Tool, MyCapture captures, copies to the clipboard, extracts text and records with system audio. It adds table and code pins with original text, click-through pins and scrolling capture.
+
+### What's new in this version (7.0.0)
+
+Limit: 1,500 characters. Covers changes since the Store version, 6.6.0. Enter the lines below in the Store.
+
+- Changing the capture folder or resetting settings no longer empties the library. Captures that disappeared in an earlier version return the first time the app starts.
+- Recordings can include the sound your computer plays. It is off by default, and the microphone is never recorded.
+- Recording starts the moment you press the button, and what was recorded so far is kept if the app or PC shuts down.
+- F3 on the capture selector pins right away, without waiting for the save.
+- Set a capture region with the arrow keys and Shift alone, and bring back earlier regions.
+- Scrolling capture keeps stitching pages that have a fixed bar at the bottom.
+- Pins from copied content and multi-region or repeated captures keep their source. Excel sources return to the sheet and cells you were viewing.
+- Enlarged text, code and table pins stay sharp after a restart, and pins you closed together reopen together.
+- The editor opens long captures at full width, finishes new text with Esc, and exports WebP.
+- Small text on large screens and tables with many empty cells are read more accurately.
+- Unedited recordings export as the original file, and GIFs can be 1280 px or original size.
+- Settings and the library follow the Windows text size, and single-letter shortcuts work with a Korean keyboard layout active.
 
 ### What's new in this version (6.0.0)
 

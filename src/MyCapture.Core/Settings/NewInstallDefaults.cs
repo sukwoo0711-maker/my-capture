@@ -60,9 +60,8 @@ public static class NewInstallDefaults
     }
 
     /// <summary>
-    /// The library limits of a new installation: images never expire and the library keeps 1,000 items. A settings
-    /// file that exists but cannot be read also takes these, so a damaged file never turns on the earlier seven-day
-    /// expiry and sends captures to the Recycle Bin.
+    /// The library limits of a new installation: images never expire and the library keeps 1,000 items. Settings that
+    /// cannot be read take these too, with the highest item limit, so they never send captures to the Recycle Bin.
     /// </summary>
     /// <remarks>
     /// The 5 GiB byte value is saved only for earlier versions, which still evict by bytes after a rollback; this

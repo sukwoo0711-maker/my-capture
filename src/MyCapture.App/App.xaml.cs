@@ -1389,8 +1389,13 @@ public partial class App : Application
             e.Handled = _receiptKeyboard.Activate();
     }
 
-    internal static string LibrarySaveFailureMessage(AfterCaptureAction mode, Exception error) =>
-        UiText.Format(mode == AfterCaptureAction.Editor ? "Capture.LibrarySaveFailed" : "Capture.LibrarySaveFailedNoEditor",
+    /// <summary>
+    /// What to do about a capture the library did not take. The recovery editor opens with it whatever
+    /// the user does after a capture (<see cref="AfterCaptureBehavior"/>); one taken over an open editor
+    /// or the library leaves that work on screen and can only be taken again.
+    /// </summary>
+    internal static string LibrarySaveFailureMessage(bool opensRecoveryEditor, Exception error) =>
+        UiText.Format(opensRecoveryEditor ? "Capture.LibrarySaveFailed" : "Capture.LibrarySaveFailedNoEditor",
             MyCapture.App.Themes.ThemedDialog.RecoveryMessage(error));
 
     private async Task OnCaptureSelectionCompletedAsync(CaptureSelectionCompletedEventArgs e)

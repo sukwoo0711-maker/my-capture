@@ -257,8 +257,9 @@ public sealed class SettingsUxDefaultsTests
         Assert.False(loaded.General.IsFirstRun);
         Assert.Equal("F3", loaded.Hotkeys.PasteToScreen.ToString());
         Assert.True(loaded.General.ShowShortcutHints);
-        // The library limits are the exception: a damaged file must not start expiring captures.
-        AssertNewLibraryDefaults(loaded.Queue);
+        // The library limits are the exception: a damaged file must not send captures to the Recycle Bin.
+        Assert.Equal(MyCapture.Core.Queue.CaptureRetention.NeverHours, loaded.Queue.ImageRetentionHours);
+        Assert.Equal(SettingsRanges.MaxItems.Max, loaded.Queue.MaxItems);
     }
 
     [Fact]

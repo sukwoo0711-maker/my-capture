@@ -432,17 +432,7 @@ public sealed class RecordingCrashRecoveryTests : IDisposable
     /// <summary>Reads the file while the encoder writes it, once at least one part of it is there.</summary>
     private static byte[] Snapshot(string path)
     {
-        byte[] bytes = [];
-        // The encoder works on its own threads; wait until it has caught up with the frames.
-        Assert.True(SpinWait.SpinUntil(() =>
-        {
-            int before = bytes.Length;
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            bytes = new byte[file.Length];
-            file.ReadExactly(bytes);
-            Thread.Sleep(200);
-            return bytes.Length > 1000 && bytes.Length == before;
-        }, TimeSpan.FromSeconds(20)), "The encoder wrote nothing.");
+        byte[] bytes = RecordingInterruptedAudioTests.Snapshot(path);
         Assert.DoesNotContain("moov", TopLevelBoxes(bytes).SkipWhile(type => type != "mdat"));
         return bytes;
     }

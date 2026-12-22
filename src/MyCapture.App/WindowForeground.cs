@@ -82,7 +82,8 @@ internal static class WindowForeground
     /// Shows <paramref name="dialog"/> and keeps only its owner from taking input until it closes.
     /// <see cref="Window.ShowDialog"/> keeps every window of the thread from it, the pins among
     /// them, which is too much for a dialog that works for minutes and for an editor. An owner of
-    /// several takes input again when the last one closes.
+    /// several takes input again when the last one closes. A dialog that may refuse to close decides
+    /// that in its own OnClosing or in a Closing handler added before this call.
     /// </summary>
     internal static void ShowOverOwner(Window dialog)
     {

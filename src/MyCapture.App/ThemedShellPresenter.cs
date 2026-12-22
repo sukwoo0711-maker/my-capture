@@ -488,17 +488,7 @@ internal sealed class ThemedShellPresenter(Func<bool> suppressNotification, Func
             item.MinHeight = 36;
             item.InputGestureText = entry.Gesture;
             item.IsEnabled = entry.IsEnabled;
-            if (entry.IsChecked is { } isChecked)
-            {
-                (item.IsCheckable, item.IsChecked) = (true, isChecked);
-                // The shared menu template draws no check mark; the icon column carries it.
-                if (isChecked)
-                {
-                    var check = new SymbolIcon { Size = SymbolIcon.InlineSize, Fill = Brushes.Transparent };
-                    check.SetResourceReference(SymbolIcon.DataProperty, "Icon.Check");
-                    item.Icon = check;
-                }
-            }
+            if (entry.IsChecked is { } isChecked) (item.IsCheckable, item.IsChecked) = (true, isChecked);
             if (entry.IsMuted) item.SetResourceReference(Control.ForegroundProperty, "Text.Secondary");
             if (entry.ItemStatus.Length > 0) AutomationProperties.SetItemStatus(item, entry.ItemStatus);
             if (entry.Thumbnail is { } thumbnail)

@@ -115,6 +115,47 @@ public sealed partial class SettingsThemePreviewTests
         });
 
     [Fact]
+    public Task TheLowestLibraryGivesTheRoomOfItsHintsToTheDates() =>
+        RunIsolated(nameof(TheLowestLibraryGivesTheRoomOfItsHintsToTheDates), () =>
+        {
+            Application application = CreateLibraryApplication();
+            FluidMotion.AnimationsEnabledOverrideForTest = false;
+            try
+            {
+                foreach (string name in new[] { "ko-KR", "en-US" })
+                {
+                    using var language = UiText.UseLanguage(name);
+                    TextScale.ReaderForTest = () => 100;
+                    LibraryUxFixture library = CreateLibraryUxFixture("mc-library-lowest-");
+                    using var tracking = new WindowTrackSizeScope(library.Window, new Size(1320, 800));
+                    try
+                    {
+                        library.Window.Show();
+                        var rail = (FrameworkElement)library.Window.FindName("GalleryFilterRail");
+                        var surface = (FrameworkElement)library.Window.FindName("LibraryNavigationSurface");
+                        var searchHint = (TextBlock)library.Window.FindName("SavedSearchEmptyHint");
+                        foreach ((double height, bool hints) in new[] { (760d, true), (library.Window.MinHeight, false), (760d, true) })
+                        {
+                            (library.Window.Width, library.Window.Height) = (1280, height);
+                            SettleGalleryLayout(library.Window);
+                            WaitForAestheticCards(library.Window, 1);
+                            Assert.Equal((hints, hints), (library.Window.TagEmptyHint.IsVisible, searchHint.IsVisible));
+                            Assert.True(rail.ActualHeight <= surface.ActualHeight - rail.Margin.Top + 1,
+                                $"{name}, {height}: the column needs {rail.ActualHeight} of {surface.ActualHeight - rail.Margin.Top}.");
+                        }
+                    }
+                    finally { library.Window.CloseForExit(); }
+                }
+            }
+            finally
+            {
+                TextScale.ReaderForTest = null;
+                FluidMotion.AnimationsEnabledOverrideForTest = null;
+                application.Shutdown();
+            }
+        });
+
+    [Fact]
     public Task LargerWindowsTextFitsTheSettingsTheLibraryAndTheHelp() =>
         RunIsolated(nameof(LargerWindowsTextFitsTheSettingsTheLibraryAndTheHelp), () =>
         {

@@ -46,6 +46,39 @@ public sealed partial class CaptureFlowPolishTests
         }
     });
 
+    [Theory]
+    [InlineData(AppTheme.Daylight)]
+    [InlineData(AppTheme.HighContrast)]
+    public void AMenuItemThatIsOnShowsACheckMark(AppTheme theme) => StaTestHost.Run(() =>
+    {
+        ResourceDictionary resources = SystemHighContrastThemeTests.LoadTheme();
+        ThemeService.ApplyResources(theme, resources, systemHighContrast: false);
+        var menu = new ContextMenu { Resources = resources };
+        var toggle = new MenuItem { Header = "자세한 타임라인", IsCheckable = true };
+        var withIcon = new MenuItem { Header = "텍스트 선택", IsCheckable = true, IsChecked = true, Icon = SymbolIcon.FromResource("Icon.Copy") };
+        menu.Items.Add(toggle);
+        menu.Items.Add(withIcon);
+        LayOut(menu);
+
+        Assert.False(ShowsCheckMark(toggle));
+        toggle.IsChecked = true;
+        Assert.True(ShowsCheckMark(toggle));
+        var mark = (SymbolIcon)toggle.Template.FindName("CheckMark", toggle);
+        Assert.Same(menu.FindResource("Icon.Check"), mark.Data);
+        Assert.True(SameColor(mark.Foreground, (Brush)menu.FindResource("Text.Primary")));
+        toggle.IsChecked = false;
+        Assert.False(ShowsCheckMark(toggle));
+        // Its own icon keeps the column.
+        Assert.False(ShowsCheckMark(withIcon));
+    });
+
+    /// <summary>Whether the shared menu item style draws its check mark for <paramref name="item"/>.</summary>
+    internal static bool ShowsCheckMark(MenuItem item)
+    {
+        item.ApplyTemplate();
+        return Assert.IsType<SymbolIcon>(item.Template.FindName("CheckMark", item)).Visibility == Visibility.Visible;
+    }
+
     [Fact]
     public Task SubmenuShadowEndsInsideItsPopupBand() => SettingsThemePreviewTests.RunIsolated(
         nameof(SubmenuShadowEndsInsideItsPopupBand), () => WithTheme(() =>

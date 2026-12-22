@@ -29,11 +29,13 @@ internal sealed partial class GalleryWindow
             _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => { FitContentToolbar(); FitNavigationHints(); });
         });
         LibraryNavigationSurface.SizeChanged += (_, _) => FitNavigationHints();
+        // The column grows with its tags and saved searches, not only with the text.
+        GalleryFilterRail.SizeChanged += (_, _) => FitNavigationHints();
     }
 
     /// <summary>
-    /// Larger text puts the hints of the empty tag and search sections on two lines each. A window too low for that hides
-    /// them, because the column would push its dates out at the bottom.
+    /// The hints of the empty tag and search sections give way in a window too low for them: the column would push its
+    /// dates out at the bottom.
     /// </summary>
     private void FitNavigationHints()
     {
@@ -44,7 +46,7 @@ internal sealed partial class GalleryWindow
         {
             if (room >= _navigationHintRoom) ShowNavigationHints(true);
         }
-        else if (TextScale.Current > 1 && overflows)
+        else if (overflows)
         {
             _navigationHintRoom = GalleryFilterRail.ActualHeight;
             ShowNavigationHints(false);

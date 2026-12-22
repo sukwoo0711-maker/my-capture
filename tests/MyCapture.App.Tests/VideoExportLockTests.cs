@@ -135,11 +135,11 @@ public sealed class VideoExportLockTests
         try
         {
             Window first = OffScreen(owner), second = OffScreen(owner);
+            bool stay = true;
+            first.Closing += (_, e) => e.Cancel = stay;
             Task firstClosed = WindowForeground.ShowOverOwnerAsync(first), secondClosed = WindowForeground.ShowOverOwnerAsync(second);
             Assert.False(WindowForeground.IsEnabled(owner));
 
-            bool stay = true;
-            first.Closing += (_, e) => e.Cancel = stay;
             first.Close();
             Assert.True(first.IsVisible && !firstClosed.IsCompleted);
             second.Close();

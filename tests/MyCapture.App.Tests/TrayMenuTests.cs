@@ -131,10 +131,11 @@ public sealed class TrayMenuTests
         using var presenter = new ThemedShellPresenter(() => false);
         foreach (bool paused in new[] { false, true })
         {
-            ContextMenu menu = presenter.CreateMenu(TrayMenuLayout.Build(commands, new HotkeySettings(), new TrayMenuState(HotkeysPaused: paused)));
+            ContextMenu menu = presenter.CreateMenu(TrayMenuLayout.Build(commands, new HotkeySettings(),
+                new TrayMenuState(HotkeysPaused: paused)), SystemHighContrastThemeTests.LoadTheme());
             MenuItem item = menu.Items.OfType<MenuItem>().Single(entry => (string)entry.Header == label);
             Assert.Equal(settings, ((MenuItem)menu.Items[menu.Items.IndexOf(item) - 1]).Header);
-            Assert.Equal((true, paused, paused), (item.IsCheckable, item.IsChecked, item.Icon is SymbolIcon));
+            Assert.Equal((true, paused, paused), (item.IsCheckable, item.IsChecked, CaptureFlowPolishTests.ShowsCheckMark(item)));
             Assert.All(menu.Items.OfType<MenuItem>().Where(entry => entry != item), entry => Assert.False(entry.IsCheckable));
             item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         }

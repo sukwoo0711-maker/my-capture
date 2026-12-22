@@ -156,7 +156,6 @@ internal sealed class CaptureModeBar : Border
     // A wide frame with two opposite corner brackets: the picture of an aspect ratio.
     private static readonly Geometry RatioIcon = Geometry.Parse(
         "M2.75,5.5 L17.25,5.5 L17.25,14.5 L2.75,14.5 Z M6.5,11.25 L6.5,8.5 L9.25,8.5 M13.5,8.75 L13.5,11.5 L10.75,11.5");
-    private static readonly Geometry CheckIcon = Geometry.Parse("M3.75,10.25 L8.15,14.65 L16.25,5.35");
 
     private readonly RadioButton _capture;
     private readonly RadioButton _window;
@@ -591,7 +590,6 @@ internal sealed class CaptureModeBar : Border
             {
                 Header = scrollName, MinHeight = 36, IsCheckable = true, IsChecked = _mode == CaptureSelectorMode.Scroll,
             };
-            if (scroll.IsChecked) scroll.Icon = CheckGlyph();
             AutomationProperties.SetName(scroll, scrollName);
             scroll.Click += (_, _) =>
             {
@@ -631,7 +629,6 @@ internal sealed class CaptureModeBar : Border
         {
             string header = DelayName(seconds);
             var item = new MenuItem { Header = header, MinHeight = 36, IsCheckable = true, IsChecked = seconds == _delayChoice };
-            if (item.IsChecked) item.Icon = CheckGlyph();
             AutomationProperties.SetName(item, header);
             int picked = seconds;
             item.Click += (_, _) =>
@@ -655,7 +652,6 @@ internal sealed class CaptureModeBar : Border
         {
             string header = RatioName(choice);
             var item = new MenuItem { Header = header, MinHeight = 36, IsCheckable = true, IsChecked = choice == _ratioChoice };
-            if (item.IsChecked) item.Icon = CheckGlyph();
             AutomationProperties.SetName(item, header);
             SelectionRatio picked = choice;
             item.Click += (_, _) =>
@@ -682,14 +678,6 @@ internal sealed class CaptureModeBar : Border
         }
 
         return menu;
-    }
-
-    private static SymbolIcon CheckGlyph()
-    {
-        SymbolIcon icon = SymbolIcon.Create(CheckIcon, SymbolIcon.InlineSize);
-        icon.VerticalAlignment = VerticalAlignment.Center;
-        icon.SetResourceReference(SymbolIcon.StrokeProperty, "Text.Primary");
-        return icon;
     }
 
     private void OpenRatioMenu()

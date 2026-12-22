@@ -422,8 +422,8 @@ public abstract class CaptureRatioContractTests
             Assert.Equal(changed, view.ToastMessageForTest);
             MenuItem[] again = bar.CreateRatioMenu().Items.OfType<MenuItem>().ToArray();
             Assert.Equal([false, true, false, false, false], again.Take(5).Select(item => item.IsChecked));
-            Assert.IsType<SymbolIcon>(again[1].Icon);
-            Assert.Null(again[0].Icon);
+            // The menu's own style draws the check mark; an icon would take its place.
+            Assert.All(again, item => Assert.Null(item.Icon));
 
             // A fixed size does not lock a ratio, so the same item stays checked.
             again[6].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));

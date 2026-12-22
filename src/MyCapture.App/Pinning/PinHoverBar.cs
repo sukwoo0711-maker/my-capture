@@ -356,7 +356,6 @@ internal sealed class PinHoverBar : Window
         {
             string header = $"{choice * 100:0}%";
             var item = new MenuItem { Header = header, MinHeight = 34, IsCheckable = true, StaysOpenOnClick = true, IsChecked = Math.Abs(choice - ReadOpacity()) < 0.05 };
-            if (item.IsChecked) item.Icon = Glyph(SymbolGeometry("Icon.Check"), 16);
             AutomationProperties.SetName(item, header);
             double opacity = choice;
             item.Click += (_, _) =>

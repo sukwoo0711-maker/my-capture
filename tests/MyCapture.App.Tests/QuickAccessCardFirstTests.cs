@@ -507,7 +507,8 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
         Assert.True(card.IsOpen);
         Assert.True(card.HasCaptureFailed);
         Assert.Equal((UiText.Get("Text_4033027EAEDB"), FeedbackKind.ActionRequired, true, false), card.StatusForTest);
-        Assert.Equal((App.LibrarySaveFailureMessage(AfterCaptureAction.QuickAccess, failure), true), card.DetailForTest);
+        // The recovery editor opens with the capture, so the card points to its Save.
+        Assert.Equal((App.LibrarySaveFailureMessage(opensRecoveryEditor: true, failure), true), card.DetailForTest);
         Assert.All(card.CaptureActionControlsForTest, button => Assert.False(button.IsEnabled));
         Assert.Empty(shell.Notices);
         // The capture is kept for the recovery editor, as before; nothing counts as a success.
@@ -535,7 +536,7 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
         Assert.Null(shell.Card);
         (string title, string message) = Assert.Single(shell.Notices);
         Assert.Equal(UiText.Get("Text_4033027EAEDB"), title);
-        Assert.StartsWith(UiText.Get("Capture.LibrarySaveFailedNoEditor")[..10], message, StringComparison.Ordinal);
+        Assert.StartsWith(UiText.Format("Capture.LibrarySaveFailed", string.Empty).Trim(), message, StringComparison.Ordinal);
     });
 
     [Fact]

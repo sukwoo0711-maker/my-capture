@@ -80,6 +80,7 @@ public sealed class SettingsStore
             _log.LogWarning("Settings path could not be read; using defaults");
             // Do not trigger welcome-card persistence or compatibility writes to an invalid path.
             var defaults = new AppSettings { General = { IsFirstRun = false } };
+            KeepEveryCapture(defaults.Queue);
             Sanitize(defaults, warnings);
             LastLoadMigratedUnsafeHotkeys = false;
             LastLoadAssignedRestoreClosedPin = defaults.Hotkeys.RestoreClosedPin.IsAssigned;
@@ -100,10 +101,9 @@ public sealed class SettingsStore
 
             // A missing file is a new installation and starts from the new-install defaults.
             // An unreadable existing file belongs to an existing user, whose legacy defaults
-            // (and so whose global shortcuts) stay as before, except the library limits: a damaged
-            // file must not turn on the earlier seven-day expiry over captures the user was keeping.
+            // (and so whose global shortcuts) stay as before, except the library limits.
             settings = existed ? new AppSettings() : NewInstallDefaults.Create();
-            if (existed) NewInstallDefaults.ApplyLibraryRetention(settings.Queue);
+            if (existed) KeepEveryCapture(settings.Queue);
             settings.General.IsFirstRun = !existed;
         }
         else if (TryDeserialize(text, out AppSettings? parsed) && parsed is not null)
@@ -117,7 +117,7 @@ public sealed class SettingsStore
             warnings.Add(UiText.Get("Text_1E94B43DC922"));
             _log.LogWarning("Settings text passed validation but failed to deserialize; using defaults");
             settings = new AppSettings();
-            NewInstallDefaults.ApplyLibraryRetention(settings.Queue);
+            KeepEveryCapture(settings.Queue);
         }
 
         bool reopenKeyUnassigned = !settings.Hotkeys.RestoreClosedPin.IsAssigned;
@@ -142,6 +142,16 @@ public sealed class SettingsStore
         }
 
         return settings;
+    }
+
+    /// <summary>
+    /// The library limits while the user's own cannot be read: nothing expires, and the library keeps as many items as
+    /// the setting allows. Any lower number could move captures the user was keeping to the Recycle Bin.
+    /// </summary>
+    private static void KeepEveryCapture(QueueSettings queue)
+    {
+        NewInstallDefaults.ApplyLibraryRetention(queue);
+        queue.MaxItems = SettingsRanges.MaxItems.Max;
     }
 
     public void Save(AppSettings settings)

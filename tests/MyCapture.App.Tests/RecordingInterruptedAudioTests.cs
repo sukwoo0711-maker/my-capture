@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.IO;
+using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Recording;
 using MyCapture.App.Threading;
@@ -60,6 +62,8 @@ public sealed class RecordingInterruptedAudioTests : IDisposable
         string encoding = Path.Combine(_root, "encoding.mp4");
         byte[]? left = null;
         Encode(encoding, Frames, level, trailMs: 400, recording: true, beforeComplete: () => left = Snapshot(encoding));
+        // The encoder ends its fragments within a few milliseconds of each other, sometimes with the sound last.
+        EndSoundEarlier(left!, codecFrames: 12);
         File.WriteAllBytes(session.StagingOutputPath, left!);
 
         CaptureQueue queue = NewQueue();
@@ -74,7 +78,9 @@ public sealed class RecordingInterruptedAudioTests : IDisposable
         string source = library.SourcePath(recovered);
         Assert.InRange(recovered.DurationMs, Frames * 1000d / Fps - 1_000, Frames * 1000d / Fps);
         double soundEnd = Listen(source).EndMs;
-        // Later than the check for a completed recording allows, and still nearly all of it.
+        // Earlier than the check for a completed recording allows, and still nearly all of it.
+        Assert.Throws<RecordingAudioPreservationException>(() =>
+            new RecordingAudioExpectation(true, 48_000, 2).Validate(source, recovered.DurationMs));
         Assert.InRange(soundEnd, recovered.DurationMs - 1_000, recovered.DurationMs - CodecFrameMs - 1);
 
         // Every later file made from it has sound to the end again: silence where none was left.
@@ -156,7 +162,7 @@ public sealed class RecordingInterruptedAudioTests : IDisposable
     }
 
     /// <summary>Reads the file as a killed process leaves it, once the encoder has caught up.</summary>
-    private static byte[] Snapshot(string path)
+    internal static byte[] Snapshot(string path)
     {
         byte[] bytes = [];
         int unchanged = 0;
@@ -172,6 +178,40 @@ public sealed class RecordingInterruptedAudioTests : IDisposable
             return unchanged == 5;
         }, TimeSpan.FromSeconds(20)), "The encoder wrote nothing.");
         return bytes;
+    }
+
+    /// <summary>Takes the last <paramref name="codecFrames"/> of the sound out of the last whole fragment.</summary>
+    private static void EndSoundEarlier(byte[] file, uint codecFrames)
+    {
+        int last = -1;
+        for (int at = 0, moof = -1; at + 8 <= file.Length; at += checked((int)Read(at)))
+        {
+            if (Type(at) == "moof") moof = at;
+            else if (Type(at) == "mdat" && moof >= 0 && at + Read(at) <= file.Length) last = moof;
+        }
+
+        Assert.True(last >= 0, "The encoder wrote no whole fragment.");
+        int sounds = 0;
+        for (int track = last + 8; track < last + Read(last); track += (int)Read(track))
+        {
+            if (Type(track) != "traf") continue;
+            bool sound = false;
+            for (int box = track + 8; box < track + Read(track); box += (int)Read(box))
+            {
+                // A box is its size, its name, its flags and then the track number or the number of samples.
+                if (Type(box) == "tfhd") sound = Read(box + 12) == 2;
+                if (Type(box) != "trun" || !sound) continue;
+                uint samples = Read(box + 12);
+                Assert.True(samples > codecFrames, $"The last fragment has only {samples} codec frames of sound.");
+                BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(box + 12), samples - codecFrames);
+                sounds++;
+            }
+        }
+
+        Assert.Equal(1, sounds);
+
+        uint Read(int at) => BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(at));
+        string Type(int at) => Encoding.ASCII.GetString(file, at + 4, 4);
     }
 
     private static (short[] Samples, double EndMs) Listen(string path)

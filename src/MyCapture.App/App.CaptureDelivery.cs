@@ -104,8 +104,7 @@ public partial class App
     {
         _log?.LogError(error, "Could not persist the captured original");
         string title = UiText.Get("Text_4033027EAEDB");
-        string message = LibrarySaveFailureMessage(preserveEditor ? AfterCaptureAction.QuickAccess
-            : _settings?.General.AfterCapture ?? AfterCaptureAction.Editor, error);
+        string message = LibrarySaveFailureMessage(opensRecoveryEditor: !preserveEditor, error);
         try
         {
             if (first is null || !ShowQuickAccessFirstFailure(first, title, message))
