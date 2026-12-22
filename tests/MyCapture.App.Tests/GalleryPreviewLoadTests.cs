@@ -12,6 +12,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Editing;
 using MyCapture.App.Gallery;
 using MyCapture.App.Ocr;
+using MyCapture.App.Pinning;
 using MyCapture.App.Recording;
 using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
@@ -76,6 +77,90 @@ public sealed class GalleryPreviewLoadTests
                 PumpUntil(window, () => !window.IsLoadingPreviewForTest, "escape");
                 Assert.Equal(RecordAt(2).Id, fixture.Model.SingleSelectedTile!.Id);
                 Assert.Empty(window.OwnedWindows);
+            }
+            finally { application.Shutdown(); }
+        }, typeof(GalleryPreviewLoadTests));
+
+    /// <summary>
+    /// The preview's hint offers F3, but the app's global pin key takes that press before the window does. The key,
+    /// P and Ctrl+C all work on the capture in view, never on what happens to be on the clipboard.
+    /// </summary>
+    [Fact]
+    public Task GlobalPinKeyPinsTheShownCaptureWithItsSource_AndPAndCtrlCWorkInThePreview() =>
+        SettingsThemePreviewTests.RunIsolated(nameof(GlobalPinKeyPinsTheShownCaptureWithItsSource_AndPAndCtrlCWorkInThePreview), () =>
+        {
+            using var language = UiText.UseLanguage("ko-KR");
+            var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            foreach (string name in new[] { "Tokens", "Symbols", "Controls" })
+                application.Resources.MergedDictionaries.Add(new ResourceDictionary
+                    { Source = new Uri($"pack://application:,,,/MyCapture;component/Themes/{name}.xaml") });
+            application.Resources["BoolToVisibility"] = new BoolToVisibilityConverter();
+            application.Resources["PinLabel"] = new PinLabelConverter();
+            application.Resources["IsHeaderRow"] = new IsHeaderRowConverter();
+            try
+            {
+                using var fixture = new Fixture();
+                fixture.Tall.SourceWindowTitle = "사양표.xlsx - Excel";
+                fixture.Tall.SourceDocumentPath = @"C:\문서\사양표.xlsx";
+                GalleryWindow window = fixture.Window;
+                window.Show();
+                window.UpdateLayout();
+                PinWindow? pinned = null;
+                var pins = new PinManager(() => new PinSettings(), NullLogger.Instance)
+                {
+                    // The pin is only built: nothing is shown or activated.
+                    ShowPinForTest = (pin, _) => pinned = pin,
+                    ActivatePinForTest = _ => { },
+                };
+                window.FloatRequested += (_, source) => pins.PinImage(source.Image, source.Provenance, source.Link);
+                var copied = new List<BitmapSource>();
+                window.WriteCopyForTest = data => { lock (copied) copied.Add((BitmapSource)data.GetData(DataFormats.Bitmap)); };
+
+                var previewButton = (MenuItem)window.FindName("PreviewSelectedButton");
+                Request(window, fixture.Model, previewButton, fixture.Tall);
+                PumpUntil(window, () => !window.IsLoadingPreviewForTest, "open");
+                var preview = Assert.IsType<GalleryImagePreviewWindow>(Assert.Single(window.OwnedWindows.Cast<Window>()));
+
+                // The app itself, told which window is in front. Without pins of its own its clipboard branch does nothing.
+                var app = (App)RuntimeHelpers.GetUninitializedObject(typeof(App));
+                typeof(DispatcherObject).GetField("_dispatcher", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(app, Dispatcher.CurrentDispatcher);
+                FieldInfo windows = typeof(Application).GetField("_appWindowList", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                windows.SetValue(app, windows.GetValue(application));
+                nint foreground = 0;
+                app.ReadPinForeground = () => foreground;
+                void PressGlobalPinKey() => typeof(App).GetMethod("HandlePinCommand", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(app, null);
+
+                // Any other window in front keeps the clipboard pin.
+                foreground = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+                PressGlobalPinKey();
+                PumpUntil(window, () => window.OpeningPins.IsCompleted, "no pin");
+                Assert.Null(pinned);
+
+                foreground = new System.Windows.Interop.WindowInteropHelper(preview).Handle;
+                PressGlobalPinKey();
+                PumpUntil(window, () => pinned is not null, "pin of the shown capture");
+                Assert.Equal((fixture.Tall.Width, fixture.Tall.Height), (pinned!.PinnedContent.PixelWidth, pinned.PinnedContent.PixelHeight));
+                Assert.Equal(fixture.Tall.Id, pinned.PinnedContent.CaptureLink!.Value.Id);
+                Assert.Equal(MyCapture.Core.Capture.CaptureProvenance.FromRecord(fixture.Tall), pinned.Provenance);
+                Assert.Equal("사양표.xlsx - Excel · 이미지", TrayMenuLayout.OpenPinLabel(pinned.PinnedContent));
+
+                // P is the card's own pin key, in Hangul mode too.
+                pinned = null;
+                Assert.True(EditorKeysTests.Press(preview, System.Windows.Input.Key.P, ime: true));
+                PumpUntil(window, () => pinned is not null, "P");
+                Assert.Equal(fixture.Tall.Id, pinned!.PinnedContent.CaptureLink!.Value.Id);
+
+                Assert.True(window.Dispatcher.Invoke(() =>
+                    preview.HandleKey(System.Windows.Input.Key.C, System.Windows.Input.ModifierKeys.Control)));
+                PumpUntil(window, () => { lock (copied) return copied.Count == 1; }, "copy");
+                PumpUntil(window, () => preview.Title.Contains("이미지 복사됨 · 사양표.xlsx", StringComparison.Ordinal), "copy result");
+                AssertCopiedFile(copied[0], fixture.Tall);
+                preview.ShowNotice(null);
+                Assert.DoesNotContain("이미지 복사됨", preview.Title, StringComparison.Ordinal);
+                Assert.Contains("사양표.xlsx", preview.Title, StringComparison.Ordinal);
+                Assert.False(preview.HandleKey(System.Windows.Input.Key.C, System.Windows.Input.ModifierKeys.None));
+                Assert.False(preview.HandleKey(System.Windows.Input.Key.P, System.Windows.Input.ModifierKeys.Control));
+                ClosePreview(window);
             }
             finally { application.Shutdown(); }
         }, typeof(GalleryPreviewLoadTests));

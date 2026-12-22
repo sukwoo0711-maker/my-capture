@@ -14,7 +14,9 @@ internal sealed class GalleryImagePreviewWindow : Window
 {
     private readonly Canvas _viewport;
     private readonly Image _image;
+    private readonly FeedbackCountdown _noticeCountdown;
     private string _caption;
+    private string? _notice;
     private Point? _panPoint;
 
     internal GalleryImagePreviewWindow(BitmapSource bitmap, string caption, string accessibleName)
@@ -66,25 +68,54 @@ internal sealed class GalleryImagePreviewWindow : Window
         _viewport.LostMouseCapture += (_, _) => EndPan();
         PreviewKeyDown += (_, e) =>
         {
-            if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Left or Key.Right or Key.E or Key.F3
-                && PreviewCommand is { } command)
-            {
-                e.Handled = true;
-                if (!e.IsRepeat || e.Key is Key.Left or Key.Right) command(e.Key);
-            }
-            else if (HandleZoomKey(e.Key, Keyboard.Modifiers)) e.Handled = true;
-            else if (e.Key is Key.Escape or Key.Space) { e.Handled = true; Close(); }
+            // In Hangul mode a letter arrives as an IME key; nothing here takes text.
+            Key key = ShortcutInput.Resolve(e.Key, e.ImeProcessedKey, textInputFocused: false);
+            if (HandleKey(key, Keyboard.Modifiers, e.IsRepeat)) e.Handled = true;
         };
+        _noticeCountdown = new FeedbackCountdown(Dispatcher, static () => false, () => ShowNotice(null));
+        Closed += (_, _) => _noticeCountdown.Stop();
         RefreshPresentation();
     }
 
+    /// <summary>What the library does for a key pressed here: the arrows, E, F3 or P for a pin, C for a copy (Ctrl+C).</summary>
     internal Action<Key>? PreviewCommand { get; set; }
+
+    /// <summary>A key pressed in the preview; true when it was used.</summary>
+    internal bool HandleKey(Key key, ModifierKeys modifiers, bool isRepeat = false)
+    {
+        bool command = modifiers == ModifierKeys.None ? key is Key.Left or Key.Right or Key.E or Key.F3 or Key.P
+            : modifiers == ModifierKeys.Control && key == Key.C;
+        if (command && PreviewCommand is { } run)
+        {
+            if (!isRepeat || key is Key.Left or Key.Right) run(key);
+            return true;
+        }
+        if (HandleZoomKey(key, modifiers)) return true;
+        if (key is not (Key.Escape or Key.Space)) return false;
+        Close();
+        return true;
+    }
+
+    /// <summary>
+    /// Shows a command's result in the title for its usual time. The library's status line says it too, and reads it
+    /// out, but can lie behind this window.
+    /// </summary>
+    internal void ShowNotice(string? text, FeedbackKind kind = FeedbackKind.Confirmation)
+    {
+        _notice = text;
+        if (text is null) _noticeCountdown.Stop();
+        else _noticeCountdown.Start(FeedbackTiming.DisplayTime(kind));
+        RefreshPresentation();
+    }
+
     internal GalleryImagePreviewViewport ViewportModel { get; private set; }
 
     internal void ShowImage(BitmapSource bitmap, string caption, string accessibleName)
     {
         if (_viewport.IsMouseCaptured) _viewport.ReleaseMouseCapture();
         _panPoint = null;
+        // A result belongs to the image it was shown for; the title is written again below.
+        ShowNotice(null);
         _caption = caption;
         ViewportModel = new(bitmap.PixelWidth, bitmap.PixelHeight);
         _image.Source = bitmap;
@@ -161,6 +192,7 @@ internal sealed class GalleryImagePreviewWindow : Window
             Math.Round(model.Offset.X * ppd) / ppd, Math.Round(model.Offset.Y * ppd) / ppd);
         _viewport.Cursor = _panPoint is not null ? Cursors.SizeAll : model.CanPan ? Cursors.Hand : Cursors.Arrow;
         // A whole percentage, as the pin's zoom feedback shows it.
-        Title = _caption + " · " + model.Percentage.ToString("0", CultureInfo.CurrentCulture) + "%";
+        Title = (_notice is null ? string.Empty : _notice + " · ")
+            + _caption + " · " + model.Percentage.ToString("0", CultureInfo.CurrentCulture) + "%";
     }
 }

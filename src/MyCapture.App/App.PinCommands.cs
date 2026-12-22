@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Input;
 using MyCapture.App.Capture;
 using MyCapture.App.Editing;
 using MyCapture.Platform.Shell;
@@ -21,10 +22,15 @@ public partial class App
         };
     }
 
+    // The global key reaches the app before the preview's own F3, so it runs that window's command.
+    private Action? ForegroundPreviewPin() =>
+        PinCommandRouter.FindForegroundPreview(Windows.Cast<Window>(), ReadPinForeground()) is { } preview
+            ? () => preview.PreviewCommand?.Invoke(Key.F3) : null;
+
     private void HandlePinCommand() => PinCommandRouter.Execute(ForegroundImageEditorPin,
         () => _overlay?.IsSelecting == true || _recorder?.IsSelecting == true
             || Windows.OfType<CaptureOverlayWindow>().Any(window => window.IsVisible),
-        () => _overlay?.ConfirmSelectionAsPin(), HandlePasteToScreen);
+        () => _overlay?.ConfirmSelectionAsPin(), ForegroundPreviewPin, HandlePasteToScreen);
 
     private void NotifyPinFailed()
     {
