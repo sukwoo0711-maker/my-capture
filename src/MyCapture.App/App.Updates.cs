@@ -8,6 +8,7 @@ using MyCapture.App.Store;
 using MyCapture.App.Updates;
 using MyCapture.Core.Platform;
 using MyCapture.Core.Settings;
+using MyCapture.Platform.Shell;
 
 namespace MyCapture.App;
 
@@ -22,6 +23,7 @@ public partial class App
         if (_settings is null || _log is null) return;
         UpdateChannel channel = UpdateChannelResolver.Resolve(AppPackage.IsPackaged, AppContext.BaseDirectory);
         if (channel == UpdateChannel.None) return;
+        RequestRestartAfterUpdate(channel, _log);
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MyCapture", "Updates");
         // Finish cleanup before the first download can create a new session in this process.
         Task cleanup = Task.Run(() =>
@@ -45,6 +47,16 @@ public partial class App
             RefreshUpdateNotice();
         };
         _updateTimer.Start();
+    }
+
+    /// <summary>
+    /// Only the Store build asks Windows to bring it back, in the tray. The GitHub installer starts the app
+    /// again itself, so asking there as well would start it twice.
+    /// </summary>
+    internal static void RequestRestartAfterUpdate(UpdateChannel channel, ILogger log)
+    {
+        if (channel == UpdateChannel.Store && !PackageUpdateRestart.Request(StartupRegistrationService.BackgroundSwitch))
+            log.LogWarning("Windows refused the restart request; the app stays closed after a Store update");
     }
 
     private void ExitAfterUpdateHandoff()
