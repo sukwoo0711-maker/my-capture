@@ -505,7 +505,7 @@
     <comment>src\MyCapture.App\Recording\VideoLayerResourceBudget.cs</comment>
   </data>
   <data name="Text_2D7399F90B4F" xml:space="preserve">
-    <value>쉼표로 구분해 우선순위대로 입력합니다. 예: ko-KR, en-US.</value>
+    <value>첫 번째 언어를 우선하고 두 번째 언어로 보완합니다. Windows 언어 설정에서 언어를 추가한 뒤 MyCapture를 다시 시작하면 목록에 표시됩니다.</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_2D8B0244F4F4" xml:space="preserve">
@@ -1338,6 +1338,8 @@
     <value>파일명 패턴</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
+  <data name="Settings_FileNamePreview" xml:space="preserve"><value>결과: {0}</value></data>
+  <data name="Settings_FileNamePreviewTitle" xml:space="preserve"><value>창 제목</value></data>
   <data name="Text_7245B7D87A08" xml:space="preserve">
     <value>다시 인식</value>
     <comment>src\MyCapture.App\Ocr\OcrResultWindow.cs</comment>
@@ -1997,7 +1999,7 @@
     <comment>src\MyCapture.App\Gallery\GalleryWindow.xaml.cs</comment>
   </data>
   <data name="Text_AE6C1447BA99" xml:space="preserve">
-    <value>지원 값: 10, 15, 24, 30, 60. 기본값은 30fps입니다.</value>
+    <value>기본값은 30fps입니다.</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_AE94EC51B2C2" xml:space="preserve">
@@ -2956,7 +2958,7 @@
   <data name="SettingsRange_Mosaic" xml:space="preserve"><value>2–128 px</value></data>
   <data name="SettingsRange_Percent" xml:space="preserve"><value>0–100%</value></data>
   <data name="SettingsRange_Blur" xml:space="preserve"><value>2–64 px</value></data>
-  <data name="SettingsRange_InitialOpacity" xml:space="preserve"><value>0.2–1.0 (1은 불투명)</value></data>
+  <data name="SettingsRange_InitialOpacity" xml:space="preserve"><value>20–100%</value></data>
   <data name="SettingsRange_ClosedPins" xml:space="preserve"><value>0–100개</value></data>
   <data name="SettingsRange_ZoomStep" xml:space="preserve"><value>0.02–0.5</value></data>
   <data name="Settings_ZoomStepNote" xml:space="preserve"><value>마우스 휠 한 칸에 바뀌는 배율입니다.</value></data>
@@ -4276,6 +4278,9 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="SettingsUx_PinCopyHint" xml:space="preserve"><value>Ctrl+C는 원문이 있는 핀(텍스트·표·코드)에서는 원문 텍스트와 이미지를 함께, 이미지 핀에서는 이미지만 복사합니다. Ctrl+더블클릭은 원문 텍스트만 복사하고, 원문이 없는 이미지는 이 PC에서 인식한 텍스트를 복사합니다.</value></data>
   <data name="SettingsUx_OcrHeading" xml:space="preserve"><value>텍스트 인식</value></data>
   <data name="SettingsUx_OcrLanguages" xml:space="preserve"><value>인식 언어</value></data>
+  <data name="Settings_SecondLanguage" xml:space="preserve"><value>두 번째 인식 언어</value></data>
+  <data name="Settings_SecondLanguageNone" xml:space="preserve"><value>없음</value></data>
+  <data name="Settings_LanguageNotInstalled" xml:space="preserve"><value>{0}(설치 안 됨)</value></data>
   <data name="SettingsUx_OcrQualityHint" xml:space="preserve"><value>빠름과 보통은 Windows 기본 인식 기능을 사용합니다. 정확은 작고 흐린 글자와 코드를 더 잘 읽습니다. Windows 인식 결과와 줄별로 비교합니다. 처음 사용할 때 약 {0} MB를 내려받습니다.</value></data>
   <data name="SettingsUx_OcrFast" xml:space="preserve"><value>빠름</value></data>
   <data name="SettingsUx_OcrBalanced" xml:space="preserve"><value>보통</value></data>

@@ -9,8 +9,11 @@ namespace MyCapture.App.Settings;
 
 internal sealed partial class SettingsWindow
 {
+    // An opacity is edited and saved in percent. Its stored value changes with every digit typed, so it is
+    // left to the draft: 35 must not be saved as 3 on the way.
     private static readonly PropertyInfo[] EditableProperties = typeof(SettingsDraft).GetProperties()
-        .Where(property => property.SetMethod?.IsPublic == true && property.GetIndexParameters().Length == 0).ToArray();
+        .Where(property => property.SetMethod?.IsPublic == true && property.GetIndexParameters().Length == 0
+            && property.Name is not (nameof(SettingsDraft.HighlighterAlpha) or nameof(SettingsDraft.InitialOpacity))).ToArray();
     private static readonly TimeSpan TextSaveDelay = TimeSpan.FromMilliseconds(400);
     private static readonly TimeSpan SavedNoticeDelay = TimeSpan.FromSeconds(2);
     private readonly HashSet<string> _pendingText = [];
@@ -43,6 +46,7 @@ internal sealed partial class SettingsWindow
             _acceptedValues[nameof(SettingsDraft.OcrQuality)] = _draft.OcrQuality;
         }
         finally { _draft.PropertyChanged += OnDraftPropertyChanged; }
+        RefreshRecognitionLanguages();
     }
 
     private void ScheduleSave(string? propertyName)
@@ -60,8 +64,8 @@ internal sealed partial class SettingsWindow
         // Even toggles and choices must therefore wait until the dispatcher regains control.
         bool isText = property?.PropertyType == typeof(string) && propertyName is not
             (nameof(SettingsDraft.Theme) or nameof(SettingsDraft.AccentColor) or nameof(SettingsDraft.Language)
-            or nameof(SettingsDraft.OcrQuality) or nameof(SettingsDraft.RecordingCaptureMode)
-            or nameof(SettingsDraft.CaptureGuideColorMode));
+            or nameof(SettingsDraft.OcrQuality) or nameof(SettingsDraft.RecordingCaptureMode) or nameof(SettingsDraft.RecordingFrameRate)
+            or nameof(SettingsDraft.PreferredLanguages) or nameof(SettingsDraft.CaptureGuideColorMode));
         if (isText)
         {
             _pendingText.Add(propertyName!);

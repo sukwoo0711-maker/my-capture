@@ -89,11 +89,14 @@ internal sealed partial class SettingsWindow : Window
         IsInFront = () => IsActive;
 
         _loadedRetentionHours = _draft.ImageRetentionHours;
+        _loadedLanguages = _draft.PreferredLanguages;
         RefreshErrorSummary();
         SyncGitHubTokenBox();
         RefreshRetention();
+        RefreshRecognitionLanguages();
         SyncFontFamilyBox();
         RefreshCaptureFolderNote();
+        RefreshFileNamePreview();
         RefreshCommandState();
     }
 
@@ -201,11 +204,14 @@ internal sealed partial class SettingsWindow : Window
         ThemeService.ApplyFromSettings(_draft.Theme, _draft.CaptureGuideColorSetting, _draft.AccentColor);
         SetStatusMessage(string.Empty);
         _loadedRetentionHours = _draft.ImageRetentionHours;
+        _loadedLanguages = _draft.PreferredLanguages;
         RefreshErrorSummary();
         SyncGitHubTokenBox();
         RefreshRetention();
+        RefreshRecognitionLanguages();
         SyncFontFamilyBox();
         RefreshCaptureFolderNote();
+        RefreshFileNamePreview();
         RefreshCommandState();
     }
 
@@ -224,6 +230,7 @@ internal sealed partial class SettingsWindow : Window
     private void OnDraftErrorsChanged(object? sender, DataErrorsChangedEventArgs e)
     {
         RefreshErrorSummary();
+        if (e.PropertyName == nameof(SettingsDraft.FileNamePattern)) RefreshFileNamePreview();
         RevealSettingError(e.PropertyName);
     }
 
@@ -236,8 +243,10 @@ internal sealed partial class SettingsWindow : Window
             ThemeService.ApplyFromSettings(_draft.Theme, _draft.CaptureGuideColorSetting, _draft.AccentColor);
         if (all || e.PropertyName == nameof(SettingsDraft.GitHubToken)) SyncGitHubTokenBox();
         if (all || e.PropertyName == nameof(SettingsDraft.ImageRetentionHours)) RefreshRetention();
+        if (all || e.PropertyName is nameof(SettingsDraft.PreferredLanguages) or nameof(SettingsDraft.OcrQuality)) RefreshRecognitionLanguages();
         if (all || e.PropertyName == nameof(SettingsDraft.FontFamily)) SyncFontFamilyBox();
         if (all || e.PropertyName == nameof(SettingsDraft.CapturesDirectoryOverride)) RefreshCaptureFolderNote();
+        if (all || e.PropertyName == nameof(SettingsDraft.FileNamePattern)) RefreshFileNamePreview();
         RefreshCommandState();
         ScheduleSave(e.PropertyName);
     }

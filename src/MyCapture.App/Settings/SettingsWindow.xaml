@@ -144,6 +144,19 @@
             <Setter Property="HorizontalAlignment" Value="Left" />
         </Style>
 
+        <!-- A percentage beside its number box: both edit the same value, and the row's hint gives
+             the range. It takes the width that is left, up to a comfortable length. -->
+        <settings:PercentTextConverter x:Key="Settings.PercentText" />
+        <Style x:Key="Settings.PercentSlider" TargetType="Slider" BasedOn="{StaticResource {x:Type Slider}}">
+            <Setter Property="Margin" Value="12,0,0,0" />
+            <Setter Property="Maximum" Value="100" />
+            <Setter Property="SmallChange" Value="1" />
+            <Setter Property="LargeChange" Value="10" />
+            <Setter Property="TickFrequency" Value="1" />
+            <Setter Property="IsSnapToTickEnabled" Value="True" />
+            <Setter Property="IsMoveToPointEnabled" Value="True" />
+        </Style>
+
         <!-- Body-size text between inputs on one line ("Width", "×", "px"); dims with them. -->
         <Style x:Key="Settings.InlineText" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
@@ -593,10 +606,18 @@
             <Setter Property="Padding" Value="14,11" />
         </Style>
 
-        <!-- Browse buttons use the compact tier beside the vertically centred folder input. -->
-        <Style x:Key="Settings.BrowseButton" TargetType="Button" BasedOn="{StaticResource Button.Compact}">
-            <Setter Property="MinWidth" Value="76" />
+        <!-- The folder commands sit on a line of their own below the path, as large as any other command. The
+             note around them shows any plain text as a description, so their names bring their own template. -->
+        <Style x:Key="Settings.BrowseButton" TargetType="Button" BasedOn="{StaticResource Button.Secondary}">
+            <Setter Property="MinWidth" Value="96" />
             <Setter Property="Margin" Value="8,0,0,0" />
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" />
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
         <Style x:Key="About.Section" TargetType="StackPanel">
@@ -813,9 +834,14 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="4,12,12,4">
                     <StackPanel Grid.IsSharedSizeScope="True">
                         <settings:SettingsField Header="{loc:Text Text_9C49B0923292}" Note="{loc:Text Text_AE6C1447BA99}">
-                            <TextBox Style="{StaticResource Settings.NumberBox}"
-                                     AutomationProperties.Name="{loc:Text Text_BC1D92BC8EFA}"
-                                     Text="{Binding RecordingFrameRate, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
+                            <ComboBox x:Name="RecordingFrameRateSelector" SelectedValue="{Binding RecordingFrameRate}" SelectedValuePath="Tag"
+                                      AutomationProperties.Name="{loc:Text Text_BC1D92BC8EFA}" MinWidth="160" HorizontalAlignment="Left">
+                                <ComboBoxItem Tag="10" Content="10" />
+                                <ComboBoxItem Tag="15" Content="15" />
+                                <ComboBoxItem Tag="24" Content="24" />
+                                <ComboBoxItem Tag="30" Content="30" />
+                                <ComboBoxItem Tag="60" Content="60" />
+                            </ComboBox>
                         </settings:SettingsField>
 
                         <CheckBox Style="{StaticResource Settings.CheckBox}"
@@ -1029,9 +1055,18 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <settings:SettingsField Grid.Column="0" Header="{loc:Text Settings_HighlighterOpacity}" Hint="{loc:Text SettingsRange_Percent}">
-                                <TextBox x:Name="HighlighterOpacityBox" Style="{StaticResource Settings.NumberBox}"
-                                         AutomationProperties.Name="{loc:Text Settings_HighlighterOpacity}"
-                                         Text="{Binding HighlighterOpacityPercent, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" MaxWidth="212" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="HighlighterOpacityBox" Style="{StaticResource Settings.NumberBox}"
+                                             AutomationProperties.Name="{loc:Text Settings_HighlighterOpacity}"
+                                             Text="{Binding HighlighterOpacityPercent, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
+                                    <Slider x:Name="HighlighterOpacitySlider" Grid.Column="1" Style="{StaticResource Settings.PercentSlider}"
+                                            AutomationProperties.Name="{loc:Text Settings_HighlighterOpacity}"
+                                            Value="{Binding HighlighterOpacityPercent, Converter={StaticResource Settings.PercentText}}" />
+                                </Grid>
                             </settings:SettingsField>
                             <Button VerticalAlignment="Top" Margin="12,0,0,12" Grid.Column="1" Tag="G07" Content="{loc:Text SettingsStructure_Guide}"
                             AutomationProperties.Name="{loc:Text SettingsStructure_Guide}"
@@ -1091,9 +1126,18 @@
 
                         <settings:SettingsField Margin="0,6,0,12"
                                                 Header="{loc:Text Text_9165ADFF8EF8}" Hint="{loc:Text SettingsRange_InitialOpacity}">
-                            <TextBox Style="{StaticResource Settings.NumberBox}"
-                                     AutomationProperties.Name="{loc:Text Text_9165ADFF8EF8}"
-                                     Text="{Binding InitialOpacity, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" MaxWidth="212" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="InitialOpacityBox" Style="{StaticResource Settings.NumberBox}"
+                                         AutomationProperties.Name="{loc:Text Text_9165ADFF8EF8}"
+                                         Text="{Binding InitialOpacityPercent, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
+                                <Slider x:Name="InitialOpacitySlider" Grid.Column="1" Style="{StaticResource Settings.PercentSlider}" Minimum="20"
+                                        AutomationProperties.Name="{loc:Text Text_9165ADFF8EF8}"
+                                        Value="{Binding InitialOpacityPercent, Converter={StaticResource Settings.PercentText}}" />
+                            </Grid>
                         </settings:SettingsField>
 
                         <Expander x:Name="PinHistoryExpander" Style="{StaticResource Settings.Expander}" Margin="0,12,0,0"
@@ -1163,9 +1207,16 @@
                         </settings:SettingsField>
 
                         <settings:SettingsField Header="{loc:Text SettingsUx_OcrLanguages}" Note="{loc:Text Text_2D7399F90B4F}">
-                            <TextBox Style="{StaticResource Settings.TextBox}"
-                                     AutomationProperties.Name="{loc:Text SettingsUx_OcrLanguages}"
-                                     Text="{Binding PreferredLanguages, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
+                            <WrapPanel Margin="0,0,0,-8">
+                                <ComboBox x:Name="RecognitionLanguageBox" MinWidth="144" Margin="0,0,8,8"
+                                          DisplayMemberPath="Name" SelectedValuePath="Tag"
+                                          AutomationProperties.Name="{loc:Text SettingsUx_OcrLanguages}"
+                                          SelectionChanged="OnRecognitionLanguageChanged" />
+                                <ComboBox x:Name="SecondRecognitionLanguageBox" MinWidth="144" Margin="0,0,0,8"
+                                          DisplayMemberPath="Name" SelectedValuePath="Tag"
+                                          AutomationProperties.Name="{loc:Text Settings_SecondLanguage}"
+                                          SelectionChanged="OnRecognitionLanguageChanged" />
+                            </WrapPanel>
                         </settings:SettingsField>
 
                         <CheckBox Style="{StaticResource Settings.CheckBox}"
@@ -1239,7 +1290,14 @@
                             Style="{StaticResource Settings.GuideButton}" Click="OnSettingsGuide" />
                         </Grid>
 
-                        <settings:SettingsField Header="{loc:Text Text_72147902C22E}" Note="{loc:Text Text_3185888F798A}">
+                        <settings:SettingsField Header="{loc:Text Text_72147902C22E}">
+                            <settings:SettingsField.Note>
+                                <StackPanel>
+                                    <TextBlock x:Name="FileNamePreview" Style="{StaticResource Settings.Description}" Margin="0,0,0,2"
+                                               Foreground="{DynamicResource Text.Primary}" />
+                                    <TextBlock Style="{StaticResource Settings.Description}" Margin="0" Text="{loc:Text Text_3185888F798A}" />
+                                </StackPanel>
+                            </settings:SettingsField.Note>
                             <TextBox Style="{StaticResource Settings.TextBox}"
                                      AutomationProperties.Name="{loc:Text Text_72147902C22E}"
                                      Text="{Binding FileNamePattern, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />

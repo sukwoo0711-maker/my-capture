@@ -2233,6 +2233,7 @@ public partial class App : Application
         window.TranslationModelBytes = () => _services.GetRequiredService<TranslationModelStore>().InstalledBytes;
 
         ConfigureStoredText(window);
+        window.ReadableLanguages = () => _ocrService?.SupportedLanguages;
 
         // Keep the tray state in sync after an apply (a hotkey collision flips it to Error).
         window.Applied += (_, _) => RestoreTrayAfterCapture();

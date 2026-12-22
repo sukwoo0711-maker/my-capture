@@ -118,6 +118,8 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     private bool _closeOnDoubleClick;
     private bool _restoreOpenPinsOnLaunch;
     private string _initialOpacity = string.Empty;
+    private string _initialOpacityPercent = string.Empty;
+    private string _loadedInitialOpacity = string.Empty;
     private string _zoomStep = string.Empty;
     private string _ctrlClickDebounceMs = string.Empty;
     private string _closedWindowRestoreLimit = string.Empty;
@@ -531,11 +533,48 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     public bool RestoreOpenPinsOnLaunch { get => _restoreOpenPinsOnLaunch; set => Set(ref _restoreOpenPinsOnLaunch, value); }
     public bool CacheResults { get => _cacheResults; set => Set(ref _cacheResults, value); }
 
+    /// <summary>The stored 0.2–1.0 opacity of a new pin. The window edits <see cref="InitialOpacityPercent"/>.</summary>
     public string InitialOpacity
     {
         get => _initialOpacity;
-        set { if (Set(ref _initialOpacity, value)) ValidateDouble(value, SettingsRanges.InitialOpacity); }
+        set
+        {
+            if (!Set(ref _initialOpacity, value)) return;
+            ValidateDouble(value, SettingsRanges.InitialOpacity);
+            if (OpacityToPercent(value) is not { } percent || _initialOpacityPercent == percent) return;
+            _initialOpacityPercent = percent;
+            RaisePropertyChanged(nameof(InitialOpacityPercent));
+            ValidateInt(percent, SettingsRanges.InitialOpacityPercent, nameof(InitialOpacityPercent));
+        }
     }
+
+    /// <summary>
+    /// The opacity of a new pin in percent (20–100), converted to the stored fraction at this boundary.
+    /// As for <see cref="HighlighterOpacityPercent"/>, a percentage that the current or the loaded
+    /// fraction already rounds to keeps that fraction.
+    /// </summary>
+    public string InitialOpacityPercent
+    {
+        get => _initialOpacityPercent;
+        set
+        {
+            if (!Set(ref _initialOpacityPercent, value ?? string.Empty)) return;
+            ValidateInt(_initialOpacityPercent, SettingsRanges.InitialOpacityPercent);
+            if (!TryParseInt(_initialOpacityPercent, out int percent)
+                || !SettingsRanges.InitialOpacityPercent.Contains(percent)
+                || OpacityToPercent(_initialOpacity) == Int(percent)) return;
+            _initialOpacity = OpacityToPercent(_loadedInitialOpacity) == Int(percent) ? _loadedInitialOpacity : Dbl(percent / 100.0);
+            RaisePropertyChanged(nameof(InitialOpacity));
+            ValidateDouble(_initialOpacity, SettingsRanges.InitialOpacity, nameof(InitialOpacity));
+        }
+    }
+
+    /// <summary>A stored opacity in range as a whole percent, or null for any other text.</summary>
+    private static string? OpacityToPercent(string value) =>
+        double.TryParse(value?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double opacity)
+        && SettingsRanges.InitialOpacity.Contains(opacity)
+            ? Int((int)Math.Round(opacity * 100, MidpointRounding.AwayFromZero))
+            : null;
 
     public string ZoomStep
     {
@@ -806,7 +845,8 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _snapWhileDragging = s.Pin.SnapWhileDragging;
         _lightweightImagePins = s.Pin.LightweightImagePins;
         _restoreOpenPinsOnLaunch = s.Pin.RestoreOpenPinsOnLaunch;
-        _initialOpacity = Dbl(s.Pin.InitialOpacity);
+        _initialOpacity = _loadedInitialOpacity = Dbl(s.Pin.InitialOpacity);
+        _initialOpacityPercent = OpacityToPercent(_initialOpacity) ?? _initialOpacity;
         _zoomStep = Dbl(s.Pin.ZoomStep);
         _ctrlClickDebounceMs = Int(s.Pin.CtrlClickDebounceMs);
         _closedWindowRestoreLimit = Int(s.Pin.ClosedWindowRestoreLimit);
@@ -909,7 +949,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _lastImageExport.Format.ToString(), Int(_lastImageExport.LongEdge), Int(_lastImageExport.ReductionPercent),
         B(_lastImageExport.IncludeSourceUrl), Int(_lastImageExport.Margin), Int(_lastImageExport.CornerRadius),
         _lastImageExport.Background.ToString(), B(_lastImageExport.Shadow),
-        B(_closeOnDoubleClick), B(_snapWhileDragging), B(_lightweightImagePins), B(_restoreOpenPinsOnLaunch), _initialOpacity, _zoomStep, _ctrlClickDebounceMs, _closedWindowRestoreLimit,
+        B(_closeOnDoubleClick), B(_snapWhileDragging), B(_lightweightImagePins), B(_restoreOpenPinsOnLaunch), _initialOpacity, _initialOpacityPercent, _zoomStep, _ctrlClickDebounceMs, _closedWindowRestoreLimit,
         _preferredLanguages, _ocrQuality, B(_cacheResults),
         _lastAnnotationTool, _annotationStrokeStyle.ToString(), Dbl(_annotationFillTransparency), _strokeThickness,
         _fontSize, _fontFamily, _mosaicBlockSize, _highlighterAlpha, _highlighterOpacityPercent, _blurRadius,
@@ -1161,6 +1201,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         ValidateGitHubIssueUrl(_gitHubIssueUrl);
         ValidateFileNamePattern(_fileNamePattern);
         ValidateDouble(_initialOpacity, SettingsRanges.InitialOpacity, nameof(InitialOpacity));
+        ValidateInt(_initialOpacityPercent, SettingsRanges.InitialOpacityPercent, nameof(InitialOpacityPercent));
         ValidateDouble(_zoomStep, SettingsRanges.ZoomStep, nameof(ZoomStep));
         ValidateInt(_ctrlClickDebounceMs, SettingsRanges.CtrlClickDebounceMs, nameof(CtrlClickDebounceMs));
         ValidateInt(_closedWindowRestoreLimit, SettingsRanges.ClosedWindowRestoreLimit, nameof(ClosedWindowRestoreLimit));
