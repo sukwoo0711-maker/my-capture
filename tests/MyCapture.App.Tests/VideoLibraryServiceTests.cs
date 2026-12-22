@@ -360,7 +360,7 @@ public sealed class VideoLibraryServiceTests
         {
             AppPaths paths = AppPaths.CreateForRoot(root);
             CaptureQueue queue = NewQueue(paths);
-            var library = new VideoLibraryService(queue, paths, NullLogger<VideoLibraryService>.Instance);
+            VideoLibraryService library = NewLibrary(queue, paths, new FakeRecycleBin(root));
             string directory;
 
             using (VideoCaptureWriteSession capture = library.BeginCapture())
@@ -480,11 +480,9 @@ public sealed class VideoLibraryServiceTests
         try
         {
             AppPaths paths = AppPaths.CreateForRoot(root);
+            var bin = new FakeRecycleBin(root);
             CaptureQueue firstQueue = NewQueue(paths);
-            var firstLibrary = new VideoLibraryService(
-                firstQueue,
-                paths,
-                NullLogger<VideoLibraryService>.Instance);
+            VideoLibraryService firstLibrary = NewLibrary(firstQueue, paths, bin);
             abandoned = firstLibrary.BeginCapture();
             string pending = Path.Combine(
                 firstQueue.GetDirectory(abandoned.Record),
@@ -494,10 +492,7 @@ public sealed class VideoLibraryServiceTests
                 Enumerable.Repeat((byte)0xC3, 512).ToArray());
 
             CaptureQueue restartQueue = NewQueue(paths);
-            _ = new VideoLibraryService(
-                restartQueue,
-                paths,
-                NullLogger<VideoLibraryService>.Instance);
+            _ = NewLibrary(restartQueue, paths, bin);
 
             Assert.Empty(restartQueue.Records);
             Assert.False(File.Exists(abandoned.StagingOutputPath));
@@ -519,11 +514,9 @@ public sealed class VideoLibraryServiceTests
         try
         {
             AppPaths paths = AppPaths.CreateForRoot(root);
+            var bin = new FakeRecycleBin(root);
             CaptureQueue firstQueue = NewQueue(paths);
-            var firstLibrary = new VideoLibraryService(
-                firstQueue,
-                paths,
-                NullLogger<VideoLibraryService>.Instance);
+            VideoLibraryService firstLibrary = NewLibrary(firstQueue, paths, bin);
             abandoned = firstLibrary.BeginCapture();
             string pending = Path.Combine(
                 firstQueue.GetDirectory(abandoned.Record),
@@ -538,10 +531,7 @@ public sealed class VideoLibraryServiceTests
                 FileShare.Read);
 
             CaptureQueue lockedRestartQueue = NewQueue(paths);
-            _ = new VideoLibraryService(
-                lockedRestartQueue,
-                paths,
-                NullLogger<VideoLibraryService>.Instance);
+            _ = NewLibrary(lockedRestartQueue, paths, bin);
 
             Assert.True(File.Exists(abandoned.StagingOutputPath));
             Assert.True(File.Exists(pending));
@@ -549,10 +539,7 @@ public sealed class VideoLibraryServiceTests
             payloadLock.Dispose();
             payloadLock = null;
             CaptureQueue retryQueue = NewQueue(paths);
-            _ = new VideoLibraryService(
-                retryQueue,
-                paths,
-                NullLogger<VideoLibraryService>.Instance);
+            _ = NewLibrary(retryQueue, paths, bin);
 
             Assert.False(File.Exists(abandoned.StagingOutputPath));
             Assert.False(File.Exists(pending));
@@ -574,10 +561,7 @@ public sealed class VideoLibraryServiceTests
         {
             AppPaths paths = AppPaths.CreateForRoot(root);
             CaptureQueue firstQueue = NewQueue(paths);
-            var firstLibrary = new VideoLibraryService(
-                firstQueue,
-                paths,
-                NullLogger<VideoLibraryService>.Instance);
+            VideoLibraryService firstLibrary = NewLibrary(firstQueue, paths, new FakeRecycleBin(root));
             abandoned = firstLibrary.BeginCapture();
             Guid expectedId = abandoned.Record.Id;
             string pending = Path.Combine(
@@ -1317,7 +1301,7 @@ public sealed class VideoLibraryServiceTests
             Assert.True(File.Exists(pendingBackup));
             Assert.True(File.Exists(pending));
             Assert.True(File.Exists(marker));
-            Assert.True(lockedRecovery.IsBusy(lockedRecord.Id));
+            Assert.False(lockedRecovery.IsBusy(lockedRecord.Id));
 
             backupLock.Dispose();
             backupLock = null;
@@ -1336,6 +1320,60 @@ public sealed class VideoLibraryServiceTests
         finally
         {
             backupLock?.Dispose();
+            DeleteRoot(root);
+        }
+    }
+
+    [Fact]
+    public async Task SidecarsThatCannotBeDeleted_LeaveTheRecordingUsableAndItsLaterChangesAlone()
+    {
+        string root = NewRoot();
+        try
+        {
+            AppPaths paths = AppPaths.CreateForRoot(root);
+            static void Refuse(string _) => throw new IOException("Windows refused to remove this file.");
+            VideoLibraryService Library(CaptureQueue queue, Action<string>? removal) =>
+                new(queue, paths, NullLogger<VideoLibraryService>.Instance, recoverableRemovalForTest: removal);
+
+            CaptureQueue queue = NewQueue(paths);
+            VideoLibraryService library = Library(queue, Refuse);
+            using VideoCaptureWriteSession capture = library.BeginCapture();
+            RecordingResult result = EncodeClip(capture.StagingOutputPath, 160, 90, 10, 10);
+            VideoLibraryItem item = await library.CompleteCaptureAsync(capture, result);
+            string directory = queue.GetDirectory(item.Record);
+            string[] sidecars =
+            [
+                Path.Combine(directory, CaptureFileNames.VideoPending),
+                Path.Combine(directory, PublishReadyMarker),
+            ];
+            Assert.All(sidecars, path => Assert.True(File.Exists(path)));
+            Assert.False(library.IsBusy(item.Record.Id));
+            using (library.BeginEdit(item.Record))
+            {
+            }
+
+            await queue.UpdateOrganizationAsync(item.Record.Id, "Renamed afterwards", string.Empty);
+            item.Record.DurationMs = 500; // what a saved trim leaves in the record
+            queue.SaveRecordMetaOrThrow(item.Record);
+            queue.Save();
+            DateTimeOffset updatedAt = item.Record.UpdatedAt;
+
+            foreach (Action<string>? removal in new Action<string>?[] { Refuse, null })
+            {
+                CaptureQueue restartQueue = NewQueue(paths);
+                VideoLibraryService restarted = Library(restartQueue, removal);
+                CaptureRecord record = Assert.Single(restartQueue.Records);
+                Assert.Equal(("Renamed afterwards", 500.0, updatedAt), (record.Title, record.DurationMs, record.UpdatedAt));
+                Assert.False(restarted.IsBusy(record.Id));
+                using VideoEditSession edit = restarted.BeginEdit(record);
+                Assert.All(sidecars, path => Assert.Equal(removal is not null, File.Exists(path)));
+            }
+
+            CaptureRecord kept = Assert.Single(NewQueue(paths).Records);
+            Assert.Equal(("Renamed afterwards", 500.0), (kept.Title, kept.DurationMs));
+        }
+        finally
+        {
             DeleteRoot(root);
         }
     }
