@@ -1,6 +1,6 @@
 namespace MyCapture.Core.Queue;
 
-public enum LibraryUndoKind { Move, Tags, Pin, Title, Delete }
+public enum LibraryUndoKind { Move, Tags, Pin, Title, Delete, SavedSearch }
 public enum LibraryUndoResult { Restored, Invalidated, RetryableFailure }
 
 /// <summary>Session-only, bounded history. Invalid entries are skipped; failed writes remain retryable.</summary>

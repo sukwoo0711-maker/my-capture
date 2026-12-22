@@ -62,6 +62,34 @@ public sealed class LibraryExtrasTests
     }
 
     [Fact]
+    public async Task SavedSearches_UndoingADeleteBringsItBackInItsPlace_UnlessItsNameIsInUseAgain()
+    {
+        var (queue, paths) = Queue();
+        await queue.SaveSearchAsync("First", "tag:first");
+        CaptureSavedSearch middle = (await queue.SaveSearchAsync("Middle", "tag:middle"))!;
+        await queue.SaveSearchAsync("Last", "tag:last");
+
+        // A write that fails keeps the undo for another try.
+        await queue.DeleteSavedSearchAsync(middle.Id);
+        Assert.Equal(LibraryUndoKind.SavedSearch, queue.LibraryUndo.NextKind);
+        int writes = 0;
+        queue.BeforePublicationWriteForTest = (_, _) => { if (++writes == 1) throw new IOException("Injected failure"); };
+        await Assert.ThrowsAsync<IOException>(() => queue.LibraryUndo.UndoAsync());
+        Assert.Equal(["First", "Last"], queue.SavedSearches.Select(search => search.Name));
+        Assert.Equal(LibraryUndoKind.SavedSearch, await queue.LibraryUndo.UndoAsync());
+        Assert.Equal(["First", "Middle", "Last"], queue.SavedSearches.Select(search => search.Name));
+        Assert.Equal(queue.SavedSearches, Reload(paths).SavedSearches);
+        Assert.Equal(middle, queue.SavedSearches[1]);
+
+        // The new search with the same name wins; there is nothing left to bring back.
+        await queue.DeleteSavedSearchAsync(middle.Id);
+        await queue.SaveSearchAsync("middle", "tag:new");
+        Assert.Null(await queue.LibraryUndo.UndoAsync());
+        Assert.Equal(["tag:first", "tag:last", "tag:new"], queue.SavedSearches.Select(search => search.Query));
+        Assert.False(queue.LibraryUndo.CanUndo);
+    }
+
+    [Fact]
     public void SavedSearches_MalformedOptionalEntriesDoNotInvalidateTheLibrary()
     {
         var (queue, paths) = Queue();

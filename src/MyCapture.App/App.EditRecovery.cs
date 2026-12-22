@@ -57,7 +57,7 @@ public partial class App
         await dialog.Completion;
     }
 
-    /// <summary>Recovers or discards one draft; a failure is reported and leaves the draft listed.</summary>
+    /// <summary>Recovers or discards one draft; a failure is reported and keeps the draft.</summary>
     private async Task<bool> ResolveDraftAsync(EditDraft draft, DraftRecoveryChoice choice, Window? owner)
     {
         try

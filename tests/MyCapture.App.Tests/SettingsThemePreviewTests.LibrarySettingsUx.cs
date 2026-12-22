@@ -321,6 +321,28 @@ public sealed partial class SettingsThemePreviewTests
             ((MenuItem)window.FindName("OpenLibraryFolderMenu")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Assert.Equal([Path.GetFullPath(library.Paths.CapturesRoot)], opened);
 
+            // A saved search deleted from its menu comes back in its place from the same line.
+            library.ViewModel.ClearSelection();
+            PumpUiTask(window, async () =>
+            {
+                foreach (string name in new[] { "업무", "영수증", "회의" }) await library.Queue.SaveSearchAsync(name, "tag:" + name);
+                return true;
+            });
+            CaptureSavedSearch receipts = library.Queue.SavedSearches[1];
+            PumpUiTask(window, () =>
+            {
+                typeof(GalleryWindow).GetMethod("OnDeleteSavedSearchClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(window, [new MenuItem { DataContext = receipts }, new RoutedEventArgs()]);
+                return Task.FromResult(true);
+            });
+            PumpLibraryUntil(window, () => window.StatusActionLabelForTest, label => label == UiText.Get("LibraryUndo_Action"),
+                "undo beside a deleted search");
+            Assert.Equal(["업무", "회의"], library.Queue.SavedSearches.Select(search => search.Name));
+            PumpUiTask(window, async () => { await window.InvokeStatusActionForTest(); return true; });
+            Assert.Equal(["업무", "영수증", "회의"], library.Queue.SavedSearches.Select(search => search.Name));
+            Assert.Equal(receipts, library.Queue.SavedSearches[1]);
+            Assert.Equal("저장된 검색 삭제 실행 취소됨", KoreanWordWrap.Strip(status.Text));
+
             // Emptying the library still asks, and refusing leaves everything.
             Assert.Empty(asked);
             window.ConfirmDelete = (count, entireLibrary) => { asked.Add(entireLibrary ? count : -1); return false; };

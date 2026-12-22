@@ -47,6 +47,10 @@ internal sealed record DraftRecoveryItem(Guid SessionId, bool IsVideo, DateTimeO
 /// launch. It is a normal top-level window with a taskbar button, brought to the front when it
 /// opens, so it cannot wait unseen behind other windows after a sign-in.
 /// </summary>
+/// <remarks>
+/// A discarded draft stays in the list as "Discarded" with [Undo], and is only deleted once the
+/// dialog closes: the button sits beside Recover, and a deleted draft cannot be brought back.
+/// </remarks>
 internal sealed class DraftRecoveryDialog : Window
 {
     /// <summary>Width of a draft's thumbnail.</summary>
@@ -63,8 +67,8 @@ internal sealed class DraftRecoveryDialog : Window
 
     /// <param name="items">The drafts to offer, newest first.</param>
     /// <param name="resolve">
-    /// Recovers or discards one draft. True removes it from the list; false (it failed and the
-    /// user was told) keeps it so it can be tried again or discarded.
+    /// Recovers one draft, or discards one after the dialog has closed. For a recovery, true removes it from
+    /// the list; false (it failed and the user was told) keeps it so it can be tried again or discarded.
     /// </param>
     internal DraftRecoveryDialog(IReadOnlyList<DraftRecoveryItem> items, Func<DraftRecoveryItem, DraftRecoveryChoice, Task<bool>> resolve)
     {
@@ -108,10 +112,21 @@ internal sealed class DraftRecoveryDialog : Window
         Content = panel;
 
         Loaded += (_, _) => { if (_byItem.Values.FirstOrDefault() is { } first) first.Recover.Focus(); };
-        Closed += (_, _) => _closed.TrySetResult();
+        Closed += async (_, _) =>
+        {
+            foreach (DraftRecoveryItem item in _byItem.Where(entry => entry.Value.Discarded).Select(entry => entry.Key).ToArray())
+            {
+                try { await _resolve(item, DraftRecoveryChoice.Discard); }
+                catch (Exception) { } // The draft stays on disk and is offered again at the next launch.
+            }
+            _closed.TrySetResult();
+        };
     }
 
-    /// <summary>Completes when the dialog closes: every draft was handled, or the user chose Later.</summary>
+    /// <summary>
+    /// Completes once the dialog has closed and the discarded drafts are gone: every draft was handled, or the
+    /// user chose Later for the rest.
+    /// </summary>
     internal Task Completion => _closed.Task;
 
     internal Button LaterButton { get; }
@@ -122,6 +137,9 @@ internal sealed class DraftRecoveryDialog : Window
     /// <summary>The Recover and Discard draft buttons of one listed draft.</summary>
     internal (Button Recover, Button Discard) ButtonsFor(DraftRecoveryItem item) =>
         (_byItem[item].Recover, _byItem[item].Discard);
+
+    /// <summary>The button that takes a discard back; it takes the other two buttons' place.</summary>
+    internal Button UndoFor(DraftRecoveryItem item) => _byItem[item].Undo;
 
     /// <summary>Shows the dialog above every other window, with its taskbar button, and activates it when Windows allows.</summary>
     internal void ShowInFront()
@@ -182,8 +200,14 @@ internal sealed class DraftRecoveryDialog : Window
         Button recover = Action(UiText.Get("EditRecovery_Restore"), item, _single ? "Button.Primary" : "Button.Secondary");
         Button discard = Action(UiText.Get("EditRecovery_Discard"), item, "Button.Secondary");
         discard.Margin = new Thickness(8, 0, 0, 0);
+        var discarded = new TextBlock { Text = UiText.Get("EditRecovery_Discarded"), VerticalAlignment = VerticalAlignment.Center };
+        discarded.SetResourceReference(TextBlock.ForegroundProperty, "Text.Secondary");
+        Button undo = Action(UiText.Get("EditRecovery_UndoDiscard"), item, "Button.Secondary");
+        undo.Margin = new Thickness(12, 0, 0, 0);
         actions.Children.Add(recover);
         actions.Children.Add(discard);
+        actions.Children.Add(discarded);
+        actions.Children.Add(undo);
         Grid.SetColumn(actions, 2);
         grid.Children.Add(actions);
 
@@ -196,10 +220,30 @@ internal sealed class DraftRecoveryDialog : Window
         card.SetResourceReference(Border.BorderBrushProperty, "Border.Subtle");
         AutomationProperties.SetName(card, item.Heading + ", " + item.Detail);
         _rows.Children.Add(card);
-        var row = new Row(card, recover, discard);
+        var row = new Row(card, recover, discard, discarded, undo);
         _byItem.Add(item, row);
-        recover.Click += async (_, _) => await ResolveAsync(item, DraftRecoveryChoice.Recover);
-        discard.Click += async (_, _) => await ResolveAsync(item, DraftRecoveryChoice.Discard);
+        ShowActions(row);
+        recover.Click += async (_, _) => await RecoverAsync(item);
+        discard.Click += (_, _) => SetDiscarded(row, true);
+        undo.Click += (_, _) => SetDiscarded(row, false);
+    }
+
+    private void SetDiscarded(Row row, bool discarded)
+    {
+        row.Discarded = discarded;
+        ShowActions(row);
+        // Nothing is left to put off once every draft has been handled.
+        string close = UiText.Get(_byItem.Values.All(entry => entry.Discarded) ? "Dialog.Close" : "EditRecovery_Later");
+        LaterButton.Content = close;
+        AutomationProperties.SetName(LaterButton, close);
+        // The keyboard stays where the button was, so the same key takes the discard back.
+        (discarded ? row.Undo : row.Discard).Focus();
+    }
+
+    private static void ShowActions(Row row)
+    {
+        row.Recover.Visibility = row.Discard.Visibility = row.Discarded ? Visibility.Collapsed : Visibility.Visible;
+        row.DiscardedLabel.Visibility = row.Undo.Visibility = row.Discarded ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>
@@ -218,12 +262,12 @@ internal sealed class DraftRecoveryDialog : Window
         return button;
     }
 
-    private async Task ResolveAsync(DraftRecoveryItem item, DraftRecoveryChoice choice)
+    private async Task RecoverAsync(DraftRecoveryItem item)
     {
         if (!_byItem.TryGetValue(item, out Row? row)) return;
         row.Card.IsEnabled = false;
         bool done;
-        try { done = await _resolve(item, choice); }
+        try { done = await _resolve(item, DraftRecoveryChoice.Recover); }
         catch (Exception) { done = false; }
         if (!done)
         {
@@ -232,14 +276,18 @@ internal sealed class DraftRecoveryDialog : Window
         }
         _rows.Children.Remove(row.Card);
         _byItem.Remove(item);
-        if (_byItem.Count == 0)
+        // The editor is open now; a list with nothing left to decide would only be in its way.
+        if (_byItem.Values.FirstOrDefault(entry => !entry.Discarded) is not { } next)
         {
             Close();
             return;
         }
         if (_rows.Children[0] is Border first) first.Margin = new Thickness(0);
-        _byItem.Values.First().Recover.Focus();
+        next.Recover.Focus();
     }
 
-    private sealed record Row(Border Card, Button Recover, Button Discard);
+    private sealed record Row(Border Card, Button Recover, Button Discard, TextBlock DiscardedLabel, Button Undo)
+    {
+        internal bool Discarded { get; set; }
+    }
 }

@@ -4398,6 +4398,8 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="EditRecovery_Message" xml:space="preserve"><value>Recover the edits that were not saved last time?</value></data>
   <data name="EditRecovery_Restore" xml:space="preserve"><value>Recover</value></data>
   <data name="EditRecovery_Discard" xml:space="preserve"><value>Discard draft</value></data>
+  <data name="EditRecovery_Discarded" xml:space="preserve"><value>Discarded</value></data>
+  <data name="EditRecovery_UndoDiscard" xml:space="preserve"><value>Undo</value></data>
   <data name="EditRecovery_SaveFailed" xml:space="preserve"><value>The editing draft could not be saved. Save your edits to a file.</value></data>
   <data name="EditRecovery_OpenFailed" xml:space="preserve"><value>The editing draft could not be opened.</value></data>
   <data name="EditRecovery_DiscardFailed" xml:space="preserve"><value>Could not discard the editing draft.</value></data>
@@ -5263,6 +5265,9 @@ Turn off: {0}</value></data>
   </data>
   <data name="Library.Undo.Title" xml:space="preserve">
     <value>Title change undone</value>
+  </data>
+  <data name="Library.Undo.SavedSearch" xml:space="preserve">
+    <value>Saved search deletion undone</value>
   </data>
   <data name="Library.Undo.Unavailable" xml:space="preserve">
     <value>Could not undo because an item has changed.</value>
