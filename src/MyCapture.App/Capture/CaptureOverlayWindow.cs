@@ -171,6 +171,12 @@ internal sealed class CaptureOverlayWindow : Window
     /// <summary>Raised after a valid drag is cropped and the overlay has been hidden.</summary>
     internal event EventHandler<CaptureSelectionCompletedEventArgs>? SelectionCompleted;
 
+    /// <summary>
+    /// Told when the confirmed region could not be cut from the frame. The overlay has left the screen by
+    /// then, so only its owner can tell the user. Without an owner the error is thrown.
+    /// </summary>
+    internal Action<Exception>? SelectionFailed { get; set; }
+
     internal void ConfirmSelectionAsPin() => _view.ConfirmSelectionAsPin();
 
     /// <summary>Switches the selector's mode as the bar would.</summary>
@@ -505,8 +511,6 @@ internal sealed class CaptureOverlayWindow : Window
             return;
         }
         FrozenFrame frame = CurrentFrame ?? throw new InvalidOperationException("A frozen capture frame is required.");
-        System.Windows.Media.Imaging.BitmapSource crop = freeformMask is null
-            ? ScreenCaptureEngine.Crop(frame, bitmapRegion) : FreeformCapture.Crop(frame, freeformMask);
         var selectedScreenRegion = new RectD(_screenBounds.Left + bitmapRegion.Left, _screenBounds.Top + bitmapRegion.Top,
             bitmapRegion.Width, bitmapRegion.Height);
         // The window is chosen from the hotkey-time geometry, z-order and titles, which the confirmed
@@ -522,11 +526,24 @@ internal sealed class CaptureOverlayWindow : Window
             source = ResolveSelectionSource(confirmed.Result, selectedScreenRegion, detectedWindow, wholeMonitor);
         }
 
-        // Remove the dimmed overlay before the normal editor window is created. The original
+        // Remove the dimmed overlay before the normal editor window is created, and before the pixels are
+        // cut: a whole monitor is tens of megabytes to copy, and the screen answers first. The original
         // frozen frame and cropped physical pixels are retained; the desktop is never recaptured.
         Hide();
         try
         {
+            System.Windows.Media.Imaging.BitmapSource crop;
+            try
+            {
+                crop = freeformMask is null
+                    ? ScreenCaptureEngine.Crop(frame, bitmapRegion) : FreeformCapture.Crop(frame, freeformMask);
+            }
+            catch (Exception error) when (SelectionFailed is { } failed)
+            {
+                failed(error);
+                return;
+            }
+
             SelectionCompleted?.Invoke(
                 this,
                 new CaptureSelectionCompletedEventArgs(frame, bitmapRegion, crop, source.Title,
