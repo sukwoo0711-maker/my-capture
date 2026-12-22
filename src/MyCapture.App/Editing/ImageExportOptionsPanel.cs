@@ -43,7 +43,7 @@ internal sealed class ImageExportOptionsPanel : StackPanel
                 PresetSelected?.Invoke(selected);
             };
             foreach (string label in new[] { UiText.Get("ExportOptions.Format.Automatic"), UiText.Get("ExportOptions.Format.Png"),
-                UiText.Get("ExportOptions.Format.Jpeg") }) _format.Items.Add(label);
+                UiText.Get("ExportOptions.Format.Jpeg"), UiText.Get("ExportOptions.Format.Webp") }) _format.Items.Add(label);
             AddControl("ExportOptions.Format", _format);
         }
         foreach (int edge in Edges) _edge.Items.Add(edge == 0 ? UiText.Get("ExportOptions.OriginalSize") : UiText.Format("ExportOptions.Pixels", edge));
