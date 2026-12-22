@@ -4783,6 +4783,8 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Tray_HideAllPins" xml:space="preserve"><value>핀 모두 숨기기</value></data>
   <data name="Tray_ShowAllPins" xml:space="preserve"><value>핀 모두 보이기</value></data>
   <data name="Tray_ClearClickThrough" xml:space="preserve"><value>모든 핀 클릭 허용 해제</value></data>
+  <data name="Tray_PauseHotkeys" xml:space="preserve"><value>단축키 잠시 끄기</value></data>
+  <data name="Tray_HotkeysPaused" xml:space="preserve"><value>단축키 꺼짐</value></data>
   <data name="Tray_Help" xml:space="preserve"><value>도움말</value></data>
 <data name="Tray_OpenPins" xml:space="preserve"><value>열린 핀</value></data>
   <data name="Tray_PinHidden" xml:space="preserve"><value>숨김</value></data>

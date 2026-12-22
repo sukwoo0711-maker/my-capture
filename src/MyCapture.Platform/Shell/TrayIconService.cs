@@ -59,6 +59,7 @@ public sealed class TrayIconService : IDisposable
     private bool _added;
     private bool _usesVersion4;
     private bool _scrollingCaptureActive;
+    private bool _hotkeysPaused;
     private bool _disposed;
 
     public TrayIconService(
@@ -136,6 +137,16 @@ public sealed class TrayIconService : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         _scrollingCaptureActive = active;
+    }
+
+    /// <summary>Says in the tooltip that the shortcuts are off, or takes that line away.</summary>
+    public void SetHotkeysPaused(bool paused)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        EnsureInitialized();
+
+        _hotkeysPaused = paused;
+        ModifyIcon(NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP);
     }
 
     /// <summary>
@@ -478,15 +489,16 @@ public sealed class TrayIconService : IDisposable
             _ => UiText.Get("Text_F296CB19F0A2"),
         };
 
-        return ComposeTooltip(MyCapture.Core.Platform.AppIdentity.Label, status, _captureCount);
+        return ComposeTooltip(MyCapture.Core.Platform.AppIdentity.Label, status, _captureCount, _hotkeysPaused);
     }
 
     /// <summary>
-    /// The icon's tooltip: name, state and count, then what a left and a right click do, since a
-    /// tray icon shows neither on its own.
+    /// The icon's tooltip: name, state and count, whether the shortcuts are off, then what a left and a
+    /// right click do, since a tray icon shows neither on its own.
     /// </summary>
-    internal static string ComposeTooltip(string label, string status, int captureCount) =>
+    internal static string ComposeTooltip(string label, string status, int captureCount, bool hotkeysPaused = false) =>
         Truncate(label + "\n" + UiText.Format("Text_608AF5822E3A", status, captureCount)
+            + (hotkeysPaused ? "\n" + UiText.Get("Tray_HotkeysPaused") : string.Empty)
             + "\n" + UiText.Get("Onboard_TrayTipActions"), 127);
 
     private IntPtr LoadIcon(string path)

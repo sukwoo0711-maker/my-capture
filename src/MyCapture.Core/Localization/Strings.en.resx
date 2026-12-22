@@ -4783,6 +4783,8 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="Tray_HideAllPins" xml:space="preserve"><value>Hide all pins</value></data>
   <data name="Tray_ShowAllPins" xml:space="preserve"><value>Show all pins</value></data>
   <data name="Tray_ClearClickThrough" xml:space="preserve"><value>Turn off click through on all pins</value></data>
+  <data name="Tray_PauseHotkeys" xml:space="preserve"><value>Pause shortcuts</value></data>
+  <data name="Tray_HotkeysPaused" xml:space="preserve"><value>Shortcuts paused</value></data>
   <data name="Tray_Help" xml:space="preserve"><value>Help</value></data>
 <data name="Tray_OpenPins" xml:space="preserve"><value>Open pins</value></data>
   <data name="Tray_PinHidden" xml:space="preserve"><value>Hidden</value></data>

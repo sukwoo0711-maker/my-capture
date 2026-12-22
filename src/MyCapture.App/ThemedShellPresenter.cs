@@ -79,11 +79,12 @@ internal sealed class ThemedShellPresenter(Func<bool> suppressNotification, Func
 
     /// <summary>
     /// A command or a submenu branch in the tray tree. A null Action marks a branch. A command
-    /// with <c>IsEnabled</c> false stays visible but cannot be invoked; its <c>ToolTip</c> says why.
+    /// with <c>IsEnabled</c> false stays visible but cannot be invoked; its <c>ToolTip</c> says why. One that
+    /// turns something on and off carries its state in <c>IsChecked</c>.
     /// </summary>
     internal sealed record MenuEntry(string Label, Action? Action, IReadOnlyList<MenuEntry>? Children = null, string Gesture = "",
         bool IsEnabled = true, string ToolTip = "", bool LiteralLabel = false,
-        ImageSource? Thumbnail = null, bool IsMuted = false, string ItemStatus = "")
+        ImageSource? Thumbnail = null, bool IsMuted = false, string ItemStatus = "", bool? IsChecked = null)
     {
         /// <summary>A divider between groups; it runs nothing.</summary>
         internal static MenuEntry Separator { get; } = new(string.Empty, null) { IsSeparator = true };
@@ -394,6 +395,17 @@ internal sealed class ThemedShellPresenter(Func<bool> suppressNotification, Func
             item.MinHeight = 36;
             item.InputGestureText = entry.Gesture;
             item.IsEnabled = entry.IsEnabled;
+            if (entry.IsChecked is { } isChecked)
+            {
+                (item.IsCheckable, item.IsChecked) = (true, isChecked);
+                // The shared menu template draws no check mark; the icon column carries it.
+                if (isChecked)
+                {
+                    var check = new SymbolIcon { Size = SymbolIcon.InlineSize, Fill = Brushes.Transparent };
+                    check.SetResourceReference(SymbolIcon.DataProperty, "Icon.Check");
+                    item.Icon = check;
+                }
+            }
             if (entry.IsMuted) item.SetResourceReference(Control.ForegroundProperty, "Text.Secondary");
             if (entry.ItemStatus.Length > 0) AutomationProperties.SetItemStatus(item, entry.ItemStatus);
             if (entry.Thumbnail is { } thumbnail)
