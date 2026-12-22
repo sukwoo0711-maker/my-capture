@@ -1334,6 +1334,7 @@ internal sealed class VideoExportDialog : Window
                 // its final name; the lexical check above cannot see junctions or hard links.
                 using var sourceProtection = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
                 File.Move(temp, full, overwrite: true);
+                if (copy) HandedOutFile.MarkOwn(full);
                 return file.Length;
             }, "MyCapture export");
             temporary = null;

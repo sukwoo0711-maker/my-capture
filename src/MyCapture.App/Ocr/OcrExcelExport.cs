@@ -27,6 +27,7 @@ internal static class OcrExcelExport
         return path;
     }
 
+    // Excel saves into the workbook it was given. One saved after it was made is the user's document and stays.
     private static void RemoveExpired(string directory, DateTime cutoff)
     {
         const string prefix = "MyCapture-OCR-";
@@ -37,12 +38,14 @@ internal static class OcrExcelExport
                 string name = Path.GetFileNameWithoutExtension(path);
                 if (name.Length != prefix.Length + 15 + 1 + 32 || name[^33] != '-'
                     || !DateTime.TryParseExact(name.AsSpan(prefix.Length, 15), "yyyyMMdd-HHmmss",
-                        CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+                        CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                        out DateTime made)
                     || !Guid.TryParseExact(name.AsSpan(name.Length - 32), "N", out _)) continue;
                 try
                 {
                     string file = ValidatedFilePaths.FileWithinRoot(directory, path, ".xlsx");
-                    if (File.GetLastWriteTimeUtc(file) < cutoff) File.Delete(file);
+                    DateTime saved = File.GetLastWriteTimeUtc(file);
+                    if (saved < cutoff && saved <= made.AddSeconds(5)) File.Delete(file);
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                 {

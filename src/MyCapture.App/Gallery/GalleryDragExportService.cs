@@ -143,6 +143,7 @@ internal sealed partial class GalleryDragExportService
             try
             {
                 write(destination);
+                HandedOutFile.MarkOwn(destination);
                 return destination;
             }
             catch (IOException) when (File.Exists(destination))
@@ -209,7 +210,7 @@ internal sealed partial class GalleryDragExportService
                     cancellationToken.ThrowIfCancellationRequested();
                     return paths.ToArray();
                 },
-                discard: () => { foreach (string path in paths) GalleryExportFiles.DeleteBestEffort(path); },
+                discard: () => { foreach (string path in paths) GalleryExportFiles.RemoveCopyBestEffort(path); },
                 isCurrent: () => plans.All(plan => Queue.Find(plan.Record.Id) == plan.Record
                     && plan.Record.ContentRevision == plan.Revision),
                 leases);

@@ -227,6 +227,7 @@ public sealed class GalleryBatchDragTests
             CaptureRecord record = Add(queue);
             string keep = Path.Combine(targetRoot, "MyCapture_unrelated.png");
             File.WriteAllText(keep, "keep"); File.SetLastWriteTimeUtc(keep, DateTime.UtcNow.AddDays(-4));
+            HandedOutFile.MarkOwn(keep); // Were it reached, it would be deleted.
             UpdatePathsTests.CreateJunction(link, targetRoot);
             var service = new GalleryDragExportService(queue, link);
             service.CleanupExpiredBestEffort(DateTimeOffset.UtcNow.AddDays(-2));

@@ -149,6 +149,32 @@ public sealed class OcrPreservationTests(Xunit.Abstractions.ITestOutputHelper ou
         finally { OwnedTestDirectory.Delete(root); }
     }
 
+    /// <summary>Excel saves into the workbook it was opened with, so one saved later holds the user's work.</summary>
+    [Fact]
+    public void AWorkbookSavedAgainAfterTheExportIsNeverRemoved()
+    {
+        string root = OwnedTestDirectory.Create("ocr-workbooks-");
+        try
+        {
+            string folder = Path.GetDirectoryName(OcrExcelExport.Open(OcrTable.Empty, _ => { }, root))!;
+            DateTime made = DateTime.UtcNow.AddDays(-5);
+            string Workbook(TimeSpan savedAfter)
+            {
+                string path = Path.Combine(folder, $"MyCapture-OCR-{made:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.xlsx");
+                File.WriteAllText(path, "workbook");
+                File.SetLastWriteTimeUtc(path, made + savedAfter);
+                return path;
+            }
+            string untouched = Workbook(TimeSpan.FromSeconds(1)), savedSoon = Workbook(TimeSpan.FromSeconds(40)),
+                savedLater = Workbook(TimeSpan.FromDays(2));
+            _ = OcrExcelExport.Open(OcrTable.Empty, _ => { }, root);
+            Assert.False(File.Exists(untouched));
+            Assert.True(File.Exists(savedSoon));
+            Assert.True(File.Exists(savedLater));
+        }
+        finally { OwnedTestDirectory.Delete(root); }
+    }
+
     [Fact]
     public void SelectedCellsCopyWithoutUnselectedValuesOrHeaders() => WithWindow(window =>
     {

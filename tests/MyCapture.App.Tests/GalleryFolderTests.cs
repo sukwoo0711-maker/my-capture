@@ -333,6 +333,7 @@ public sealed class GalleryFolderTests
         Directory.CreateDirectory(ValidatedFilePaths.DirectoryWithinRoot(outside, batchName));
         string keep = ValidatedFilePaths.FileWithinRoot(outside, Path.Combine(batchName, "keep.png"), ".png");
         File.WriteAllText(keep, "unrelated");
+        HandedOutFile.MarkOwn(keep); // Were it reached, it would be deleted.
         UpdatePathsTests.CreateJunction(f.Staging, outside);
         prepared.Dispose();
         await prepared.Cleanup;
@@ -373,6 +374,7 @@ public sealed class GalleryFolderTests
         root = ValidatedFilePaths.CreateDirectory(root);
         string file = ValidatedFilePaths.FileWithinRoot(root, "keep.png", ".png");
         File.WriteAllText(file, content);
+        HandedOutFile.MarkOwn(file);
         return file;
     }
 

@@ -64,6 +64,7 @@ public sealed class ExportFileCopyTests
             Assert.Equal(writes + 1, RecordingClipboard.WriteCount);
             Assert.Equal([file], (string[])RecordingClipboard.LastWrite!.Formats[DataFormats.FileDrop]!);
             Assert.Equal($"복사됨 · {Path.GetFileName(file)} · {VideoExportDialog.FormatSize(new FileInfo(file).Length)}", dialog.StatusText);
+            Assert.True(HandedOutFile.IsOwn(File.GetAttributes(file)), "The cleanup must know the copy as the app's own.");
             DateTime made = File.GetLastWriteTimeUtc(file);
 
             // With nothing changed the same file is copied again; another setting makes another file.
@@ -93,6 +94,7 @@ public sealed class ExportFileCopyTests
             dialog.DestinationChooserForTest = () => destination;
             Finish(dialog.ExportAsync());
             Assert.Equal("저장됨 · shared.mp4", dialog.StatusText);
+            Assert.False(HandedOutFile.IsOwn(File.GetAttributes(destination)), "The user's own file stays an ordinary one.");
 
             Finish(dialog.CopyAsync());
             Assert.Equal([destination], (string[])RecordingClipboard.LastWrite!.Formats[DataFormats.FileDrop]!);
@@ -120,6 +122,7 @@ public sealed class ExportFileCopyTests
         foreach (string name in new[] { "MyCapture_a.gif", "MyCapture_b.mp4", "MyCapture_c.png", ".export-d.gif", "MyCapture_e.txt", "notes.gif" })
         {
             File.WriteAllText(Path.Combine(root, name), "old");
+            HandedOutFile.MarkOwn(Path.Combine(root, name));
             File.SetLastWriteTimeUtc(Path.Combine(root, name), now.UtcDateTime.AddDays(-3));
         }
 

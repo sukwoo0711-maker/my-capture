@@ -54,7 +54,7 @@ internal sealed partial class GalleryWindow
             failure = UiText.Get("Library.File.CopyFailed");
         }
 
-        if (!copied) _ = Task.Run(() => files.ForEach(file => GalleryExportFiles.DeleteBestEffort(file)));
+        if (!copied) _ = Task.Run(() => files.ForEach(file => GalleryExportFiles.RemoveCopyBestEffort(file)));
         if (ReferenceEquals(_copyingFiles, copy)) _copyingFiles = null;
         if (copy.Request != _copyRequests)
         {

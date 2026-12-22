@@ -156,17 +156,18 @@ internal static partial class GalleryExportFiles
         DeleteTreeContentsBestEffort(batchRoot, cutoff);
     }
 
-    private static void DeleteTreeContentsBestEffort(string root, DateTimeOffset? cutoff = null)
+    // The batch's own age decides about the whole tree, except for a file a program has saved into since.
+    private static void DeleteTreeContentsBestEffort(string root, DateTimeOffset? cutoff, bool expired = false)
     {
         try
         {
             using (DirectoryLease current = DirectoryLease.Open(root, create: false))
             {
-                if (cutoff is { } expiry && Directory.GetLastWriteTimeUtc(root) >= expiry.UtcDateTime) return;
+                if (!expired && cutoff is { } expiry && Directory.GetLastWriteTimeUtc(root) >= expiry.UtcDateTime) return;
                 foreach (string file in Directory.EnumerateFiles(root))
-                    DeleteBestEffort(WithinRoot(root, file));
+                    RemoveCopyBestEffort(WithinRoot(root, file), cutoff, batchExpired: true);
                 foreach (string directory in Directory.EnumerateDirectories(root))
-                    DeleteTreeContentsBestEffort(WithinRoot(root, directory));
+                    DeleteTreeContentsBestEffort(WithinRoot(root, directory), cutoff, expired: true);
             }
             DeleteEmptyDirectoryBestEffort(root);
         }
