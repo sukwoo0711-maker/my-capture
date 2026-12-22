@@ -78,7 +78,6 @@ public partial class App
         try
         {
             if (!await GuardStillCaptureAsync(GlobalHotkeyCommand.CaptureText)) return;
-            _tray?.SetState(TrayIconState.Capturing);
             // The pointer would only add noise to recognition, so text capture never draws it.
             _overlay.Start(
                 includeCursor: false,

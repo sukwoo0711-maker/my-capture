@@ -44,8 +44,11 @@ public partial class App
         var batch = new BatchCapture();
         Func<Task>? showResult = null;
         _preparingAdvancedCapture = true;
-        _tray?.SetState(TrayIconState.Capturing);
-        try { showResult = await CaptureBatchAsync(request, series, batch); }
+        try
+        {
+            _tray?.SetState(TrayIconState.Capturing);
+            showResult = await CaptureBatchAsync(request, series, batch);
+        }
         catch (Exception ex) { ReportBatchError(ex, series ? 0 : batch.Saved.Count); }
         finally
         {

@@ -53,7 +53,7 @@ internal static class UpdateSessionCleanup
             UpdateInstaller.AssertNoReparsePoints(session);
             string installer = UpdatePaths.InstallerName(version);
             var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                { installer, "SHA256SUMS.txt", "update-session.json", "install-result.json", "update.log" };
+                { installer, installer + UpdatePaths.PartialSuffix, "SHA256SUMS.txt", "update-session.json", "install-result.json", "update.log" };
             string[] entries = Directory.GetFileSystemEntries(session);
             foreach (string entry in entries)
                 if (!known.Contains(Path.GetFileName(entry)) ||

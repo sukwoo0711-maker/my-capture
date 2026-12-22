@@ -515,6 +515,7 @@ public partial class App : Application
         _overlay.DraftRecord = () => _currentRecord is { } record && _currentEditSession is { } session
             && session.RecordId == record.Id ? (record.Id, session.ExpectedContentRevision) : null;
         _overlay.EditingCompleted += OnAnnotationEditingCompleted;
+        _overlay.SelectorShown += OnSelectorShown;
         _overlay.OverlayClosed += (_, _) =>
         {
             _currentEditSession?.Dispose();
@@ -1017,8 +1018,6 @@ public partial class App : Application
                 return;
             }
             SelectorTimeline.Mark?.Invoke("guard-passed");
-            _tray?.SetState(TrayIconState.Capturing);
-            SelectorTimeline.Mark?.Invoke("tray-state");
             // Start reserves the session immediately; full-desktop acquisition runs off the UI
             // thread and reports asynchronous failures through TransitionFailed on this dispatcher.
             _overlay.Start(
@@ -2042,6 +2041,12 @@ public partial class App : Application
             ScheduleIdleMemoryReclamation();
         }
     }
+
+    /// <summary>The taskbar can take seconds to answer, so the icon changes only once the selector takes input.</summary>
+    private void OnSelectorShown() => _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+    {
+        if (_overlay?.IsActive == true) _tray?.SetState(TrayIconState.Capturing);
+    }));
 
     private void RestoreTrayAfterCapture()
     {

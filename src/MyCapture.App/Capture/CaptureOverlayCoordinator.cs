@@ -275,6 +275,8 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
     /// <summary>Raised when the complete selector/editor session has ended.</summary>
     internal event EventHandler? OverlayClosed;
     internal event Action? SessionStarted;
+    /// <summary>The selector is on the screen; from here nothing delays the user's drag.</summary>
+    internal event Action? SelectorShown;
     /// <summary>No selector or frame preparation remains, even if an editor is still open.</summary>
     internal event Action? SelectorClosed;
     private readonly Dictionary<object, PracticeCaptureTarget> _practiceSelectors = [];
@@ -561,6 +563,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
         nested.DelayExclusionFailed += () => DelayExclusionFailed?.Invoke();
         nested._presentationDismissals = _presentationDismissals;
         nested.SessionStarted += () => SessionStarted?.Invoke();
+        nested.SelectorShown += () => SelectorShown?.Invoke();
         nested.SelectorClosed += () => SelectorClosed?.Invoke();
         _editorScreenCapture = nested;
         nested.TransitionFailed += error => TransitionFailed?.Invoke(error);
@@ -592,7 +595,9 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             return DispatchAsync(() =>
             {
                 SelectorTimeline.Mark?.Invoke("frame-dispatch-enter");
-                return ShowPreparedFrame(preparation, frame, failure, confirmedWindows);
+                bool shown = ShowPreparedFrame(preparation, frame, failure, confirmedWindows);
+                if (shown) SelectorShown?.Invoke();
+                return shown;
             });
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default).Unwrap();
 

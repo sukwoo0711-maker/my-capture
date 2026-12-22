@@ -29,8 +29,14 @@ public sealed record TrayIconAssets(string Idle, string Capturing, string Busy, 
 /// Owns the notification-area icon through Shell_NotifyIcon, including icon state,
 /// a native keyboard-accessible context menu, and recovery after Explorer restarts.
 /// </summary>
+/// <remarks>
+/// The taskbar can refuse the icon at sign-in, while Explorer restarts, or when it is busy. That is never
+/// an error for the caller: the app starts and captures without the icon, which is added again later.
+/// </remarks>
 public sealed class TrayIconService : IDisposable
 {
+    internal delegate bool ShellNotify(uint operation, ref NativeMethods.NOTIFYICONDATA data);
+
     private const uint IconId = 1;
     private const uint MenuCapture = 100;
     private const uint MenuGallery = 101;
@@ -53,13 +59,16 @@ public sealed class TrayIconService : IDisposable
     private readonly ILogger<TrayIconService> _log;
     private readonly Dictionary<TrayIconState, IntPtr> _icons = [];
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
+    private DispatcherTimer? _retry;
     private TrayIconState _state;
     private int _captureCount;
+    private int _failedAdds;
     private bool _initialized;
     private bool _added;
+    private bool _adding;
     private bool _usesVersion4;
     private bool _scrollingCaptureActive;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public TrayIconService(
         NativeMessageWindow window,
@@ -88,8 +97,17 @@ public sealed class TrayIconService : IDisposable
 
     public int CaptureCount => _captureCount;
 
-    /// <summary>True once <see cref="Initialize"/> has added the icon; updates before that throw.</summary>
+    /// <summary>True once <see cref="Initialize"/> has run; updates before that throw.</summary>
     public bool IsInitialized => _initialized;
+
+    /// <summary>
+    /// How long to wait before each new attempt to add the icon. After the last one only a new taskbar
+    /// or a change of the icon tries again, so an idle app does not keep asking.
+    /// </summary>
+    internal IReadOnlyList<TimeSpan> RetryDelays { get; set; } =
+        [.. new[] { 1, 2, 4, 8, 16, 32 }.Select(seconds => TimeSpan.FromSeconds(seconds))];
+
+    internal ShellNotify NotifyShell { get; set; } = NativeMethods.Shell_NotifyIcon;
 
     public Action<string, string, TrayBalloonKind>? NotificationPresenter { get; set; }
     public Action? MenuPresenter { get; set; }
@@ -112,7 +130,6 @@ public sealed class TrayIconService : IDisposable
             _icons.Add(TrayIconState.Capturing, LoadIcon(_assets.Capturing));
             _icons.Add(TrayIconState.Busy, LoadIcon(_assets.Busy));
             _icons.Add(TrayIconState.Error, LoadIcon(_assets.Error));
-            AddIcon();
             _initialized = true;
         }
         catch
@@ -120,6 +137,8 @@ public sealed class TrayIconService : IDisposable
             DestroyLoadedIcons();
             throw;
         }
+
+        AddIcon();
     }
 
     public void SetState(TrayIconState state)
@@ -150,7 +169,7 @@ public sealed class TrayIconService : IDisposable
         if (_added)
         {
             NativeMethods.NOTIFYICONDATA data = CreateData();
-            NotifyOrThrow(NativeMethods.NIM_DELETE, ref data, "remove the tray icon for diagnostics");
+            if (!NotifyShell(NativeMethods.NIM_DELETE, ref data)) throw NewWin32Exception("remove the tray icon for diagnostics");
             _added = false;
         }
 
@@ -202,10 +221,13 @@ public sealed class TrayIconService : IDisposable
             data.dwInfoFlags |= NativeMethods.NIIF_NOSOUND;
         }
 
-        NotifyOrThrow(NativeMethods.NIM_MODIFY, ref data, "show a tray notification");
+        if (!NotifyShell(NativeMethods.NIM_MODIFY, ref data))
+        {
+            _log.LogWarning("Could not show a tray notification. Win32 error {Error}", Marshal.GetLastWin32Error());
+        }
     }
 
-    private void AddIcon()
+    private NativeMethods.NOTIFYICONDATA CreateAddData()
     {
         NativeMethods.NOTIFYICONDATA data = CreateData();
         data.uFlags = NativeMethods.NIF_MESSAGE |
@@ -215,21 +237,101 @@ public sealed class TrayIconService : IDisposable
         data.uCallbackMessage = NativeMethods.NOTIFYICON_CALLBACK_MESSAGE;
         data.hIcon = IconForState();
         data.szTip = BuildTooltip();
+        return data;
+    }
 
-        NotifyOrThrow(NativeMethods.NIM_ADD, ref data, "add the tray icon");
-        _added = true;
+    private void AddIcon()
+    {
+        _retry?.Stop();
+        NativeMethods.NOTIFYICONDATA data = CreateAddData();
+        if (!NotifyShell(NativeMethods.NIM_ADD, ref data))
+        {
+            RetryLater("add", Marshal.GetLastWin32Error());
+            return;
+        }
 
         data.uTimeoutOrVersion = NativeMethods.NOTIFYICON_VERSION_4;
-        _usesVersion4 = NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_SETVERSION, ref data);
-        if (!_usesVersion4)
+        OnIconAdded(NotifyShell(NativeMethods.NIM_SETVERSION, ref data));
+    }
+
+    /// <summary>
+    /// Adds the icon again off the dispatcher: a taskbar that does not answer holds each call for seconds.
+    /// </summary>
+    private void AddIconInBackground()
+    {
+        if (_adding || _added || _disposed) return;
+        _adding = true;
+        ShellNotify shell = NotifyShell;
+        NativeMethods.NOTIFYICONDATA data = CreateAddData();
+        _ = Task.Run(() =>
+        {
+            // An add that timed out may still have reached the taskbar, which then refuses a second one.
+            bool added = shell(NativeMethods.NIM_ADD, ref data) || shell(NativeMethods.NIM_MODIFY, ref data);
+            int error = Marshal.GetLastWin32Error();
+            data.uTimeoutOrVersion = NativeMethods.NOTIFYICON_VERSION_4;
+            bool version4 = added && shell(NativeMethods.NIM_SETVERSION, ref data);
+            if (added && _disposed) _ = shell(NativeMethods.NIM_DELETE, ref data);
+            _ = _dispatcher.BeginInvoke(new Action(() =>
+            {
+                _adding = false;
+                if (_disposed) return;
+                if (added)
+                {
+                    _log.LogInformation("Added the tray icon after {Count} failed attempts", _failedAdds);
+                    OnIconAdded(version4);
+                    // The state may have changed while the taskbar was answering.
+                    ModifyIcon(NativeMethods.NIF_ICON | NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP);
+                }
+                else if (!_added)
+                {
+                    RetryLater("add", error);
+                }
+            }));
+        });
+    }
+
+    private void OnIconAdded(bool version4)
+    {
+        _added = true;
+        _failedAdds = 0;
+        _usesVersion4 = version4;
+        if (!version4)
         {
             _log.LogWarning(
                 "Shell_NotifyIcon NIM_SETVERSION failed; using legacy callback semantics");
         }
     }
 
+    private void RetryLater(string action, int error)
+    {
+        _added = false;
+        _log.LogWarning("Could not {Action} the tray icon. Win32 error {Error}; failed attempts before this: {Count}",
+            action, error, _failedAdds);
+        if (_failedAdds >= RetryDelays.Count) return;
+        if (_retry is null)
+        {
+            _retry = new DispatcherTimer(DispatcherPriority.Background, _dispatcher);
+            _retry.Tick += (_, _) =>
+            {
+                _retry.Stop();
+                AddIconInBackground();
+            };
+        }
+
+        _retry.Stop();
+        _retry.Interval = RetryDelays[_failedAdds++];
+        _retry.Start();
+    }
+
     private void ModifyIcon(uint flags)
     {
+        if (!_added)
+        {
+            // There is no icon to change; the next attempt adds it as it should look by then.
+            if (_retry?.IsEnabled != true) AddIconInBackground();
+            return;
+        }
+
         NativeMethods.NOTIFYICONDATA data = CreateData();
         data.uFlags = flags;
 
@@ -243,7 +345,7 @@ public sealed class TrayIconService : IDisposable
             data.szTip = BuildTooltip();
         }
 
-        NotifyOrThrow(NativeMethods.NIM_MODIFY, ref data, "update the tray icon");
+        if (!NotifyShell(NativeMethods.NIM_MODIFY, ref data)) RetryLater("update", Marshal.GetLastWin32Error());
     }
 
     private void OnMessageReceived(object? sender, NativeWindowMessageEventArgs e)
@@ -253,15 +355,9 @@ public sealed class TrayIconService : IDisposable
             if (_initialized)
             {
                 _added = false;
-                try
-                {
-                    AddIcon();
-                    _log.LogInformation("Restored tray icon after Explorer restart");
-                }
-                catch (Win32Exception ex)
-                {
-                    _log.LogError(ex, "Could not restore tray icon after Explorer restart");
-                }
+                _failedAdds = 0;
+                AddIcon();
+                if (_added) _log.LogInformation("Restored tray icon after Explorer restart");
             }
 
             return;
@@ -516,17 +612,6 @@ public sealed class TrayIconService : IDisposable
     private static string Truncate(string value, int maxLength) =>
         value.Length <= maxLength ? value : value[..maxLength];
 
-    private static void NotifyOrThrow(
-        uint operation,
-        ref NativeMethods.NOTIFYICONDATA data,
-        string action)
-    {
-        if (!NativeMethods.Shell_NotifyIcon(operation, ref data))
-        {
-            throw NewWin32Exception(action);
-        }
-    }
-
     private static Win32Exception NewWin32Exception(string action)
     {
         int error = Marshal.GetLastWin32Error();
@@ -549,12 +634,13 @@ public sealed class TrayIconService : IDisposable
         }
 
         _disposed = true;
+        _retry?.Stop();
         _window.MessageReceived -= OnMessageReceived;
 
         if (_added)
         {
             NativeMethods.NOTIFYICONDATA data = CreateData();
-            if (!NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_DELETE, ref data))
+            if (!NotifyShell(NativeMethods.NIM_DELETE, ref data))
             {
                 _log.LogDebug("Shell_NotifyIcon NIM_DELETE failed during shutdown");
             }

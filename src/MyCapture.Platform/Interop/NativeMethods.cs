@@ -283,6 +283,9 @@ internal static partial class NativeMethods
     internal const uint WM_KEYUP = 0x0101;
     internal const uint WM_SYSKEYDOWN = 0x0104;
     internal const uint WM_SYSKEYUP = 0x0105;
+    internal const uint WM_WTSSESSION_CHANGE = 0x02B1;
+    internal const uint WM_POWERBROADCAST = 0x0218;
+    internal const int PBT_APMRESUMEAUTOMATIC = 0x0012;
     internal const int VK_SHIFT = 0x10;
     internal const int VK_CONTROL = 0x11;
     internal const int VK_MENU = 0x12;

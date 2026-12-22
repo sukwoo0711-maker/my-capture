@@ -24,6 +24,9 @@ internal static class UpdatePaths
         return true;
     }
 
+    /// <summary>Marks an installer that has not arrived in full yet.</summary>
+    internal const string PartialSuffix = ".downloading";
+
     internal static string ChecksumName => AppArchitecture.IsX86 ? "SHA256SUMS-win-x86.txt" : "SHA256SUMS.txt";
     internal static string SessionName(UpdateVersion version)
     {

@@ -42,6 +42,22 @@ public sealed class UpdateSessionCleanupTests
         finally { OwnedTestDirectory.Delete(root); }
     }
 
+    [Fact]
+    public void ADownloadThatNeverFinishedIsCleanedUp()
+    {
+        string root = OwnedTestDirectory.Create("mycapture-session-cleanup-");
+        try
+        {
+            string session = CreateSession(root);
+            File.Move(Path.Combine(session, "MyCapture-1.8.0-win-x64-setup.exe"),
+                Path.Combine(session, "MyCapture-1.8.0-win-x64-setup.exe" + UpdatePaths.PartialSuffix));
+            File.WriteAllText(Path.Combine(session, "SHA256SUMS.txt"), "fixture");
+            Assert.Equal(1, UpdateSessionCleanup.Cleanup(root));
+            Assert.False(Directory.Exists(session));
+        }
+        finally { OwnedTestDirectory.Delete(root); }
+    }
+
     [Theory]
     [InlineData("notes.txt")]
     [InlineData("update-helper.ps1")]

@@ -2,10 +2,12 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
+using MyCapture.App.Themes;
 
 namespace MyCapture.App.Updates;
 
@@ -266,8 +268,9 @@ public sealed class GitHubUpdateService : IUpdateService
             return StagedUpdateResult.Failed(validationError.Value, validationMessage ?? "Package validation failed.");
         }
 
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        cts.CancelAfter(_options.DownloadTimeout);
+        // Every piece that arrives starts the wait again, so a slow line is never cut off.
+        using var stalled = new CancellationTokenSource(_options.StallTimeout, _options.Time);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, stalled.Token);
 
         string fullSessionDir;
         string tempInstallerPath;
@@ -285,7 +288,7 @@ public sealed class GitHubUpdateService : IUpdateService
             Directory.CreateDirectory(fullSessionDir);
             UpdateInstaller.AssertNoReparsePoints(fullSessionDir);
             string installerName = UpdatePaths.InstallerName(package.Version);
-            tempInstallerPath = UpdatePaths.Child(fullSessionDir, installerName + ".downloading");
+            tempInstallerPath = UpdatePaths.Child(fullSessionDir, installerName + UpdatePaths.PartialSuffix);
             finalInstallerPath = UpdatePaths.Child(fullSessionDir, installerName);
             checksumFilePath = UpdatePaths.Child(fullSessionDir, "SHA256SUMS.txt");
         }
@@ -311,12 +314,15 @@ public sealed class GitHubUpdateService : IUpdateService
             }
 
             // 2. Download installer with async sequential IO, bounded size, progress capping, and hash check
+            bool resume = TakeEarlierDownload(fullSessionDir, package, expectedSha256, tempInstallerPath);
             long bytesReceived = await DownloadInstallerStreamAsync(
                 package.SetupDownloadUrl,
                 tempInstallerPath,
+                resume,
                 package.SetupSizeBytes,
                 expectedSha256,
                 progress,
+                stalled,
                 cts.Token).ConfigureAwait(false);
 
             // 3. Move verified installer to final file name
@@ -343,25 +349,25 @@ public sealed class GitHubUpdateService : IUpdateService
         }
         catch (Exception ex)
         {
-            CleanupSessionFiles(fullSessionDir, tempInstallerPath, finalInstallerPath, checksumFilePath);
-            if (ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
-            {
-                progress?.Report(UpdateProgress.Cancelled(0));
-                return StagedUpdateResult.Failed(UpdateErrorKind.Cancelled, "Update download was cancelled by the caller.");
-            }
-            progress?.Report(UpdateProgress.Failed(0));
             UpdateErrorKind kind = ex switch
             {
                 UpdateException ue => ue.ErrorKind,
-                OperationCanceledException => UpdateErrorKind.DownloadFailed,
+                OperationCanceledException when cancellationToken.IsCancellationRequested => UpdateErrorKind.Cancelled,
+                OperationCanceledException => UpdateErrorKind.Stalled,
+                _ when UserFacingError.ClassifyStorage(ex) == StorageFailure.DiskFull => UpdateErrorKind.DiskFull,
                 _ => UpdateErrorKind.DownloadFailed
             };
-            string msg = ex switch
+            // A connection that broke off leaves a good first part; the next attempt asks for the rest only.
+            if (kind is not (UpdateErrorKind.Stalled or UpdateErrorKind.DownloadFailed) || !IsPartial(tempInstallerPath, package.SetupSizeBytes))
+                CleanupSessionFiles(fullSessionDir, tempInstallerPath, finalInstallerPath, checksumFilePath);
+            if (kind == UpdateErrorKind.Cancelled)
             {
-                OperationCanceledException => $"Update download timed out after {_options.DownloadTimeout.TotalMinutes:F1} minutes.",
-                _ => ex.Message
-            };
-            return StagedUpdateResult.Failed(kind, msg);
+                progress?.Report(UpdateProgress.Cancelled(0));
+                return StagedUpdateResult.Failed(kind, "Update download was cancelled by the caller.");
+            }
+            progress?.Report(UpdateProgress.Failed(0));
+            return StagedUpdateResult.Failed(kind, kind == UpdateErrorKind.Stalled
+                ? $"Update download received nothing for {_options.StallTimeout.TotalSeconds:F0} seconds." : ex.Message);
         }
     }
 
@@ -458,12 +464,55 @@ public sealed class GitHubUpdateService : IUpdateService
         return System.Text.Encoding.UTF8.GetString(bytes);
     }
 
+    private static bool IsPartial(string path, long expectedSizeBytes)
+    {
+        var file = new FileInfo(path);
+        return file.Exists && file.Length > 0 && file.Length < expectedSizeBytes;
+    }
+
+    /// <summary>
+    /// Moves what an earlier attempt received of this same installer into the new session. Every other
+    /// leftover download is deleted, so at most one is ever kept.
+    /// </summary>
+    private bool TakeEarlierDownload(string sessionDirectory, UpdatePackageInfo package, string expectedSha256, string destinationPath)
+    {
+        bool taken = false;
+        string own = Path.GetFileName(sessionDirectory);
+        foreach (string earlier in Directory.GetDirectories(Path.GetDirectoryName(sessionDirectory)!))
+        {
+            if (string.Equals(Path.GetFileName(earlier), own, StringComparison.OrdinalIgnoreCase)) continue;
+            try
+            {
+                if (!UpdatePaths.TryParseSessionName(Path.GetFileName(earlier), out UpdateVersion version, out _)) continue;
+                UpdateInstaller.AssertNoReparsePoints(earlier);
+                string partial = UpdatePaths.Child(earlier, UpdatePaths.InstallerName(version) + UpdatePaths.PartialSuffix);
+                if (!File.Exists(partial)) continue;
+                string checksums = UpdatePaths.Child(earlier, "SHA256SUMS.txt");
+                if (!taken && version == package.Version && IsPartial(partial, package.SetupSizeBytes) && File.Exists(checksums)
+                    && Sha256ChecksumFile.Parse(File.ReadAllText(checksums)).TryGetChecksum(package.SetupAssetName, out string? sha256)
+                    && string.Equals(sha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Move(partial, destinationPath);
+                    taken = true;
+                }
+                CleanupSessionFiles(earlier, partial, checksums);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UpdateException)
+            {
+                _logger?.LogWarning(ex, "An earlier update download could not be continued.");
+            }
+        }
+        return taken;
+    }
+
     private async Task<long> DownloadInstallerStreamAsync(
         Uri downloadUri,
         string destinationPath,
+        bool resume,
         long expectedSizeBytes,
         string expectedSha256,
         IProgress<UpdateProgress>? progress,
+        CancellationTokenSource stalled,
         CancellationToken cancellationToken)
     {
         if (_options.BufferSizeBytes <= 0)
@@ -476,7 +525,48 @@ public sealed class GitHubUpdateService : IUpdateService
             throw new UpdateException(UpdateErrorKind.InvalidReleaseData, "Expected installer size must be greater than zero.");
         }
 
-        using HttpResponseMessage response = await SendWithSafeRedirectsAsync(downloadUri, cancellationToken).ConfigureAwait(false);
+        // Async sequential file IO without WriteThrough per chunk
+        UpdatePaths.AssertExistingAncestors(destinationPath);
+        await using var fileStream = new FileStream(
+            destinationPath,
+            resume ? FileMode.Open : FileMode.CreateNew,
+            FileAccess.ReadWrite,
+            FileShare.None,
+            bufferSize: _options.BufferSizeBytes,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+        using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[_options.BufferSizeBytes];
+        long bytesReceived = 0;
+        int bytesRead;
+
+        // The earlier part goes through the same hash as the rest, so the whole file is verified below.
+        while (resume && (bytesRead = await fileStream.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            sha256.AppendData(buffer, 0, bytesRead);
+            bytesReceived += bytesRead;
+        }
+
+        stalled.CancelAfter(_options.StallTimeout);
+        using HttpResponseMessage response = await SendWithSafeRedirectsAsync(downloadUri, cancellationToken, bytesReceived).ConfigureAwait(false);
+        if (bytesReceived > 0)
+        {
+            if (response.StatusCode == HttpStatusCode.OK)
+            {
+                // This server sends the whole file again.
+                _ = sha256.GetHashAndReset();
+                bytesReceived = 0;
+                fileStream.Position = 0;
+                fileStream.SetLength(0);
+            }
+            else if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable
+                || response.StatusCode == HttpStatusCode.PartialContent && response.Content.Headers.ContentRange?.From != bytesReceived)
+            {
+                // Not a broken connection: the earlier part is dropped and the next attempt starts over.
+                throw new UpdateException(UpdateErrorKind.StagingError, "The server could not continue the earlier download.");
+            }
+        }
+
         if (!response.IsSuccessStatusCode)
         {
             throw new UpdateException(UpdateErrorKind.DownloadFailed, $"Failed to download installer package: HTTP {(int)response.StatusCode}.");
@@ -490,28 +580,14 @@ public sealed class GitHubUpdateService : IUpdateService
 
         await using Stream networkStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
 
-        // Async sequential file IO without WriteThrough per chunk
-        UpdatePaths.AssertExistingAncestors(destinationPath);
-        await using var fileStream = new FileStream(
-            destinationPath,
-            FileMode.CreateNew,
-            FileAccess.Write,
-            FileShare.None,
-            bufferSize: _options.BufferSizeBytes,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-
-        using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        byte[] buffer = new byte[_options.BufferSizeBytes];
-        long bytesReceived = 0;
-        int bytesRead;
-
         // Cap progress to prevent UI flooding
         long lastReportTicks = Stopwatch.GetTimestamp();
         TimeSpan minReportInterval = TimeSpan.FromMilliseconds(50);
-        progress?.Report(UpdateProgress.DownloadingInstaller(0, expectedSizeBytes));
+        progress?.Report(UpdateProgress.DownloadingInstaller(bytesReceived, expectedSizeBytes));
 
         while ((bytesRead = await networkStream.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false)) > 0)
         {
+            stalled.CancelAfter(_options.StallTimeout);
             bytesReceived += bytesRead;
             if (bytesReceived > _options.MaxInstallerSizeBytes)
             {
@@ -555,7 +631,8 @@ public sealed class GitHubUpdateService : IUpdateService
         return bytesReceived;
     }
 
-    private async Task<HttpResponseMessage> SendWithSafeRedirectsAsync(Uri initialUri, CancellationToken cancellationToken)
+    /// <param name="from">The first byte to ask for; 0 asks for the whole file.</param>
+    private async Task<HttpResponseMessage> SendWithSafeRedirectsAsync(Uri initialUri, CancellationToken cancellationToken, long from = 0)
     {
         Uri currentUri = initialUri;
 
@@ -573,6 +650,7 @@ public sealed class GitHubUpdateService : IUpdateService
             using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
             request.Headers.Accept.ParseAdd("*/*");
             request.Headers.UserAgent.ParseAdd("MyCapture-Updater/1.0");
+            if (from > 0) request.Headers.Range = new RangeHeaderValue(from, null);
 
             HttpResponseMessage response = await _httpClient.SendAsync(
                 request,
