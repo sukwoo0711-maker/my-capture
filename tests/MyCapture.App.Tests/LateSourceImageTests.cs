@@ -43,7 +43,8 @@ public sealed class LateSourceImageTests
         Assert.Empty(PngSourceUrlMetadata.TryReadSourceUrl(rendered));
 
         // The delay runs from the latest capture; a tick during the next one leaves the files alone and tries again.
-        shell.PumpUntil(() => LinkTimer(shell) is { IsEnabled: true });
+        shell.RunIdleTurns();
+        Assert.True(LinkTimer(shell) is { IsEnabled: true });
         shell.SetBusy("_preparingAdvancedCapture", true);
         shell.Wait(Link(shell));
         Assert.Empty(PngSourceUrlMetadata.TryReadSourceUrl(rendered));

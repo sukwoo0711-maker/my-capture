@@ -105,18 +105,20 @@ public sealed class OcrPreservationTests(Xunit.Abstractions.ITestOutputHelper ou
         Assert.Equal("'" + value, OcrTableExport.SpreadsheetLiteral(value));
 
     [Fact]
-    public void PinAndPinCsvKeepExactCellValues() => WithWindow(window =>
+    public void APinKeepsExactCellValuesWhileItsCsvGuardsOnlyFormulas() => WithWindow(window =>
     {
         var (image, result) = Ocr410Fixture.Table();
         window.ShowResult(result, "table", image);
         window.SelectExtractionMode(OcrExtractionMode.Table);
         window.EditTableCell(1, 0, "=1+2");
+        window.EditTableCell(1, 1, "-40°C");
         string? pinned = null;
         window.PinRequested += (_, request) => { pinned = request.Text; request.Completion = Task.FromResult(true); };
         window.RequestPinAsync().GetAwaiter().GetResult();
-        Assert.Contains("\r\n=1+2\t", pinned);
-        Assert.Contains("\r\n=1+2,", PinTableSelection.Export(pinned!, PinTableFormat.Csv));
-        Assert.Contains("\r\n'=1+2\t", OcrTableExport.Tsv(window.CurrentTable()));
+        Assert.Contains("\r\n=1+2\t-40°C\t", pinned);
+        // A CSV is read by a spreadsheet, which would run the formula. A measurement is not one.
+        Assert.Contains("\r\n'=1+2,-40°C,", PinTableSelection.Export(pinned!, PinTableFormat.Csv));
+        Assert.Contains("\r\n'=1+2\t-40°C\t", OcrTableExport.Tsv(window.CurrentTable()));
     });
 
     [Fact]

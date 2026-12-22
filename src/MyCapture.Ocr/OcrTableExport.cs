@@ -13,7 +13,6 @@ public static partial class OcrTableExport
     public static string Csv(OcrTable table) => Delimited(table, ',');
     public static string Tsv(OcrTable table) => Delimited(table, '\t');
 
-    internal static string PinCsv(OcrTable table) => Delimited(table, ',', protectFormulas: false);
     internal static string PinTsv(OcrTable table) => Delimited(table, '\t', protectFormulas: false);
 
     private static string Delimited(OcrTable table, char separator, bool protectFormulas = true)

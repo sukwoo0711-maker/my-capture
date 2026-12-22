@@ -53,7 +53,7 @@ internal sealed partial class PinTableSelection
         bool hasHeader = rows.Count > 1 && includesHeader;
         var columns = Enumerable.Repeat(new OcrTableColumn(false), width).ToArray();
         if (format == PinTableFormat.Csv)
-            return OcrTableExport.PinCsv(new OcrTable(rows, columns, hasHeader));
+            return OcrTableExport.Csv(new OcrTable(rows, columns, hasHeader));
 
         // Markdown keys off the width of the first row. Keep cells past a short header.
         if (format == PinTableFormat.Markdown)
