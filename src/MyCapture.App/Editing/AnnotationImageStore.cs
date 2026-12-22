@@ -247,12 +247,27 @@ internal sealed class AnnotationImageStore
         // sends BitmapImage.FinalizeCreation into ImagingCache.RemoveFromCache with a null
         // Uri, which throws. OnLoad alone already guarantees the stream can be released.
         long start = stream.Position;
-        var bitmap = new BitmapImage();
-        bitmap.BeginInit();
-        bitmap.CacheOption = BitmapCacheOption.OnLoad;
-        bitmap.StreamSource = stream;
-        bitmap.EndInit();
-        bitmap.Freeze();
+        BitmapImage Load(BitmapCreateOptions options)
+        {
+            stream.Position = start;
+            var loaded = new BitmapImage();
+            loaded.BeginInit();
+            loaded.CreateOptions = options;
+            loaded.CacheOption = BitmapCacheOption.OnLoad;
+            loaded.StreamSource = stream;
+            loaded.EndInit();
+            loaded.Freeze();
+            return loaded;
+        }
+
+        BitmapImage bitmap;
+        try { bitmap = Load(BitmapCreateOptions.None); }
+        catch (Exception ex) when (ex is ArgumentException or OverflowException or FileFormatException or COMException)
+        {
+            // Damaged camera details also stop the search for a colour profile. A picture that is
+            // damaged itself fails again here.
+            bitmap = Load(BitmapCreateOptions.IgnoreColorProfile);
+        }
 
         try
         {
