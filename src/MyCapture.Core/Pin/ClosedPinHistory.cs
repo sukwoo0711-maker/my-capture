@@ -43,6 +43,13 @@ public static class ClosedPinMemory
         string.IsNullOrEmpty(text) ? 0 : (long)text.Length * sizeof(char);
 }
 
+/// <summary>The entries one command closes at once, counted before the first of them is pushed.</summary>
+public sealed class ClosedTogether(int count)
+{
+    /// <summary>Number of entries the command closes.</summary>
+    public int Count { get; } = Math.Max(1, count);
+}
+
 /// <summary>
 /// The most recently closed pins, bounded both by the user's
 /// <see cref="PinSettings.ClosedWindowRestoreLimit"/> and by a retained-byte budget.
@@ -52,6 +59,8 @@ public static class ClosedPinMemory
 /// Restoring is last in, first out: the pin closed most recently comes back first. Each
 /// entry keeps the pin's original content (the frozen source pixels or source text) so a
 /// restored pin saves, copies and runs OCR on exactly what it showed before it closed.
+/// Entries one command closed together (<see cref="ClosedTogether"/>) count as one closing against the
+/// limit and are what <see cref="PeekNewest"/> gives back at once.
 /// </para>
 /// <para>
 /// A limit of 0 turns the feature off and discards anything already kept. Lowering the
@@ -71,8 +80,8 @@ public static class ClosedPinMemory
 public sealed class ClosedPinHistory<T>
     where T : class
 {
-    // Oldest first, newest last.
-    private readonly LinkedList<(T Item, long Bytes)> _entries = new();
+    // Oldest first, newest last. The entries of one ClosedTogether are neighbours.
+    private readonly LinkedList<(T Item, long Bytes, ClosedTogether? Together)> _entries = new();
     private readonly Func<int> _limit;
     private long _retainedBytes;
 
@@ -118,11 +127,15 @@ public sealed class ClosedPinHistory<T>
     /// Remembers a closed entry as the newest one, then drops the oldest entries until both
     /// the count limit and the byte budget hold.
     /// </summary>
+    /// <param name="together">Shared by the entries the same command closes, pushed one after another.</param>
     /// <returns><see langword="false"/> when the entry was not retained.</returns>
-    public bool Push(T item, long estimatedBytes)
+    public bool Push(T item, long estimatedBytes, ClosedTogether? together = null)
     {
         ArgumentNullException.ThrowIfNull(item);
         long bytes = Math.Max(0, estimatedBytes);
+        // The compressed sizes come later (UpdateRetainedBytes). Until then each entry counts as at most its share of the
+        // budget, so pixels still waiting for compression cannot push out the others closed with them.
+        if (together is not null) bytes = Math.Min(bytes, MaxRetainedBytes / together.Count);
 
         if (Limit == 0)
         {
@@ -137,7 +150,7 @@ public sealed class ClosedPinHistory<T>
             return false;
         }
 
-        _entries.AddLast((item, bytes));
+        _entries.AddLast((item, bytes, together));
         _retainedBytes += bytes;
         Trim();
         return true;
@@ -167,6 +180,23 @@ public sealed class ClosedPinHistory<T>
         return item is not null;
     }
 
+    /// <summary>
+    /// What the newest closing left, oldest first, without consuming it: one entry, or every kept entry one command
+    /// closed together. Empty when nothing is kept.
+    /// </summary>
+    public IReadOnlyList<T> PeekNewest()
+    {
+        Trim();
+        var newest = new List<T>();
+        for (var node = _entries.Last; node is not null; node = IsWithPrevious(node) ? node.Previous : null)
+        {
+            newest.Add(node.Value.Item);
+        }
+
+        newest.Reverse();
+        return newest;
+    }
+
     /// <summary>Discards every retained entry.</summary>
     public void Clear()
     {
@@ -185,7 +215,7 @@ public sealed class ClosedPinHistory<T>
             if (bytes > MaxRetainedBytes) _entries.Remove(node);
             else
             {
-                node.Value = (item, bytes);
+                node.Value = (item, bytes, node.Value.Together);
                 _retainedBytes += bytes;
             }
             Trim();
@@ -215,11 +245,22 @@ public sealed class ClosedPinHistory<T>
     public void Trim()
     {
         int limit = Limit;
-        while (_entries.First is { } oldest
-               && (_entries.Count > limit || _retainedBytes > MaxRetainedBytes))
+        int closings = 0;
+        for (var node = _entries.First; node is not null; node = node.Next)
         {
+            if (!IsWithPrevious(node)) closings++;
+        }
+
+        while (_entries.First is { } oldest
+               && (closings > limit || _retainedBytes > MaxRetainedBytes))
+        {
+            if (oldest.Next is not { } next || !IsWithPrevious(next)) closings--;
             _entries.RemoveFirst();
             _retainedBytes -= oldest.Value.Bytes;
         }
     }
+
+    // The same command closed this entry and the one before it.
+    private static bool IsWithPrevious(LinkedListNode<(T Item, long Bytes, ClosedTogether? Together)> node) =>
+        node.Value.Together is { } together && ReferenceEquals(together, node.Previous?.Value.Together);
 }

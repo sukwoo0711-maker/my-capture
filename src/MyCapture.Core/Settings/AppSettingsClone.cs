@@ -60,6 +60,7 @@ public static class AppSettingsClone
         RecordRegion = s.RecordRegion,
         UploadGitHubImage = s.UploadGitHubImage,
         RestoreClosedPin = s.RestoreClosedPin,
+        RestoreClosedPinRevision = s.RestoreClosedPinRevision,
         CaptureText = s.CaptureText,
         PauseRecording = s.PauseRecording,
         ForceCoreShortcuts = s.ForceCoreShortcuts,

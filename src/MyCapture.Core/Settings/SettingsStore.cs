@@ -53,6 +53,9 @@ public sealed class SettingsStore
     /// <summary>True only on the launch that repairs and persists unsafe legacy hotkeys.</summary>
     public bool LastLoadMigratedUnsafeHotkeys { get; private set; }
 
+    /// <summary>True when the last <see cref="Load"/> assigned the reopen shortcut, which the user never chose.</summary>
+    public bool LastLoadAssignedRestoreClosedPin { get; private set; }
+
     /// <summary>Clock for the Store rating first-seen stamp; replaced by tests.</summary>
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
@@ -79,6 +82,7 @@ public sealed class SettingsStore
             var defaults = new AppSettings { General = { IsFirstRun = false } };
             Sanitize(defaults, warnings);
             LastLoadMigratedUnsafeHotkeys = false;
+            LastLoadAssignedRestoreClosedPin = defaults.Hotkeys.RestoreClosedPin.IsAssigned;
             LastLoadWarnings = warnings;
             return defaults;
         }
@@ -116,7 +120,9 @@ public sealed class SettingsStore
             NewInstallDefaults.ApplyLibraryRetention(settings.Queue);
         }
 
+        bool reopenKeyUnassigned = !settings.Hotkeys.RestoreClosedPin.IsAssigned;
         LastLoadMigratedUnsafeHotkeys = Sanitize(settings, warnings);
+        LastLoadAssignedRestoreClosedPin = reopenKeyUnassigned && settings.Hotkeys.RestoreClosedPin.IsAssigned;
         LastLoadWarnings = warnings;
 
         // The Store rating first-seen time is stamped at the first load that knows about it (the
@@ -490,6 +496,7 @@ public sealed class SettingsStore
             warnings.Add(UiText.Get("Hotkey.ExclusionsInvalid"));
         }
         bool migratedUnsafeHotkeys = false;
+        bool reopenKeyUnassigned = !s.Hotkeys.RestoreClosedPin.IsAssigned;
         Hotkey Safe(Hotkey value)
         {
             if (value.IsSafeGlobalShortcut) return value;
@@ -538,6 +545,15 @@ public sealed class SettingsStore
             s.Hotkeys.RestoreClosedPin = WithoutCaptureConflict(s.Hotkeys.RestoreClosedPin);
             s.Hotkeys.CaptureText = WithoutCaptureConflict(s.Hotkeys.CaptureText);
             s.Hotkeys.PauseRecording = WithoutCaptureConflict(s.Hotkeys.PauseRecording);
+        }
+        if (s.Hotkeys.RestoreClosedPinRevision < 1)
+        {
+            // Reopening a closed pin got its chord with new installations only. Give it to files written before
+            // that once, unless the user had another key there or uses this chord for something else; Settings
+            // writes the marker with any later choice, so a key cleared after this stays cleared.
+            if (reopenKeyUnassigned && !s.Hotkeys.Uses(NewInstallDefaults.RestoreClosedPin))
+                s.Hotkeys.RestoreClosedPin = NewInstallDefaults.RestoreClosedPin;
+            s.Hotkeys.RestoreClosedPinRevision = 1;
         }
         if (migratedUnsafeHotkeys) warnings.Add(UiText.Get("Hotkey.Migrated"));
 

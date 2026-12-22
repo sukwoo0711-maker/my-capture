@@ -145,10 +145,14 @@ public sealed class HotkeySettings
 
     /// <summary>Reopens the most recently closed pinned window.</summary>
     /// <remarks>
-    /// Unassigned by default, like the other optional commands: a missing property in an
-    /// older settings file keeps this value, so upgrading never claims a chord silently.
+    /// New installations start with Ctrl+Shift+F3 (<see cref="NewInstallDefaults"/>). A settings file
+    /// without <see cref="RestoreClosedPinRevision"/> predates that, and the settings store assigns the same
+    /// chord once when this is unassigned and no other command uses it; a later choice in Settings is kept.
     /// </remarks>
     public Hotkey RestoreClosedPin { get; set; } = Hotkey.None;
+
+    /// <summary>One records that <see cref="RestoreClosedPin"/> was offered its default chord or holds a later choice.</summary>
+    public int RestoreClosedPinRevision { get; set; }
 
     /// <summary>
     /// Selects a region, recognises its text locally and copies only the text.
@@ -164,6 +168,13 @@ public sealed class HotkeySettings
     /// pressing it while nothing is recording does nothing.
     /// </remarks>
     public Hotkey PauseRecording { get; set; } = Hotkey.None;
+
+    /// <summary>Whether a command already uses the chord.</summary>
+    internal bool Uses(Hotkey chord) => new[]
+    {
+        Capture, OpenLibrary, PasteToScreen, HideAllPins, ToggleClickThrough, RepeatLastRegion, CaptureWindow, CaptureFullScreen,
+        RecordRegion, UploadGitHubImage, ScrollingCapture, DelayedCapture, RestoreClosedPin, CaptureText, PauseRecording,
+    }.Contains(chord);
 }
 
 public sealed class QueueSettings

@@ -366,6 +366,7 @@ public partial class App : Application
             _services.GetRequiredService<NeuralOcrEngine>().EngineReleased += ModelLeft;
         }
         _pins.ClickThroughHintShown += SaveFirstUseTips;
+        _pins.AllPinsClosed += NotifyAllPinsClosed;
         _pins.BackgroundWorkEnded += ScheduleIdleMemoryReclamation;
         // A native pin's mouse-up never reaches WPF input; its manager reports the end of a gesture.
         _pins.InteractionEnded += ScheduleIdleMemoryReclamation;
@@ -613,6 +614,9 @@ public partial class App : Application
         // Answers the record command while the previous recording is still being saved.
         _recorder.FinishingBusyFeedback += () => ShowCommandNotice("MyCapture", UiText.Get("Recording.FinishingBusy"));
         ApplySelectorVariants(selectorVariants);
+        if (s_residentProbe is null)
+            GiveWayToOtherPrograms(_settings.Hotkeys,
+                _services.GetRequiredService<SettingsStore>().LastLoadAssignedRestoreClosedPin, _hotkeys.CanRegister);
 
         // Add the icon first so registration failures have a non-modal place to be
         // reported. A tray utility must not interrupt logon with a message box merely
@@ -793,8 +797,8 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Reopens the most recently closed pin. With nothing to reopen, a quiet notice explains
-    /// why instead of the command silently doing nothing.
+    /// Reopens the most recently closed pin, or the pins one "Close all" closed. With nothing to
+    /// reopen, a quiet notice explains why instead of the command silently doing nothing.
     /// </summary>
     private async void HandleRestoreClosedPin()
     {
@@ -806,7 +810,8 @@ public partial class App : Application
         try
         {
             CancelIdleMemoryReclamation();
-            if (await _pins.RestoreLastClosedAsync() is null)
+            // Null with something left: every pin was closed again while they were coming back.
+            if (await _pins.RestoreLastClosedAsync() is null && !_pins.CanRestoreClosed)
             {
                 _tray?.ShowBalloon(
                     UiText.Get("PinRestore_NothingTitle"),

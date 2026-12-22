@@ -12,7 +12,8 @@ namespace MyCapture.Core.Settings;
 /// The property initialisers on <see cref="AppSettings"/> keep the values earlier versions
 /// shipped with. They are what a settings file written before a property existed reads back, so
 /// an existing user keeps every chord (F3, Shift+F3, F9, Ctrl+Shift+Z). The settings store
-/// separately migrates the former hidden-caption default.
+/// separately migrates the former hidden-caption default and gives the unassigned reopen command
+/// its chord once.
 /// </para>
 /// <para>
 /// Only a launch with no settings file at all, and the "reset to defaults" command, use these
@@ -26,6 +27,9 @@ namespace MyCapture.Core.Settings;
 /// </remarks>
 public static class NewInstallDefaults
 {
+    /// <summary>The chord that reopens a closed pin; the settings store also gives it to existing users once.</summary>
+    internal static Hotkey RestoreClosedPin { get; } = new(HotkeyModifiers.Control | HotkeyModifiers.Shift, Hotkey.VkF3);
+
     /// <summary>Creates the settings a launch without a settings file starts from.</summary>
     public static AppSettings Create()
     {
@@ -40,7 +44,8 @@ public static class NewInstallDefaults
         ArgumentNullException.ThrowIfNull(settings);
         settings.Hotkeys.PasteToScreen = new Hotkey(HotkeyModifiers.None, Hotkey.VkF3);
         settings.Hotkeys.HideAllPins = new Hotkey(HotkeyModifiers.Shift, Hotkey.VkF3);
-        settings.Hotkeys.RestoreClosedPin = new Hotkey(HotkeyModifiers.Control | HotkeyModifiers.Shift, Hotkey.VkF3);
+        settings.Hotkeys.RestoreClosedPin = RestoreClosedPin;
+        settings.Hotkeys.RestoreClosedPinRevision = 1;
         settings.Hotkeys.UploadGitHubImage = Hotkey.None;
         settings.Pin.CloseOnDoubleClick = true;
         settings.Pin.RestoreOpenPinsOnLaunch = true;

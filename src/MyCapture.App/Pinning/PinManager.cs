@@ -52,10 +52,10 @@ internal enum PasteResult
 /// Every pin that closes (Esc, Delete, double-click, its menu, or close all) is remembered
 /// in a <see cref="ClosedPinHistory{T}"/> bounded by
 /// <see cref="PinSettings.ClosedWindowRestoreLimit"/> and a byte budget, and
-/// <see cref="RestoreLastClosedAsync"/> reopens the newest one with its original content and last
-/// placement. Hiding with Shift+F3 is not a close and is never recorded. The history is
-/// memory-only and is discarded when the app exits. The separate opt-in session store saves
-/// only pins that are still open, to reopen them at the next launch.
+/// <see cref="RestoreLastClosedAsync"/> reopens the newest one, or every pin one "Close all" closed,
+/// with its original content and last placement. Hiding with Shift+F3 is not a close and is never
+/// recorded. The history is memory-only and is discarded when the app exits. The separate opt-in session
+/// store saves only pins that are still open, to reopen them at the next launch.
 /// </para>
 /// </remarks>
 internal sealed partial class PinManager
@@ -315,15 +315,7 @@ internal sealed partial class PinManager
             .ThenBy(pin => _openedOrders[pin])
             .Select((pin, index) => (Pin: pin, Order: (long)index + 1))
             .ToDictionary(item => item.Pin, item => item.Order);
-        Dictionary<IntPtr, PinWindow> byHandle = _pins.Where(pin => pin.Handle != IntPtr.Zero)
-            .ToDictionary(pin => pin.Handle);
-        IntPtr[] handles = byHandle.Keys.ToArray();
-        IReadOnlyList<IntPtr> order = ReadPinOrderForTest?.Invoke(handles) ?? PinWindowOrder.BottomToTop(handles);
-        var ordered = new List<PinWindow>(_pins.Count);
-        foreach (IntPtr handle in order)
-            if (byHandle.Remove(handle, out PinWindow? pin)) ordered.Add(pin);
-        ordered.InsertRange(0, _pins.Where(pin => pin.Handle == IntPtr.Zero || byHandle.ContainsKey(pin.Handle)));
-        return ordered.Select(pin => new ClosedPin(
+        return OpenPinsBottomToTop().Select(pin => new ClosedPin(
             pin.PinnedContent,
             pin.TranslationSourceView.Width,
             pin.TranslationSourceView.Height,
@@ -333,6 +325,19 @@ internal sealed partial class PinManager
             openingAge[pin], IsCollapsed: pin.State.IsCollapsed,
             CollapsedOpacity: pin.State.IsCollapsed ? pin.State.Opacity : null,
             IsClickThrough: pin.State.IsClickThrough, GroupId: pin.GroupId)).ToArray();
+    }
+
+    private List<PinWindow> OpenPinsBottomToTop()
+    {
+        Dictionary<IntPtr, PinWindow> byHandle = _pins.Where(pin => pin.Handle != IntPtr.Zero)
+            .ToDictionary(pin => pin.Handle);
+        IntPtr[] handles = byHandle.Keys.ToArray();
+        IReadOnlyList<IntPtr> order = ReadPinOrderForTest?.Invoke(handles) ?? PinWindowOrder.BottomToTop(handles);
+        var ordered = new List<PinWindow>(_pins.Count);
+        foreach (IntPtr handle in order)
+            if (byHandle.Remove(handle, out PinWindow? pin)) ordered.Add(pin);
+        ordered.InsertRange(0, _pins.Where(pin => pin.Handle == IntPtr.Zero || byHandle.ContainsKey(pin.Handle)));
+        return ordered;
     }
 
     /// <summary>Number of open pins.</summary>
@@ -584,13 +589,14 @@ internal sealed partial class PinManager
     /// <summary>
     /// Reopens the most recently closed pin with its original content, zoom and opacity, at
     /// its last position, moved into a visible work area only when the display layout no
-    /// longer shows that position.
+    /// longer shows that position. Pins one "Close all" closed come back together.
     /// </summary>
-    /// <returns>The reopened pin, or <see langword="null"/> when nothing can be restored.</returns>
+    /// <returns>The reopened pin (of several, the top one), or <see langword="null"/> when nothing can be restored.</returns>
     internal async Task<PinWindow?> RestoreLastClosedAsync(Guid? expectedPracticeId = null)
     {
         _dispatcher.VerifyAccess();
         if (expectedPracticeId is { } expected && (!_closed.TryPeek(out var candidate) || candidate.LogicalPracticeId != expected)) return null;
+        if (expectedPracticeId is null && ReopenClosedTogether() is { } reopening) return await reopening;
         if (!_closed.TryPop(out EncodedClosedPin? closed))
         {
             _log.LogInformation("Restore closed pin: nothing to restore");
@@ -603,24 +609,7 @@ internal sealed partial class PinManager
         await _restoreGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            EncodedPinContent encoded = await closed.Content.ConfigureAwait(false);
-            var decode = Stopwatch.StartNew();
-            PinContent content = await Task.Run(() => DecodeClosedForTest?.Invoke(encoded) ?? encoded.Decode()).ConfigureAwait(false);
-            decode.Stop();
-            return await _dispatcher.InvokeAsync(() =>
-            {
-                if (generation != _restoreGeneration) return null;
-                var snapshot = new ClosedPin(content, closed.ImageWidthDip, closed.ImageHeightDip,
-                    closed.Zoom, closed.Opacity, closed.Placement, LogicalPracticeId: closed.LogicalPracticeId,
-                    GroupId: closed.GroupId);
-                PinWindow pin = RestorePin(snapshot, activate: true);
-                pin.NotifyPractice(PracticeEventKind.PinRestored);
-                _log.LogInformation(
-                    "Restored a closed {Kind} pin: decode {DecodeMs:0.##} ms, reopen {ReopenMs:0.##} ms, encoded {Bytes} bytes ({Remaining} more restorable)",
-                    encoded.Kind, decode.Elapsed.TotalMilliseconds, total.Elapsed.TotalMilliseconds,
-                    encoded.Png.LongLength, _closed.Count);
-                return pin;
-            });
+            return await ReopenAsync(closed, () => generation == _restoreGeneration, activate: true, total).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -798,7 +787,7 @@ internal sealed partial class PinManager
 
     private void AttachAndShow(PinWindow pin, bool activate, bool landing = true)
     {
-        pin.CloseAllRequested += (_, _) => CloseAll();
+        pin.CloseAllRequested += (_, _) => CloseAllTogether();
         pin.HideRequested += (_, _) => pin.HidePin();
         pin.ShowOnlyRequested += (_, _) => ShowOnlyPin(pin);
         pin.GroupManager = this;
@@ -923,7 +912,7 @@ internal sealed partial class PinManager
             state.Opacity,
             pin.ClosedPlacement, pin.LogicalPracticeId, pin.PracticeId, pin.GroupId);
         long initialBytes = cached is not null ? encoding.Result.RetainedBytes : content.EstimatedRetainedBytes;
-        if (_closed.Push(entry, initialBytes))
+        if (_closed.Push(entry, initialBytes, _closingTogether))
         {
             _log.LogInformation("Remembered a closed {Kind} pin ({Count} restorable)", pin.PinnedContent.Kind, _closed.Count);
         }
@@ -1124,8 +1113,9 @@ internal sealed partial class PinManager
     private void CloseAll(bool releaseBuffers)
     {
         _restoreGeneration++;
-        // Copy first: closing raises CloseStarted, which mutates _pins.
-        PinWindow[] leaving = _leaving.ToArray(), open = _pins.ToArray();
+        // Copy first: closing raises CloseStarted, which mutates _pins. Pins closed together leave bottom to top, the
+        // order they come back in.
+        PinWindow[] leaving = _leaving.ToArray(), open = _closingTogether is null ? _pins.ToArray() : OpenPinsBottomToTop().ToArray();
         // One frame, presented by the last visible pin after the others have gone, releases the buffers of
         // every pin this call closes. The presenter's close still starts in its turn, so the history order holds.
         PinWindow? presenter = !releaseBuffers ? null

@@ -2883,19 +2883,24 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         menu.Items.Add(copyItem);
         if (_originalText is not null)
         {
-            menu.Items.Add(MenuItemFor(
+            menu.Items.Add(WithToolTip(MenuItemFor(
                 UiText.Get("Text_976A6C92B870"),
                 (_, _) => RequestOriginalTextCopy(),
                 UiText.Get("Text_BB7798D87E07"),
                 "Icon.Ocr",
-                UiText.Get("Text_C7011B8D345C")));
+                UiText.Get("Text_C7011B8D345C"))));
             // While the translation is shown, its own copy item (at the top) is the one this follows.
             if (!TranslationCopyItemShown) menu.Items.Add(CopyImageOnlyMenuItem());
             if (_contentKind == PinContentKind.Table) menu.Items.Add(TableFormatMenu());
         }
         else
         {
-            menu.Items.Add(MenuItemFor(UiText.Get("Text_03A1596F1681"), (_, _) => RequestOcr(), iconResourceKey: "Icon.Ocr", inputGestureText: UiText.Get("Text_C7011B8D345C")));
+            menu.Items.Add(WithToolTip(MenuItemFor(
+                UiText.Get("Pin_CopyAllText"),
+                (_, _) => RequestOcr(),
+                UiText.Get("Pin_CopyAllTextHelp"),
+                "Icon.Ocr",
+                UiText.Get("Text_C7011B8D345C"))));
             if (_contentKind == PinContentKind.Image)
                 menu.Items.Add(MenuItemFor(UiText.Get("Pin_Extract"), (_, _) => ExtractTextAndTables()));
         }
@@ -2982,9 +2987,10 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         {
             if (_selectTextItem is null)
             {
-                _selectTextItem = MenuItemFor(UiText.Get("Pin_SelectText"),
+                _selectTextItem = WithToolTip(MenuItemFor(UiText.Get("Pin_SelectText"),
                     (_, _) => ToggleTextSelection(),
-                    inputGestureText: ShortcutCatalog.Get(ShortcutScope.Pin, "SelectText").Hint);
+                    UiText.Get("Pin_SelectTextHelp"),
+                    inputGestureText: ShortcutCatalog.Get(ShortcutScope.Pin, "SelectText").Hint));
                 _selectTextItem.IsCheckable = true;
                 menu.Items.Insert(index, _selectTextItem);
             }
@@ -3044,6 +3050,13 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         return keys.ToggleClickThrough.IsAssigned ? keys.ToggleClickThrough.ToString()
             : keys.HideAllPins.IsAssigned ? UiText.Format("Hotkey.Twice", keys.HideAllPins)
             : UiText.Get("Hotkey.TrayRestore");
+    }
+
+    // Copying all of the text and selecting some of it sit together, so these two show their help on hover too.
+    private static MenuItem WithToolTip(MenuItem item)
+    {
+        item.ToolTip = AutomationProperties.GetHelpText(item);
+        return item;
     }
 
     private static MenuItem MenuItemFor(
