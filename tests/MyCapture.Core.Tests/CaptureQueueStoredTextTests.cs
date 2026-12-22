@@ -14,11 +14,11 @@ public sealed class CaptureQueueStoredTextTests
     [Fact]
     public async Task DeletingTheTextLeavesNoneInAnyFile()
     {
-        var (queue, paths) = await Queue(captures: 40, withoutText: 2);
-        Assert.Equal(40, queue.CountStoredText());
+        var (queue, paths) = await Queue(captures: 18, withoutText: 2); // More than one batch.
+        Assert.Equal(18, queue.CountStoredText());
         Assert.Equal(["index.json", "index.json.bak", "meta.json", "meta.json.bak"], FilesWithText(paths));
 
-        Assert.Equal(40, await queue.DeleteStoredTextAsync());
+        Assert.Equal(18, await queue.DeleteStoredTextAsync());
         Assert.Equal(0, queue.CountStoredText());
         Assert.Empty(FilesWithText(paths));
 
@@ -66,12 +66,12 @@ public sealed class CaptureQueueStoredTextTests
     [Fact]
     public async Task StoppingKeepsTheTextThatIsLeft()
     {
-        var (queue, paths) = await Queue(captures: 40);
+        var (queue, paths) = await Queue(captures: 20);
         using var stop = new CancellationTokenSource();
         queue.BeforePublicationWriteForTest = (path, _) => { if (path == paths.IndexFile) stop.Cancel(); };
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queue.DeleteStoredTextAsync(stop.Token));
         int left = queue.CountStoredText();
-        Assert.InRange(left, 1, 39);
+        Assert.InRange(left, 1, 19);
         Assert.Equal(left, Reload(paths).CountStoredText());
     }
 

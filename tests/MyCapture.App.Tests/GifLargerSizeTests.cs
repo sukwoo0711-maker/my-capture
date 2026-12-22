@@ -83,7 +83,7 @@ public sealed class GifLargerSizeTests
         VideoEditDocument document = VideoEditDocument.CreateFor(recording.Width, recording.Height, recording.DurationMs);
         using var session = new GifExportSession(recording, document);
         IReadOnlyList<GifExportQuality> sizes = GifExportQuality.LargerSizes(recording.Width, recording.Height);
-        var expected = new Dictionary<int, (int, int)> { [1400] = (1400, 900), [1280] = (1280, 823), [960] = (960, 617) };
+        var expected = new Dictionary<int, (int, int)> { [1400] = (1400, 300), [1280] = (1280, 274), [960] = (960, 206) };
         foreach (GifExportQuality quality in (GifExportQuality[])[GifExportQuality.Standard, .. sizes, sizes[1], GifExportQuality.Standard])
         {
             string once = Path.Combine(folder, "once.gif");
@@ -138,7 +138,7 @@ public sealed class GifLargerSizeTests
             Task export = dialog.ExportAsync();
             PumpUntil(() => export.IsCompleted);
             GifExportEngineBenchmarkTests.GifShape shape = GifExportEngineBenchmarkTests.ReadShape(File.ReadAllBytes(destination));
-            Assert.Equal((1400, 900), (shape.Width, shape.Height));
+            Assert.Equal((1400, 300), (shape.Width, shape.Height));
         }
         finally
         {
@@ -216,8 +216,8 @@ public sealed class GifLargerSizeTests
         try
         {
             string path = Path.Combine(folder, "recording.mp4");
-            FrameIndexClip.Encode(path, 1400, 900, 10, FrameIndexClip.Constant(10, 10));
-            body(folder, new RecordingResult(path, 1_000, 10, 10, 1400, 900));
+            FrameIndexClip.Encode(path, 1400, 300, 10, FrameIndexClip.Constant(10, 10));
+            body(folder, new RecordingResult(path, 1_000, 10, 10, 1400, 300));
         }
         finally { OwnedTestDirectory.Delete(folder); }
     });
