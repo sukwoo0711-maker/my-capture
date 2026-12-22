@@ -26,13 +26,11 @@ internal static class GalleryPrewarm
     {
         Application? application = Application.Current;
         Window? mainWindow = application?.MainWindow;
-        GalleryWindow? created = null;
-        try { return created = window(); }
+        try { return window(); }
         finally
         {
             // WPF takes the first window built as MainWindow, even one that is not shown.
-            if (application is not null && (created is null || ReferenceEquals(application.MainWindow, created)))
-                application.MainWindow = mainWindow;
+            if (application is not null) application.MainWindow = mainWindow;
         }
     }
 }
