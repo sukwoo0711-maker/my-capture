@@ -14,6 +14,10 @@ internal sealed class RecordingAudioPreservationException : IOException
 /// <summary>Persisted in the edit journal; null in an old journal means probe its immutable source.</summary>
 internal sealed record RecordingAudioExpectation(bool Present, int SampleRate, int Channels)
 {
+    // The writer moves every picture to the nearest whole frame interval. A last picture that came late
+    // can therefore end after its sound, by less than one interval even at the lowest rate.
+    private const long LongestFrame100ns = RecordingAudioFormat.TicksPerSecond / (int)RecordingFrameRate.Fps10;
+
     internal static RecordingAudioExpectation FromSource(string source,
         Func<string, AudioSourceInfo?>? nativeProbe = null)
     {
@@ -52,7 +56,7 @@ internal sealed record RecordingAudioExpectation(bool Present, int SampleRate, i
                 throw new InvalidDataException("The completed audio does not decode at the start.");
             double expectedEnd = durationMs * 10_000;
             bool CoversEnd(DecodedAudioBlock block) => block.Timestamp100ns <= expectedEnd
-                && block.EndTimestamp100ns + codecFrameTicks >= expectedEnd;
+                && block.EndTimestamp100ns + LongestFrame100ns >= expectedEnd;
             bool endCovered = CoversEnd(first);
             reader.Seek(Math.Max(0, durationMs - 100));
             while (reader.ReadNext(token) is { } block) endCovered |= CoversEnd(block);

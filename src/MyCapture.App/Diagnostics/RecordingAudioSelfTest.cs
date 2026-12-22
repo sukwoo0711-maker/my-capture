@@ -217,8 +217,9 @@ internal static class RecordingAudioSelfTest
                 && trace.AudioFrames == expectedEndSample
                 && audio.PaddingFrames == expectedPadding && audio.TrimmedFrames == expectedTrim;
             if (!exactBudget) failures.Add("The output PCM does not exactly match the active timeline and the recorded video end.");
-            if (Math.Abs(video.DurationMs * 10_000 - videoEnd100ns) > 10_000)
-                failures.Add("The stored video duration differs from the submitted video end by more than one millisecond.");
+            // The writer moves every picture to the nearest whole frame interval.
+            if (Math.Abs(video.DurationMs * 10_000 - videoEnd100ns) >= RecordingAudioFormat.TicksPerSecond / result.Fps)
+                failures.Add("The stored video duration differs from the submitted video end by a frame or more.");
             if (decodedFrames < trace.AudioFrames || decodedFrames > trace.AudioFrames + 1024)
                 failures.Add("Decoded audio length differs from submitted PCM beyond one AAC frame of padding.");
         }

@@ -31,6 +31,22 @@ public sealed class RecordingAudioDiagnosticTraceTests
         Assert.True(System.IO.File.Exists(System.IO.Path.Combine(directory, "stream-timestamps.csv")));
     }
 
+    [Theory]
+    [InlineData(940)]
+    [InlineData(960)]
+    public void ALastPictureThatCameLateIsNotReadAsAWrongDuration(double last)
+    {
+        string directory = OwnedTestDirectory.Create("mc-audio-diagnostic-late-");
+        string path = System.IO.Path.Combine(directory, "synthetic.mp4");
+        using var trace = new RecordingAudioDiagnosticTrace(directory);
+        int frames = (int)(last + 100) * 48;
+        WriteFile(path, trace, true, frames, last);
+        RecordingResult result = Result(path, true);
+        result = result with { AudioDiagnostics = result.AudioDiagnostics! with
+            { OutputFrames = frames, SilentFrames = frames, PaddingFrames = frames - 48_000 } };
+        Assert.Empty(RecordingAudioSelfTest.VerifyFile(path, true, result, trace).Failures);
+    }
+
     [Fact]
     public void VerificationRejectsWrongPauseBudgetAndMissingTrack()
     {
@@ -89,15 +105,16 @@ public sealed class RecordingAudioDiagnosticTraceTests
         Assert.False(new RecordingSettings().RecordSystemAudio);
     }
 
-    private static void WriteFile(string path, RecordingAudioDiagnosticTrace trace, bool audio, int audioFrames = 48_000)
+    private static void WriteFile(string path, RecordingAudioDiagnosticTrace trace, bool audio, int audioFrames = 48_000,
+        double lastFrameMs = 900)
     {
         using IVideoEncoder sink = trace.Bind(new MediaFoundationVideoEncoder(
             new VideoEncoderOptions(path, 64, 64, 10, 128_000)
                 { Audio = audio ? new AudioEncoderOptions() : null, AllowHardwareEncoder = false }, NullLogger.Instance));
         for (int index = 0; index < 10; index++)
         {
-            sink.WriteFrame(new EncoderFrame(new byte[64 * 64 * 4], 64, 64, 256, index * 100));
-            int frames = Math.Min(4800, audioFrames - index * 4800);
+            sink.WriteFrame(new EncoderFrame(new byte[64 * 64 * 4], 64, 64, 256, index == 9 ? lastFrameMs : index * 100));
+            int frames = index == 9 ? audioFrames - index * 4800 : Math.Min(4800, audioFrames - index * 4800);
             if (audio && frames > 0) ((IAudioVideoEncoder)sink).WriteAudio(new RecordingAudioBlock(index * 4800, new short[frames * 2]));
         }
         sink.Complete();

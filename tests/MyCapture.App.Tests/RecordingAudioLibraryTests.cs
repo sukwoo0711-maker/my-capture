@@ -79,6 +79,33 @@ public sealed class RecordingAudioLibraryTests
     }
 
     [Fact]
+    public async Task ARecordingWhoseLastPictureCameLateIsKeptWithItsSound()
+    {
+        string root = OwnedTestDirectory.Create("mc-audio-late-picture-");
+        AppPaths paths = AppPaths.CreateForRoot(root);
+        var queue = new CaptureQueue(paths, new QueueSettings(), NullLogger<CaptureQueue>.Instance);
+        var library = new VideoLibraryService(queue, paths, NullLogger<VideoLibraryService>.Instance);
+        using VideoCaptureWriteSession capture = library.BeginCapture(10);
+        const double last = 960; // Due at 900 ms. The writer stores it at 1,000 ms, so it ends after its sound.
+        using (var encoder = new MediaFoundationVideoEncoder(new(capture.StagingOutputPath, 64, 64, 10, 1_000_000)
+        { Audio = new(), AllowHardwareEncoder = false }, NullLogger.Instance))
+        {
+            byte[] pixels = new byte[64 * 64 * 4];
+            for (int frame = 0; frame < 10; frame++)
+                encoder.WriteFrame(new(pixels, 64, 64, 256, frame == 9 ? last : frame * 100d));
+            encoder.WriteAudio(new(0, Enumerable.Repeat((short)2000, (int)((last + 100) * 48) * 2).ToArray()));
+            encoder.Complete();
+        }
+        VideoLibraryItem item = await library.CompleteCaptureAsync(capture,
+            new(capture.StagingOutputPath, last + 100, 10, 10, 64, 64) { ExpectedAudio = true });
+        Assert.Equal(1100, item.Recording.DurationMs, 0);
+        Assert.True(Assert.Single(queue.Records).ExpectedAudio);
+        // Sound that ends a whole picture early is still a loss.
+        Assert.Throws<RecordingAudioPreservationException>(() =>
+            new RecordingAudioExpectation(true, 48_000, 2).Validate(item.Recording.OutputPath, 1200));
+    }
+
+    [Fact]
     public async Task RecoveredDraftReencodesAudioAndKeepsTheImmutableSource()
     {
         Fixture fixture = Create(null);
