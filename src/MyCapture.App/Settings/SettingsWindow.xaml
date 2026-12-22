@@ -599,7 +599,7 @@
                                  line of its own, so no particle has to follow what the user typed. -->
                             <StackPanel x:Name="SettingsSearchNoMatch" Grid.Column="1" Visibility="Collapsed" MaxWidth="360"
                                         Margin="40,24,24,24" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Text Settings_SearchNoMatch}" Foreground="{DynamicResource Text.Primary}"
+                                <TextBlock themes:KoreanWordWrap.Text="{loc:Text Settings_SearchNoMatch}" Foreground="{DynamicResource Text.Primary}"
                                            FontSize="{DynamicResource FontSize.BodyLarge}" FontWeight="SemiBold"
                                            TextWrapping="Wrap" TextAlignment="Center" />
                                 <TextBlock x:Name="SettingsSearchNoMatchQuery" Style="{StaticResource Settings.Description}"

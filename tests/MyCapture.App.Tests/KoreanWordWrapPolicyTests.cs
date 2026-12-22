@@ -1,8 +1,11 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Documents;
+using System.Xml;
+using System.Xml.Linq;
 using MyCapture.App.Diagnostics;
 using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
@@ -50,6 +53,27 @@ public sealed class KoreanWordWrapPolicyTests
         Assert.Equal(text, KoreanWordWrap.Strip(shown));
         // The last-word rule adds a joiner after whitespace; none of these texts qualifies.
         Assert.DoesNotContain(" " + J, shown, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// WPF evaluates <c>{loc:Text}</c> once for a whole template, before any text block exists, so
+    /// there it cannot keep the words of a wrapping block. Such a block takes the attached text.
+    /// </summary>
+    [Fact]
+    public void WrappingTextInsideATemplateUsesTheAttachedText()
+    {
+        XNamespace ui = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        string source = Path.Combine(BarcodeFixture.RepositoryRoot(), "src", "MyCapture.App");
+        string[] files = Directory.GetFiles(source, "*.xaml", SearchOption.AllDirectories)
+            .Where(file => !Path.GetRelativePath(source, file).Split(Path.DirectorySeparatorChar)
+                .Any(part => part is "bin" or "obj")).ToArray();
+        Assert.True(files.Length > 5);
+        string[] plain = files.SelectMany(file => XDocument.Load(file, LoadOptions.SetLineInfo).Descendants(ui + "TextBlock")
+            .Where(block => ((string?)block.Attribute("Text"))?.StartsWith("{loc:Text ", StringComparison.Ordinal) == true
+                && (string?)block.Attribute("TextWrapping") is "Wrap" or "WrapWithOverflow"
+                && block.Ancestors().Any(parent => parent.Name.LocalName is "DataTemplate" or "HierarchicalDataTemplate" or "ControlTemplate"))
+            .Select(block => $"{Path.GetFileName(file)}:{((IXmlLineInfo)block).LineNumber} {(string?)block.Attribute("Text")}")).ToArray();
+        Assert.Empty(plain);
     }
 
     [Fact]
