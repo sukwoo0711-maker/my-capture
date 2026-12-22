@@ -3237,11 +3237,15 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Gallery.RetentionExpired" xml:space="preserve"><value>Awaiting auto-delete</value></data>
   <data name="Gallery.RetentionNever" xml:space="preserve"><value>No time limit</value></data>
   <data name="Gallery.FloatFailed" xml:space="preserve"><value>Could not pin this image to the screen.</value></data>
-  <data name="GitHub.NeedImage" xml:space="preserve"><value>Copy an image first, then press F9.</value></data>
+  <data name="GitHub.NeedImage" xml:space="preserve"><value>Copy an image first, then try again.</value></data>
+  <data name="GitHub.NeedImageKey" xml:space="preserve"><value>Copy an image first, then press {0}.</value></data>
+  <data name="GitHub.Uploading" xml:space="preserve"><value>Uploading the image to GitHub…</value></data>
   <data name="GitHub.Opening" xml:space="preserve"><value>Opening the GitHub issue and pasting the image…</value></data>
   <data name="GitHub.Done" xml:space="preserve"><value>Copied the attachment URL to the clipboard.</value></data>
-  <data name="GitHub.Failed" xml:space="preserve"><value>Could not obtain the image URL. Sign in to GitHub and show the configured issue's comment or description field, then copy an image and press F9. Keep that tab and clipboard unchanged during upload.</value></data>
+  <data name="GitHub.Failed" xml:space="preserve"><value>Could not obtain the image URL. Sign in to GitHub and show the configured issue's comment or description field, then copy an image and try again. Keep that tab and clipboard unchanged during upload.</value></data>
+  <data name="GitHub.FailedKey" xml:space="preserve"><value>Could not obtain the image URL. Sign in to GitHub and show the configured issue's comment or description field, then copy an image and press {0}. Keep that tab and clipboard unchanged during upload.</value></data>
   <data name="GitHub.InvalidUrl" xml:space="preserve"><value>Settings need a valid GitHub issue URL.</value></data>
+  <data name="GitHub.TooLarge" xml:space="preserve"><value>The image is over GitHub's 10 MB attachment limit, so it was not uploaded. Make it smaller, then try again.</value></data>
   <data name="GitHub.Busy" xml:space="preserve"><value>A GitHub upload is already running.</value></data>
   <data name="Video.MarkIn" xml:space="preserve"><value>Start</value></data>
   <data name="Video.MarkOut" xml:space="preserve"><value>End</value></data>
@@ -3309,8 +3313,8 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Settings_ImportFailed" xml:space="preserve"><value>Could not read the settings file.</value></data>
   <data name="Settings_ExportDone" xml:space="preserve"><value>Settings exported</value></data>
   <data name="GitHub_TokenMode" xml:space="preserve"><value>Upload with token (experimental)</value></data>
-  <data name="GitHub_TokenLabel" xml:space="preserve"><value>Personal access token (repo scope)</value></data>
-  <data name="GitHub_TokenHint" xml:space="preserve"><value>With a token the image uploads without opening a browser. The token stays on this PC.</value></data>
+  <data name="GitHub_TokenLabel" xml:space="preserve"><value>Personal access token (classic, repo scope)</value></data>
+  <data name="GitHub_TokenHint" xml:space="preserve"><value>With a classic token (repo scope) saved, the image uploads without opening a browser. This works on github.com only, for repositories you can write to and images up to 10 MB. The token stays on this PC.</value></data>
   <data name="Recording_SizePreset" xml:space="preserve"><value>Recording size</value></data>
   <data name="Recording_SizeDragged" xml:space="preserve"><value>Size you drag</value></data>
   <data name="Recording_SizeFixed" xml:space="preserve"><value>Fixed size</value></data>
@@ -3351,6 +3355,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Ocr_ExportDone" xml:space="preserve"><value>Text saved:</value></data>
   <data name="Ocr_ExportNone" xml:space="preserve"><value>No recognized text to export.</value></data>
   <data name="GitHub.TokenFailed" xml:space="preserve"><value>Token upload failed — falling back to the browser flow.</value></data>
+  <data name="GitHub.TokenNoAccess" xml:space="preserve"><value>The token cannot write to this repository — falling back to the browser flow.</value></data>
   <data name="Recording_PresetWidth" xml:space="preserve"><value>Fixed width (pixels)</value></data>
   <data name="Recording_PresetHeight" xml:space="preserve"><value>Fixed height (pixels)</value></data>
   <data name="Recording_CursorHighlight" xml:space="preserve"><value>Highlight the cursor on recordings (red while clicking)</value></data>
@@ -3464,6 +3469,13 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="QuickAccess.CopyTextFailed" xml:space="preserve"><value>Could not copy text · Press {0} to retry</value></data>
   <data name="QuickAccess.DragFailed" xml:space="preserve"><value>Could not prepare the file · Drag again to retry</value></data>
   <data name="QuickAccess.DragAgain" xml:space="preserve"><value>File ready · Drag again to drop it</value></data>
+  <data name="QuickAccess.Delete" xml:space="preserve"><value>Delete</value></data>
+  <data name="QuickAccess.Deleting" xml:space="preserve"><value>Deleting…</value></data>
+  <data name="QuickAccess.DeleteFailed" xml:space="preserve"><value>Could not delete · Press {0} to retry</value></data>
+  <data name="QuickAccess.DeleteInUse" xml:space="preserve"><value>A capture in use cannot be deleted · Press {0} to retry</value></data>
+  <data name="QuickAccess.DeleteKept" xml:space="preserve"><value>Could not delete the capture. Try again in the library.</value></data>
+  <data name="QuickAccess.Deleted" xml:space="preserve"><value>Moved to the Recycle Bin</value></data>
+  <data name="QuickAccess.DeletedDetail" xml:space="preserve"><value>You can also bring it back from Restore recently deleted in the library.</value></data>
   <data name="QuickAccess.KeepLabel" xml:space="preserve"><value>Keep open</value></data>
   <data name="QuickAccess.KeepName" xml:space="preserve"><value>Keep open</value></data>
   <data name="Hotkey.Clear" xml:space="preserve"><value>Clear</value></data>

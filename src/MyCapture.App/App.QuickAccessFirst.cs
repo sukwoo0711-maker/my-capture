@@ -278,10 +278,10 @@ public partial class App
         if (first.Card is not { IsOpen: true } card || !ReferenceEquals(_quickAccessFirst, first)
             || !ReferenceEquals(_quickAccess, card) || _queue is null || _settings is null) return true;
         _latestReceipt = record.Id;
-        first.Lease = _queue.AcquireEvictionLease(record.Id);
+        first.Lease = new CardCaptureLease(_queue, record.Id);
         try
         {
-            card.BindCapture(CreateQuickAccessActions(record, () => first.Card));
+            card.BindCapture(CreateQuickAccessActions(record, () => first.Card, first.Lease));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -368,7 +368,7 @@ public partial class App
         internal bool ClosedWithoutDestination { get; set; }
 
         /// <summary>Keeps the saved capture in the library while its card can act on it.</summary>
-        internal IDisposable? Lease { get; set; }
+        internal CardCaptureLease? Lease { get; set; }
 
         internal bool SaveFailed { get; set; }
 

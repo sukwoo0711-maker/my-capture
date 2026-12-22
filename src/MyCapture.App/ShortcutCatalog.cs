@@ -75,6 +75,7 @@ internal static class ShortcutCatalog
         }
         foreach (var (command, key) in new[] { ("Copy", Key.C), ("Edit", Key.E), ("Pin", Key.P), ("Save", Key.S), ("CopyText", Key.T) })
             Add(ShortcutScope.QuickAccess, command, key, key.ToString());
+        Add(ShortcutScope.QuickAccess, "Delete", Key.Delete, "Del");
         Add(ShortcutScope.QuickAccess, "Close", Key.Escape, "Esc");
         Add(ShortcutScope.QuickAccess, "Activate", Key.Q, "Alt+Q", ModifierKeys.Alt);
         Add(ShortcutScope.QuickAccess, "Copy", Key.C, "Ctrl+C", ModifierKeys.Control);
@@ -235,7 +236,7 @@ internal static class ShortcutCatalog
                 Row("Shortcuts.CropMove10", "LeftFast", "RightFast", "UpFast", "DownFast")],
             ShortcutScope.QuickAccess => [Row("QuickAccess.Copy", "Copy"), Row("QuickAccess.Edit", "Edit"),
                 Row("QuickAccess.Pin", "Pin"), Row("QuickAccess.Save", "Save"), Row("QuickAccess.CopyText", "CopyText"),
-                Row("Dialog.Close", "Close"), Row("QuickAccess.Title", "Activate"), Row("Shortcuts.ContextMenu", "Menu")],
+                Row("QuickAccess.Delete", "Delete"), Row("Dialog.Close", "Close"), Row("QuickAccess.Title", "Activate"), Row("Shortcuts.ContextMenu", "Menu")],
             ShortcutScope.Selector => [Row("ColorPick_HelpLabel", "Color"), Row("TextCapture_HelpToggle", "Text"),
                 Row("CaptureFreeform_KeyHelp", "Freeform"), Row("CaptureRatio_HelpLabel", "Ratio"),
                 Row("CaptureKeyPanel.Scroll", "Scroll"), Row("CaptureKeyPanel.Delay", "Delay"), Row("Shortcuts.CaptureConfirm", "Confirm"),

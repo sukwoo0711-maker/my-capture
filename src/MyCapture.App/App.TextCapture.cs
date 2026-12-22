@@ -117,6 +117,9 @@ public partial class App
         var cancellation = new CancellationTokenSource();
         _textCaptureCancellation = cancellation;
         SetOcrBusy(true);
+        // The selector is gone and the tray icon is often hidden, so a recognition that takes a while
+        // says that it is running.
+        using IDisposable? progress = _shellPresenter?.ShowProgressWhenSlow(UiText.Get("QuickAccess.CopyingText"), cancellation.Cancel);
 
         TextCaptureOutcome outcome;
         try
@@ -170,6 +173,13 @@ public partial class App
             return;
         }
 
-        _tray?.ShowBalloon(heading, message, kind, playSound: false);
+        ShowCommandResult(heading, message, kind);
+    }
+
+    /// <summary>The result of a command, shown in this turn so that it takes over the card with the command's progress.</summary>
+    private void ShowCommandResult(string title, string message, TrayBalloonKind kind)
+    {
+        if (_shellPresenter is { } presenter) presenter.ShowNotification(title, message, kind);
+        else _tray?.ShowBalloon(title, message, kind, playSound: false);
     }
 }

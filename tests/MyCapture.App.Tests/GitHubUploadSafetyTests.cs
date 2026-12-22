@@ -54,7 +54,7 @@ public sealed class GitHubUploadSafetyTests
 
     [Theory]
     [InlineData("read", false)]
-    [InlineData("policy", false)]
+    [InlineData("lookup", false)]
     [InlineData("upload", false)]
     [InlineData("copy", false)]
     [InlineData("none", true)]
@@ -70,12 +70,12 @@ public sealed class GitHubUploadSafetyTests
         uint? commit = null, paste = null;
         using var client = new HttpClient(new Handler(request =>
         {
-            bool policy = request.Headers.Authorization is not null;
-            if (replace == (policy ? "policy" : "upload")) version++;
+            bool lookup = request.Method == HttpMethod.Get;
+            if (replace == (lookup ? "lookup" : "upload")) version++;
             if (!success && replace != "upload") return new(HttpStatusCode.Unauthorized);
             return new(HttpStatusCode.OK)
             {
-                Content = JsonContent.Create(new { upload_url = "https://uploads.github.com/signed", asset_id = Asset }),
+                Content = JsonContent.Create(new { id = 1234, permissions = new { push = true }, url = Url }),
             };
         }));
         var service = new GitHubIssueImageUploadService(() => settings, (bitmap, _, expected) =>
@@ -113,7 +113,7 @@ public sealed class GitHubUploadSafetyTests
             Assert.Equal(22u, commit);
         }
         else if (replace == "upload" || success) Assert.Equal(21u, commit);
-        if (replace is "read" or "policy" or "upload") Assert.Null(posted);
+        if (replace is "read" or "lookup" or "upload") Assert.Null(posted);
     }
 
     [Fact]

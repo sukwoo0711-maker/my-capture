@@ -12,8 +12,18 @@ internal enum GitHubIssueImageUploadStatus
     CopiedUrl,
     NeedImage,
     InvalidUrl,
+    TooLarge,
     Failed,
     Busy,
+}
+
+/// <summary>Why an upload opens the browser.</summary>
+internal enum GitHubBrowserUpload
+{
+    /// <summary>It is the way in use: no token is saved, or the issue is on an enterprise server.</summary>
+    Configured,
+    TokenFailed,
+    TokenWithoutAccess,
 }
 
 internal sealed record GitHubIssueImageUploadResult(GitHubIssueImageUploadStatus Status, string? Url = null);
@@ -77,7 +87,7 @@ internal sealed class GitHubIssueImageUploadService
     }
 
     internal async Task<GitHubIssueImageUploadResult> UploadClipboardImageAsync(
-        CancellationToken cancellationToken = default, Action<bool>? openingBrowser = null)
+        CancellationToken cancellationToken = default, Action<GitHubBrowserUpload>? openingBrowser = null)
     {
         if (Interlocked.Exchange(ref _inFlight, 1) != 0)
         {
@@ -100,8 +110,8 @@ internal sealed class GitHubIssueImageUploadService
             if (snapshot.Image is null) return new(GitHubIssueImageUploadStatus.NeedImage);
             if (_clipboardVersion() != requested) return new(GitHubIssueImageUploadStatus.Failed);
 
-            bool useToken = !string.IsNullOrWhiteSpace(token);
-            if (useToken)
+            var browser = GitHubBrowserUpload.Configured;
+            if (!string.IsNullOrWhiteSpace(token) && GitHubTokenUploadService.Supports(issueUrl))
             {
                 var pinned = new AppSettings { GitHub = new GitHubSettings { IssueUrl = issueUrl, Token = token } };
                 var uploader = new GitHubTokenUploadService(() => pinned, _log, _client);
@@ -109,27 +119,26 @@ internal sealed class GitHubIssueImageUploadService
                 cancellationToken.ThrowIfCancellationRequested();
                 if (uploaded.Success && uploaded.Url is { } asset)
                     return await CommitAsync(asset, requested);
-                if (uploaded.Error == "unsafe-destination" || _clipboardVersion() != requested)
+                // The browser has the same limit, so it could only fail later.
+                if (uploaded.Error == GitHubTokenUploadService.TooLarge) return new(GitHubIssueImageUploadStatus.TooLarge);
+                if (uploaded.Error == GitHubTokenUploadService.UnsafeDestination || _clipboardVersion() != requested)
                     return new(GitHubIssueImageUploadStatus.Failed);
+                browser = uploaded.Error == GitHubTokenUploadService.NoWriteAccess
+                    ? GitHubBrowserUpload.TokenWithoutAccess : GitHubBrowserUpload.TokenFailed;
             }
 
             uint clipboardVersion = await _copyImageAsync(snapshot.Image, snapshot.SourcePageUrl, requested);
             cancellationToken.ThrowIfCancellationRequested();
             if (clipboardVersion == 0 || _clipboardVersion() != clipboardVersion)
                 return new(GitHubIssueImageUploadStatus.Failed);
-            openingBrowser?.Invoke(useToken);
+            openingBrowser?.Invoke(browser);
             if (!_openUrl(issueUrl))
             {
                 return new GitHubIssueImageUploadResult(GitHubIssueImageUploadStatus.Failed);
             }
 
             string? extracted = await _waitForAttachment(issueUrl, clipboardVersion, TimeSpan.FromSeconds(60), cancellationToken);
-            if (string.IsNullOrWhiteSpace(extracted)
-                || !GitHubIssueImageUrl.TryExtractAttachmentUrl(extracted, out string url)
-                || !Uri.TryCreate(url, UriKind.Absolute, out var attachment) || attachment.UserInfo.Length > 0
-                || !attachment.IsDefaultPort || attachment.IdnHost != new Uri(issueUrl).IdnHost
-                || attachment.Query.Length != 0 || attachment.Fragment.Length != 0
-                || !attachment.AbsolutePath.StartsWith("/user-attachments/assets/", StringComparison.OrdinalIgnoreCase))
+            if (!GitHubIssueImageUrl.TryExtractAttachmentUrl(extracted, new Uri(issueUrl).IdnHost, out string url))
                 return new(GitHubIssueImageUploadStatus.Failed);
 
             return await CommitAsync(url, clipboardVersion);

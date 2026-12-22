@@ -4,7 +4,7 @@ using Xunit;
 namespace MyCapture.Core.Tests;
 
 /// <summary>
-/// The F9 token upload must follow the issue URL's host: github.com talks to api.github.com,
+/// An issue URL names the repository and host an upload goes to: github.com talks to api.github.com,
 /// any other host is an enterprise server whose REST API lives under /api/v3, and attachment
 /// URLs are served by the site host itself.
 /// </summary>
@@ -37,13 +37,20 @@ public sealed class GitHubIssueTargetTests
     }
 
     [Theory]
-    [InlineData("https://github.com/acme/app/issues/new")]
-    [InlineData("https://github.samsung.com/acme/app/issues/new")]
+    [InlineData("https://github.com/acme/app/issues/new", "github.com", "acme", "app")]
+    [InlineData("https://github.samsung.com/acme/app/issues/new", "github.samsung.com", "acme", "app")]
+    [InlineData("", "github.com", "sukwoo0711-maker", "mycapture-support")]
+    public void NewIssuePage_NamesItsRepositoryWithoutANumber(string raw, string host, string owner, string repo)
+    {
+        Assert.True(GitHubIssueImageUrl.TryParseTarget(raw, out GitHubIssueTarget target));
+        Assert.Equal(new GitHubIssueTarget(host, owner, repo, 0), target);
+    }
+
+    [Theory]
     [InlineData("https://github.com/acme/app/pulls/12")]
     [InlineData("https://github.com/acme/app/issues/0")]
-    [InlineData("")]
     [InlineData("not a url")]
-    public void NonNumberedOrInvalidUrls_AreRejected(string raw)
+    public void InvalidUrls_AreRejected(string raw)
     {
         Assert.False(GitHubIssueImageUrl.TryParseTarget(raw, out _));
     }

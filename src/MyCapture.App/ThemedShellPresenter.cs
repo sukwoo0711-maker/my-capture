@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using MyCapture.App.Capture;
 using MyCapture.App.Themes;
 using MyCapture.Core.Platform;
@@ -101,18 +102,107 @@ internal sealed class ThemedShellPresenter(Func<bool> suppressNotification, Func
     /// </param>
     internal void ShowNotification(string title, string message, TrayBalloonKind kind, bool answersCommand)
     {
-        DismissFor(CardKind.Notice);
-        if (!answersCommand && suppressNotification()) return;
+        if (!answersCommand && suppressNotification())
+        {
+            DismissFor(CardKind.Notice);
+            return;
+        }
         var content = new StackPanel();
         content.Children.Add(Heading(title));
         content.Children.Add(Body(message));
         var close = new Button { Content = UiText.Get("Shell.Close"), MinHeight = 36, HorizontalAlignment = HorizontalAlignment.Right };
         close.Click += (_, _) => Dismiss();
         content.Children.Add(close);
+        ShowText(content, title, CardKind.Notice, KindOf(kind), title + " " + message);
+    }
+
+    /// <summary>
+    /// Shows a card of text and buttons. The result of a command takes over the card that shows its
+    /// progress, so nothing leaves or enters.
+    /// </summary>
+    private void ShowText(StackPanel content, string title, CardKind card, FeedbackKind kind, string announcement)
+    {
+        if (_toast is { } progress && _toastCard == CardKind.Progress)
+        {
+            ((Border)((Grid)progress.Content).Children[^1]).Child = content;
+            progress.Title = title;
+            Present(progress, card, kind, announcement);
+            return;
+        }
+
+        DismissFor(card);
         Window window = CreateNotificationWindow(content, title, new Thickness(20));
         window.SourceInitialized += (_, _) => CaptureWindowExclusion.TryApply(window);
         PlaceOnPointerMonitor(window);
-        Present(window, CardKind.Notice, KindOf(kind), title + " " + message);
+        Present(window, card, kind, announcement);
+    }
+
+    /// <summary>
+    /// Says that a command is still working once it has taken longer than a moment, with a way to stop
+    /// it. The result shown next takes that card over. Disposing ends a progress nothing took over.
+    /// </summary>
+    internal IDisposable ShowProgressWhenSlow(string message, Action cancel) => new SlowProgress(this, message, cancel);
+
+    private sealed class SlowProgress : IDisposable
+    {
+        private readonly ThemedShellPresenter _presenter;
+        private readonly FeedbackCountdown _reveal;
+        private Window? _card;
+
+        internal SlowProgress(ThemedShellPresenter presenter, string message, Action cancel)
+        {
+            _presenter = presenter;
+            _reveal = new FeedbackCountdown(Dispatcher.CurrentDispatcher, static () => false,
+                () => _card = presenter.ShowProgress(message, cancel));
+            _reveal.Start(FeedbackTiming.ProgressRevealDelay);
+            presenter.AdvanceProgressForTest = _reveal.Advance;
+        }
+
+        public void Dispose()
+        {
+            _reveal.Stop();
+            if (_card is not null && _presenter.ShowsProgress(_card)) _presenter.Dismiss();
+        }
+    }
+
+    /// <summary>Test hook: spends the newest progress's delay as its clock would.</summary>
+    internal Action<TimeSpan>? AdvanceProgressForTest { get; private set; }
+
+    /// <summary>Whether a card shows that a command is still working.</summary>
+    internal bool HasProgress => _toast is { } card && ShowsProgress(card);
+
+    private bool ShowsProgress(Window card) => ReferenceEquals(_toast, card) && _toastCard == CardKind.Progress;
+
+    private Window? ShowProgress(string message, Action cancel)
+    {
+        DismissFor(CardKind.Progress);
+        if (suppressNotification()) return null;
+        var content = new StackPanel();
+        Window window = CreateNotificationWindow(content, message, new Thickness(20));
+        void Stop()
+        {
+            if (!ShowsProgress(window)) return;
+            Dismiss();
+            cancel();
+        }
+        content.Children.Add(Heading(message));
+        // As tall as one line of a result, so the result that takes the card over keeps its height.
+        var bar = new ProgressBar { IsIndeterminate = true, Height = 4, Margin = new Thickness(0, 16, 0, 20) };
+        AutomationProperties.SetName(bar, message);
+        content.Children.Add(bar);
+        var stop = new Button { Content = UiText.Get("Dialog.Cancel"), MinHeight = 36, HorizontalAlignment = HorizontalAlignment.Right };
+        stop.Click += (_, _) => Stop();
+        content.Children.Add(stop);
+        window.KeyDown += (_, e) =>
+        {
+            if (e.Key != System.Windows.Input.Key.Escape || !ShowsProgress(window)) return;
+            Stop();
+            e.Handled = true;
+        };
+        window.SourceInitialized += (_, _) => CaptureWindowExclusion.TryApply(window);
+        PlaceOnPointerMonitor(window);
+        Present(window, CardKind.Progress, FeedbackKind.Progress, message);
+        return window;
     }
 
     internal void ShowColorCopy(ColorCopyFeedback feedback)
@@ -160,13 +250,16 @@ internal sealed class ThemedShellPresenter(Func<bool> suppressNotification, Func
     /// </summary>
     private void Present(Window window, CardKind card, FeedbackKind kind, string announcement)
     {
-        window.KeyDown += (_, e) =>
+        if (!ReferenceEquals(_toast, window))
         {
-            if (e.Key != System.Windows.Input.Key.Escape || !ReferenceEquals(_toast, window)) return;
-            Dismiss();
-            e.Handled = true;
-        };
-        TrackNotification(window);
+            window.KeyDown += (_, e) =>
+            {
+                if (e.Key != System.Windows.Input.Key.Escape || !ReferenceEquals(_toast, window)) return;
+                Dismiss();
+                e.Handled = true;
+            };
+            TrackNotification(window);
+        }
         _toastCard = card;
         _countdown ??= new FeedbackCountdown(window.Dispatcher,
             () => _toast is { } toast && (toast.IsMouseOver || toast.IsKeyboardFocusWithin), Dismiss);
@@ -721,13 +814,15 @@ internal sealed class ThemedShellPresenter(Func<bool> suppressNotification, Func
     internal void Dismiss() => Dismiss(immediate: false);
 
     // The kinds of card the presenter shows. A newer card of the kind on screen replaces it at
-    // once; a card of another kind lets the old one play its exit while the new one enters.
+    // once; a card of another kind lets the old one play its exit while the new one enters. A
+    // notice and an action card take a progress card over instead.
     private enum CardKind
     {
         Notice,
         ColorCopy,
         Receipt,
         Action,
+        Progress,
     }
 
     private void DismissFor(CardKind next) => Dismiss(immediate: _toast is not null && _toastCard == next);
@@ -796,11 +891,12 @@ internal sealed class ThemedShellPresenter(Func<bool> suppressNotification, Func
         TrayBalloonKind kind = TrayBalloonKind.Information, bool answersCommand = false)
     {
         ArgumentNullException.ThrowIfNull(action);
-        DismissFor(CardKind.Action);
-        if (!answersCommand && suppressNotification()) return;
-        Window window = CreateActionNotification(title, message, actionLabel, action);
-        PlaceOnPointerMonitor(window);
-        Present(window, CardKind.Action, KindOf(kind), title + " " + message);
+        if (!answersCommand && suppressNotification())
+        {
+            DismissFor(CardKind.Action);
+            return;
+        }
+        ShowText(CreateActionContent(title, message, actionLabel, action), title, CardKind.Action, KindOf(kind), title + " " + message);
     }
 
     /// <summary>
@@ -823,6 +919,13 @@ internal sealed class ThemedShellPresenter(Func<bool> suppressNotification, Func
     /// </summary>
     internal Window CreateActionNotification(string title, string message, string actionLabel, Action action)
     {
+        Window window = CreateNotificationWindow(CreateActionContent(title, message, actionLabel, action), title, new Thickness(20));
+        window.SourceInitialized += (_, _) => CaptureWindowExclusion.TryApply(window);
+        return window;
+    }
+
+    private StackPanel CreateActionContent(string title, string message, string actionLabel, Action action)
+    {
         var content = new StackPanel();
         content.Children.Add(Heading(title));
         content.Children.Add(Body(message));
@@ -836,8 +939,6 @@ internal sealed class ThemedShellPresenter(Func<bool> suppressNotification, Func
         buttons.Children.Add(run);
         buttons.Children.Add(close);
         content.Children.Add(buttons);
-        Window window = CreateNotificationWindow(content, title, new Thickness(20));
-        window.SourceInitialized += (_, _) => CaptureWindowExclusion.TryApply(window);
-        return window;
+        return content;
     }
 }

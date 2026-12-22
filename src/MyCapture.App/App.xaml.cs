@@ -828,51 +828,70 @@ public partial class App : Application
         }
     }
 
-    private async void HandleGitHubImageUpload()
+    private void HandleGitHubImageUpload() => _ = UploadGitHubImageAsync();
+
+    private async Task UploadGitHubImageAsync()
     {
-        if (_gitHubUpload is null || _gitHubUploadInFlight)
+        if (_gitHubUpload is null) return;
+        if (_gitHubUploadInFlight)
         {
+            // A card that shows the upload already answers, and keeps its way to stop it.
+            if (_shellPresenter?.HasProgress != true)
+                ShowCommandResult("MyCapture", UiText.Get("GitHub.Busy"), TrayBalloonKind.Warning);
             return;
         }
 
         _gitHubUploadInFlight = true;
+        using var cancellation = new CancellationTokenSource();
+        using IDisposable? progress = _shellPresenter?.ShowProgressWhenSlow(UiText.Get("GitHub.Uploading"), cancellation.Cancel);
         try
         {
-            GitHubIssueImageUploadResult result = await _gitHubUpload.UploadClipboardImageAsync(
-                openingBrowser: fallback => _tray?.ShowBalloon("MyCapture",
-                    UiText.Get(fallback ? "GitHub.TokenFailed" : "GitHub.Opening"),
-                    fallback ? TrayBalloonKind.Warning : TrayBalloonKind.Information, playSound: false));
+            GitHubIssueImageUploadResult result = await _gitHubUpload.UploadClipboardImageAsync(cancellation.Token,
+                openingBrowser: reason =>
+                {
+                    ShowCommandResult("MyCapture", UiText.Get(reason switch
+                    {
+                        GitHubBrowserUpload.TokenFailed => "GitHub.TokenFailed",
+                        GitHubBrowserUpload.TokenWithoutAccess => "GitHub.TokenNoAccess",
+                        _ => "GitHub.Opening",
+                    }), reason == GitHubBrowserUpload.Configured ? TrayBalloonKind.Information : TrayBalloonKind.Warning);
+                    // The browser shows the rest of the upload.
+                    progress?.Dispose();
+                });
+            // Stopping it needs no answer, unless the link had already reached the clipboard.
+            if (cancellation.IsCancellationRequested && result.Status != GitHubIssueImageUploadStatus.CopiedUrl) return;
             string message = result.Status switch
             {
                 GitHubIssueImageUploadStatus.CopiedUrl => UiText.Get("GitHub.Done"),
                 GitHubIssueImageUploadStatus.Failed when result.Url is { } link => link,
-                GitHubIssueImageUploadStatus.NeedImage => UiText.Get("GitHub.NeedImage"),
+                GitHubIssueImageUploadStatus.NeedImage => GitHubRetryText("GitHub.NeedImage", "GitHub.NeedImageKey"),
                 GitHubIssueImageUploadStatus.InvalidUrl => UiText.Get("GitHub.InvalidUrl"),
+                GitHubIssueImageUploadStatus.TooLarge => UiText.Get("GitHub.TooLarge"),
                 GitHubIssueImageUploadStatus.Busy => UiText.Get("GitHub.Busy"),
-                _ => UiText.Get("GitHub.Failed"),
+                _ => GitHubRetryText("GitHub.Failed", "GitHub.FailedKey"),
             };
-            _tray?.ShowBalloon(
-                "MyCapture",
-                message,
-                result.Status switch
-                {
-                    GitHubIssueImageUploadStatus.CopiedUrl => TrayBalloonKind.Information,
-                    // An upload failure needs the user to act, so it stays until closed.
-                    GitHubIssueImageUploadStatus.Failed => TrayBalloonKind.Error,
-                    _ => TrayBalloonKind.Warning,
-                },
-                playSound: false);
+            ShowCommandResult("MyCapture", message, result.Status switch
+            {
+                GitHubIssueImageUploadStatus.CopiedUrl => TrayBalloonKind.Information,
+                // An upload failure needs the user to act, so it stays until closed.
+                GitHubIssueImageUploadStatus.Failed => TrayBalloonKind.Error,
+                _ => TrayBalloonKind.Warning,
+            });
         }
         catch (Exception ex)
         {
-            _log?.LogWarning(ex, "F9 GitHub image upload failed");
-            _tray?.ShowBalloon("MyCapture", UiText.Get("GitHub.Failed"), TrayBalloonKind.Error, playSound: false);
+            _log?.LogWarning(ex, "GitHub image upload failed");
+            ShowCommandResult("MyCapture", GitHubRetryText("GitHub.Failed", "GitHub.FailedKey"), TrayBalloonKind.Error);
         }
         finally
         {
             _gitHubUploadInFlight = false;
         }
     }
+
+    /// <summary>What to do before trying the upload again, naming the shortcut it has now, if it has one.</summary>
+    private string GitHubRetryText(string text, string textWithShortcut) =>
+        _settings?.Hotkeys.UploadGitHubImage is { IsAssigned: true } shortcut ? UiText.Format(textWithShortcut, shortcut) : UiText.Get(text);
 
     /// <summary>
     /// Pins a clipboard image, text selection, or spreadsheet range to the screen, or shows a
@@ -1600,13 +1619,13 @@ public partial class App : Application
         // The newer card replaces the older one at once, without its exit.
         _quickAccess?.CloseNow();
         CaptureFlight? flight = _captureFlight is { } lifted && ReferenceEquals(lifted.Image, image) ? lifted : null;
-        IDisposable lease = _queue.AcquireEvictionLease(record.Id);
+        var lease = new CardCaptureLease(_queue, record.Id);
         QuickAccessWindow? card = null;
         // Decided before the card is built, so an invitation is on the card from its first appearance.
         var invitation = copied is null ? null : OfferStoreRatingOnCard(practice);
         try
         {
-            QuickAccessCardActions actions = CreateQuickAccessActions(record, () => card);
+            QuickAccessCardActions actions = CreateQuickAccessActions(record, () => card, lease);
             card = QuickAccessWindow.ForSavedCapture(image, actions, copied == CaptureCopyResult.Copied, monitor,
                 _settings.General.FirstCaptureTipShown ? null : UiText.Get("Onboard_FirstCaptureTip"), _receiptKeyboard);
             if (copied == CaptureCopyResult.KeptNewer) card.ReportKeptCopy();
@@ -1648,7 +1667,8 @@ public partial class App : Application
     /// editor's, or its rendered file) under its own eviction lease and shows it in
     /// <paramref name="card"/>'s preview.
     /// </summary>
-    private QuickAccessCardActions CreateQuickAccessActions(CaptureRecord record, Func<QuickAccessWindow?> card)
+    /// <param name="lease">The card's own hold on the capture, which deleting it lets go of.</param>
+    private QuickAccessCardActions CreateQuickAccessActions(CaptureRecord record, Func<QuickAccessWindow?> card, CardCaptureLease lease)
     {
         CaptureQueue queue = _queue ?? throw new InvalidOperationException("The capture library is unavailable.");
         CaptureCommitService commit = _commit ?? throw new InvalidOperationException("Capture persistence is unavailable.");
@@ -1698,7 +1718,8 @@ public partial class App : Application
                     return outcome;
                 }
                 : null,
-            actions.DragAsync);
+            actions.DragAsync,
+            () => DeleteCaptureFromCardAsync(record, lease, card()));
     }
 
     /// <summary>
