@@ -220,9 +220,25 @@ public sealed class RecordingAudioEditingTests
             finally { encoder?.Dispose(); }
             return true;
         });
-        Assert.Equal(File.ReadAllBytes(reference), File.ReadAllBytes(actual));
+        Assert.Equal(WithoutTimes(reference), WithoutTimes(actual));
         Assert.Equal(before, MediaFoundationAudioReader.OpenedReaders);
         Assert.Null(MediaFoundationAudioReader.ReadSourceInfo(actual));
+    }
+
+    /// <summary>An MP4 without the second in which it was made, which differs between two files written one after the other.</summary>
+    private static byte[] WithoutTimes(string path)
+    {
+        byte[] bytes = File.ReadAllBytes(path);
+        foreach (byte[] name in new[] { "mvhd"u8.ToArray(), "tkhd"u8.ToArray(), "mdhd"u8.ToArray() })
+        {
+            for (int from = 0, found; (found = bytes.AsSpan(from).IndexOf(name)) >= 0;)
+            {
+                // The name, one byte of version and three of flags, then two times of four or eight bytes each.
+                from += found + 8;
+                bytes.AsSpan(from, bytes[from - 4] == 1 ? 16 : 8).Clear();
+            }
+        }
+        return bytes;
     }
 
     [Theory]

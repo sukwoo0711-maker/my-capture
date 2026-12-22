@@ -27,6 +27,7 @@ public sealed partial class VideoFrameCaptureTests
     public Task ASavedFrameIsPinnedFromEitherVideoWindow() => Run(nameof(ASavedFrameIsPinnedFromEitherVideoWindow), () =>
     {
         using var fixture = new Fixture();
+        Task written = Task.CompletedTask;
         BitmapSource shown = Solid(32, 18, Colors.SteelBlue);
         var service = new VideoFrameCaptureService(fixture.Queue, Store,
             (_, _) => Task.FromResult(new VideoFrameCapturePixels(shown, 10)));
@@ -64,21 +65,25 @@ public sealed partial class VideoFrameCaptureTests
             Assert.Empty(pins);
 
             // The next frame starts without the last one's buttons.
+            var hold = new TaskCompletionSource();
+            written = hold.Task;
             Task<CaptureRecord?> next = editor.SaveCurrentFrameAsync();
             Assert.Equal(Visibility.Collapsed, editorPin.Visibility);
+            hold.SetResult();
             Assert.NotNull(Wait(next));
             Assert.Equal(Visibility.Visible, editorPin.Visibility);
         }
         finally { player.Close(); editor.Close(); }
 
-        Task<CaptureRecord> Store(CaptureRecord record, BitmapSource bitmap)
+        async Task<CaptureRecord> Store(CaptureRecord record, BitmapSource bitmap)
         {
+            await written;
             if (string.IsNullOrEmpty(record.RelativeDirectory))
                 record.RelativeDirectory = CaptureQueue.BuildRelativeDirectory(record.Id, record.CreatedAt);
             Directory.CreateDirectory(fixture.Queue.GetDirectory(record));
             File.WriteAllBytes(fixture.Queue.GetFilePath(record, CaptureFileNames.Rendered), ImageCodec.EncodePng(bitmap));
             fixture.Queue.Add(record);
-            return Task.FromResult(record);
+            return record;
         }
 
         static void Click(Button button, Func<bool> done)

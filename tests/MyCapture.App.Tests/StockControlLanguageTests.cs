@@ -41,7 +41,7 @@ public sealed class StockControlLanguageTests
         current.IsIndeterminate = true; Layout(host);
         Assert.Equal(160d, indicator.ActualWidth);
         Assert.Equal(60d, current.Value);
-        Assert.Equal(new CornerRadius(99), indicator.CornerRadius);
+        Assert.Equal(new CornerRadius(3), indicator.CornerRadius);
         Assert.False(indicator.IsPulsing); // An unloaded fixture cannot start a continuous clock.
         current.IsIndeterminate = false;
         ControlLanguage.SetPreserveProgressPalette(current, true);

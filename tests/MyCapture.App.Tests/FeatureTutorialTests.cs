@@ -135,8 +135,8 @@ public sealed class FeatureTutorialTests
                 ((StackPanel)((ScrollViewer)tab.Content).Content).Children.OfType<UniformGrid>()).ToArray();
             SaveHelpEvidence(help, tabs, language);
             // The existing 113 commands plus six canvas and three pin shortcuts, then ten more for the pin, thirteen for the
-            // video editor and twenty for the windows without a tab of their own.
-            Assert.Equal(165, rows.Length);
+            // video editor, twenty for the windows without a tab of their own and five for the capture screen.
+            Assert.Equal(170, rows.Length);
             var pins = tabs.Items.Cast<TabItem>().Single(tab => Equals(tab.Header, UiText.Get("Text_33EFD44366A7")));
             var pinRows = ((StackPanel)((ScrollViewer)pins.Content).Content).Children.OfType<UniformGrid>();
             var editPin = Assert.Single(pinRows, row => ShortcutHelpRowAssertions.Title(row) == UiText.Get("QuickAccess.Edit"));

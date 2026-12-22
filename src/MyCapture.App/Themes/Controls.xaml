@@ -1168,9 +1168,10 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="{x:Type ProgressBar}">
                             <Grid x:Name="ProgressRoot" SnapsToDevicePixels="True">
-                                <Border x:Name="PART_Track" Background="{DynamicResource Border.Subtle}" CornerRadius="99" />
+                                <!-- Half of a 6-high bar. WPF fits each axis of a radius on its own, so a larger one tapers the ends. -->
+                                <Border x:Name="PART_Track" Background="{DynamicResource Border.Subtle}" CornerRadius="3" />
                                 <themes:ProgressIndicator x:Name="PART_Indicator" Background="{TemplateBinding Foreground}"
-                                    HorizontalAlignment="Left" CornerRadius="99" IsIndeterminate="{TemplateBinding IsIndeterminate}" />
+                                    HorizontalAlignment="Left" CornerRadius="3" IsIndeterminate="{TemplateBinding IsIndeterminate}" />
                             </Grid>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="themes:ControlLanguage.PreserveProgressPalette" Value="True">

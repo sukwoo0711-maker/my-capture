@@ -207,7 +207,9 @@ public sealed class CaptureSourceBackfillTests
         Assert.Equal(linked, images.Select(File.ReadAllBytes));
         Assert.False(library.Persistence.HasUnlinkedImages);
         Assert.False(library.Persistence.IsBusy(record.Id));
-        Assert.Equal(bytes + linked.Sum(png => png.Length) - before.Sum(png => png.Length), record.TotalBytes);
+        // One picture under both names, before the page is in it and after.
+        Assert.True(MyCapture.Core.Storage.SharedFile.IsSame(images[0], images[1]));
+        Assert.Equal(bytes + linked[0].Length - before[0].Length, record.TotalBytes);
         Assert.Equal(record.TotalBytes, Assert.Single(library.Reload().Records).TotalBytes);
         Assert.Equal(0, persisted); // Nothing the library shows changed.
 

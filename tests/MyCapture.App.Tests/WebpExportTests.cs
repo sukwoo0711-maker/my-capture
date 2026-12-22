@@ -203,7 +203,8 @@ public sealed class WebpExportTests
             Assert.Equal(320, dialog.PreviewForTest!.PixelHeight);
         }
         finally { dialog.Close(); }
-        Assert.False(File.Exists(file));
+        // The prepared file is removed off this thread.
+        Assert.True(SpinWait.SpinUntil(() => !File.Exists(file), TimeSpan.FromSeconds(10)));
         return true;
     });
 

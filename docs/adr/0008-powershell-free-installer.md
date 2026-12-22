@@ -31,7 +31,7 @@ IExpress는 `AppLaunched=MyCaptureSetup.exe`로 직접 실행하며 두 quiet �
 - OS 하한은 Windows 10 22H2 build 19045입니다. ARM64의 x64 에뮬레이션은 Windows 11 build 22000 이상이며 `IsWow64Process2`로 네이티브 아키텍처를 확인합니다. Core/Nano 환경은 거부합니다.
 - 스키마 1, SemVer, 파일 수 1–10,000, 파일당 최대 1 GiB, 합계 최대 2 GiB, SHA-256과 길이 검증을 유지합니다. 절대 경로, ADS, 역슬래시, 상위 경로, 중복 ZIP 항목, 경로 이탈, junction/symlink를 거부합니다. 링크 검사 범위는 구형과 같습니다. 직접 설치는 설치 루트 자체만 검사하므로 프로필 폴더를 junction으로 옮긴 PC에서도 설치됩니다. 모든 상위 폴더까지 검사하는 규칙은 업데이트 세션에만 적용합니다. Windows 예약 파일명과 끝의 점·공백도 거부합니다.
 - 인접 stage/backup 폴더에서 검증 후 이동하며 `AfterBackup`·`AfterCommit` 실패는 이전 트리를 복원합니다. 설치된 파일 목록을 다시 검증합니다. 업데이트 세션 설치는 이전 설치 목록에 없는 사용자 추가 파일을 보존하고 새 패키지와 충돌하면 중단합니다. 직접 재설치는 구형 설치기와 같이 설치 루트 전체를 새 패키지로 교체합니다.
-- `Local\MyCapture.InstallOrUninstall` mutex, 기본 로그 이름과 `ISO-8601 [LEVEL] message` 행 형식, 대화형 결과 창과 설치 후 실행을 유지합니다. 프로세스 종료는 정확한 전체 실행 경로가 일치할 때만 수행합니다. 다른 복사본이 있으면 설치를 중단합니다. 업데이트 세션에서는 다시 시작된 앱을 종료하지 않습니다.
+- `Local\MyCapture.InstallOrUninstall` mutex, 기본 로그 이름과 `ISO-8601 [LEVEL] message` 행 형식, 대화형 결과 창과 설치 후 실행을 유지합니다. 프로세스 종료는 정확한 전체 실행 경로가 일치할 때만 수행합니다. 7.0.0 이상 앱에는 이름 있는 이벤트로 종료를 요청하고 앱이 저장을 마칠 때까지 기다립니다. 강제로 끝내는 것은 설치 창에서 사용자가 고를 때만 하며, 무인 실행은 60초 뒤 종료 코드 15(제거는 33)로 멈춥니다. 이벤트를 모르는 이전 버전은 종전처럼 창을 닫고 4초 뒤 끝냅니다. 다른 복사본이 있으면 설치를 중단합니다. 업데이트 세션에서는 다시 시작된 앱을 종료하지 않습니다.
 - 옵션은 `/quiet`(`/Q`), `--install-root`, `--payload`, `--manifest`, `--log`, `--verify-only`, `--no-shell-integration`, `--minimum-free-bytes`, `--test-fault`입니다. payload와 manifest 기본값은 실행 파일 폴더에서 찾습니다. 알 수 없는 옵션은 21로 거부합니다.
 - 공개 자산 이름, portable ZIP, `README-OFFLINE.txt`, `SHA256SUMS.txt`, `installer-manifest.json` 및 Store 경로는 유지합니다. portable 앱은 계속 자체 포함 .NET 10 빌드입니다.
 

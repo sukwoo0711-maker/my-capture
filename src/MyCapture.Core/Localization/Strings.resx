@@ -5400,7 +5400,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
     <value>제목 변경 되돌림</value>
   </data>
   <data name="Library.Undo.SavedSearch" xml:space="preserve">
-    <value>저장된 검색 삭제 실행 취소됨</value>
+    <value>저장된 검색 삭제 되돌림</value>
   </data>
   <data name="Library.Undo.Unavailable" xml:space="preserve">
     <value>항목이 변경되어 되돌리지 못했습니다.</value>

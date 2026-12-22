@@ -29,14 +29,14 @@ Store 설치본, GitHub 설치형, 포터블 ZIP은 기본적으로 앱 시작 �
 새 버전이 있으면 라이브러리나 설정 창에 안내 카드가 표시됩니다. 카드의 **업데이트**, 설정의 **업데이트 설치**, 트레이의 **업데이트 설치 (버전)**에서 진행할 수 있습니다. GitHub 업데이트 카드를 닫으면 같은 버전은 다시 알리지 않으며, 다음 새 버전은 다시 표시합니다. Store 카드를 닫으면 현재 설치 버전에서는 다시 표시하지 않습니다.
 
 - Store 설치본은 Microsoft Store에서 확인하고 Store 설치 화면을 통해 업데이트합니다.
-- GitHub 설치형은 `api.github.com/repos/sukwoo0711-maker/my-capture/releases/latest`에서 확인합니다. 업데이트를 선택하면 `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`을 통해 현재 앱의 아키텍처에 맞는 설치 파일과 체크섬(x64: `SHA256SUMS.txt`, x86: `SHA256SUMS-win-x86.txt`)을 내려받고 SHA-256을 검증한 뒤, 진행 중인 작업을 보호하고 설치기에 넘깁니다. 설치기는 앱이 끝나기를 기다린 뒤 업데이트 진행 창을 보여 주고, 설치가 끝나면 앱을 다시 시작합니다.
+- GitHub 설치형은 `api.github.com/repos/sukwoo0711-maker/my-capture/releases/latest`에서 확인합니다. 업데이트를 선택하면 `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`을 통해 현재 앱의 아키텍처에 맞는 설치 파일과 체크섬(x64: `SHA256SUMS.txt`, x86: `SHA256SUMS-win-x86.txt`)을 내려받고 SHA-256을 검증한 뒤, 진행 중인 작업을 보호하고 설치기에 넘깁니다. 설치기는 앱이 끝나기를 기다린 뒤 업데이트 진행 창을 보여 주고, 설치가 끝나면 앱을 다시 시작합니다. 내려받는 동안 취소할 수 있습니다. 60초 동안 받은 데이터가 없으면 멈추고, 앱을 끄지 않은 상태에서 다시 시도하면 이어서 받습니다.
 - 포터블 ZIP은 같은 GitHub 주소에서 확인하며, 업데이트를 선택하면 브라우저에 릴리스 페이지를 엽니다. 새 ZIP 전체를 내려받아 압축을 풀어 사용하십시오.
 
 `build\package.ps1`이 만드는 설치 파일과 포터블 ZIP은 GitHub 릴리스 자산이며, 서명되지 않습니다. x64 게시 폴더는 Store 패키지를 만들 때에도 사용합니다. 릴리스 절차 밖에서 만든 파일은 배포하지 마십시오.
 
-`MyCapture-<version>-win-x64-setup.exe`와 `MyCapture-<version>-win-x86-setup.exe`는 IExpress 패키지이며, 압축 해제 후 `MyCaptureSetup.exe`를 직접 실행합니다. 설치·업데이트 설치·제거에는 PowerShell을 사용하지 않습니다. 설치기는 Windows 10 22H2와 Windows 11에 기본 포함된 .NET Framework 4.8을 사용하며, 관리자 권한을 요청하지 않습니다. 설치와 제거는 명령 창 없이 진행 막대가 있는 작은 창으로 진행하며, 설치가 끝나면 MyCapture 실행 여부를 고릅니다. 시작 메뉴와 사용자별 제거 등록을 만들고, 같은 실행 파일의 복사본인 `MyCaptureUninstall.exe /uninstall`로 제거합니다. 앱 안 업데이트에서는 현재 앱이 종료될 때까지 기다린 후 업데이트 창에 진행 상황을 표시하고, 설치와 결과 저장을 마치면 앱을 다시 엽니다. 업데이트에 실패하면 로그를 확인하거나 복원된 앱을 열 수 있습니다.
+`MyCapture-<version>-win-x64-setup.exe`와 `MyCapture-<version>-win-x86-setup.exe`는 IExpress 패키지이며, 압축 해제 후 `MyCaptureSetup.exe`를 직접 실행합니다. 설치·업데이트 설치·제거에는 PowerShell을 사용하지 않습니다. 설치기는 Windows 10 22H2와 Windows 11에 기본 포함된 .NET Framework 4.8을 사용하며, 관리자 권한을 요청하지 않습니다. 설치와 제거는 명령 창 없이 진행 막대가 있는 작은 창으로 진행하며, 설치가 끝나면 MyCapture 실행 여부를 고릅니다. 실행 중인 MyCapture가 있으면 종료를 요청하고 저장이 끝날 때까지 기다립니다. 저장 여부를 묻는 창이 있으면 먼저 답하십시오. 시작 메뉴와 사용자별 제거 등록을 만들고, 같은 실행 파일의 복사본인 `MyCaptureUninstall.exe /uninstall`로 제거합니다. 앱 안 업데이트에서는 현재 앱이 종료될 때까지 기다린 후 업데이트 창에 진행 상황을 표시하고, 설치와 결과 저장을 마치면 앱을 다시 엽니다. 업데이트에 실패하면 로그를 확인하거나 복원된 앱을 열 수 있습니다.
 
-두 실행 파일은 서명되지 않았으므로 SmartScreen이 다운로드한 IExpress 파일 또는 압축 해제된 실행 파일을 경고할 수 있습니다. 배포 경로와 해당 아키텍처 체크섬 파일의 해시를 확인하고 신뢰하는 경우에만 Windows가 제공하는 **추가 정보 → 실행**을 사용합니다. 조직에서 실행을 차단한 경우 해당 조직의 허용된 설치 경로를 사용합니다. SHA-256은 파일 변경 검증이며 게시자 서명을 대신하지 않습니다.
+두 실행 파일은 서명되지 않았으므로 SmartScreen이 내려받은 IExpress 파일 또는 압축 해제된 실행 파일을 경고할 수 있습니다. 배포 경로와 해당 아키텍처 체크섬 파일의 해시를 확인하고 신뢰하는 경우에만 Windows가 제공하는 **추가 정보 → 실행**을 사용합니다. 조직에서 실행을 차단한 경우 해당 조직의 허용된 설치 경로를 사용합니다. SHA-256은 파일 변경 검증이며 게시자 서명을 대신하지 않습니다.
 
 설치 로그는 `%TEMP%\MyCapture-Install-yyyyMMdd-HHmmss-PID.log`, 제거 로그는 `%TEMP%\MyCapture-Uninstall-yyyyMMdd-HHmmss-PID.log`입니다. 종료 코드 19는 필수 Windows 구성 요소를 사용할 수 없다는 뜻이며, 설치기는 `%TEMP%\MyCapture-Setup-Help.txt`에 도움말을 복사합니다. 포터블 ZIP 또는 Microsoft Store 버전을 대안으로 사용할 수 있습니다. 이전 스크립트 시작 실패 코드 22는 사용하지 않습니다. CLR 4 자체가 손상되어 로드되지 않는 경우에는 Windows의 오류 창이 표시됩니다. 상세 계약은 [ADR 0008](adr/0008-powershell-free-installer.md)에 기록합니다.
 

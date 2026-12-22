@@ -719,7 +719,8 @@ internal sealed class VideoLibraryService
         RecordingAudioExpectation? expectedAudio = record.ExpectedAudio is bool present
             ? new(present, present ? 48_000 : 0, present ? 2 : 0)
             : CaptureCompletionProbeForTest is not null ? null
-            : interrupted ? RecordingAudioExpectation.FromInterrupted(stagePath) : RecordingAudioExpectation.FromSource(stagePath);
+            : await Task.Run(() => interrupted ? RecordingAudioExpectation.FromInterrupted(stagePath)
+                : RecordingAudioExpectation.FromSource(stagePath), cancellationToken);
         if (expectedAudio is { Present: true })
         {
             await Task.Run(

@@ -159,6 +159,7 @@ public sealed class RecordingInterruptedAudioTests : IDisposable
     private static byte[] Snapshot(string path)
     {
         byte[] bytes = [];
+        int unchanged = 0;
         Assert.True(SpinWait.SpinUntil(() =>
         {
             int before = bytes.Length;
@@ -166,7 +167,9 @@ public sealed class RecordingInterruptedAudioTests : IDisposable
             bytes = new byte[file.Length];
             file.ReadExactly(bytes);
             Thread.Sleep(200);
-            return bytes.Length > 1000 && bytes.Length == before;
+            // One quiet moment is not the end: on a busy PC the encoder can pause for longer than that.
+            unchanged = bytes.Length > 1000 && bytes.Length == before ? unchanged + 1 : 0;
+            return unchanged == 5;
         }, TimeSpan.FromSeconds(20)), "The encoder wrote nothing.");
         return bytes;
     }

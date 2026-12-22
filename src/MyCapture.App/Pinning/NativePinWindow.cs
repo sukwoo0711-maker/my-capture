@@ -223,6 +223,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     /// (nothing is presented) until it returns true or <see cref="MotionHoldLimitMs"/> has passed.
     /// </summary>
     internal Func<bool>? MotionReady { get; set; }
+    internal double MotionHoldMs { get; set; } = MotionHoldLimitMs;
     /// <summary>The reveal and landing clocks have just started (the tick that ends the hold).</summary>
     internal Action? MotionStarted { get; set; }
     /// <summary>The window is gone (an exit ended, or it was closed).</summary>
@@ -1355,7 +1356,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
             // The first frame is on the screen; the motion starts once the pin's companions are ready
             // (the landing ornament's first frame), so their one-off costs fall before it, not inside it.
             if (_holdStarted == 0) _holdStarted = now;
-            if (!IsHiding && !IsExiting && Elapsed(_holdStarted) < MotionHoldLimitMs && MotionReady?.Invoke() == false) return;
+            if (!IsHiding && !IsExiting && Elapsed(_holdStarted) < MotionHoldMs && MotionReady?.Invoke() == false) return;
             _holdStarted = 0;
             now = Stopwatch.GetTimestamp();
             if (revealPending) _revealStarted = now - (long)(2 * RevealFirstFrameMs * Stopwatch.Frequency / 1000);

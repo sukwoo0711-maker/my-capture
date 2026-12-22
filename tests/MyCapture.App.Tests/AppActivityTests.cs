@@ -48,6 +48,7 @@ public sealed class AppActivityTests
     [InlineData("uploading", "memory cleanup exit")]
     [InlineData("recognizing text", "memory")]
     [InlineData("indexing", "memory")]
+    [InlineData("putting off indexing", "")]
     [InlineData("using a pin", "memory")]
     [InlineData("showing the card", "rating")]
     [InlineData("choosing a shortcut", "rating card-rating")]
@@ -132,6 +133,7 @@ public sealed class AppActivityTests
             case "uploading": Set(app, "_gitHubUploadInFlight", true); break;
             case "recognizing text": Set(app, "_ocrMemoryBusy", true); break;
             case "indexing": Set(app, "_indexingRunning", true); break;
+            case "putting off indexing": Set(app, "_indexingRunning", true); Set(app, "_indexingDeferred", true); break;
             case "using a pin":
                 object pins = New(typeof(PinManager));
                 Set(pins, "_pendingEncodes", 1);

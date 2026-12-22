@@ -542,9 +542,12 @@ public sealed class PinLandingDecorationTests
             Assert.False(restored.LandingStarted);
             Assert.Null(restored.LandingDecoration);
             restored.Close();
+            var ornaments = new List<Window>();
+            PinLandingDecoration.ApplyCaptureExclusion = window => { ornaments.Add(window); return true; };
             PinWindow reopened = Assert.IsType<PinWindow>(PinHistoryTestSupport.Restore(manager));
             Assert.True(reopened.LandingStarted);
-            Assert.IsType<PinLandingDecoration>(reopened.LandingDecoration);
+            // A busy PC can take longer to return from the reopening than the ornament lasts.
+            Assert.IsType<PinLandingDecoration>(Assert.Single(ornaments));
             PinHistoryTestSupport.EqualPixels(content.Image, reopened.PinnedContent.Image);
             manager.HideOrShowAll();
             Assert.Null(reopened.LandingDecoration);

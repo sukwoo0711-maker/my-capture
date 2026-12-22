@@ -341,7 +341,7 @@ public sealed partial class SettingsThemePreviewTests
             PumpUiTask(window, async () => { await window.InvokeStatusActionForTest(); return true; });
             Assert.Equal(["업무", "영수증", "회의"], library.Queue.SavedSearches.Select(search => search.Name));
             Assert.Equal(receipts, library.Queue.SavedSearches[1]);
-            Assert.Equal("저장된 검색 삭제 실행 취소됨", KoreanWordWrap.Strip(status.Text));
+            Assert.Equal("저장된 검색 삭제 되돌림", KoreanWordWrap.Strip(status.Text));
 
             // Emptying the library still asks, and refusing leaves everything.
             Assert.Empty(asked);
