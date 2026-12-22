@@ -58,15 +58,13 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 IntPtr.Zero, IntPtr.Zero, NativeSelectorInterop.GetModuleHandle(null), IntPtr.Zero);
             if (Handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
             Owners[Handle] = this;
-            // The selector takes keys, never text. With an input method attached, a letter pressed in Hangul
-            // mode would start a composition instead of reaching the window.
-            _ = NativeSelectorInterop.ImmAssociateContext(Handle, IntPtr.Zero);
             _frameStroke = NativeSelectorFrame.ColorRef(_palette["CaptureGuide.SelectionBorder"], Colors.White);
             _frameKeyline = NativeSelectorFrame.ColorRef(_palette["CaptureGuide.CrosshairShadow"], Colors.Black);
             _borderPen = NativeSelectorInterop.CreatePen(0, 2, _frameStroke);
             if (_borderPen == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
             int disabled = 1;
             _ = NativeSelectorInterop.DwmSetWindowAttribute(Handle, 3, ref disabled, sizeof(int));
+            ShortcutInput.DetachInputMethod(Handle);
             SelectorTimeline.Mark?.Invoke("native-window-ready");
         }
         catch { Close(); throw; }
@@ -742,7 +740,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 return IntPtr.Zero;
             case 0x0100:
                 if (wParam.ToInt32() is 0x10 or 0xA0 or 0xA1) { _ = Pointer(); _chrome?.Update(EffectivePointer, _selection); }
-                if (HandleKey(System.Windows.Input.KeyInterop.KeyFromVirtualKey(PressedKey(wParam, lParam)), System.Windows.Input.Keyboard.Modifiers))
+                if (HandleKey(System.Windows.Input.KeyInterop.KeyFromVirtualKey(ShortcutInput.VirtualKey(wParam, lParam)), System.Windows.Input.Keyboard.Modifiers))
                     return IntPtr.Zero;
                 break;
             case 0x0101:
@@ -772,10 +770,6 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         }
         return NativeSelectorInterop.DefWindowProc(hwnd, message, wParam, lParam);
     }
-
-    // An input method may still claim a letter and report VK_PROCESSKEY. The scan code names the key.
-    private static int PressedKey(IntPtr wParam, IntPtr lParam) => wParam.ToInt32() == 0xE5
-        ? (int)NativeSelectorInterop.MapVirtualKey((uint)(lParam.ToInt64() >> 16) & 0xff, 1) : wParam.ToInt32();
 
     private static IntPtr _scrollCursor;
 

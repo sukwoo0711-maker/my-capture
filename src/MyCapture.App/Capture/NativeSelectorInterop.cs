@@ -75,8 +75,6 @@ internal static class NativeSelectorInterop
     [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] internal static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] internal static extern bool UnregisterHotKey(IntPtr hwnd, int id);
-    [DllImport("user32.dll", EntryPoint = "MapVirtualKeyW")] internal static extern uint MapVirtualKey(uint code, uint type);
-    [DllImport("imm32.dll")] internal static extern IntPtr ImmAssociateContext(IntPtr hwnd, IntPtr context);
     [DllImport("user32.dll")] internal static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] internal static extern IntPtr LoadCursor(IntPtr instance, IntPtr name);
     [DllImport("user32.dll")] internal static extern IntPtr SetCursor(IntPtr cursor);

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows.Input;
 
 namespace MyCapture.App;
@@ -46,6 +47,22 @@ internal static class ShortcutInput
     /// </remarks>
     internal static Key Resolve(Key key, Key imeProcessedKey, bool textInputFocused) =>
         key == Key.ImeProcessed && !textInputFocused && imeProcessedKey != Key.None ? imeProcessedKey : key;
+
+    /// <summary>
+    /// The virtual key of a WM_KEYDOWN in a native window. An input method that takes the key puts VK_PROCESSKEY in
+    /// its place, but the scan code still says which key was pressed.
+    /// </summary>
+    internal static int VirtualKey(IntPtr wParam, IntPtr lParam)
+    {
+        int key = unchecked((int)wParam.ToInt64());
+        return key == ProcessKey ? (int)MapVirtualKeyW((uint)(lParam.ToInt64() >> 16) & 0xFF, ScanCodeToVirtualKey) : key;
+    }
+
+    /// <summary>
+    /// Takes a native window that never accepts text out of the input method, as WPF does where it is disabled, so a
+    /// letter pressed in Hangul mode stays a command and starts no composition.
+    /// </summary>
+    internal static void DetachInputMethod(IntPtr window) => _ = ImmAssociateContext(window, IntPtr.Zero);
 
     /// <summary>
     /// True when the IME took a key outside a text input without telling WPF which key it was,
@@ -102,4 +119,10 @@ internal static class ShortcutInput
         foreach (char part in parts) strokes.Add(JamoKeys[part]);
         return true;
     }
+
+    private const int ProcessKey = 0xE5; // VK_PROCESSKEY
+    private const uint ScanCodeToVirtualKey = 1; // MAPVK_VSC_TO_VK
+
+    [DllImport("user32.dll")] private static extern uint MapVirtualKeyW(uint code, uint mapType);
+    [DllImport("imm32.dll")] private static extern IntPtr ImmAssociateContext(IntPtr window, IntPtr context);
 }
