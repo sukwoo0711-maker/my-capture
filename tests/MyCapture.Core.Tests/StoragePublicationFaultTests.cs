@@ -68,7 +68,7 @@ public sealed partial class StoragePublicationFaultTests
         byte[] next = [.. prior, 32];
         using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         int retries = 0;
-        AtomicFile.WriteCaptureIndex(path, next, () =>
+        AtomicFile.WriteLibraryFile(path, next, () =>
         {
             retries++;
             held.Dispose();
@@ -80,6 +80,33 @@ public sealed partial class StoragePublicationFaultTests
         Assert.False(AtomicFile.RetryableLibraryError(unchecked((int)0x80070498)));
         Assert.False(AtomicFile.RetryableLibraryError(unchecked((int)0x80070499)));
         Assert.False(AtomicFile.RetryableLibraryError(unchecked((int)0x80070070)));
+    }
+
+    // On 2026-12-22 another program held a capture's metadata for a moment. Only the index was retried then.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ABriefLockOnAnyPublishedFileDoesNotFailThePublication(int boundary)
+    {
+        Fixture fixture = await Fixture.CreateAsync($"short-lock-{boundary}");
+        fixture.SetReplacement();
+        string locked = fixture.PublicationPaths[boundary];
+        using var held = new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var retried = new List<string>();
+        fixture.Queue.PublicationRetriedForTest = path =>
+        {
+            retried.Add(path);
+            if (path == locked) held.Dispose();
+        };
+
+        await fixture.PublishAsync();
+
+        Assert.Contains(locked, retried);
+        fixture.AssertDiskBoundary(3);
+        fixture.AssertReloaded(replacement: true);
+        fixture.AssertPayloadsUnchanged();
+        await AssertAllSlotsReturned(fixture.Queue);
     }
 
     [Fact]
@@ -109,7 +136,7 @@ public sealed partial class StoragePublicationFaultTests
         byte[] prior = File.ReadAllBytes(path);
         using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         byte[] external = [.. prior, 32, 32];
-        Assert.Throws<IOException>(() => AtomicFile.WriteCaptureIndex(path, prior, () =>
+        Assert.Throws<IOException>(() => AtomicFile.WriteLibraryFile(path, prior, () =>
         {
             held.Dispose();
             File.WriteAllBytes(path, external);

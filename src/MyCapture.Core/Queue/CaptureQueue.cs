@@ -110,6 +110,9 @@ public sealed partial class CaptureQueue
     private readonly Dictionary<CaptureRecord, CaptureRecord> _publicationCopies = new(ReferenceEqualityComparer.Instance);
     internal Action<string, string>? BeforePublicationWriteForTest { get; set; }
 
+    /// <summary>Called on the writer thread when another program holds the file being replaced, before the wait.</summary>
+    internal Action<string>? PublicationRetriedForTest { get; set; }
+
     /// <summary>
     /// Called on the writer thread right after it serializes the index, with the bytes that thread
     /// allocated for it and the index length: the allocation contract of #221.
@@ -930,8 +933,9 @@ public sealed partial class CaptureQueue
         // Keep the existing correctness seam without re-creating strings in normal runs.
         if (BeforePublicationWriteForTest is { } observe)
             observe(path, System.Text.Encoding.UTF8.GetString(content.Span));
-        if (path == _paths.IndexFile) AtomicFile.WriteCaptureIndex(path, content.Span);
-        else AtomicFile.WriteAllBytes(path, content.Span);
+        // Any of these files can be rewritten while a scanner still reads the version written just before.
+        AtomicFile.WriteLibraryFile(path, content.Span,
+            PublicationRetriedForTest is { } retried ? () => retried(path) : null);
     }
 
     private void ThrowWhileMigrating()

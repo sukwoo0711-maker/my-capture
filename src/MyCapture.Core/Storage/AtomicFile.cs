@@ -100,7 +100,7 @@ public static class AtomicFile
 
     // Only the serialized library writer may wait for a short-lived
     // Windows file lock. Never retry a user export or re-run its approval callback.
-    internal static void WriteCaptureIndex(string path, ReadOnlySpan<byte> contents, Action? onRetry = null) =>
+    internal static void WriteLibraryFile(string path, ReadOnlySpan<byte> contents, Action? onRetry = null) =>
         WriteAllBytesCore(path, contents, keepRecoveryBackup: true, retryLibrarySwap: true, onRetry: onRetry);
 
     // The original journal is private to this save. Its final metadata will replace
