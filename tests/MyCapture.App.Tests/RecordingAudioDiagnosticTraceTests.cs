@@ -107,9 +107,9 @@ public sealed class RecordingAudioDiagnosticTraceTests
     {
         var source = new RecordingAudioSourceDiagnostics(new(false, AudioSourceState.Off, 1), 0, 0, 0, 0, 0, 0, 0, 0, 0, null);
         var diagnostics = new RecordingAudioDiagnostics(audio ? AudioEncoderState.Available : AudioEncoderState.Disabled,
-            source, audio ? 48_000 : 0, audio ? 48_000 : 0, 0, 10_000_000, 0, 9_000_000,
-            0, 0, 0, 0, 0, 0, 0, 0)
+            source, audio ? 48_000 : 0, audio ? 48_000 : 0, 0, 0)
         {
+            LastVideoTimestamp100ns = 9_000_000,
             EpochTimestamp = 100_000, TimestampFrequency = 10_000_000,
             ActiveSampleBudget = audio ? 48_000 : 0, StopElapsed100ns = 15_000_000,
             PauseIntervals = [new(4_000_000, 9_000_000)],

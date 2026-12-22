@@ -163,9 +163,7 @@ public sealed class RecordingAudioSession : IDisposable
         lock (_gate)
         {
             return new(AudioEncoderState.Available, Snapshot(_source),
-                _outputFrames, _silentFrames, _outputFrames == 0 ? -1 : 0,
-                RecordingAudioFormat.SampleTime100ns(_outputFrames), -1, -1, 0, 0, 0, 0,
-                _joinWait, _source.Thread?.IsAlive == true ? 1 : 0, 0, 0)
+                _outputFrames, _silentFrames, _joinWait, _source.Thread?.IsAlive == true ? 1 : 0)
             {
                 EpochTimestamp = _epoch, TimestampFrequency = _frequency,
                 StopElapsed100ns = _timeline.Elapsed100ns(_stopping ? _stopTimestamp : _time.GetTimestamp()),
@@ -180,7 +178,7 @@ public sealed class RecordingAudioSession : IDisposable
     public static RecordingAudioDiagnostics InactiveSnapshot(AudioEncoderState state, bool enabled = false) =>
         new(state, new(new(enabled,
             enabled && state == AudioEncoderState.Unavailable ? AudioSourceState.Unavailable : AudioSourceState.Off, 0),
-            0, 0, 0, 0, 0, 0, 0, 0, 0, null), 0, 0, -1, 0, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0);
+            0, 0, 0, 0, 0, 0, 0, 0, 0, null), 0, 0, 0, 0);
 
     private static RecordingAudioSourceDiagnostics Snapshot(Source source) => new(source.State.Status,
         source.Opened, source.Active, source.Packets, source.Silent, source.Rejected, source.Overflow,

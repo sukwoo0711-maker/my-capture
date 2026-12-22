@@ -516,6 +516,23 @@ public sealed class RecordingAudioCaptureTests
     }
 
     [Fact]
+    public void FramesOfARecordingWithSoundReachTheEncoderAtOnceAndUncopied()
+    {
+        var sink = new FakeEncoder(AudioEncoderState.Available); var sources = new FakeSources();
+        int grabbed = 0, held = 0;
+        using var recorder = NewRecorder(sink, _ => { }, sources.Create,
+            () => { held = Math.Max(held, grabbed - sink.VideoCount); grabbed++; });
+        recorder.Start(new RectD(0, 0, 32, 24), "unused.mp4", new RecordingSettings { RecordSystemAudio = true });
+        Wait(() => sink.VideoCount >= 10);
+        RecordingResult result = recorder.Stop();
+        // As in a silent recording: no frame waits for its sound, and none is copied to wait.
+        Assert.Equal(0, held);
+        Assert.Single(sink.FrameBuffers);
+        Assert.Equal(sink.VideoCount, result.EmittedFrames);
+        Assert.Equal(sink.AudioFrames, result.AudioDiagnostics!.OutputFrames);
+    }
+
+    [Fact]
     public void RecorderFakeAudioHasOrderedStreamsAndExactVideoTailAndPauseAccounting()
     {
         var sink = new FakeEncoder(AudioEncoderState.Available); var sources = new FakeSources();
@@ -538,8 +555,23 @@ public sealed class RecordingAudioCaptureTests
         Assert.True(audio.AllSilence);
         Assert.Equal(0, audio.SourceThreadsStillRunning);
         Assert.Equal(0, audio.System.ActiveObjects);
-        Assert.True(audio.PeakQueueAudioFrames <= 4_800);
         Assert.True(sink.Completed);
+    }
+
+    [Fact]
+    public void RecordingThatBreaksOffEndsItsSoundWithTheLastFrameAndClosesTheSource()
+    {
+        var sink = new FakeEncoder(AudioEncoderState.Available) { FailingFrame = 6 }; var sources = new FakeSources();
+        using var recorder = NewRecorder(sink, _ => { }, sources.Create);
+        recorder.Start(new RectD(0, 0, 32, 24), "unused.mp4", new RecordingSettings { RecordSystemAudio = true });
+        Wait(() => !recorder.IsRecording);
+        Assert.Throws<InvalidOperationException>(() => recorder.Stop());
+        RecordingAudioDiagnostics audio = recorder.AudioDiagnostics;
+        Assert.True(sink.Completed);
+        Assert.Equal(6, sink.VideoCount);
+        Assert.Equal(RecordingAudioFormat.SampleAt100ns(audio.LastVideoTimestamp100ns + 10_000_000 / 30), sink.AudioFrames);
+        Assert.Equal(0, audio.SourceThreadsStillRunning);
+        Assert.Equal(0, audio.System.ActiveObjects);
     }
 
     private static RegionRecorder NewRecorder(FakeEncoder sink, Action<VideoEncoderOptions> options,
@@ -621,14 +653,28 @@ public sealed class RecordingAudioCaptureTests
         public AudioEncoderState AudioState => audioState;
         public string? AudioUnavailableReason => null;
         public int Width => 32; public int Height => 24;
-        private long _lastTime = -1, _audioFrames; private int _videoCount;
+        private long _lastFrame100ns = -1, _audioFrames; private int _videoCount;
+        public int FailingFrame { get; init; } = -1;
+        public HashSet<byte[]> FrameBuffers { get; } = new(ReferenceEqualityComparer.Instance);
         public int VideoCount => Volatile.Read(ref _videoCount);
         public long AudioFrames => Interlocked.Read(ref _audioFrames);
         public bool Completed { get; private set; }
-        public void WriteFrame(in EncoderFrame frame) { Observe((long)(frame.TimestampMs * 10_000)); Interlocked.Increment(ref _videoCount); }
+        public void WriteFrame(in EncoderFrame frame)
+        {
+            if (VideoCount == FailingFrame) throw new System.IO.IOException("Injected encoder failure.");
+            long time = (long)(frame.TimestampMs * 10_000);
+            Assert.True(time > _lastFrame100ns);
+            _lastFrame100ns = time;
+            FrameBuffers.Add(frame.Pixels);
+            Interlocked.Increment(ref _videoCount);
+        }
         public void WriteAudio(in RecordingAudioBlock block)
-        { Observe(block.Timestamp100ns); Assert.Equal(AudioFrames, block.StartSample); Interlocked.Add(ref _audioFrames, block.FrameCount); }
-        private void Observe(long time) { Assert.True(time >= _lastTime); _lastTime = time; }
+        {
+            // The sound follows the picture without gaps and never runs past the frames written so far.
+            Assert.Equal(AudioFrames, block.StartSample);
+            Assert.InRange(block.EndSample, 1, RecordingAudioFormat.SampleAt100ns(_lastFrame100ns + 10_000_000 / 30));
+            Interlocked.Add(ref _audioFrames, block.FrameCount);
+        }
         public void Complete() => Completed = true;
         public void Dispose() { }
     }

@@ -86,7 +86,7 @@ public sealed record RecordingPerformance(double InitializationMs, double Captur
 /// the clip continues seamlessly after a resume and its length is the recorded time only.
 /// </para>
 /// </remarks>
-public sealed class RegionRecorder : IDisposable
+public sealed partial class RegionRecorder : IDisposable
 {
     // Upper bound for one parked wait. Resume and Stop pulse the gate, so this only limits
     // how long a missed pulse could delay the loop.
@@ -100,32 +100,6 @@ public sealed class RegionRecorder : IDisposable
     private readonly Func<VideoEncoderOptions, IVideoEncoder> _encoderFactory;
     private readonly ILogger _log;
     private readonly TimeProvider _time;
-    private readonly RecordingAudioSourceFactory? _audioSourceFactory;
-    private RecordingAudioSession? _audio;
-    private RecordingEncoderQueue? _audioQueue;
-    private AudioEncoderState _audioEncoderState;
-    private bool _audioRequested, _systemAudioEnabled;
-    private long _lastVideoTimestamp100ns = -1, _videoQueueDrops;
-    private double _stopMs, _finalizeMs;
-
-    public RecordingAudioDiagnostics AudioDiagnostics
-    {
-        get
-        {
-            long lastVideo = Interlocked.Read(ref _lastVideoTimestamp100ns);
-            return (_audio?.Snapshot()
-                ?? RecordingAudioSession.InactiveSnapshot(_audioEncoderState, _systemAudioEnabled)) with
-            {
-                FirstVideoTimestamp100ns = lastVideo < 0 ? -1 : 0,
-                LastVideoTimestamp100ns = lastVideo,
-                VideoQueueDrops = Interlocked.Read(ref _videoQueueDrops),
-                PeakQueueBytes = _audioQueue?.PeakBufferedBytes ?? 0,
-                PeakQueueAudioFrames = _audioQueue?.PeakBufferedAudioFrames ?? 0,
-                MaximumQueuedLead100ns = _audioQueue?.MaximumQueuedLead100ns ?? 0,
-                StopMs = _stopMs, FinalizeMs = _finalizeMs,
-            };
-        }
-    }
 
     // Guards the pause timeline and the parked flag; the capture thread and the UI thread
     // read the time base inside this lock so the timeline only ever moves forwards.
@@ -186,18 +160,6 @@ public sealed class RegionRecorder : IDisposable
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _time = timeProvider ?? TimeProvider.System;
         _audioSourceFactory = audioSourceFactory;
-    }
-
-    /// <summary>Turns the sound of a recording that started with it off and on; never adds it to a silent one.</summary>
-    public bool SetSystemAudio(bool enabled)
-    {
-        lock (_pauseGate)
-        {
-            if (_stopRequested || !_audioRequested) return false;
-            _systemAudioEnabled = enabled;
-            _audio?.SetEnabled(enabled);
-            return true;
-        }
     }
 
     public bool IsRecording => _thread is { IsAlive: true };
@@ -293,11 +255,7 @@ public sealed class RegionRecorder : IDisposable
         _stopRequested = false;
         _result = null;
         _failure = null;
-        _audio = null; _audioQueue = null;
-        _audioEncoderState = AudioEncoderState.Disabled;
-        _audioRequested = _systemAudioEnabled = settings.RecordSystemAudio;
-        Interlocked.Exchange(ref _lastVideoTimestamp100ns, -1);
-        Interlocked.Exchange(ref _videoQueueDrops, 0); _stopMs = 0; _finalizeMs = 0;
+        ResetAudio(settings.RecordSystemAudio);
         lock (_pauseGate)
         {
             _pauses = new RecordingPauseTimeline();
@@ -358,12 +316,9 @@ public sealed class RegionRecorder : IDisposable
             throw new InvalidOperationException("No recording is in progress.");
         }
 
-        long stopStarted = Stopwatch.GetTimestamp();
         RequestStopAndWake();
         _thread.Join();
         _thread = null;
-        _stopMs = Stopwatch.GetElapsedTime(stopStarted).TotalMilliseconds;
-        if (_result is not null) _result = _result with { AudioDiagnostics = AudioDiagnostics };
 
         if (_failure is not null)
         {
@@ -389,8 +344,7 @@ public sealed class RegionRecorder : IDisposable
             // Create the encoder here, on this MTA capture thread, so the MF Sink Writer's
             // COM objects live in the same apartment that will write every frame.
             _encoder = _encoderFactory(options);
-            _audioEncoderState = options.Audio is null ? AudioEncoderState.Disabled
-                : _encoder is IAudioVideoEncoder av ? av.AudioState : AudioEncoderState.Unavailable;
+            ReadAudioState(options);
             double initializationMs = 0;
 
             // Always execute one capture iteration after encoder initialisation. H.264 MFT
@@ -433,41 +387,24 @@ public sealed class RegionRecorder : IDisposable
                         {
                             long epoch = _time.GetTimestamp();
                             Interlocked.Exchange(ref _recordingStarted, epoch);
-                            if (_audioEncoderState == AudioEncoderState.Available)
-                            {
-                                _audio = new RecordingAudioSession(epoch, _time.TimestampFrequency,
-                                    _audioSourceFactory, _time,
-                                    initiallyPaused: _pauses.IsPaused || _stopRequested, enabled: _systemAudioEnabled);
-                                _audioQueue = new RecordingEncoderQueue((IAudioVideoEncoder)_encoder, videoCapacity: 3);
-                                if (_stopRequested) _audio.RequestStop(epoch);
-                            }
+                            StartAudio(epoch, options.Fps);
                         }
                         initializationMs = Stopwatch.GetElapsedTime(initializationStarted).TotalMilliseconds;
                     }
                     phaseStarted = Stopwatch.GetTimestamp();
-                    var frame = new EncoderFrame(
+                    _encoder!.WriteFrame(new EncoderFrame(
                         pixels,
                         _grabber.Width,
                         _grabber.Height,
                         _grabber.Stride,
-                        timestampMs);
-                    if (_audioQueue is null) _encoder!.WriteFrame(frame);
-                    else if (!_audioQueue.TryEnqueueVideo(frame)) Interlocked.Increment(ref _videoQueueDrops);
-                    else Interlocked.Exchange(ref _lastVideoTimestamp100ns, (long)(timestampMs * 10_000));
-                    if (_audioQueue is null) Interlocked.Exchange(ref _lastVideoTimestamp100ns, (long)(timestampMs * 10_000));
+                        timestampMs));
+                    Interlocked.Exchange(ref _lastVideoTimestamp100ns, (long)(timestampMs * 10_000));
                     double encodeMs = Stopwatch.GetElapsedTime(phaseStarted).TotalMilliseconds;
                     encodeTotal += encodeMs;
                     encodeMax = Math.Max(encodeMax, encodeMs);
                 }
 
-                if (_audio is not null)
-                {
-                    long ready100ns = Math.Max(0, (long)(ActiveElapsedMs() * 10_000)
-                        - RecordingAudioSession.CaptureLookbehindMilliseconds * 10_000L);
-                    ready100ns = Math.Min(ready100ns, Math.Max(0, _lastVideoTimestamp100ns) + 10_000_000L / options.Fps);
-                    DrainAudioThrough(RecordingAudioFormat.SampleAt100ns(ready100ns));
-                }
-
+                WriteReadyAudio();
                 if (_stopRequested)
                 {
                     break;
@@ -476,7 +413,7 @@ public sealed class RegionRecorder : IDisposable
                 double wait = clock.MillisecondsUntilNextFrame(ActiveElapsedMs());
                 if (wait > 0)
                 {
-                    delay.Wait(Math.Min(wait, _audio is null ? MaxFrameWaitMs : 10));
+                    delay.Wait(Math.Min(wait, MaxFrameWaitMs));
                 }
             }
 
@@ -496,25 +433,16 @@ public sealed class RegionRecorder : IDisposable
                 _audio?.RequestStop(endedAt);
             }
 
-            if (_audio is not null)
-            {
-                _audio.JoinSource();
-                // The final fixed-duration video sample owns the file's end. The capture
-                // timeline trims native PCM at Stop; any remaining video tail is silence.
-                long videoEnd = Math.Max(0, _lastVideoTimestamp100ns) + 10_000_000L / options.Fps;
-                DrainAudioThrough(RecordingAudioFormat.SampleAt100ns(videoEnd));
-            }
-
+            FinishAudio();
             long finalizeStarted = Stopwatch.GetTimestamp();
-            if (_audioQueue is null) _encoder!.Complete(); else _audioQueue.Complete();
+            _encoder!.Complete();
             double finalizationMs = Stopwatch.GetElapsedTime(finalizeStarted).TotalMilliseconds;
-            _finalizeMs = finalizationMs;
 
             _result = new RecordingResult(
                 options.OutputPath,
                 recordedMs,
                 options.Fps,
-                clock.EmittedFrames - _videoQueueDrops,
+                clock.EmittedFrames,
                 _grabber.Width,
                 _grabber.Height)
             {
@@ -549,18 +477,13 @@ public sealed class RegionRecorder : IDisposable
         }
         finally
         {
-            if (_audio is not null)
-            {
-                _audio.RequestStop(_time.GetTimestamp());
-                if (_failure is not null) _audio.JoinSource();
-            }
             // Dispose the encoder on THIS capture thread (same apartment it was created and
             // used in). Disposing MF COM objects from another thread would repeat the
             // cross-apartment fault. After this the reference is cleared so Dispose()/Stop()
             // on the caller thread never touch apartment-bound COM.
             try
             {
-                if (_audioQueue is null) _encoder?.Dispose(); else _audioQueue.Dispose();
+                _encoder?.Dispose();
             }
             catch (Exception ex)
             {
@@ -636,20 +559,9 @@ public sealed class RegionRecorder : IDisposable
         }
     }
 
-    private void DrainAudioThrough(long endSample)
-    {
-        if (_audio is null || _audioQueue is null) return;
-        while (_audio.OutputFrames < endSample)
-        {
-            RecordingAudioBlock block = _audio.RenderNext(endSample);
-            if (!_audioQueue.TryEnqueueAudio(block)) throw new InvalidOperationException("Audio encoder queue capacity was exceeded.");
-            _audioQueue.DrainThrough(RecordingAudioFormat.SampleTime100ns(block.EndSample));
-            _audio.Commit(block);
-        }
-    }
-
     private void TryFinalizeAfterFailure()
     {
+        TryFinishAudioAfterFailure();
         try
         {
             _encoder?.Complete();

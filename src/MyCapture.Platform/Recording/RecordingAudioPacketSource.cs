@@ -32,11 +32,10 @@ public sealed record RecordingAudioSourceDiagnostics(RecordingAudioSourceStatus 
 }
 
 public sealed record RecordingAudioDiagnostics(AudioEncoderState EncoderState,
-    RecordingAudioSourceDiagnostics System, long OutputFrames, long SilentFrames, long FirstAudioTimestamp100ns, long LastAudioEnd100ns,
-    long FirstVideoTimestamp100ns, long LastVideoTimestamp100ns, long VideoQueueDrops,
-    long PeakQueueBytes, int PeakQueueAudioFrames, long MaximumQueuedLead100ns,
-    double SourceJoinWaitMs, int SourceThreadsStillRunning, double StopMs, double FinalizeMs)
+    RecordingAudioSourceDiagnostics System, long OutputFrames, long SilentFrames,
+    double SourceJoinWaitMs, int SourceThreadsStillRunning)
 {
+    public long LastVideoTimestamp100ns { get; init; } = -1;
     public bool AllSilence => OutputFrames > 0 && SilentFrames == OutputFrames;
     public long EpochTimestamp { get; init; }
     public long TimestampFrequency { get; init; }

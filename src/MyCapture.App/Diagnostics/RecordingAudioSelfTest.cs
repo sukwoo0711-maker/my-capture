@@ -165,7 +165,7 @@ internal static class RecordingAudioSelfTest
         File.WriteAllText(DiagnosticOutputPaths.Child(output, ReportName),
             $"RESULT: {(failures.Count == 0 ? "PASS" : "FAIL")}\n{signal}\n" +
             string.Create(CultureInfo.InvariantCulture,
-                $"Video frames: {trace.VideoFrames}; PCM frames: {trace.AudioFrames}; source join: {audio.SourceJoinWaitMs:F3} ms; stop: {stopWallMs:F3} ms; finalize: {audio.FinalizeMs:F3} ms\n") +
+                $"Video frames: {trace.VideoFrames}; PCM frames: {trace.AudioFrames}; source join: {audio.SourceJoinWaitMs:F3} ms; stop: {stopWallMs:F3} ms; finalize: {result?.Performance?.FinalizationMs:F3} ms\n") +
             string.Join(Environment.NewLine, failures));
         return failures.Count == 0 ? 0 : 1;
     }

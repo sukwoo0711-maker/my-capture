@@ -12,7 +12,7 @@ internal sealed class RecordingAudioDiagnosticTrace(string directory) : IDisposa
     private readonly string _directory = DiagnosticOutputPaths.ExistingDirectory(directory);
     private readonly long[] _gapHistogram = new long[10_001];
     private long _previousWrite, _gapCount;
-    private long _lastSubmitted = -1;
+    private long _lastVideoSubmitted = -1, _lastAudioSubmitted = -1;
     private double _maxGap;
     private int _peakPcm;
     private bool _bound;
@@ -71,10 +71,12 @@ internal sealed class RecordingAudioDiagnosticTrace(string directory) : IDisposa
         return _maxGap;
     }
 
-    private void ObservePts(long pts)
+    // The recorder writes the sound a little after the picture it belongs to, so each stream has
+    // its own order; the file writer interleaves them.
+    private void ObservePts(long pts, ref long last)
     {
-        PresentationTimesOrdered &= pts >= _lastSubmitted;
-        _lastSubmitted = pts;
+        PresentationTimesOrdered &= pts >= last;
+        last = pts;
     }
 
     public void Dispose() => FirstVideo.Dispose();
@@ -92,7 +94,7 @@ internal sealed class RecordingAudioDiagnosticTrace(string directory) : IDisposa
             long now = Stopwatch.GetTimestamp();
             long pts = checked((long)(frame.Format == VideoEncoderInputFormat.Nv12
                 ? Math.Round(frame.TimestampMs * 10_000) : frame.TimestampMs * 10_000));
-            trace.ObservePts(pts);
+            trace.ObservePts(pts, ref trace._lastVideoSubmitted);
             trace.FirstVideoPts100ns ??= pts;
             trace.LastVideoPts100ns = pts;
             trace.VideoFrames++;
@@ -111,7 +113,7 @@ internal sealed class RecordingAudioDiagnosticTrace(string directory) : IDisposa
         {
             if (inner is not IAudioVideoEncoder audio) throw new InvalidOperationException("Audio sink is unavailable.");
             audio.WriteAudio(block);
-            trace.ObservePts(block.Timestamp100ns);
+            trace.ObservePts(block.Timestamp100ns, ref trace._lastAudioSubmitted);
             trace.AudioIsContiguous &= block.StartSample == trace.AudioEndSample;
             trace.FirstAudioPts100ns ??= block.Timestamp100ns;
             trace.LastAudioEnd100ns = RecordingAudioFormat.SampleTime100ns(block.EndSample);

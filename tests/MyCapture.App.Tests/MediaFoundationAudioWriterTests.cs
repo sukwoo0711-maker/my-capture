@@ -74,6 +74,48 @@ public sealed class MediaFoundationAudioWriterTests
         Assert.Equal(RecordingAudioFormat.Channels, info.Channels);
     }
 
+    [Theory]
+    [InlineData(250)]
+    [InlineData(1_000)]
+    public void SoundMayTrailThePictureItBelongsTo(int trailMs)
+    {
+        // The recorder writes each frame at once, and its sound when the packets have arrived.
+        string path = FixturePath();
+        var writer = new Thread(() =>
+        {
+            using var encoder = new MediaFoundationVideoEncoder(Options(path, audio: true), NullLogger.Instance);
+            byte[] pixels = new byte[FrameSide * FrameStride];
+            long written = 0;
+            for (int index = 0; index < 30; index++)
+            {
+                encoder.WriteFrame(new(pixels, FrameSide, FrameSide, FrameStride, index * 100));
+                WriteThrough((index + 1) * 4_800 - trailMs * 48);
+            }
+            WriteThrough(30 * 4_800);
+            encoder.Complete();
+
+            void WriteThrough(long end)
+            {
+                for (; written < end; written += 480)
+                    encoder.WriteAudio(new RecordingAudioBlock(written, Enumerable.Repeat((short)8_000, 960).ToArray()));
+            }
+        });
+        writer.Start();
+        Assert.True(writer.Join(TimeSpan.FromSeconds(30)), "The writer waits for the stream that trails.");
+        Assert.Equal(3_000, MediaFoundationVideoFrameReader.ReadSourceInfo(path).DurationMs, 1);
+        using var reader = new MediaFoundationAudioReader(path);
+        long end100ns = 0;
+        while (reader.ReadNext() is { } block)
+        {
+            Assert.InRange(block.Timestamp100ns - end100ns, -1, 1);
+            end100ns = block.EndTimestamp100ns;
+            // Away from the codec's own start and end every part of the sound is there.
+            if (block.Timestamp100ns >= 1_000_000 && block.EndTimestamp100ns <= 29_000_000)
+                Assert.All(block.Samples, sample => Assert.InRange(sample, (short)7_500, (short)8_500));
+        }
+        Assert.InRange(end100ns, 30_000_000, 30_000_000 + 1_024L * 10_000_000 / 48_000);
+    }
+
     [Fact]
     public void AudioWriterRequiresItsCreatingThread()
     {
