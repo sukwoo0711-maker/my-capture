@@ -134,8 +134,8 @@ public sealed class FeatureTutorialTests
             UniformGrid[] rows = tabs.Items.Cast<TabItem>().SelectMany(tab =>
                 ((StackPanel)((ScrollViewer)tab.Content).Content).Children.OfType<UniformGrid>()).ToArray();
             SaveHelpEvidence(help, tabs, language);
-            // The existing 113 commands plus five canvas and three pin shortcuts.
-            Assert.Equal(121, rows.Length);
+            // The existing 113 commands plus five canvas, three pin and one video sound shortcuts.
+            Assert.Equal(122, rows.Length);
             var pins = tabs.Items.Cast<TabItem>().Single(tab => Equals(tab.Header, UiText.Get("Text_33EFD44366A7")));
             var pinRows = ((StackPanel)((ScrollViewer)pins.Content).Content).Children.OfType<UniformGrid>();
             var editPin = Assert.Single(pinRows, row => ShortcutHelpRowAssertions.Title(row) == UiText.Get("QuickAccess.Edit"));
@@ -165,6 +165,7 @@ public sealed class FeatureTutorialTests
                 ("VideoFrame_Save", "Shift+S"),
                 ("MediaExport_SaveEdits", "Ctrl+S"),
                 ("MediaExport_ExportFormats", "Ctrl+Shift+S"),
+                ("PlaybackAudio_Toggle", "M"),
             })
             {
                 UniformGrid added = Assert.Single(rows, row => ShortcutHelpRowAssertions.Title(row) == UiText.Get(label));
