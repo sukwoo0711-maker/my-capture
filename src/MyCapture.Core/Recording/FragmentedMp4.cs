@@ -179,6 +179,13 @@ public static class FragmentedMp4
         public List<Chunk> Chunks { get; } = [];
 
         public ulong Duration { get; set; }
+
+        /// <summary>
+        /// One tick less than the frames take. Media Foundation rounds the length down in the files it
+        /// writes itself; Windows Media Player keeps the last frame on the screen, whatever is sought
+        /// next, once it has played a file to an end that is not before the last frame's.
+        /// </summary>
+        public ulong DeclaredDuration => Duration == 0 ? 0 : Duration - 1;
     }
 
     private readonly record struct Chunk(long Offset, uint Samples, uint Description);
@@ -565,7 +572,7 @@ public static class FragmentedMp4
             uint timescale = Timescale(Child(Child(movie[body], Media), MediaHeader));
             ulong duration = timescale == 0
                 ? 0
-                : (ulong)Math.Round(track.Duration * (double)movieTimescale / timescale);
+                : (ulong)((UInt128)track.DeclaredDuration * movieTimescale / timescale);
             durations[track.Id] = duration;
             longest = Math.Max(longest, duration);
         }
@@ -641,7 +648,7 @@ public static class FragmentedMp4
         {
             if (type == MediaHeader)
             {
-                WriteTimedHeader(output, type, media[body], between: 4, track.Duration);
+                WriteTimedHeader(output, type, media[body], between: 4, track.DeclaredDuration);
             }
             else if (type == MediaInformation)
             {
