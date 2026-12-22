@@ -66,7 +66,7 @@ public sealed class SetupStrings
             case ExitCodes.Architecture: return Text("PC의 시스템 종류에 맞는 32비트 또는 64비트 설치 파일을 사용하십시오.", "Use the 32-bit or 64-bit installer that matches this PC.");
             case ExitCodes.UnsafePath: return Text("설치 폴더에 접근할 수 없습니다. 폴더 위치와 접근 권한을 확인하십시오.", "The installation folder is unavailable. Check its location and your access permissions.");
             case ExitCodes.Disk: return Text("디스크 여유 공간을 확인한 뒤 다시 실행하십시오.", "Check the available disk space, then run setup again.");
-            case ExitCodes.Integrity: return Text("설치 파일이 손상되었거나 누락되었습니다. 다시 다운로드하십시오.", "Setup files are damaged or missing. Download the installer again.");
+            case ExitCodes.Integrity: return Text("설치 파일이 손상되었거나 누락되었습니다. 다시 내려받으십시오.", "Setup files are damaged or missing. Download the installer again.");
             case ExitCodes.ProcessStop: return Text("실행 중인 다른 MyCapture를 트레이 메뉴에서 종료한 뒤 다시 실행하십시오.", "Exit other running copies of MyCapture from the tray menu, then run setup again.");
             case ExitCodes.Staging: return Text("파일을 복사하지 못했습니다. 디스크 공간과 폴더 접근 권한을 확인하십시오.", "Files could not be copied. Check disk space and folder access permissions.");
             case ExitCodes.Commit: return Text("설치 파일을 교체하지 못했습니다. 로그를 확인한 뒤 다시 실행하십시오.", "Installed files could not be replaced. Check the log, then run setup again.");

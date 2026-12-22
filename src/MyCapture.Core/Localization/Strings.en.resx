@@ -565,7 +565,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Editing\AnnotationEditorControl.cs</comment>
   </data>
   <data name="Text_337B5BC36C27" xml:space="preserve">
-    <value>Region history count</value>
+    <value>Previous regions to remember</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_338C1B26A06A" xml:space="preserve">
@@ -925,7 +925,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Recording\VideoEditorWindow.cs</comment>
   </data>
   <data name="Text_53DCBAF22F42" xml:space="preserve">
-    <value>Image editor window</value>
+    <value>Image editor</value>
     <comment>src\MyCapture.App\Editing\AnnotationEditorWindow.cs</comment>
   </data>
   <data name="Text_541F62E38579" xml:space="preserve">
@@ -1449,7 +1449,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_7A4FE9D482AD" xml:space="preserve">
-    <value>Capture last region again</value>
+    <value>Repeat last region</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
   <data name="Text_7AF81E702151" xml:space="preserve">
@@ -3073,7 +3073,7 @@ Actual reduction {2}% · {3}</value></data>
   <data name="LibraryUndo_Restored" xml:space="preserve"><value>Restored {0} {0:plural:item|items} to the library</value></data>
   <data name="LibraryUndo_PartlyRestored" xml:space="preserve"><value>Restored {0} {0:plural:item|items} to the library · {1} {1:plural:remains|remain} in the Recycle Bin.</value></data>
   <data name="LibrarySelection_DeleteFailed" xml:space="preserve"><value>Could not save the deletion. Check the library and try again.</value></data>
-  <data name="LibrarySelection_CleanupPending" xml:space="preserve"><value>{0} removed {0:plural:item still has|items still have} files awaiting cleanup. No disk space recovery is confirmed for {0:plural:it|those items}.</value></data>
+  <data name="LibrarySelection_CleanupPending" xml:space="preserve"><value>Some files of {0} deleted {0:plural:item|items} are still in the capture folder. Another program may be using them.</value></data>
   <data name="LibrarySelection_Moving" xml:space="preserve"><value>Moving {0} {0:plural:item|items} to the Recycle Bin…</value></data>
   <data name="LibrarySelection_MovingProgress" xml:space="preserve"><value>Moving {0} of {1} {1:plural:item|items} to the Recycle Bin…</value></data>
   <data name="LibrarySelection_RecycleUnavailableTitle" xml:space="preserve"><value>Recycle Bin unavailable</value></data>
@@ -3207,7 +3207,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="GitHub.Opening" xml:space="preserve"><value>Opening the GitHub issue and pasting the image…</value></data>
   <data name="GitHub.Done" xml:space="preserve"><value>Copied the attachment URL to the clipboard.</value></data>
   <data name="GitHub.Failed" xml:space="preserve"><value>Could not obtain the image URL. Sign in to GitHub and show the configured issue's comment or description field, then copy an image and press F9. Keep that tab and clipboard unchanged during upload.</value></data>
-  <data name="GitHub.InvalidUrl" xml:space="preserve"><value>Settings need a valid GitHub issue URL.</value></data>
+  <data name="GitHub.InvalidUrl" xml:space="preserve"><value>The GitHub issue URL in Settings isn't an issue address. Use https://host/owner/repo/issues/number or /issues/new.</value></data>
   <data name="GitHub.Busy" xml:space="preserve"><value>A GitHub upload is already running.</value></data>
   <data name="Video.MarkIn" xml:space="preserve"><value>Start</value></data>
   <data name="Video.MarkOut" xml:space="preserve"><value>End</value></data>
@@ -3261,7 +3261,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Settings_ImportDone" xml:space="preserve"><value>Settings imported</value></data>
   <data name="Settings_ImportConfirm" xml:space="preserve"><value>Replace all settings with the ones in this file?</value></data>
   <data name="Settings_Saved" xml:space="preserve"><value>Saved</value></data>
-  <data name="Settings_Search" xml:space="preserve"><value>Search settings</value></data>
+  <data name="Settings_Search" xml:space="preserve"><value>Find a setting</value></data>
   <data name="Settings_SearchHint" xml:space="preserve"><value>Search names and help · Esc: clear search</value></data>
   <data name="Settings_SearchEmpty" xml:space="preserve"><value>No matching settings</value></data>
   <data name="Settings_SearchNoMatch" xml:space="preserve"><value>No settings match your search.</value></data>
@@ -3289,7 +3289,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Recording_Fixed1080" xml:space="preserve"><value>1920 × 1080</value></data>
   <data name="Ocr_Accuracy" xml:space="preserve"><value>Recognition accuracy</value></data>
   <data name="Ocr_QualityFast" xml:space="preserve"><value>Fast</value></data>
-  <data name="Ocr_QualityBalanced" xml:space="preserve"><value>Balanced</value></data>
+  <data name="Ocr_QualityBalanced" xml:space="preserve"><value>Normal</value></data>
   <data name="Ocr_QualityAccurate" xml:space="preserve"><value>Accurate</value></data>
   <data name="Ocr_AccuracySuggestion" xml:space="preserve"><value>The Accurate model improves recognition of small text and Korean.</value></data>
   <data name="Ocr_AccurateAgain" xml:space="preserve"><value>Recognize again with Accurate</value></data>
@@ -3343,7 +3343,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Library.Empty.ShortcutHint" xml:space="preserve"><value>Captures you take with {0} appear here.</value></data>
   <data name="Library.Empty.Hint" xml:space="preserve"><value>Your captures appear here.</value></data>
   <data name="Library.Empty.NoResults" xml:space="preserve"><value>No matching captures</value></data>
-  <data name="Capture.LibrarySaveFailed" xml:space="preserve"><value>Could not save to the library. Use Save in the editor to try again. {0}</value></data>
+  <data name="Capture.LibrarySaveFailed" xml:space="preserve"><value>Could not save to the library. Use Save in the image editor to try again. {0}</value></data>
   <data name="Settings.ShowSelectionGrid" xml:space="preserve"><value>Show cursor guides before selecting</value></data>
   <data name="Settings.AlwaysShowKeyPanel" xml:space="preserve"><value>Always show the key panel in the selector</value></data>
   <data name="Library.SourcePage.Label" xml:space="preserve"><value>Source webpage</value></data>
@@ -3412,7 +3412,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="QuickAccess.Sound" xml:space="preserve"><value>Play capture sound</value></data>
   <data name="QuickAccess.NotifyOnQuickSave" xml:space="preserve"><value>Notify after quick save</value></data>
   <data name="QuickAccess.OpenFolder" xml:space="preserve"><value>Open folder</value></data>
-  <data name="QuickAccess.Title" xml:space="preserve"><value>Capture quick access</value></data>
+  <data name="QuickAccess.Title" xml:space="preserve"><value>Quick access card</value></data>
   <data name="QuickAccess.CopyText" xml:space="preserve"><value>Copy text</value></data>
   <data name="QuickAccess.TextLabel" xml:space="preserve"><value>Text</value></data>
   <data name="QuickAccess.CopyingText" xml:space="preserve"><value>Recognizing text…</value></data>
@@ -3480,7 +3480,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Dialog.InUse" xml:space="preserve"><value>Another program is using the file. Close it and try again.</value></data>
   <data name="Dialog.OpenSaveLocation" xml:space="preserve"><value>Open save location</value></data>
   <data name="Dialog.OpenSaveLocationFailed" xml:space="preserve"><value>The save location could not be opened. Open it in File Explorer.</value></data>
-  <data name="Dialog.ReportProblem" xml:space="preserve"><value>Report a problem</value></data>
+  <data name="Dialog.ReportProblem" xml:space="preserve"><value>Report error</value></data>
   <data name="Help.Annotation" xml:space="preserve"><value>Image editor</value></data>
   <data name="Help.Capture" xml:space="preserve"><value>Capture</value></data>
   <data name="Help.Frame" xml:space="preserve"><value>Previous / next frame</value></data>
@@ -3525,9 +3525,9 @@ Open the library or Settings from the tray menu.</value></data>
 <data name="SettingsGuide.G11.Title" xml:space="preserve"><value>Library retention limits</value></data>
 <data name="SettingsGuide.G12.Title" xml:space="preserve"><value>Capture storage and quick save</value></data>
 <data name="SettingsGuide.G13.Title" xml:space="preserve"><value>Source window title</value></data>
-<data name="SettingsGuide.G01.card.Title" xml:space="preserve"><value>Quick card</value></data>
+<data name="SettingsGuide.G01.card.Title" xml:space="preserve"><value>Quick access card</value></data>
 <data name="SettingsGuide.G01.card.Before" xml:space="preserve"><value>Captured image</value></data>
-<data name="SettingsGuide.G01.card.After" xml:space="preserve"><value>Show quick card</value></data>
+<data name="SettingsGuide.G01.card.After" xml:space="preserve"><value>Show quick access card</value></data>
 <data name="SettingsGuide.G01.card.Description" xml:space="preserve"><value>Review the same capture in a small card, then choose edit, pin or save.</value></data>
 <data name="SettingsGuide.G01.editor.Title" xml:space="preserve"><value>Editor</value></data>
 <data name="SettingsGuide.G01.editor.Before" xml:space="preserve"><value>Captured image</value></data>
@@ -3593,9 +3593,9 @@ Open the library or Settings from the tray menu.</value></data>
 <data name="SettingsGuide.G08.none.Before" xml:space="preserve"><value>Keep 10 closed pins</value></data>
 <data name="SettingsGuide.G08.none.After" xml:space="preserve"><value>Keep 0 closed pins</value></data>
 <data name="SettingsGuide.G08.none.Description" xml:space="preserve"><value>A limit of zero does not keep a closed pin history.</value></data>
-<data name="SettingsGuide.G09.balanced.Title" xml:space="preserve"><value>Fast and Balanced</value></data>
+<data name="SettingsGuide.G09.balanced.Title" xml:space="preserve"><value>Fast and Normal</value></data>
 <data name="SettingsGuide.G09.balanced.Before" xml:space="preserve"><value>Fast</value></data>
-<data name="SettingsGuide.G09.balanced.After" xml:space="preserve"><value>Balanced</value></data>
+<data name="SettingsGuide.G09.balanced.After" xml:space="preserve"><value>Normal</value></data>
 <data name="SettingsGuide.G09.balanced.Description" xml:space="preserve"><value>Compare recognition results from the same small-text image.</value></data>
 <data name="SettingsGuide.G09.accurate.Title" xml:space="preserve"><value>Fast and Accurate</value></data>
 <data name="SettingsGuide.G09.accurate.Before" xml:space="preserve"><value>Fast</value></data>
@@ -3928,7 +3928,7 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="LegacyImport.Counts" xml:space="preserve"><value>{0} {0:plural:image|images} · {1} {1:plural:video|videos} · {2} {2:plural:folder|folders}</value></data>
   <data name="LegacyImport.IncludeSettings" xml:space="preserve"><value>Import settings too</value></data>
   <data name="LegacyImport.KeepLibrary" xml:space="preserve"><value>Storage locations and current library settings are kept.</value></data>
-  <data name="LegacyImport.SettingsDraft" xml:space="preserve"><value>Imported settings are saved only when you choose Apply.</value></data>
+  <data name="LegacyImport.SettingsDraft" xml:space="preserve"><value>Imported settings are saved right away.</value></data>
   <data name="LegacyImport.Copy" xml:space="preserve"><value>Import</value></data>
   <data name="LegacyImport.Scanning" xml:space="preserve"><value>Checking existing data</value></data>
   <data name="LegacyImport.Ready" xml:space="preserve"><value>Ready to import</value></data>
@@ -3977,13 +3977,13 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="LegacyImport.StartupReasonDamaged" xml:space="preserve"><value>Some of the files or records being imported are damaged.</value></data>
   <data name="LegacyImport.StartupReasonAccess" xml:space="preserve"><value>The library files cannot be accessed. Try again in a moment.</value></data>
   <data name="LegacyImport.StartupChoice" xml:space="preserve"><value>If you cancel the import, MyCapture starts with the current library and the existing data folder unchanged.</value></data>
-  <data name="Support_Heading" xml:space="preserve"><value>Report a problem</value></data>
-  <data name="Support_Report" xml:space="preserve"><value>Open issue page</value></data>
+  <data name="Support_Heading" xml:space="preserve"><value>Report error</value></data>
+  <data name="Support_Report" xml:space="preserve"><value>Open the GitHub issue page</value></data>
   <data name="Support_Preview" xml:space="preserve"><value>Preview diagnostics</value></data>
   <data name="Support_Copy" xml:space="preserve"><value>Copy diagnostics</value></data>
   <data name="Support_Copied" xml:space="preserve"><value>Diagnostics copied</value></data>
   <data name="Support_CopyFailed" xml:space="preserve"><value>Could not copy diagnostics. Copy from the preview.</value></data>
-  <data name="Support_OpenFailed" xml:space="preserve"><value>Could not open the issue page.</value></data>
+  <data name="Support_OpenFailed" xml:space="preserve"><value>Could not open the GitHub issue page.</value></data>
   <data name="LibraryFolder_CardCount" xml:space="preserve"><value>Captures: {0}</value></data>
   <data name="LibraryFolder_CardCountWithFolders" xml:space="preserve"><value>Folders: {1} · Captures: {0}</value></data>
   <data name="LibraryFolder_CardAccessibleName" xml:space="preserve"><value>Folder {0}, {1}</value></data>
@@ -4188,7 +4188,7 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="About_PrivacyGitHub" xml:space="preserve"><value>GitHub upload posts to a public issue only when you run it.</value></data>
   <data name="About_PrivacyUpdates" xml:space="preserve"><value>With automatic checks on, MyCapture looks up new version information once a day.</value></data>
   <data name="About_HelpHeading" xml:space="preserve"><value>Help</value></data>
-  <data name="About_FeedbackHeading" xml:space="preserve"><value>Feedback</value></data>
+  <data name="About_FeedbackHeading" xml:space="preserve"><value>Contact and error reports</value></data>
   <data name="About_ReportProblem" xml:space="preserve"><value>Contact support</value></data>
   <data name="Support_Title" xml:space="preserve"><value>Contact support</value></data>
   <data name="Support_Diagnostics" xml:space="preserve"><value>Diagnostics</value></data>
@@ -4835,7 +4835,7 @@ Turn off: {0}</value></data>
   <data name="Onboard_QuickCardKeysTip" xml:space="preserve"><value>{0}: use the keys</value></data>
   <data name="Onboard_ErrorNextStep" xml:space="preserve"><value>If this keeps happening, exit MyCapture from the tray menu and start it again. If it still happens, select Report error, review what will be sent, and send it.</value></data>
   <data name="Onboard_StartFailureTitle" xml:space="preserve"><value>MyCapture could not start</value></data>
-  <data name="Onboard_StartFailureBody" xml:space="preserve"><value>Start MyCapture again. If it still fails, restart the computer and try once more. If it still does not start, copy the text under Details, select Report a problem, and attach it.</value></data>
+  <data name="Onboard_StartFailureBody" xml:space="preserve"><value>Start MyCapture again. If it still fails, restart the computer and try once more. If it still does not start, copy the text under Details, select Report error, and attach it.</value></data>
   <data name="CopyTerms_SizeMb" xml:space="preserve"><value>{0:0.#} MB</value></data>
   <data name="CopyTerms_SizeKb" xml:space="preserve"><value>{0:N0} KB</value></data>
   <data name="Tutorial.Select" xml:space="preserve"><value>Choose a feature</value></data>
@@ -5623,7 +5623,7 @@ Install the model?</value></data>
   <data name="Stamp_BlendIntoPage" xml:space="preserve"><value>Blend into page</value></data>
   <data name="Stamp_BlendOver" xml:space="preserve"><value>Lay on top</value></data>
   <data name="Help.QuickAccess" xml:space="preserve">
-    <value>Quick access</value>
+    <value>Quick access card</value>
   </data>
   <data name="Shortcuts.DoneInText" xml:space="preserve">
     <value>Copy and close, including while typing text</value>

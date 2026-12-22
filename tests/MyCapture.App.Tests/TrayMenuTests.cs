@@ -38,7 +38,7 @@ public sealed class TrayMenuTests
         // Text capture is a first-group command now, not a branch child.
         ThemedShellPresenter.MenuEntry more = menu[3];
         Assert.Null(more.Action);
-        Assert.Equal(["창 캡처", "전체 화면 캡처", "스크롤 캡처", "지연 캡처", "이전 영역 반복"],
+        Assert.Equal(["창 캡처", "전체 화면 캡처", "스크롤 캡처", "지연 캡처", "이전 영역 다시 캡처"],
             more.Children!.Select(entry => entry.Label));
 
         // No English-only language block and no "how to use" wording.
