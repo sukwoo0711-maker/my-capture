@@ -1756,7 +1756,11 @@ public partial class App : Application
             return;
         }
 
-        if (!_recorder.HasRecordingSession) await WaitForEditorFinishedAsync();
+        if (!_recorder.HasRecordingSession)
+        {
+            await WaitForEditorFinishedAsync();
+            if (!await WaitForCaptureSavedAsync()) return;
+        }
         DismissQuickAccessForCapture();
         _shellPresenter?.DismissForCapture();
         // A running recording stops or reports its own state; a new one waits for a still capture in progress.

@@ -202,6 +202,92 @@ public sealed class NextCaptureWaitTests : KoreanCaptionTest
         return new(() => true) { NotificationMonitor = () => screen, MonitorOfWindow = _ => screen };
     }
 
+    [Theory]
+    [InlineData("HandleCaptureFullScreen")]
+    [InlineData("HandleCaptureWindow")]
+    [InlineData("HandleRepeatLastRegion")]
+    public void ACommandGivenDuringTheSaveRunsOnceTheCaptureIsSaved(string command) => StaTestHost.Run(() =>
+    {
+        using var shell = new Shell();
+        using CaptureOverlayCoordinator coordinator = shell.UseCoordinator(native: false);
+        SyntheticScreen screen = UseAdvancedCapture(shell);
+        using var save = new HeldSave(shell);
+        Task first = shell.SelectThroughSelector(native: false);
+        Assert.True(coordinator.IsPersistingSelection);
+
+        Press(shell, command);
+        // A second press during the same save takes no second place.
+        Press(shell, command);
+        shell.RunIdleTurns();
+        Assert.Equal(0, screen.Captures);
+
+        save.Release();
+        shell.Wait(first);
+        shell.PumpUntil(() => shell.Queue.Records.Count > 1, throwOnTimeout: false);
+        shell.RunIdleTurns();
+        Assert.Equal(1, screen.Captures);
+        Assert.Equal(2, shell.Queue.Records.Count);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ACommandGivenDuringTheSaveIsDroppedByEscOrAFailedSave(bool escape) => StaTestHost.Run(() =>
+    {
+        using var shell = new Shell();
+        using CaptureOverlayCoordinator coordinator = shell.UseCoordinator(native: false);
+        coordinator.OriginalNeedsRecovery = () => shell.App.EditorWrite is { Saved: null };
+        SyntheticScreen screen = UseAdvancedCapture(shell);
+        using var save = new HeldSave(shell);
+        // The recovery editor opens next with the only copy of the first capture: nothing covers it.
+        if (!escape) shell.Persistence.BeforeRecordMetadataCommit = _ => throw new IOException("synthetic save failure");
+        Task first = shell.SelectThroughSelector(native: false);
+        Press(shell, "HandleCaptureFullScreen");
+        shell.RunIdleTurns();
+
+        if (escape) coordinator.CancelQueuedRegion();
+        save.Release();
+        shell.Wait(first);
+        shell.Wait(shell.CaptureDelivery);
+        shell.RunIdleTurns();
+        Assert.Equal(0, screen.Captures);
+        Assert.Single(shell.Queue.Records);
+    });
+
+    [Fact]
+    public void ARecordingCommandGivenDuringTheSaveAlsoWaits() => StaTestHost.Run(() =>
+    {
+        using var shell = new Shell();
+        using CaptureOverlayCoordinator coordinator = shell.UseCoordinator(native: false);
+        // Without its services the recorder cannot start, and the shell says so: that answer shows when the command ran.
+        shell.Set("_recorder", RuntimeHelpers.GetUninitializedObject(typeof(MyCapture.App.Recording.RegionRecordingCoordinator)));
+        using ThemedShellPresenter presenter = PresenterDuringASession();
+        shell.Set("_shellPresenter", presenter);
+        using var save = new HeldSave(shell);
+        Task first = shell.SelectThroughSelector(native: false);
+        Press(shell, "HandleRecordRegion");
+        shell.RunIdleTurns();
+        Assert.False(presenter.NotificationForTest.Open);
+
+        save.Release();
+        shell.Wait(first);
+        shell.PumpUntil(() => presenter.NotificationForTest.Open, throwOnTimeout: false);
+        Assert.Contains(UiText.Get("Text_48C3B6EBA637"), SelectorPinDeliveryTests.Texts(presenter.NotificationWindowForTest!));
+        Assert.Single(shell.Queue.Records);
+    });
+
+    private static SyntheticScreen UseAdvancedCapture(Shell shell)
+    {
+        var screen = new SyntheticScreen(shell.Frame, (CaptureOverlayCoordinator)shell.Get("_overlay")!);
+        var history = new LastRegionStore(() => 10);
+        history.Record(RegionHistoryEntry.Legacy(shell.Region));
+        shell.Set("_advancedCapture", new AdvancedCaptureService(screen, history, new NoScroll(), NullLogger.Instance));
+        shell.Set("_readyNotification", new ResidentReadyNotification());
+        return screen;
+    }
+
+    private static void Press(Shell shell, string command) => typeof(App).GetMethod(command, Flags)!.Invoke(shell.App, null);
+
     /// <summary>Holds the first disk step of the save, which runs on its own thread, until released.</summary>
     private sealed class HeldSave : IDisposable
     {
@@ -214,5 +300,27 @@ public sealed class NextCaptureWaitTests : KoreanCaptionTest
 
         internal void Release() => _gate.Set();
         public void Dispose() => _gate.Set();
+    }
+
+    private sealed class SyntheticScreen(FrozenFrame source, CaptureOverlayCoordinator coordinator) : IAdvancedCaptureEnvironment
+    {
+        internal int Captures { get; private set; }
+        public FrozenFrame CaptureMonitorUnderCursor() => CaptureScreenRegion(source.ScreenBounds);
+        public FrozenFrame CaptureScreenRegion(RectD region)
+        {
+            Captures++;
+            return new FrozenFrame(source.Bitmap, region, source.Monitor, 0);
+        }
+        public BitmapSource CaptureRegion(RectD region) => throw new NotSupportedException();
+        public PointD CursorPosition => default;
+        public WindowUnderCursor? WindowAt(PointD point) => new(new IntPtr(7), source.ScreenBounds, "A document", ProcessId: 42);
+        public RectD? ResolveRepeatRegion(RegionHistoryEntry entry) => entry.ScreenRegion;
+        public bool CanOpenEditor => coordinator.CanAcceptSelection;
+        public bool OpenEditor(AdvancedSelection selection) => coordinator.StartWithSelection(selection.Frame, selection.Region);
+    }
+
+    private sealed class NoScroll : IScrollInputSink
+    {
+        public bool ScrollDown(IntPtr window, PointD point, int notches) => throw new NotSupportedException();
     }
 }
