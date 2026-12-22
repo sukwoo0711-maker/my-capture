@@ -296,7 +296,17 @@ internal static partial class StoreScreenshotSelfTest
         var window = new VideoEditorWindow(recording, paths, logs, document) { Width = 1240, Height = 800 };
         window.Show();
         UxReviewSelfTest.Pump(TimeSpan.FromMilliseconds(1800));
-        UxReviewSelfTest.Descendants(window).OfType<ListBox>().First().SelectedIndex = 0;
+        // The text layers are listed in the details column, which opens on demand.
+        window.SetDetailsExpandedForTest(true);
+        window.UpdateLayout();
+        UxReviewSelfTest.Descendants(window).OfType<ListBox>()
+            .Single(list => list.Items.OfType<ListBoxItem>().Any(item => item.Tag is TimedTextOverlay)).SelectedIndex = 0;
+        // The filmstrip decodes on its own thread; an earlier picture has empty tiles.
+        for (int waited = 0; waited < 10000 && window.TimelineForTest.FilmstripForTest?.IsCompleted != true; waited += 100)
+        {
+            UxReviewSelfTest.Pump(TimeSpan.FromMilliseconds(100));
+        }
+
         BitmapSource shot = Snapshot(window, settleMs: 400);
         return Compose(false, new Layer(shot, Center: true, Width: 2060));
     }
@@ -385,6 +395,9 @@ internal static partial class StoreScreenshotSelfTest
         Foreground = ColorRgba.FromRgb(255, 255, 255),
         Background = background,
         FontSize = 34,
+        Bold = true,
+        // The filled box already sets the words off from the picture.
+        HasOutline = false,
     };
 
     private static TextAnnotation Step(RectD rect, string text, ColorRgba background) => new()
@@ -394,6 +407,7 @@ internal static partial class StoreScreenshotSelfTest
         Foreground = ColorRgba.FromRgb(255, 255, 255),
         Background = background,
         FontSize = 30,
+        Bold = true,
         IsStepNumber = true,
     };
 
@@ -415,9 +429,12 @@ internal static partial class StoreScreenshotSelfTest
 
         UxReviewSelfTest.Pump(TimeSpan.FromMilliseconds(settleMs));
         window.UpdateLayout();
+        // WPF draws the client area only; the window's own size also counts its title bar and borders.
+        Size client = VisualTreeHelper.GetChildrenCount(window) > 0 && VisualTreeHelper.GetChild(window, 0) is FrameworkElement root
+            ? root.RenderSize : new Size(window.ActualWidth, window.ActualHeight);
         var bitmap = new RenderTargetBitmap(
-            Math.Max(1, (int)Math.Ceiling(window.ActualWidth * RenderScale)),
-            Math.Max(1, (int)Math.Ceiling(window.ActualHeight * RenderScale)),
+            Math.Max(1, (int)Math.Ceiling(client.Width * RenderScale)),
+            Math.Max(1, (int)Math.Ceiling(client.Height * RenderScale)),
             96 * RenderScale, 96 * RenderScale, PixelFormats.Pbgra32);
         var backdrop = new DrawingVisual();
         using (DrawingContext drawing = backdrop.RenderOpen())
