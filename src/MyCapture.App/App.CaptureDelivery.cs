@@ -28,7 +28,7 @@ public partial class App
         var png = new CapturePng(selection.SelectedBitmap, pending.SourcePageUrl,
             pending.InitialRenderShowsSourceWindowTitle == true ? pending.SourceWindowTitle : null);
         // Start before persistence; a failed disk write must not discard the clipboard result.
-        Task<bool>? copy = _commit?.CopyCapturedRegionAsync(selection.SelectedBitmap, selection.SourceTitle,
+        Task<CaptureCopyResult>? copy = _commit?.CopyCapturedRegionAsync(selection.SelectedBitmap, selection.SourceTitle,
             pending.InitialRenderShowsSourceWindowTitle, pending.SourcePageUrl,
             CaptureProvenance.FromRecord(pending), CaptureSelectionProvenance.Pending(selection), png,
             ClipboardCapture.From(pending).Publish);
@@ -84,11 +84,11 @@ public partial class App
         }
     }
 
-    private async Task<bool> CompleteCaptureCopyAsync(CaptureDelivery delivery, CaptureRecord? saved,
+    private async Task<CaptureCopyResult> CompleteCaptureCopyAsync(CaptureDelivery delivery, CaptureRecord? saved,
         bool opensCaptureEditor)
     {
-        if (delivery.Copy is null) return false;
-        bool copied = false;
+        if (delivery.Copy is null) return CaptureCopyResult.Failed;
+        CaptureCopyResult copied = CaptureCopyResult.Failed;
         try
         {
             copied = await delivery.Copy;
@@ -99,13 +99,14 @@ public partial class App
             _log?.LogWarning(error, "Automatic region-capture clipboard copy failed unexpectedly");
         }
         if (delivery.First is { } first) ReportCopyToQuickAccessFirst(first, copied);
-        if (!copied && delivery.First is not { CopyFailureShown: true, SaveFailed: false })
+        // Something the user copied since is still there: nothing to retry, and no failure to report.
+        if (copied == CaptureCopyResult.Failed && delivery.First is not { CopyFailureShown: true, SaveFailed: false })
         {
-            // A preserved editor belongs to an older image, so its Copy command cannot
-            // recover this capture. Only point to an editor that will own this result.
+            // Point to the editor only when it opens with this capture; a preserved editor belongs to an
+            // older image. A saved capture without one is copied again from the library.
             string message = UiText.Get(opensCaptureEditor
                 ? saved is null ? "Text_4048C8E18C61" : "Text_9E0860CEAEC2"
-                : "Capture.CopyFailedRecapture");
+                : saved is null ? "Capture.CopyFailedRecapture" : "Capture.CopyFailedLibrary");
             try { ShowCaptureNotice(UiText.Get("Text_422F61DDCB7C"), message, TrayBalloonKind.Warning, playSound: false); }
             catch (Exception error) { _log?.LogWarning(error, "Could not show automatic clipboard failure notification"); }
         }
@@ -131,5 +132,5 @@ public partial class App
     }
 
     private sealed record CaptureDelivery(CaptureRecord Pending, Task<CaptureSelectionSource>? LateSource,
-        Task<bool>? Copy, QuickAccessFirst? First, CapturePng Png);
+        Task<CaptureCopyResult>? Copy, QuickAccessFirst? First, CapturePng Png);
 }

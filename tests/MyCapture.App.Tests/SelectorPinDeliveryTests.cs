@@ -130,7 +130,7 @@ public sealed class SelectorPinDeliveryTests : KoreanCaptionTest
     [Fact]
     public void EditingAPinWhoseCaptureIsStillBeingSavedSaysSo() => Run(false, (shell, pins) =>
     {
-        using var presenter = new ThemedShellPresenter(() => false) { NotificationMonitor = () => Screen, MonitorOfWindow = _ => Screen };
+        using ThemedShellPresenter presenter = Presenter();
         shell.UseReceiptPresenter(presenter);
         shell.Set("_reeditLoader", new GalleryReeditLoader(shell.Queue, NullLogger<GalleryReeditLoader>.Instance));
         shell.Set("_openingPinEditors", new HashSet<PinWindow>());
@@ -151,17 +151,19 @@ public sealed class SelectorPinDeliveryTests : KoreanCaptionTest
         Assert.Single(shell.Queue.Records);
     });
 
-    private static CaptureSelectionCompletedEventArgs Selection(Shell shell, Task<CaptureSelectionSource>? pending = null)
+    internal static CaptureSelectionCompletedEventArgs Selection(Shell shell, Task<CaptureSelectionSource>? pending = null, bool pin = true)
     {
         var frame = new FrozenFrame(shell.Frame.Bitmap, new RectD(Desktop.Left + 200, Desktop.Top + 200, 320, 200), Screen, 0);
         return new(frame, Region, ScreenCaptureEngine.Crop(frame, Region), "CaptureService.cs - Visual Studio Code")
         {
-            PinRequested = true,
+            PinRequested = pin,
             PendingSource = pending,
         };
     }
 
-    private static IReadOnlyList<string> Texts(DependencyObject root)
+    internal static ThemedShellPresenter Presenter() => new(() => false) { NotificationMonitor = () => Screen, MonitorOfWindow = _ => Screen };
+
+    internal static IReadOnlyList<string> Texts(DependencyObject root)
     {
         var texts = new List<string>();
         void Walk(object node)
@@ -174,7 +176,7 @@ public sealed class SelectorPinDeliveryTests : KoreanCaptionTest
         return texts;
     }
 
-    private static void Run(bool lightweight, Action<Shell, PinManager> body) => StaTestHost.Run(() =>
+    internal static void Run(bool lightweight, Action<Shell, PinManager> body) => StaTestHost.Run(() =>
     {
         var scale = NativePinWindow.ReadWindowScaleForTest;
         NativePinWindow.ReadWindowScaleForTest = _ => null;

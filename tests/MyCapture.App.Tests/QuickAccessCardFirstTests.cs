@@ -600,7 +600,7 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
             card.ShortcutActions["Close"]();
             copy.SetResult(false);
             shell.Wait(handler);
-            Assert.Equal((UiText.Get("Text_422F61DDCB7C"), UiText.Get("Text_9E0860CEAEC2")), Assert.Single(shell.Notices));
+            Assert.Equal((UiText.Get("Text_422F61DDCB7C"), UiText.Get("Capture.CopyFailedLibrary")), Assert.Single(shell.Notices));
         }
 
         // Neither saved nor copied: the card shows the save failure, the notification the copy's retry in the editor.
@@ -1111,6 +1111,10 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
         internal void UsePins(PinManager pins) => Set("_pins", pins);
 
         internal void UseReceiptPresenter(ThemedShellPresenter presenter) => Set("_shellPresenter", presenter);
+
+        /// <summary>Copies through the clipboard service, whose writes the test process records, instead of <see cref="CopyResult"/>.</summary>
+        internal void UseClipboard() => Set("_commit", new CaptureCommitService(Persistence, () => Settings, () => Paths,
+            NullLogger<CaptureCommitService>.Instance));
 
         /// <summary>
         /// The real coordinator around the handler, as App.InitializeShell wires it; the recovery editor never opens here.

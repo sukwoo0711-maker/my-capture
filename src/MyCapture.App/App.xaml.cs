@@ -1372,13 +1372,15 @@ public partial class App : Application
         try { _tray?.SetCaptureCount(_queue?.Count ?? 0); }
         catch (Exception ex) { _log?.LogWarning(ex, "Could not update tray count"); }
 
-        // The normal path keeps its 4.10.0 notice; only a capture over a preserved window
-        // (whose editor belongs to an older image) points to capturing again.
-        bool copiedToClipboard = await CompleteCaptureCopyAsync(delivery, _currentRecord, opensCaptureEditor: true);
-        // Region, window, full-screen and scrolling captures all complete here. Only a durable, copied
-        // result counts toward the Store rating invitation, and not one the practice window asked for; a
-        // capture taken as a pin is counted by its new pin. A save or copy failure blocks the invitation.
-        bool delivered = _currentRecord is not null && copiedToClipboard;
+        // A failed save opens the recovery editor in every mode; a saved capture opens one only in the
+        // editor mode, and not when it was taken as a pin.
+        CaptureCopyResult copied = await CompleteCaptureCopyAsync(delivery, _currentRecord,
+            opensCaptureEditor: _currentRecord is null || !e.PinRequested && AfterCaptureBehavior.Resolve(
+                _settings?.General.AfterCapture ?? AfterCaptureAction.Editor, originalSaved: true) == AfterCaptureAction.Editor);
+        // Region, window, full-screen and scrolling captures all complete here. Only a durable result whose
+        // copy did not fail counts toward the Store rating invitation, and not one the practice window asked
+        // for; a capture taken as a pin is counted by its new pin. A save or copy failure blocks the invitation.
+        bool delivered = _currentRecord is not null && copied != CaptureCopyResult.Failed;
         RecordStoreRatingCapture(delivered,
             practice: e.PracticeTarget is not null, pinRequested: e.PinRequested);
         ResolveStoreRatingCapture(first, delivered);
@@ -1392,7 +1394,6 @@ public partial class App : Application
             // Clipboard-only and card modes release the edit session once persistence ends.
             // Hold the receipt until the deferred presentation owns its own lease.
             IDisposable? pendingReceipt = _queue?.AcquireEvictionLease(receipt.Id);
-            bool copied = copiedToClipboard;
             bool practice = e.PracticeTarget is not null;
             _ = QuickAccessWindow.Schedule(Dispatcher, new Action(() =>
             {
@@ -1513,7 +1514,7 @@ public partial class App : Application
 
     /// <param name="practice">A capture the practice window asked for: its card never carries the rating invitation.</param>
     private void ShowQuickAccess(CaptureRecord record, System.Windows.Media.Imaging.BitmapSource image,
-        MonitorInfo monitor, bool copiedToClipboard, bool preserveEditor = false, bool practice = false)
+        MonitorInfo monitor, CaptureCopyResult copied, bool preserveEditor = false, bool practice = false)
     {
         if (_latestReceipt != record.Id) return;
         if (_preparingAdvancedCapture || _overlay?.IsSelecting == true) return;
@@ -1531,9 +1532,10 @@ public partial class App : Application
             QuickAccessCardActions actions = CreateQuickAccessActions(record, () => card);
             card = new QuickAccessWindow(image, actions.Copy, actions.Edit, actions.Pin, actions.Save, actions.Library,
                 actions.Export, targetMonitor: monitor, copyText: actions.CopyText,
-                copiedToClipboard: copiedToClipboard,
+                copiedToClipboard: copied == CaptureCopyResult.Copied,
                 firstCaptureTip: _settings.General.FirstCaptureTipShown ? null : UiText.Get("Onboard_FirstCaptureTip"),
                 keyboardRouter: _receiptKeyboard);
+            if (copied == CaptureCopyResult.KeptNewer) card.ReportKeptCopy();
             if (invitation is not null) AttachStoreRatingInvitation(card, invitation);
             card.PlacementMissed = error => _log?.LogWarning(error, "The capture card missed its bounds; the card stays open");
             ReceiptTimeline.Mark?.Invoke("card-constructed");

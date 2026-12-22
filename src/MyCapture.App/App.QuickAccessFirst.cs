@@ -3,6 +3,7 @@ using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
 using MyCapture.App.Capture;
 using MyCapture.App.Diagnostics;
+using MyCapture.App.Editing;
 using MyCapture.App.Store;
 using MyCapture.Core.Queue;
 using MyCapture.Core.Settings;
@@ -32,8 +33,9 @@ namespace MyCapture.App;
 /// A failed save turns the card on screen into the failure, with today's reason, instead of the
 /// notification; the recovery editor still opens. A failed copy is the card's own failure to retry
 /// with C, unless the card cannot retry it (no saved capture, or the card is gone): then today's
-/// notification names where to retry. Capture counts, the Store rating record, the first-use tip and
-/// the welcome announcement still count only once the save and copy have reported.
+/// notification names where to retry. A copy that left something copied since on the clipboard is not a
+/// failure: the card says what was kept and closes as usual. Capture counts, the Store rating record, the
+/// first-use tip and the welcome announcement still count only once the save and copy have reported.
 /// </para>
 /// </remarks>
 public partial class App
@@ -66,7 +68,7 @@ public partial class App
     /// Schedules the card of a capture that will show one, on the turn after its copy reports; null when
     /// the capture shows no card first (another mode, a text capture, no library).
     /// </summary>
-    private QuickAccessFirst? ShowQuickAccessFirst(CaptureSelectionCompletedEventArgs e, Task<bool> copy, bool preserveEditor = false)
+    private QuickAccessFirst? ShowQuickAccessFirst(CaptureSelectionCompletedEventArgs e, Task<CaptureCopyResult> copy, bool preserveEditor = false)
     {
         CancelQuickAccessFirst();
         // The conditions of the card after the save (ShowQuickAccess); a scrolling capture shows it without a flight.
@@ -85,7 +87,7 @@ public partial class App
     /// <see cref="QuickAccessFirstCopyWait"/>: the card then shows before the save's and the copy's own
     /// continuations (Normal priority), and after the lift when the copy has already reported.
     /// </summary>
-    private void ScheduleQuickAccessFirstCard(QuickAccessFirst first, Task<bool> copy)
+    private void ScheduleQuickAccessFirstCard(QuickAccessFirst first, Task<CaptureCopyResult> copy)
     {
         void Post() => _ = Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() => ShowQuickAccessFirstCard(first, copy)));
 
@@ -107,7 +109,7 @@ public partial class App
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
-    private void ShowQuickAccessFirstCard(QuickAccessFirst first, Task<bool> copy)
+    private void ShowQuickAccessFirstCard(QuickAccessFirst first, Task<CaptureCopyResult> copy)
     {
         if (first.Phase != QuickAccessFirstPhase.Scheduled) return;
         first.Phase = QuickAccessFirstPhase.NotShown;
@@ -122,7 +124,7 @@ public partial class App
         // Decided before the card is built, so an invitation is on the card from its first appearance. A
         // save or copy already known to have failed offers none, rather than one withdrawn as the card shows.
         bool pendingCapture = !first.RatingOutcomeRecorded;
-        bool copyFailed = copy.IsCompleted && !(copy.IsCompletedSuccessfully && copy.Result);
+        bool copyFailed = copy.IsCompleted && !(copy.IsCompletedSuccessfully && copy.Result != CaptureCopyResult.Failed);
         StoreRatingCoordinator.CardOffer? invitation = first.SaveFailed || first.DeferredSaveFailure is not null || copyFailed
             ? null : OfferStoreRatingOnCard(first.Practice, pendingCapture);
         if (pendingCapture) first.PendingRatingOffer = invitation;
@@ -180,9 +182,9 @@ public partial class App
         }
     }
 
-    private async Task ObserveQuickAccessFirstCopyAsync(QuickAccessFirst first, Task<bool> copy)
+    private async Task ObserveQuickAccessFirstCopyAsync(QuickAccessFirst first, Task<CaptureCopyResult> copy)
     {
-        bool copied;
+        CaptureCopyResult copied;
         try
         {
             copied = await copy;
@@ -190,7 +192,7 @@ public partial class App
         catch (Exception)
         {
             // The capture handler logs an unexpected copy failure.
-            copied = false;
+            copied = CaptureCopyResult.Failed;
         }
 
         ReportCopyToQuickAccessFirst(first, copied);
@@ -200,16 +202,18 @@ public partial class App
     /// The automatic copy's result reaches the card shown first, once: from the copy itself when it
     /// finishes after the card showed, or from the capture handler, whichever comes first.
     /// </summary>
-    private void ReportCopyToQuickAccessFirst(QuickAccessFirst first, bool copied)
+    private void ReportCopyToQuickAccessFirst(QuickAccessFirst first, CaptureCopyResult copied)
     {
-        if (!copied && first.Card is not { IsOpen: true } && first.PendingRatingOffer is { } offer)
+        bool failed = copied == CaptureCopyResult.Failed;
+        if (failed && first.Card is not { IsOpen: true } && first.PendingRatingOffer is { } offer)
             WithdrawStoreRatingCardOffer(offer, first.Card);
         if (first.CopyReported || first.Card is not { IsOpen: true } card || !ReferenceEquals(_quickAccess, card)) return;
         // Without its saved capture the card cannot retry the copy; the notification names the editor's retry.
-        if (!copied && first.SaveFailed) return;
+        if (failed && first.SaveFailed) return;
         first.CopyReported = true;
-        first.CopyFailureShown = !copied;
-        card.ReportInitialCopy(copied);
+        first.CopyFailureShown = failed;
+        if (copied == CaptureCopyResult.KeptNewer) card.ReportKeptCopy();
+        else card.ReportInitialCopy(!failed);
         ReceiptTimeline.Mark?.Invoke("card-copy-reported");
     }
 
