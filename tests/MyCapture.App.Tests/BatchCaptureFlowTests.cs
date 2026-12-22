@@ -187,11 +187,12 @@ public sealed class BatchCaptureFlowTests
         using var shell = new Shell { Windows = [Page], PageUrl = First };
         var gate = new SemaphoreSlim(1, 1);
         var hold = new TaskCompletionSource();
+        // The next read starts once this one has answered: the reader has one worker.
         shell.BeforePageRead = async () =>
         {
             await gate.WaitAsync();
-            try { await hold.Task; }
-            finally { gate.Release(); }
+            await hold.Task;
+            return () => gate.Release();
         };
         var first = shell.Coordinator.CaptureRegionAsync(OverPage, false);
         shell.Wait(first);
@@ -275,10 +276,14 @@ public sealed class BatchCaptureFlowTests
             {
                 ReadPageUrls = async windows =>
                 {
-                    if (BeforePageRead is { } wait) await wait();
-                    lock (_paths) BeforeAnswer?.Invoke(++_pageReads);
-                    return windows.ToDictionary(window => window.Handle,
-                        window => new BrowserDocumentSnapshot(window.ProcessId, window.Title, PageUrl, PageUrl));
+                    Action? answered = BeforePageRead is { } wait ? await wait() : null;
+                    try
+                    {
+                        lock (_paths) BeforeAnswer?.Invoke(++_pageReads);
+                        return windows.ToDictionary(window => window.Handle,
+                            window => new BrowserDocumentSnapshot(window.ProcessId, window.Title, PageUrl, PageUrl));
+                    }
+                    finally { answered?.Invoke(); }
                 },
                 ReadWindowSources = windows => Task.FromResult<IReadOnlyDictionary<IntPtr, WindowSourceSnapshot>>(
                     windows.ToDictionary(window => window.Handle,
@@ -306,7 +311,8 @@ public sealed class BatchCaptureFlowTests
         /// <summary>The desktop's windows and the page they show, as the next picture finds them.</summary>
         internal IReadOnlyList<WindowCandidate> Windows { get; init; } = [];
         internal string PageUrl { get; set; } = First;
-        internal Func<Task>? BeforePageRead { get; set; }
+        /// <summary>Waits before a page read; what it returns runs once that read has answered.</summary>
+        internal Func<Task<Action>>? BeforePageRead { get; set; }
         internal Action<int>? BeforeAnswer { get; set; }
         internal int WindowReadThread { get; private set; }
         internal int PixelReadThread { get; private set; }

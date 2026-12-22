@@ -364,7 +364,10 @@ internal sealed class CaptureScene : TutorialScene
         // Placement is based on the menu body, as it was before the popup acquired a margin.
         double rw = Math.Max(1, (int)Math.Round(root.BodySize.Width * Stage.Scale)) / Stage.Scale;
         double rh = Math.Max(1, (int)Math.Round(root.BodySize.Height * Stage.Scale)) / Stage.Scale;
-        var rootOrigin = new Point(TrayIcon.X - rw + 30, TaskbarBounds.Y - rh - 4);
+        // A menu taller than the space above the taskbar is kept on the screen, as Windows does; it then
+        // reaches over the taskbar, so it opens beside the icon instead of over it.
+        double above = TaskbarBounds.Y - rh - 4;
+        var rootOrigin = new Point(TrayIcon.X - rw + (above < 4 ? -16 : 30), Math.Max(4, above));
         var rootBounds = new Rect(rootOrigin.X - root.Margin.Left, rootOrigin.Y - root.Margin.Top,
             root.Bitmap.PixelWidth / Stage.Scale, root.Bitmap.PixelHeight / Stage.Scale);
         double sw = Math.Max(1, (int)Math.Round(sub.BodySize.Width * Stage.Scale)) / Stage.Scale;

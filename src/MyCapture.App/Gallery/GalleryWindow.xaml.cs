@@ -1440,7 +1440,9 @@ internal sealed partial class GalleryWindow : Window
             editor.DraftRecordSource = () => (record.Id, editSession.ExpectedContentRevision);
             editor.ContentRendered += (_, _) => PracticeSignals.EditorOpenedFromLibrary(record.Id);
             editor.Committed += (_, _) => OnReeditCommitted(tile.Id);
-            _ = editor.ShowDialog();
+            Task closed = WindowForeground.ShowOverOwnerAsync(editor);
+            _imagePreparationInProgress = false; // A card or a pin can open another capture meanwhile.
+            await closed;
         }
         catch (Exception ex)
         {
@@ -1495,7 +1497,7 @@ internal sealed partial class GalleryWindow : Window
         RaiseCaptureChanged();
     }
 
-    private void OpenVideoEditor(GalleryItemViewModel tile, bool exportGifWhenReady)
+    private async void OpenVideoEditor(GalleryItemViewModel tile, bool exportGifWhenReady)
     {
         if (!EnsureRecordReady(tile.Id))
         {
@@ -1543,10 +1545,10 @@ internal sealed partial class GalleryWindow : Window
             editor.VideoCommitted += (_, _) => OnReeditCommitted(record.Id);
             editor.ShowFrameInLibrary = id =>
             {
-                // The modal owner becomes interactive only after a confirmed Save/Discard closes the editor.
+                // The library takes input again only after a confirmed Save/Discard closes the editor.
                 _ = editor.RequestCloseForNavigation(() => OpenCapture(id, edit: false));
             };
-            _ = editor.ShowDialog();
+            await WindowForeground.ShowOverOwnerAsync(editor);
         }
         catch (Exception ex)
         {

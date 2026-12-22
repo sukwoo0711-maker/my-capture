@@ -127,6 +127,46 @@ public sealed class VideoExportLockTests
         finally { owner.Close(); }
     });
 
+    [Fact]
+    public void AnOwnerWaitsUntilTheLastOfItsDialogsHasClosed() => StaTestHost.Run(() =>
+    {
+        Window owner = OffScreen(null);
+        owner.Show();
+        try
+        {
+            Window first = OffScreen(owner), second = OffScreen(owner);
+            Task firstClosed = WindowForeground.ShowOverOwnerAsync(first), secondClosed = WindowForeground.ShowOverOwnerAsync(second);
+            Assert.False(WindowForeground.IsEnabled(owner));
+
+            bool stay = true;
+            first.Closing += (_, e) => e.Cancel = stay;
+            first.Close();
+            Assert.True(first.IsVisible && !firstClosed.IsCompleted);
+            second.Close();
+            Assert.True(secondClosed.IsCompleted);
+            Assert.False(WindowForeground.IsEnabled(owner), "A dialog that stays open still has its owner waiting.");
+
+            stay = false;
+            first.Close();
+            Assert.True(firstClosed.IsCompleted);
+            Assert.True(WindowForeground.IsEnabled(owner));
+
+            // The count starts over: the next dialog locks and unlocks on its own.
+            Window next = OffScreen(owner);
+            WindowForeground.ShowOverOwner(next);
+            Assert.False(WindowForeground.IsEnabled(owner));
+            next.Close();
+            Assert.True(WindowForeground.IsEnabled(owner));
+        }
+        finally { owner.Close(); }
+
+        static Window OffScreen(Window? over) => new()
+        {
+            Owner = over, Width = 120, Height = 80, Left = -10_000, Top = -10_000, ShowActivated = false,
+            ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual,
+        };
+    });
+
     /// <summary>Gives the editor an unsaved edit and notes what closes and what is asked, in order.</summary>
     private static List<string> Observe(VideoEditorWindow editor, EditorCloseChoice answer)
     {

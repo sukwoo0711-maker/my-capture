@@ -5041,7 +5041,7 @@ Turn off: {0}</value></data>
   <data name="Tutorial.library-move.Step2" xml:space="preserve"><value>2. Press M and choose the destination folder.</value></data>
   <data name="Tutorial.library-move.Step3" xml:space="preserve"><value>3. Click Move to folder, then find the captures in that folder.</value></data>
   <data name="Tutorial.library-delete.Step1" xml:space="preserve"><value>1. Select an item to delete in the library.</value></data>
-  <data name="Tutorial.library-delete.Step2" xml:space="preserve"><value>2. Press Del, then click Move to Recycle Bin in the dialog.</value></data>
+  <data name="Tutorial.library-delete.Step2" xml:space="preserve"><value>2. Press Del to move it to the Recycle Bin.</value></data>
   <data name="Tutorial.library-delete.Step3" xml:space="preserve"><value>3. Undo on the status line or Ctrl+Z restores what you just deleted. Earlier deletions come back from Restore recently deleted.</value></data>
   <data name="Tutorial.video-play.Step1" xml:space="preserve"><value>1. Select a recording in the library and click Edit video.</value></data>
   <data name="Tutorial.video-play.Step2" xml:space="preserve"><value>2. Press Space in the video editor to play.</value></data>

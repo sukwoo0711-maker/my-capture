@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -79,13 +80,22 @@ internal static class WindowForeground
 
     /// <summary>
     /// Shows <paramref name="dialog"/> and keeps only its owner from taking input until it closes.
-    /// <see cref="Window.ShowDialog"/> keeps every window of the thread from it, the pins and the
-    /// library among them, which is too much for a dialog that works for minutes.
+    /// <see cref="Window.ShowDialog"/> keeps every window of the thread from it, the pins among
+    /// them, which is too much for a dialog that works for minutes and for an editor. An owner of
+    /// several takes input again when the last one closes.
     /// </summary>
     internal static void ShowOverOwner(Window dialog)
     {
         Window owner = dialog.Owner ?? throw new InvalidOperationException("The dialog has no owner.");
-        void Unlock() => _ = EnableWindow(new WindowInteropHelper(owner).Handle, true);
+        StrongBox<int> waiting = WaitedOn.GetOrCreateValue(owner);
+        bool waits = true;
+        void Unlock()
+        {
+            if (!waits) return;
+            waits = false;
+            if (--waiting.Value == 0) _ = EnableWindow(new WindowInteropHelper(owner).Handle, true);
+        }
+        waiting.Value++;
         // Before the dialog leaves the screen: Windows then hands the input to the owner, and
         // would pass over an owner that is still disabled for a window of another app.
         dialog.Closing += (_, e) => { if (!e.Cancel) Unlock(); };
@@ -101,6 +111,18 @@ internal static class WindowForeground
             throw;
         }
     }
+
+    /// <summary><see cref="ShowOverOwner"/>, completing once the dialog has closed.</summary>
+    internal static Task ShowOverOwnerAsync(Window dialog)
+    {
+        var closed = new TaskCompletionSource();
+        dialog.Closed += (_, _) => closed.TrySetResult();
+        ShowOverOwner(dialog);
+        return closed.Task;
+    }
+
+    // How many windows shown over it each owner waits on.
+    private static readonly ConditionalWeakTable<Window, StrongBox<int>> WaitedOn = new();
 
     /// <summary>The newest visible dialog that keeps its owner disabled, the way a modal dialog does.</summary>
     internal static Window? ModalDialog(IEnumerable<Window> windows) =>

@@ -5041,7 +5041,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Tutorial.library-move.Step2" xml:space="preserve"><value>2. M을 누르고 대상 폴더를 선택합니다.</value></data>
   <data name="Tutorial.library-move.Step3" xml:space="preserve"><value>3. 폴더로 이동을 선택한 뒤 대상 폴더에서 캡처를 확인합니다.</value></data>
   <data name="Tutorial.library-delete.Step1" xml:space="preserve"><value>1. 라이브러리에서 삭제할 항목을 선택합니다.</value></data>
-  <data name="Tutorial.library-delete.Step2" xml:space="preserve"><value>2. Del을 누른 뒤 확인 창에서 휴지통으로 이동을 선택합니다.</value></data>
+  <data name="Tutorial.library-delete.Step2" xml:space="preserve"><value>2. Del을 누르면 바로 휴지통으로 이동합니다.</value></data>
   <data name="Tutorial.library-delete.Step3" xml:space="preserve"><value>3. 상태 줄의 되돌리기나 Ctrl+Z로 방금 삭제한 항목을 복원합니다. 이전에 삭제한 항목은 최근 삭제 복원에서 되돌립니다.</value></data>
   <data name="Tutorial.video-play.Step1" xml:space="preserve"><value>1. 라이브러리에서 녹화를 선택하고 동영상 편집을 누릅니다.</value></data>
   <data name="Tutorial.video-play.Step2" xml:space="preserve"><value>2. 동영상 편집기에서 Space를 눌러 녹화를 재생합니다.</value></data>
