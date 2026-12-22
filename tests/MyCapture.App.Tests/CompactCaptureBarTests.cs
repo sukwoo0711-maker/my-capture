@@ -85,12 +85,12 @@ public sealed class CompactCaptureBarTests
                 Assert.False(string.IsNullOrWhiteSpace(peer.GetHelpText()));
                 Assert.True(button.Focusable && button.IsTabStop);
             }
-            Assert.Contains("Esc", (string)window.PrimaryButtonForTest.ToolTip);
+            Assert.Contains("Ctrl+Shift+X", (string)window.PrimaryButtonForTest.ToolTip);
             Assert.Equal(UiText.Get("Text_74C6AEBB2B6D"), AutomationProperties.GetName(window.PrimaryButtonForTest));
             Assert.Equal(UiText.Get("Onboard_RecordMore"), AutomationProperties.GetName(window.MoreButtonForTest));
             Assert.Equal(UiText.Get("RecordingPause_PauseName"), AutomationProperties.GetName(window.PauseButtonForTest));
             Assert.Equal("Esc", AutomationProperties.GetAcceleratorKey(window.PrimaryButtonForTest));
-            Assert.Contains("Esc", AutomationProperties.GetHelpText(window.PrimaryButtonForTest));
+            Assert.Contains("Ctrl+Shift+X", AutomationProperties.GetHelpText(window.PrimaryButtonForTest));
             Assert.Contains("Ctrl+Shift+P", (string)window.PauseButtonForTest.ToolTip);
             Assert.Contains("Ctrl+Shift+P", AutomationProperties.GetHelpText(window.PauseButtonForTest));
             AutomationPeer clockPeer = UIElementAutomationPeer.CreatePeerForElement(clock);
@@ -106,7 +106,7 @@ public sealed class CompactCaptureBarTests
             Assert.NotSame(recordGlyph, indicator.Data);
             Assert.False(indicator.HasAnimatedProperties);
             Assert.Contains(pausedLabel, clockPeer.GetName());
-            Assert.Contains("Esc", clockPeer.GetHelpText());
+            Assert.Contains("Ctrl+Shift+X", clockPeer.GetHelpText());
             Assert.Equal(UiText.Get("RecordingPause_ResumeName"), new ButtonAutomationPeer(window.PauseButtonForTest).GetName());
             Assert.Equal("Ctrl+Shift+P", AutomationProperties.GetAcceleratorKey(window.PauseButtonForTest));
 
@@ -425,7 +425,8 @@ public sealed class CompactCaptureBarTests
             Assert.Equal(560, strip.Width);
             Assert.Equal(Visibility.Collapsed, indicator.Visibility);
             Geometry pausedGlyph = Assert.IsAssignableFrom<Geometry>(indicator.Data);
-            string pausedHelp = UiText.Get("RecordingPause_StatusHelp");
+            string pausedHelp = UiText.Format("RecordingPause_StatusHelp",
+                UiText.Format("RecordingStatus_StopHelp", window.ReadStopHotkey()));
             Assert.Equal(pausedHelp, AutomationProperties.GetHelpText(status));
 
             releaseFirstCapture.Set();

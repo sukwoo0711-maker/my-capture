@@ -51,10 +51,11 @@ public sealed class RecordingWatermarkTests
             Assert.False(controls.CanEditWatermark);
             controls.PreviewRecordingForTest(paused: true, TimeSpan.FromSeconds(2));
             MenuItem[] commands = controls.CreateMoreMenu().Items.OfType<MenuItem>().ToArray();
-            Assert.Equal(3, commands.Length);
+            Assert.Equal(4, commands.Length);
             Assert.Equal("워터마크 표시", commands[1].Header);
             Assert.Equal("워터마크 설정…", commands[2].Header);
             Assert.False(commands[1].IsEnabled); Assert.False(commands[2].IsEnabled);
+            Assert.Equal("녹화 버리기", commands[3].Header);
             Assert.Same(frozen, controls.WatermarkSnapshotForTest);
             Assert.Equal(2, reads); Assert.Equal(1, writes);
         }

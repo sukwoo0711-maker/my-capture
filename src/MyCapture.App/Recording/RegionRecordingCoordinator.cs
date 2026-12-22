@@ -13,6 +13,7 @@ using MyCapture.Core.Storage;
 using MyCapture.Platform.Capture;
 using MyCapture.Platform.Display;
 using MyCapture.Platform.Recording;
+using MyCapture.Platform.Shell;
 
 namespace MyCapture.App.Recording;
 
@@ -123,6 +124,9 @@ internal sealed class RegionRecordingCoordinator
     internal VideoFrameCaptureService? FrameCaptureService { get; set; }
     internal Action<Guid>? ShowFrameInLibrary { get; set; }
     internal Action<RecordingWatermarkSettings>? PersistWatermarkSettings { get; set; }
+
+    /// <summary>Where a discarded recording goes; tests use a folder of their own.</summary>
+    internal IRecoverableTrash RecycleBin { get; set; } = new WindowsRecycleBin();
 
     /// <summary>Called with true once a finished recording is in the library, false when the recording or its save failed.</summary>
     internal Action<bool>? RecordingSaved { get; set; }
@@ -648,6 +652,7 @@ internal sealed class RegionRecordingCoordinator
             controls.WatermarkSettingsChanged += OnWatermarkSettingsChanged;
             _controls = controls;
             controls.RecordingFinished += OnRecordingFinished;
+            controls.RecordingDiscarded += OnRecordingDiscarded;
             controls.Cancelled += OnControlsCancelled;
             controls.Failed += OnControlsFailed;
             controls.Stopping += OnControlsStopping;
@@ -660,6 +665,7 @@ internal sealed class RegionRecordingCoordinator
             if (controls is not null)
             {
                 controls.RecordingFinished -= OnRecordingFinished;
+                controls.RecordingDiscarded -= OnRecordingDiscarded;
                 controls.WatermarkSettingsChanged -= OnWatermarkSettingsChanged;
                 controls.Cancelled -= OnControlsCancelled;
                 controls.Failed -= OnControlsFailed;
@@ -720,6 +726,7 @@ internal sealed class RegionRecordingCoordinator
         if (controls is not null)
         {
             controls.RecordingFinished -= OnRecordingFinished;
+            controls.RecordingDiscarded -= OnRecordingDiscarded;
             controls.WatermarkSettingsChanged -= OnWatermarkSettingsChanged;
             controls.Cancelled -= OnControlsCancelled;
             controls.Failed -= OnControlsFailed;
@@ -770,6 +777,50 @@ internal sealed class RegionRecordingCoordinator
         {
             _log.LogWarning(error, "Could not report the saved recording");
         }
+    }
+
+    /// <summary>
+    /// Moves a recording the user threw away to the Recycle Bin. When that is not possible, or the
+    /// user does not want it deleted for good, it is saved like any other recording rather than left
+    /// where nobody sees it.
+    /// </summary>
+    private async void OnRecordingDiscarded(object? sender, RecordingResult result)
+    {
+        var controls = sender as RecordingControlWindow;
+        bool removed = false;
+        if (_writeSession is { } writeSession)
+        {
+            // As while saving: the bar and the session stay until the file is gone.
+            _finishing = true;
+            _completionInProgress = true;
+            try
+            {
+                removed = await _videoLibrary.DiscardCaptureAsync(
+                    writeSession, RecycleBin, count => RecordingRemoval.ConfirmPermanent(controls, count));
+            }
+            catch (Exception ex)
+            {
+                _log.LogError(ex, "Could not remove a discarded recording; saving it instead");
+                MyCapture.App.Themes.ThemedDialog.Error(controls, UiText.Get("RecordingUnopenable_DeleteFailed"), ex);
+            }
+        }
+
+        if (!removed)
+        {
+            controls?.ShowCompletionStatus(UiText.Get("Text_528544494302"));
+            OnRecordingFinished(sender, result);
+            return;
+        }
+
+        _log.LogInformation(
+            "Recording discarded by the user ({Frames} frames, {Duration:0}ms)", result.EmittedFrames, result.DurationMs);
+        _openLatency = null;
+        _writeSession = null;
+        _completionInProgress = false;
+        _finishing = false;
+        // Closing the bar ends the session.
+        if (controls is not null) controls.CompleteAndClose();
+        else EndSessionIfIdle();
     }
 
     private async void OnRecordingFinished(object? sender, RecordingResult result)

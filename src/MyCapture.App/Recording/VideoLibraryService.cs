@@ -16,6 +16,7 @@ using MyCapture.Core.Serialization;
 using MyCapture.Core.Storage;
 using MyCapture.Platform.Imaging;
 using MyCapture.Platform.Recording;
+using MyCapture.Platform.Shell;
 
 namespace MyCapture.App.Recording;
 
@@ -334,6 +335,25 @@ internal sealed class VideoLibraryService
         {
             _busy.Remove(record.Id);
         }
+    }
+
+    /// <summary>
+    /// The user threw the finished recording away before it reached the library: its folder goes to
+    /// the Recycle Bin with the sidecars, so one restored from there is picked up at the next start.
+    /// </summary>
+    /// <returns>False when the recording was kept; its session can still be completed.</returns>
+    internal async Task<bool> DiscardCaptureAsync(
+        VideoCaptureWriteSession session,
+        IRecoverableTrash trash,
+        Func<int, bool> confirmPermanent)
+    {
+        bool removed = await RecordingRemoval.RemoveAsync([_queue.GetDirectory(session.Record)], trash, confirmPermanent);
+        if (removed)
+        {
+            session.MarkDiscarded(this);
+        }
+
+        return removed;
     }
 
     internal VideoLibraryItem Load(CaptureRecord record)
@@ -2050,6 +2070,10 @@ internal sealed class VideoCaptureWriteSession : IDisposable
 
     internal void MarkCompleted(VideoLibraryService owner) =>
         Transition(owner, Completing, Completed, "The video capture session cannot be completed.");
+
+    /// <summary>The user discarded the recording and its files are gone.</summary>
+    internal void MarkDiscarded(VideoLibraryService owner) =>
+        Transition(owner, Pending, Discarded, "The video capture session is no longer pending.");
 
     /// <summary>Completion proved the encoder output unusable; the library removes it.</summary>
     internal void MarkRejected(VideoLibraryService owner) =>
