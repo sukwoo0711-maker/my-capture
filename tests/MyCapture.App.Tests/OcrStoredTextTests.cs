@@ -20,7 +20,8 @@ public sealed class OcrStoredTextTests
     {
         var settings = new OcrSettings { CacheResults = false };
         var (queue, service, engine) = Library(captures: 2, settings);
-        Assert.Equal(OcrIndexingOutcome.NothingToDo, await service.IndexMissingAsync(automatic));
+        // The engine never answers here: a pass that started anyway fails the test instead of holding it.
+        Assert.Equal(OcrIndexingOutcome.NothingToDo, await service.IndexMissingAsync(automatic).WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal(0, engine.Calls);
         Assert.Empty(queue.Activities.Running);
 
