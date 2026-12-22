@@ -569,7 +569,11 @@ public partial class App : Application
         _tray.Initialize();
         _tray.SetCaptureCount(_queue?.Count ?? 0);
         // The probe runs beside the user's own instance, which owns the global shortcuts.
-        if (s_residentProbe is null) _hotkeys.Initialize(_settings.Hotkeys);
+        if (s_residentProbe is null)
+        {
+            _hotkeys.Initialize(_settings.Hotkeys);
+            _launchTiming?.HotkeysReady(_hotkeys.Failures.Count);
+        }
 
         // Launch-at-login: reconcile a stale/moved Run entry to this build's path on
         // startup, best-effort. Never mutates the Run key on this machine during tests
