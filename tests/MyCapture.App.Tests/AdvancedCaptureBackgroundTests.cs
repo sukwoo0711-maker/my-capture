@@ -64,11 +64,10 @@ public sealed class AdvancedCaptureBackgroundTests
         AdvancedSelection expected = before.Selection!, actual = now.Selection!;
         Assert.Equal(expected.Frame.ScreenBounds, actual.Frame.ScreenBounds);
         Assert.Equal((expected.Region, expected.SourceTitle), (actual.Region, actual.SourceTitle));
-        Assert.Equal(mode == "screen", actual.PendingSource is null);
-        if (mode == "screen") return;
-        CaptureSelectionSource source = PinHistoryTestSupport.Await(actual.PendingSource!);
-        Assert.Equal(new CaptureSelectionSource("A document", Screen.Page.Url, new CaptureSourceDetails("Notes", @"C:\Notes\notes.exe")), source);
-        Assert.Equal(PinHistoryTestSupport.Await(expected.PendingSource!), source);
+        CaptureSelectionSource source = SourceOf(actual);
+        Assert.Equal(mode == "screen" ? CaptureSelectionSource.Empty : new CaptureSelectionSource("A document", Screen.Page.Url,
+            new CaptureSourceDetails("Notes", @"C:\Notes\notes.exe")), source);
+        Assert.Equal(SourceOf(expected), source);
     });
 
     [Theory]
@@ -79,8 +78,7 @@ public sealed class AdvancedCaptureBackgroundTests
         var screen = new Screen();
         screen.OnRead = () => screen.Window = screen.Window with { ScreenBounds = new RectD(10, 0, 300, 200) };
         Assert.Equal(CaptureOutcomeKind.Completed, PinHistoryTestSupport.Await(Start(mode, screen)).Kind);
-        Assert.Equal(new CaptureSelectionSource("A document", "", CaptureSourceDetails.Empty),
-            PinHistoryTestSupport.Await(screen.Selection!.PendingSource!));
+        Assert.Equal(new CaptureSelectionSource("A document", "", CaptureSourceDetails.Empty), SourceOf(screen.Selection!));
     });
 
     [Theory]
@@ -93,6 +91,11 @@ public sealed class AdvancedCaptureBackgroundTests
         Assert.Equal(CaptureOutcomeKind.Failed, PinHistoryTestSupport.Await(Start(mode, screen)).Kind);
         Assert.Null(screen.Selection);
     });
+
+    // Details read by the time the capture opens come with it; the others follow.
+    private static CaptureSelectionSource SourceOf(AdvancedSelection selection) => selection.PendingSource is { } pending
+        ? PinHistoryTestSupport.Await(pending)
+        : new CaptureSelectionSource(selection.SourceTitle, selection.SourcePageUrl, selection.SourceDetails ?? CaptureSourceDetails.Empty);
 
     // As a shortcut starts it: inside a dispatcher operation.
     private static Task<CaptureOutcome> Start(string mode, Screen screen) => Dispatcher.CurrentDispatcher.Invoke(() => mode switch
