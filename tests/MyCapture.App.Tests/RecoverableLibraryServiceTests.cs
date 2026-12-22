@@ -527,7 +527,7 @@ public sealed class RecoverableLibraryServiceTests
         public string[] JournalFiles() => Directory.GetFiles(Path.Combine(Paths.DataRoot, "deleted-captures"));
         public AppPaths Paths { get; } = AppPaths.CreateForRoot(TestRecycleBin.CreateTempSubdirectory("mc-library-trash-").FullName);
         public CaptureQueue Queue { get; }
-        public CaptureRecord Record { get; } = new() { Id = Guid.NewGuid(), TotalBytes = 25, CreatedAt = DateTimeOffset.Now.AddDays(-40) };
+        public CaptureRecord Record { get; } = NewRecord(40);
         public FakeTrash Trash { get; }
         public RecoverableLibraryService Service { get; }
         public string Original { get; }
@@ -548,7 +548,7 @@ public sealed class RecoverableLibraryServiceTests
             var records = new CaptureRecord[count];
             for (int index = 0; index < count; index++)
             {
-                CaptureRecord record = records[index] = new() { Id = Guid.NewGuid(), TotalBytes = 25, CreatedAt = DateTimeOffset.Now.AddDays(-age) };
+                CaptureRecord record = records[index] = NewRecord(age);
                 Queue.Add(record);
                 string path = Queue.GetDirectory(record); Directory.CreateDirectory(path);
                 File.WriteAllText(Path.Combine(path, CaptureFileNames.Original), "owned additional pixels");
@@ -557,6 +557,10 @@ public sealed class RecoverableLibraryServiceTests
             Queue.Save();
             return records;
         }
+        private static CaptureRecord NewRecord(int age) => new()
+        {
+            Id = Guid.NewGuid(), Width = 4, Height = 4, TotalBytes = 25, CreatedAt = DateTimeOffset.Now.AddDays(-age),
+        };
         /// <summary>The library as the next start reads it.</summary>
         public CaptureQueue Reload()
         {

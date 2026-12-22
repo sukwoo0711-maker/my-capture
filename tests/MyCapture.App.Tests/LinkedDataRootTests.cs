@@ -34,7 +34,7 @@ public sealed class LinkedDataRootTests : IDisposable
         var service = new RecoverableLibraryService(queue, paths, trash, NullLogger.Instance);
         queue.PrepareRemoval = service.PrepareRemoval;
         queue.Load();
-        var record = new CaptureRecord { TotalBytes = 25 };
+        var record = new CaptureRecord { Width = 4, Height = 4, TotalBytes = 25 };
         queue.Add(record);
         string directory = queue.GetDirectory(record);
         Directory.CreateDirectory(directory);
@@ -90,10 +90,14 @@ public sealed class LinkedDataRootTests : IDisposable
         Directory.CreateDirectory(gone);
         string behind = Path.Combine(Link("dangling", gone), "captures");
         Directory.Delete(gone);
-        Assert.Equal(behind, paths.WithCapturesRoot(behind).CapturesRoot);
-        // The start goes on with the default folder, as for any other folder that cannot be opened.
-        Assert.Same(paths, paths.WithAvailableCapturesRoot(behind, out Exception? failure));
-        Assert.NotNull(failure);
+        try
+        {
+            Assert.Equal(behind, paths.WithCapturesRoot(behind).CapturesRoot);
+            // The start goes on with the default folder, as for any other folder that cannot be opened.
+            Assert.Same(paths, paths.WithAvailableCapturesRoot(behind, out Exception? failure));
+            Assert.NotNull(failure);
+        }
+        finally { Directory.CreateDirectory(gone); } // Dispose removes only a link that leads somewhere.
     }
 
     [Theory]
