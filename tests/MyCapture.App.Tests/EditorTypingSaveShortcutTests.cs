@@ -45,12 +45,13 @@ public sealed class EditorTypingSaveShortcutTests
     });
 
     [Fact]
-    public void CopyEnterAndImeRemainTextInputAndEscapeCancelsOnlyTyping() => StaTestHost.Run(() =>
+    public void SelectedCopyEnterAndImeRemainTextInputAndEscapeFinishesTyping() => StaTestHost.Run(() =>
     {
         using EditorWindowHost host = EditorWindowHost.Create();
         Invoke(host.Editor, "PlaceTextBox", new PointD(40, 40));
         TextBox box = Field<TextBox>(host.Editor, "_activeTextBox");
         box.Text = "입력 중";
+        box.SelectAll();
         int calls = 0;
         host.Window.CommitRequested = _ => { calls++; return Task.FromResult(false); };
 
@@ -62,7 +63,7 @@ public sealed class EditorTypingSaveShortcutTests
         Assert.Equal(0, calls);
         Assert.True(host.Editor.HandleShortcut(Key.Escape, ModifierKeys.None));
         Assert.Null(Field<TextBox?>(host.Editor, "_activeTextBox"));
-        Assert.Empty(Controller(host.Editor).Document.Items);
+        Assert.Equal("입력 중", Assert.IsType<TextAnnotation>(Assert.Single(Controller(host.Editor).Document.Items)).Text);
         Assert.True(host.Window.IsVisible);
     });
 }

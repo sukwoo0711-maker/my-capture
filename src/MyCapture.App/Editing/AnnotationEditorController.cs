@@ -149,15 +149,12 @@ internal sealed class AnnotationEditorController
             ? Math.Clamp(value, MinimumHighlighterThickness, SettingsRanges.StrokeThickness.Max) : MinimumHighlighterThickness;
     } = MinimumHighlighterThickness;
 
-    /// <summary>
-    /// The width the active drawing tool paints with: the highlighter's own width, otherwise the
-    /// shared stroke width. The brush preview and the pointer follow this value.
-    /// </summary>
+    internal byte HighlighterAlpha { get; set; } = AnnotationRenderer.HighlighterMaxAlpha;
+    internal ColorRgba BrushInk => _tool == EditorTool.Highlighter ? StrokeColor.WithAlpha(HighlighterAlpha) : StrokeColor;
     internal double BrushThickness => _tool == EditorTool.Highlighter ? HighlighterThickness : StrokeThickness;
 
-    /// <summary>
-    /// True while a pen or highlighter stroke is being drawn, between the press and the release.
-    /// </summary>
+    internal bool HasPointerGesture => _gesture != Gesture.None;
+    internal AnnotationItem? ActiveDraft => _gesture is Gesture.Create or Gesture.PenDraw ? _draftItem : null;
     internal bool IsDrawingStroke => _gesture == Gesture.PenDraw;
     internal bool IsResizingShape => _gesture == Gesture.Resize && _selected is ShapeAnnotation or PolylineAnnotation;
     internal bool IsMovingSelection => _gesture == Gesture.Move;
@@ -400,7 +397,7 @@ internal sealed class AnnotationEditorController
         if (EditingText is not null || text.IsStepNumber
             || !_document.Items.Contains(text)) return false;
         EditingText = text;
-        Tool = EditorTool.Select;
+        if (Tool != EditorTool.Text) Tool = EditorTool.Select;
         SetSelected(text);
         RaiseVisual();
         return true;
@@ -525,7 +522,7 @@ internal sealed class AnnotationEditorController
     {
         CancelGesture();
         if (_selection.Count == 0 || (dx == 0 && dy == 0)) return;
-        _undo.Execute(new TranslateAnnotationsCommand(_selection, dx, dy));
+        _undo.Execute(new TranslateAnnotationsCommand(_selection, dx, dy, nudge: true));
         RaiseVisual();
     }
 
@@ -770,6 +767,11 @@ internal sealed class AnnotationEditorController
         _gestureModifiers = (shift, false);
         PointerIntent intent = ResolvePointerIntent(point, shift, control);
         _activePointerIntent = intent;
+        if (DrawingHandles && intent.Action == PointerAction.Resize)
+        {
+            BeginSelectGesture(point, false, intent);
+            return;
+        }
         switch (_tool)
         {
             case EditorTool.Select:
@@ -818,7 +820,7 @@ internal sealed class AnnotationEditorController
                 break;
             case Gesture.Create when shiftChanged && _draftItem is ShapeAnnotation or PolylineAnnotation:
             case Gesture.Move when shiftChanged:
-            case Gesture.Resize when _selected is ShapeAnnotation
+            case Gesture.Resize when _selected is ShapeAnnotation or ImageAnnotation
                 || (shiftChanged && _resizeHandle is ResizeHandle.LineStart or ResizeHandle.LineEnd):
                 PointerMove(_gesturePointer, shift, alt);
                 break;
@@ -906,11 +908,16 @@ internal sealed class AnnotationEditorController
                 }
                 else if (_selected is not null)
                 {
-                    RectD resized = _selected is ShapeAnnotation && (shift || alt)
-                        ? ResizeShape(_transformBefore, _resizeHandle, resizePoint, shift, alt)
-                        : ApplyResize(_transformBefore, _resizeHandle, resizePoint);
+                    bool corner = IsCornerHandle(_resizeHandle);
+                    RectD resized = _selected switch
+                    {
+                        ImageAnnotation image => ResizeShape(_transformBefore, _resizeHandle, resizePoint,
+                            corner && image.SourceWidth > 0 && image.SourceHeight > 0, alt),
+                        ShapeAnnotation when shift || alt => ResizeShape(_transformBefore, _resizeHandle, resizePoint, shift, alt),
+                        _ => ApplyResize(_transformBefore, _resizeHandle, resizePoint),
+                    };
                     SetResizeCursor(_selected, PointerIntentGeometry.DraggedHandle(_resizeHandle, _transformBefore,
-                        resizePoint, alt && _selected is ShapeAnnotation));
+                        resizePoint, alt && _selected is ShapeAnnotation or ImageAnnotation));
                     if (_selected is ShapeAnnotation && resized == _selected.Bounds) break;
                     _selected.SetBounds(resized);
                     RaiseVisual();
@@ -1090,7 +1097,7 @@ internal sealed class AnnotationEditorController
         IsCreatingText = true;
         _creatingText = text;
         EditingText = text;
-        Tool = EditorTool.Select;
+        if (Tool != EditorTool.Text) Tool = EditorTool.Select;
         SetSelected(text);
         return text;
     }
@@ -1285,7 +1292,8 @@ internal sealed class AnnotationEditorController
                 PushProperty(line, UiText.Get("Text_D1B87ACB2D22"), static (s, v) => s.Stroke = v, line.Stroke, color);
                 break;
             case PenAnnotation pen:
-                PushProperty(pen, UiText.Get("Text_D1B87ACB2D22"), static (s, v) => s.Stroke = v, pen.Stroke, color);
+                PushProperty(pen, UiText.Get("Text_D1B87ACB2D22"), static (s, v) => s.Stroke = v, pen.Stroke,
+                    pen.IsHighlighter ? color.WithAlpha(pen.Stroke.A) : color);
                 break;
             case TextAnnotation { IsStepNumber: true } badge:
                 PushProperty(badge, UiText.Get("Text_D1B87ACB2D22"), static (s, v) => s.Background = v, badge.Background, color);
@@ -1428,12 +1436,24 @@ internal sealed class AnnotationEditorController
     internal void ApplyBlurRadius(double radius)
     {
         BlurRadius = BlurAnnotation.ClampRadius(radius);
-        if (_selected is BlurAnnotation blur)
+        ApplySelectionStyle(UiText.Get("EditorBlur_Strength"), item =>
         {
-            PushProperty(blur, UiText.Get("EditorBlur_Strength"), static (b, v) => b.Radius = v, blur.Radius, BlurRadius);
-        }
+            if (item is BlurAnnotation blur)
+                PushProperty(blur, UiText.Get("EditorBlur_Strength"), static (b, v) => b.Radius = v, blur.Radius, BlurRadius);
+        });
+    }
 
-        RaiseVisual();
+    internal void ApplyTextOutline(bool enabled)
+    {
+        ApplySelectionStyle(UiText.Get("EditorText_Outline"), item =>
+        {
+            if (item is not TextAnnotation { IsStepNumber: false } text || text.HasOutline == enabled) return;
+            PushProperty(text, UiText.Get("EditorText_Outline"), static (target, value) =>
+            {
+                target.HasOutline = value.Item1;
+                target.OutlineStyle = value.Item2;
+            }, (text.HasOutline, text.OutlineStyle), (enabled, TextOutlineStyle.Consistent));
+        });
     }
 
     /// <summary>
@@ -1452,14 +1472,24 @@ internal sealed class AnnotationEditorController
         _activePointerIntent = intent with { Handle = handle, Cursor = PointerIntentGeometry.ResizeCursor(item, handle) };
     }
 
+    private bool DrawingHandles => _selection.Count == 1 && (_tool, _selected) is
+        (EditorTool.Arrow, PolylineAnnotation) or (EditorTool.Rectangle, RectangleAnnotation)
+        or (EditorTool.Ellipse, EllipseAnnotation) or (EditorTool.Blur, BlurAnnotation)
+        or (EditorTool.Text, TextAnnotation { IsStepNumber: false });
+
+    internal bool OnDrawingHandle(PointD point) =>
+        DrawingHandles && HandleAt(point, 4 / DipPerPixel) != ResizeHandle.None;
+
     internal IReadOnlyList<SelectionHandle> GetSelectionHandles(double dipPerPixel) =>
         _selection.Count == 1 && _selected is { SupportsResize: true }
-        && (_tool == EditorTool.Select || (_tool == EditorTool.StepNumber && _selected is TextAnnotation { IsStepNumber: true }))
+        && (_tool == EditorTool.Select || DrawingHandles || (_tool == EditorTool.StepNumber && _selected is TextAnnotation { IsStepNumber: true }))
             ? PointerIntentGeometry.SelectionHandles(_selected, dipPerPixel) : [];
 
     internal PointerIntent ResolvePointerIntent(PointD point, bool shift = false, bool control = false)
     {
         if (_activePointerIntent is { } active) return active;
+        if (DrawingHandles && HandleAt(point, 4 / DipPerPixel) is var grip && grip != ResizeHandle.None)
+            return new(PointerAction.Resize, _selected, grip, PointerIntentGeometry.ResizeCursor(_selected!, grip));
         bool step = _tool == EditorTool.StepNumber;
         bool editingStep = step && _selection.Count == 1 && _selected is TextAnnotation { IsStepNumber: true };
         bool toggle = _tool == EditorTool.Select && (shift || control);
@@ -1467,7 +1497,7 @@ internal sealed class AnnotationEditorController
         {
             // Shift constrains a shape handle or line endpoint even when held before
             // the press. Ctrl and a Shift press on the body still toggle selection.
-            bool constrainHandle = shift && !control && _selected is ShapeAnnotation or PolylineAnnotation { Points.Count: 2 };
+            bool constrainHandle = shift && !control && _selected is ShapeAnnotation or ImageAnnotation or PolylineAnnotation { Points.Count: 2 };
             // The middle of a short line's body gives way to the item under it (the line itself,
             // unless something is drawn over it), so the line can still be moved once selected.
             bool lineBody = _selection.Count == 1 && _selected is PolylineAnnotation { Points.Count: 2 } selectedLine
@@ -1649,7 +1679,8 @@ internal sealed class AnnotationEditorController
             {
                 IsHighlighter = _tool == EditorTool.Highlighter,
                 Points = _draftPenPoints,
-                Stroke = StrokeColor,
+                Stroke = BrushInk,
+                UseStrokeAlpha = _tool == EditorTool.Highlighter && HighlighterAlpha > AnnotationRenderer.HighlighterMaxAlpha,
                 StrokeThickness = BrushThickness,
             };
             pen.PropertyChanged += OnDraftPenChanged;

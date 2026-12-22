@@ -16,10 +16,31 @@ internal sealed partial class AnnotationEditorControl
 
     private void OnCanvasMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (Keyboard.Modifiers != ModifierKeys.Control || e.Delta == 0 || IsTextInputFocused()) return;
-        e.Handled = true;
-        Point anchor = e.GetPosition(_surface);
-        ZoomCanvas(_surface.FrameRectDip.Contains(anchor) ? anchor : CanvasCentre, e.Delta / 120.0);
+        if (e.Delta == 0 || IsTextInputFocused() || PointerBusy || _completed || _commitInProgress) return;
+        if (Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            Point anchor = e.GetPosition(_surface);
+            ZoomCanvas(_surface.FrameRectDip.Contains(anchor) ? anchor : CanvasCentre, e.Delta / 120.0);
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift)
+            e.Handled = ScrollCanvas(e.Delta, Keyboard.Modifiers == ModifierKeys.Shift);
+    }
+
+    internal bool ScrollCanvas(int delta, bool horizontal)
+    {
+        Rect frame = _surface.FrameRectDip;
+        double extent = horizontal ? frame.Width : frame.Height;
+        double viewport = horizontal ? _surface.ActualWidth : _surface.ActualHeight;
+        if (extent <= viewport || viewport <= 0) return false;
+        double start = horizontal ? frame.Left : frame.Top;
+        double inset = AnnotationEditorSurface.CanvasInset;
+        double step = SystemParameters.WheelScrollLines < 0 ? viewport : 16 * SystemParameters.WheelScrollLines;
+        double shift = Math.Clamp(start + delta * step / 120.0, viewport - extent - inset, inset) - start;
+        _surface.PanTo(_surface.PanOffset + (horizontal ? new Vector(shift, 0) : new Vector(0, shift)));
+        RefreshPointerFeedback();
+        SetStatus(UiText.Get("Editor.CanvasNavigation"));
+        return true;
     }
 
     internal void ZoomCanvas(Point anchor, double steps)
@@ -36,7 +57,7 @@ internal sealed partial class AnnotationEditorControl
         if (_completed || _commitInProgress || PointerBusy || IsTextInputFocused()) return;
         _surface.ZoomAt(anchor, zoom);
         RefreshPointerFeedback();
-        SetStatus(_surface.DeviceZoom.ToString("0.##%", UiText.Culture));
+        SetStatus(_surface.DeviceZoom.ToString("0.##%", UiText.Culture) + " · " + UiText.Get("Editor.CanvasNavigation"));
     }
 
     private void StartColorPicking()
@@ -76,8 +97,12 @@ internal sealed partial class AnnotationEditorControl
 
     internal Task PasteCanvasAsync()
     {
-        if (_completed || _commitInProgress || PointerBusy || IsTextInputFocused() || _crop is not null)
+        if (_completed || _commitInProgress || PointerBusy || IsTextInputFocused()) return Task.CompletedTask;
+        if (_crop is not null)
+        {
+            SetStatus(UiText.Get("Editor.PasteDuringCrop"));
             return Task.CompletedTask;
+        }
         if (_pendingPastes >= MaxPendingPastes)
         {
             SetStatus(UiText.Get("Editor.PasteUnavailable"));

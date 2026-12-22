@@ -117,7 +117,7 @@ public sealed class EditorKeysTests
     });
 
     [Fact]
-    public void LiveTextKeepsCompositionKeysAndPlainEscapeCancelsThenShortcutsWork() => StaTestHost.Run(() =>
+    public void LiveTextKeepsCompositionKeysAndPlainEscapeCommitsThenShortcutsWork() => StaTestHost.Run(() =>
     {
         using EditorWindowHost host = EditorWindowHost.Create();
         AnnotationEditorController controller = Controller(host.Editor);
@@ -134,7 +134,7 @@ public sealed class EditorKeysTests
         box.Text = "확인";
         Assert.True(Press(box, Key.Escape, ime: false));
         Assert.Null(Field<TextBox?>(host.Editor, "_activeTextBox"));
-        Assert.Empty(controller.Document.Items);
+        Assert.Equal("확인", Assert.IsType<TextAnnotation>(Assert.Single(controller.Document.Items)).Text);
         Assert.Same(host.Editor, Keyboard.FocusedElement);
 
         Assert.True(Press(host.Editor, Key.R, ime: true));

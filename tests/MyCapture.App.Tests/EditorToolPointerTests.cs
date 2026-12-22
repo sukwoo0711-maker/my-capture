@@ -392,9 +392,12 @@ public sealed class EditorToolPointerTests : KoreanCaptionTest
         Invoke(editor, "RefreshPointerFeedback");
         Assert.Equal(EditorCursorKind.Arrow, editor.CanvasCursorKind);
 
-        // Ending the entry gives hover back: the committed caption can be moved again.
+        // The press starts the next box. Drop that empty box before testing selection hover.
         Field<TextBox>(editor, "_activeTextBox").Text = "memo";
         editor.SimulatePointerDown(editor.ViewportPointOf(new PointD(450, 300)));
+        Assert.Empty(Field<TextBox>(editor, "_activeTextBox").Text);
+        Assert.True(editor.HandleShortcut(Key.Escape, ModifierKeys.None));
+        Select(editor, EditorTool.Select);
         Assert.Null(Field<TextBox?>(editor, "_activeTextBox"));
         TextAnnotation caption = Assert.Single(controller.Document.Items.OfType<TextAnnotation>());
         editor.SimulatePointerMove(editor.ViewportPointOf(caption.Rect.Center), false);

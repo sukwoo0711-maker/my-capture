@@ -134,8 +134,8 @@ public sealed class EditorHeavyOperationTests
 
                 ImageAnnotation patch = Assert.IsType<ImageAnnotation>(controller.Document.Items[^1]);
                 Assert.Equal(new RectD(x, y, pw, ph), patch.Rect);
-                Assert.Equal(pw, patch.SourceWidth);
-                Assert.Equal(ph, patch.SourceHeight);
+                // A patch has no picture ratio of its own, so its corners stay free.
+                Assert.Equal((0, 0), (patch.SourceWidth, patch.SourceHeight));
                 BitmapSource asset = store.Get(patch.AssetFileName)!;
                 Assert.True(asset.IsFrozen);
                 Assert.Equal(PixelFormats.Bgra32, asset.Format);

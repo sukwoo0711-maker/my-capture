@@ -98,10 +98,12 @@ internal static class GalleryImportService
         return new VideoMediaInfo(reader.Width, reader.Height, duration);
     }
 
-    private static BitmapSource OrientJpeg(BitmapFrame frame)
+    /// <param name="pixels">The decoded picture to turn; null for the frame itself.</param>
+    internal static BitmapSource OrientJpeg(BitmapFrame frame, BitmapSource? pixels = null)
     {
+        pixels ??= frame;
         if (frame.Metadata is not BitmapMetadata metadata
-            || metadata.GetQuery("/app1/ifd/{ushort=274}") is not ushort orientation) return frame;
+            || metadata.GetQuery("/app1/ifd/{ushort=274}") is not ushort orientation) return pixels;
         // EXIF maps stored pixels to display pixels, including the two diagonal reflections.
         Matrix matrix = orientation switch
         {
@@ -114,6 +116,6 @@ internal static class GalleryImportService
             8 => new(0, -1, 1, 0, 0, 0),
             _ => Matrix.Identity,
         };
-        return matrix.IsIdentity ? frame : new TransformedBitmap(frame, new MatrixTransform(matrix));
+        return matrix.IsIdentity ? pixels : new TransformedBitmap(pixels, new MatrixTransform(matrix));
     }
 }

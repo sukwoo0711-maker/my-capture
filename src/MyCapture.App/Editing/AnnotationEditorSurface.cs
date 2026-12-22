@@ -67,9 +67,11 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     private Point _deviceOffset;
     private Vector _panOffset;
     private double? _deviceZoom;
+    private bool _fitWidth;
     private bool _frameLayoutValid;
     private PointD? _pointerPreviewPoint;
     private DispatcherTimer? _gestureTimer;
+    private DispatcherTimer? _qualityTimer;
     private long _lastGesturePaint;
     private static readonly TimeSpan GestureFrame = TimeSpan.FromMilliseconds(6);
 
@@ -80,6 +82,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         AnnotationRenderer renderer)
     {
         _frame = frame ?? throw new ArgumentNullException(nameof(frame));
+        _fitWidth = frame.PixelHeight >= 3L * frame.PixelWidth;
         _cropRegion = cropRegion.Normalized();
         _controller = controller ?? throw new ArgumentNullException(nameof(controller));
         _renderer = renderer ?? throw new ArgumentNullException(nameof(renderer));
@@ -104,9 +107,9 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         _edgeShadowPen = new Pen(_handleFillBrush, 4);
         _cropEdgePen = new Pen(_selectionBrush, 2);
 
+        AddVisualChild(_draftLayer);
         AddVisualChild(_previewLayer);
         _controller.VisualInvalidated += (_, _) => RequestDocumentPaint();
-        _controller.SelectionChanged += (_, _) => InvalidateVisual();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -161,10 +164,21 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     /// <summary>How many times the pointer preview layer alone was drawn, for tests.</summary>
     internal int PreviewPasses { get; private set; }
 
-    protected override int VisualChildrenCount => 1;
+    private readonly DrawingVisual _draftLayer = new();
+    private AnnotationItem? _paintedDraft;
+    private RectangleGeometry? _draftClip;
+    private MatrixTransform? _draftTransform;
+    internal int DocumentPasses { get; private set; }
+
+    protected override int VisualChildrenCount => 2;
 
     protected override Visual GetVisualChild(int index) =>
-        index == 0 ? _previewLayer : throw new ArgumentOutOfRangeException(nameof(index));
+        index switch
+        {
+            0 => _draftLayer,
+            1 => _previewLayer,
+            _ => throw new ArgumentOutOfRangeException(nameof(index)),
+        };
 
     private void RedrawPointerPreview()
     {
@@ -173,7 +187,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         if (ActualWidth > 0 && ActualHeight > 0) DrawPointerPreview(dc);
     }
 
-    /// <summary>How many times the whole surface (capture, document and adorners) was drawn, for tests.</summary>
+    /// <summary>Document and draft paints, excluding pointer-only feedback.</summary>
     internal int RenderPasses { get; private set; }
 
     /// <summary>The annotation the eraser marks as the one a click would remove, for tests.</summary>
@@ -209,9 +223,12 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     internal void ReplaceFrame(FrozenFrame frame, RectD cropRegion)
     {
         _frame = frame ?? throw new ArgumentNullException(nameof(frame));
+        RestoreScaling();
         _cropRegion = cropRegion.Normalized();
         _panOffset = default;
         _deviceZoom = null;
+        // Restoring the saved rotation and crop can replace the original before first layout.
+        _fitWidth = !IsLoaded && frame.PixelHeight >= 3L * frame.PixelWidth;
         _frameLayoutValid = false;
         InvalidateVisual();
     }
@@ -241,7 +258,10 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
             zoom = Math.Clamp(zoom.Value, Math.Min(0.05, fit), 16);
             if (_deviceZoom == zoom) return;
         }
+        if (zoom.HasValue && (DeviceZoom < 1 || zoom < 1)) StartInteractiveScaling();
+        else RestoreScaling();
         _deviceZoom = zoom;
+        _fitWidth = false;
         _panOffset = default;
         _frameLayoutValid = false;
         if (zoom is not null && scale > 0)
@@ -249,18 +269,19 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
             // Preserve the source point under the cursor through the same transform
             // used by drawing, hit tests, crop handles and live captions.
             Point target = anchor - (anchor - origin) * (DipPerPixel / scale);
-            PanTo(target - FrameOrigin);
+            _panOffset = target - FrameOrigin;
+            _frameLayoutValid = false;
         }
-        InvalidateVisual();
+        RequestDocumentPaint(dragging: zoom.HasValue && DeviceZoom < 1);
         FrameLayoutChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    internal void PanTo(Vector offset)
+    internal void PanTo(Vector offset, bool dragging = false)
     {
         if (_panOffset == offset) return;
         _panOffset = offset;
         _frameLayoutValid = false;
-        InvalidateVisual();
+        RequestDocumentPaint(dragging);
     }
 
     private (double Scale, Point Origin) FrameLayout
@@ -282,7 +303,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
                 else
                 {
                     _cachedFrameLayout = CalculateFrameLayout(renderSize,
-                        new Size(_frame.PixelWidth, _frame.PixelHeight), _pixelsPerDip, _deviceOffset);
+                        new Size(_frame.PixelWidth, _frame.PixelHeight), _pixelsPerDip, _deviceOffset, _fitWidth);
                 }
                 if (_panOffset != default)
                 {
@@ -318,6 +339,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         LayoutUpdated -= OnLayoutUpdated;
+        RestoreScaling();
         if (_gestureTimer?.IsEnabled == true) InvalidateVisual();
         ResetGesturePaint();
     }
@@ -325,9 +347,9 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     // WPF can run layout and OnRender for every raw mouse sample. Keep the first
     // move immediate, then combine only paints, never points or resize operations.
     // A one-shot timer paints the last point if the user pauses before releasing.
-    private void RequestDocumentPaint()
+    internal void RequestDocumentPaint(bool dragging = false)
     {
-        if (!IsVisible || !(_controller.IsDrawingStroke || _controller.IsResizingShape))
+        if (!IsVisible || !(dragging || _controller.HasPointerGesture))
         {
             ResetGesturePaint();
             InvalidateVisual();
@@ -340,7 +362,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         {
             _gestureTimer?.Stop();
             _lastGesturePaint = now;
-            InvalidateVisual();
+            PaintGesture();
             return;
         }
         if (_gestureTimer is null)
@@ -350,12 +372,26 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
             {
                 _gestureTimer.Stop();
                 _lastGesturePaint = Stopwatch.GetTimestamp();
-                InvalidateVisual();
+                PaintGesture();
             };
         }
         if (_gestureTimer.IsEnabled) return;
         _gestureTimer.Interval = remaining;
         _gestureTimer.Start();
+    }
+
+    private void PaintGesture()
+    {
+        // Only an appended draft can be repainted above the unchanged document. A blur
+        // needs a complete cache pass so previously covered pixels remain protected.
+        if (IsArrangeValid && _controller.ActiveDraft is { } draft && draft is not BlurAnnotation
+            && ReferenceEquals(_paintedDraft, draft) && ReferenceEquals(_controller.Document.Items.LastOrDefault(), draft))
+        {
+            RenderPasses++;
+            PaintDraft(draft);
+            RedrawPointerPreview();
+        }
+        else InvalidateVisual();
     }
 
     private void ResetGesturePaint()
@@ -390,7 +426,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
 
     /// <summary>Fits and centres the frame on the device grid; the offset is in device pixels.</summary>
     internal static (double Scale, Point Origin) CalculateFrameLayout(
-        Size viewport, Size pixels, double pixelsPerDip, Point deviceOffset = default)
+        Size viewport, Size pixels, double pixelsPerDip, Point deviceOffset = default, bool fitWidth = false)
     {
         double dpi = double.IsFinite(pixelsPerDip) && pixelsPerDip > 0 ? pixelsPerDip : 1;
         if (viewport.Width <= 0 || viewport.Height <= 0 || pixels.Width <= 0 || pixels.Height <= 0)
@@ -402,8 +438,12 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         double top = (Math.Ceiling(CanvasInset * dpi + deviceOffset.Y) - deviceOffset.Y) / dpi;
         double right = (Math.Floor((viewport.Width - CanvasInset) * dpi + deviceOffset.X) - deviceOffset.X) / dpi;
         double bottom = (Math.Floor((viewport.Height - CanvasInset) * dpi + deviceOffset.Y) - deviceOffset.Y) / dpi;
-        double scale = Math.Max(double.Epsilon,
-            Math.Min(1 / dpi, Math.Min((right - left) / pixels.Width, (bottom - top) / pixels.Height)));
+        double widthScale = (right - left) / pixels.Width;
+        // Long scrolling captures start at the top, including narrow phone captures.
+        // Keep pictures that already fit at native size and respect the zoom ceiling.
+        double scale = Math.Max(double.Epsilon, fitWidth && pixels.Height / dpi > bottom - top
+            ? Math.Min(16 / dpi, widthScale)
+            : Math.Min(1 / dpi, Math.Min(widthScale, (bottom - top) / pixels.Height)));
         double x = (Math.Round((viewport.Width - pixels.Width * scale) / 2 * dpi + deviceOffset.X) - deviceOffset.X) / dpi;
         double y = (Math.Round((viewport.Height - pixels.Height * scale) / 2 * dpi + deviceOffset.Y) - deviceOffset.Y) / dpi;
         double lastX = (Math.Floor((right - pixels.Width * scale) * dpi + deviceOffset.X + 1e-9) - deviceOffset.X) / dpi;
@@ -426,8 +466,34 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
     {
         base.OnRenderSizeChanged(sizeInfo);
+        if (IsLoaded && _deviceZoom is null && sizeInfo.PreviousSize.Width > 0 && DeviceZoom < 1)
+            StartInteractiveScaling();
         _frameLayoutValid = false;
         FrameLayoutChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void StartInteractiveScaling()
+    {
+        // At 4K and above WPF's fast filter can retain a full-size texture
+        // per closed editor. Combine zoom paints without switching filters there.
+        if (!IsLoaded || (long)_frame.PixelWidth * _frame.PixelHeight >= 3840L * 2160) return;
+        if (_qualityTimer is null)
+        {
+            _qualityTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(160),
+            };
+            _qualityTimer.Tick += (_, _) => RestoreScaling();
+        }
+        _qualityTimer.Stop();
+        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.LowQuality);
+        _qualityTimer.Start();
+    }
+
+    private void RestoreScaling()
+    {
+        _qualityTimer?.Stop();
+        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
     }
 
     internal Rect FrameRectDip
@@ -543,6 +609,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     {
         base.OnRender(dc);
         RenderPasses++;
+        DocumentPasses++;
         RefreshDeviceOffset(invalidateVisual: false);
 
         if (ActualWidth <= 0 || ActualHeight <= 0)
@@ -574,18 +641,53 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         dc.PushTransform(translate);
         dc.PushTransform(scaleToDip);
 
-        AnnotationItem? suppress = _controller.EditingText;
+        var draft = _controller.ActiveDraft;
+        if (draft is BlurAnnotation || draft is not null && !ReferenceEquals(_controller.Document.Items.LastOrDefault(), draft))
+            draft = null;
+        AnnotationItem? suppress = _controller.EditingText ?? draft;
         // The editor's frame always starts at the selection origin, so the frame bitmap is the
         // base capture in annotation pixel space that blur layers sample. A caption being typed
         // keeps its committed plate and outline under the live box, which draws its glyphs.
         _renderer.Render(dc, _controller.Document, pixelsPerDip, suppress, _frame.Bitmap,
             _controller.LiveTextForPaint(), _controller.LiveTextScroll, _controller.IsMovingSelection);
+        if (draft is null) SourceWindowTitleRenderer.Draw(dc, SourceWindowTitle, _cropRegion.Width, _cropRegion.Height);
+
+        dc.Pop();
+        dc.Pop();
+        dc.Pop();
+
+        if (draft is not null)
+        {
+            _draftClip = clip;
+            _draftTransform = new MatrixTransform(scale, 0, 0, scale, translate.X, translate.Y);
+            _draftTransform.Freeze();
+            PaintDraft(draft);
+        }
+        else
+        {
+            if (_paintedDraft is not null) _draftLayer.RenderOpen().Close();
+            _draftClip = null;
+            _draftTransform = null;
+            PaintAdorners(dc);
+        }
+        _paintedDraft = draft;
+        RedrawPointerPreview();
+    }
+
+    private void PaintDraft(AnnotationItem draft)
+    {
+        using var dc = _draftLayer.RenderOpen();
+        dc.PushClip(_draftClip);
+        dc.PushTransform(_draftTransform);
+        _renderer.RenderDraft(dc, draft);
         SourceWindowTitleRenderer.Draw(dc, SourceWindowTitle, _cropRegion.Width, _cropRegion.Height);
+        dc.Pop();
+        dc.Pop();
+        PaintAdorners(dc);
+    }
 
-        dc.Pop();
-        dc.Pop();
-        dc.Pop();
-
+    private void PaintAdorners(DrawingContext dc)
+    {
         // Opposing neutral edges remain visible on both light and dark image content.
         Rect shadowBounds = CropRectDip;
         shadowBounds.Inflate(2, 2);
@@ -598,8 +700,6 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         else DrawSelectionAdorner(dc);
         foreach (RectD region in PendingMosaicRegions) DrawMosaicDraft(dc, region);
         if (MosaicGestureRegion is { } gesture) DrawMosaicDraft(dc, gesture);
-        // The view, colour or document may have moved under the pointer: refresh its layer too.
-        RedrawPointerPreview();
     }
 
     private void DrawPointerPreview(DrawingContext dc)
@@ -614,7 +714,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
             // the edge stays (a highlighter's translucent head would otherwise be doubled).
             if (!_controller.IsDrawingStroke)
             {
-                ColorRgba ink = AnnotationRenderer.PenInk(_controller.StrokeColor, _controller.Tool == EditorTool.Highlighter);
+                ColorRgba ink = _controller.BrushInk;
                 dc.DrawEllipse(ink.ToBrush(), null, center, radius, radius);
             }
 

@@ -1409,13 +1409,15 @@ internal sealed partial class GalleryWindow : Window
         catch (CaptureGenerationConflictException ex)
         {
             _log.LogWarning(ex, "Re-edit rejected because capture {Id} changed", record.Id);
-            ShowStatus(UiText.Get("Text_884F73809F89"));
+            result.CommitFailure = UiText.Get("Text_884F73809F89");
+            ShowStatus(result.CommitFailure);
             return false;
         }
         catch (Exception ex)
         {
             _log.LogError(ex, "Re-edit commit failed for {Id}", record.Id);
-            ShowStatus(UiText.Get("Text_5F310F33AB12"));
+            result.CommitFailure = UiText.Get("Text_5F310F33AB12");
+            ShowStatus(result.CommitFailure);
             return false;
         }
     }

@@ -16,7 +16,6 @@ internal static class ImageExportRenderer
             return image;
         (int outputWidth, int outputHeight) = options.OutputSize(image.PixelWidth, image.PixelHeight);
         var visual = new DrawingVisual();
-        RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
         using (DrawingContext drawing = visual.RenderOpen())
         {
             Color background = options.Background switch
@@ -43,7 +42,10 @@ internal static class ImageExportRenderer
                 }
             }
             drawing.PushClip(new RectangleGeometry(bounds, radius, radius));
-            drawing.DrawImage(image, bounds);
+            var group = new DrawingGroup();
+            RenderOptions.SetBitmapScalingMode(group, BitmapScalingMode.HighQuality);
+            group.Children.Add(new ImageDrawing(image, bounds));
+            drawing.DrawDrawing(group);
             drawing.Pop();
         }
         var result = new RenderTargetBitmap(outputWidth, outputHeight, 96, 96, PixelFormats.Pbgra32);

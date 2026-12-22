@@ -59,7 +59,7 @@ internal static class AnnotationFlattener
             // pixelsPerDip = 1.0: at 96 DPI a DIP is a device pixel, and text is measured in
             // the image's own pixels, matching what the editor showed. Blur layers sample the
             // same unannotated base the editor previewed.
-            renderer.Render(dc, document, pixelsPerDip: 1.0, blurSource: baseBitmap);
+            renderer.Render(dc, document, pixelsPerDip: 1.0, blurSource: baseBitmap, highQualityImages: true);
             SourceWindowTitleRenderer.Draw(dc, sourceWindowTitle, width, height);
         }
 

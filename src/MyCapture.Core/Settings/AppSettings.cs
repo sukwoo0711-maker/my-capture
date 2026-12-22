@@ -382,7 +382,7 @@ public sealed class AnnotationDefaults
     public int MosaicBlockSize { get; set; } = 12;
 
     /// <summary>Alpha applied by the highlighter (0..255).</summary>
-    public byte HighlighterAlpha { get; set; } = 90;
+    public byte HighlighterAlpha { get; set; } = 110;
 
     /// <summary>
     /// Recently used colours, most recent first. Surfaced in the toolbar swatches.
