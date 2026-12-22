@@ -452,14 +452,15 @@ internal sealed partial class PinManager
     }
 
     /// <summary>Places the captured pixels back at their physical screen origin, at 100%.</summary>
+    /// <param name="pendingProvenance">The source while it is still being read; the pin takes it once read.</param>
     internal PinWindow PinImageAtRegion(BitmapSource image, CaptureProvenance provenance, RectD region, PinCaptureLink? link = null,
-        RegionHistoryEntry? source = null)
+        RegionHistoryEntry? source = null, Task<CaptureProvenance>? pendingProvenance = null)
     {
         MonitorInfo monitor = MonitorWindowPlacement.MonitorFor(
             ReadRestoreMonitorsForTest?.Invoke() ?? MonitorEnumerator.GetAll(), region)
             ?? ReadPlacementMonitorForTest?.Invoke() ?? MonitorEnumerator.GetFromCursor();
-        return OpenPin(PinContent.FromImage(image, provenance: provenance) with { CaptureLink = link }, activate: true,
-            screenOrigin: region, captureMonitor: monitor,
+        return OpenPin(PinContent.FromImage(image, provenance: provenance) with { CaptureLink = link, PendingProvenance = pendingProvenance },
+            activate: true, screenOrigin: region, captureMonitor: monitor,
             refreshTarget: source is not null && CaptureOriginalArea is not null && source.ScreenRegion == region
                 && region.Width == image.PixelWidth && region.Height == image.PixelHeight
                 ? new PinRefreshTarget(this, source) : null);

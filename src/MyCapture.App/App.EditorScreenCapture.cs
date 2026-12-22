@@ -37,9 +37,9 @@ public partial class App
                 _sourceBackfillTask = Task.WhenAll(_sourceBackfillTask,
                     BackfillLateSourceAsync(delivery.Pending, published: record is not null, lateSource));
             RecordManualCaptureRegion(selection);
-            bool copied = await CompleteCaptureCopyAsync(delivery, record, opensCaptureEditor: false);
+            CaptureCopyResult copied = await CompleteCaptureCopyAsync(delivery, record, opensCaptureEditor: false);
             // Counted like any still capture; this path never opens a pin.
-            bool delivered = record is not null && copied;
+            bool delivered = record is not null && copied != CaptureCopyResult.Failed;
             RecordStoreRatingCapture(delivered, practice: selection.PracticeTarget is not null, pinRequested: false);
             ResolveStoreRatingCapture(delivery.First, delivered);
             try { _tray?.SetCaptureCount(_queue?.Count ?? 0); }
@@ -47,7 +47,7 @@ public partial class App
             PublishPracticeCapture(selection, record?.Id);
             if (record is null) return;
 
-            _overlay?.CurrentEditor?.ShowCaptureBlocked(UiText.Get(copied ? "Capture.CopiedAndSaved" : "Capture.Saved"));
+            _overlay?.CurrentEditor?.ShowCaptureBlocked(copied.ReceiptText());
             if (_services is not null && !receiptTaken)
             {
                 _latestReceipt = record.Id;

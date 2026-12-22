@@ -453,10 +453,10 @@ internal sealed partial class AnnotationEditorControl : Grid
     /// saved to the library and, when it was, copied to the clipboard.
     /// </summary>
     /// <remarks>Called by the capture flow only after both results are known.</remarks>
-    internal void ShowCaptureReceipt(bool copiedToClipboard)
+    internal void ShowCaptureReceipt(CaptureCopyResult copied)
     {
         if (_completed || _commitInProgress) return;
-        SetStatus(UiText.Get(copiedToClipboard ? "Capture.CopiedAndSaved" : "Capture.Saved"));
+        SetStatus(copied.ReceiptText());
     }
 
     /// <summary>

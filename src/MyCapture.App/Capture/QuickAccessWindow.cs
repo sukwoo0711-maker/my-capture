@@ -85,6 +85,8 @@ internal sealed partial class QuickAccessWindow : Window
     // The automatic copy is still running: the status says 복사 중… until it reports.
     private bool _copyPending;
     private bool? _initialCopied;
+    // The automatic copy left something copied after the capture on the clipboard (ReportKeptCopy).
+    private bool _keptNewerCopy;
     internal IReadOnlyDictionary<string, Action> ShortcutActions => _actions;
     internal static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(6);
 
@@ -1026,8 +1028,9 @@ internal sealed partial class QuickAccessWindow : Window
         _captureActions = actions;
         SetCaptureActionsEnabled(true);
         if (!_copyPending && !IsHeldForFailure)
-            ShowStatus(UiText.Get(_initialCopied == true ? "QuickAccess.Copied" : "QuickAccess.InitialSaved"),
-                FeedbackKind.Confirmation, announce: false);
+            ShowStatus(UiText.Get(_keptNewerCopy ? "QuickAccess.CopyKept"
+                    : _initialCopied == true ? "QuickAccess.Copied" : "QuickAccess.InitialSaved"),
+                _keptNewerCopy ? FeedbackKind.Result : FeedbackKind.Confirmation, announce: false);
         KeepAtLeastTheHoldAfterResult();
     }
 
@@ -1044,7 +1047,26 @@ internal sealed partial class QuickAccessWindow : Window
         // A success also refills the countdown to at least the hold after a result (ShowStatus).
         if (copied) ShowActionResult("Copy", UiText.Get("QuickAccess.Copied"), FeedbackKind.Confirmation);
         else ShowActionResult("Copy", FailureText("Copy"), FeedbackKind.ActionRequired, captureResult: true);
-        if (copied && IsPending && !IsHeldForFailure)
+        if (copied) ShowSavingWhilePending();
+    }
+
+    /// <summary>
+    /// The automatic copy found something copied after the capture and left it on the clipboard. Nothing
+    /// failed: the line says what was kept, the card closes as usual, and C still copies this capture.
+    /// </summary>
+    internal void ReportKeptCopy()
+    {
+        if (_closed) return;
+        _copyPending = false;
+        _initialCopied = false;
+        _keptNewerCopy = true;
+        ShowActionResult("Copy", UiText.Get("QuickAccess.CopyKept"), FeedbackKind.Result);
+        ShowSavingWhilePending();
+    }
+
+    private void ShowSavingWhilePending()
+    {
+        if (IsPending && !IsHeldForFailure)
             ShowStatus(UiText.Get("QuickAccess.Saving"), FeedbackKind.Progress, announce: false);
     }
 

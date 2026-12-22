@@ -392,6 +392,14 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             await pin.Dispatcher.InvokeAsync(() =>
             {
                 if (pin._isClosed) return;
+                if (!ReferenceEquals(pin._content.PendingProvenance, pending))
+                {
+                    // The pin was captured again while its source was being read: the source belongs to the
+                    // picture it showed then, which Undo can still bring back.
+                    if (pin.PreviousCapture is { } previous && ReferenceEquals(previous.PendingProvenance, pending))
+                        pin.PreviousCapture = previous.WithProvenance(source);
+                    return;
+                }
                 bool changed = pin.Provenance != source;
                 pin._content = pin._content.WithProvenance(source);
                 if (!changed) return;

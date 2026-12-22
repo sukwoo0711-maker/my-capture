@@ -760,10 +760,10 @@ public sealed class CaptureCommitServiceTests
             settings.Export.CopyToClipboardOnQuickSave = false;
             BitmapSource untouchedSelection = Solid(57, 41);
 
-            bool copied = commit.CopyCapturedRegionAsync(untouchedSelection).GetAwaiter().GetResult();
+            CaptureCopyResult copied = commit.CopyCapturedRegionAsync(untouchedSelection).GetAwaiter().GetResult();
             bool closed = commit.CommitAsync(record, MakeResult(EditorCommitAction.Done)).GetAwaiter().GetResult();
 
-            Assert.True(copied);
+            Assert.Equal(CaptureCopyResult.Copied, copied);
             Assert.True(closed);
             Assert.Equal(2, copyCalls);
             Assert.Same(untouchedSelection, copiedBitmaps[0]);
@@ -791,9 +791,9 @@ public sealed class CaptureCommitServiceTests
             byte[] originalBefore = File.ReadAllBytes(Path.Combine(directory, CaptureFileNames.Original));
             byte[] renderedBefore = File.ReadAllBytes(Path.Combine(directory, CaptureFileNames.Rendered));
 
-            bool copied = commit.CopyCapturedRegionAsync(Solid(48, 32)).GetAwaiter().GetResult();
+            CaptureCopyResult copied = commit.CopyCapturedRegionAsync(Solid(48, 32)).GetAwaiter().GetResult();
 
-            Assert.False(copied);
+            Assert.Equal(CaptureCopyResult.Failed, copied);
             Assert.Same(record, queue.Find(record.Id));
             Assert.Equal(originalBefore, File.ReadAllBytes(Path.Combine(directory, CaptureFileNames.Original)));
             Assert.Equal(renderedBefore, File.ReadAllBytes(Path.Combine(directory, CaptureFileNames.Rendered)));
@@ -815,9 +815,9 @@ public sealed class CaptureCommitServiceTests
                 root,
                 (_, _) => Task.FromException<bool>(new ExternalException("clipboard unavailable")));
 
-            bool copied = commit.CopyCapturedRegionAsync(Solid(48, 32)).GetAwaiter().GetResult();
+            CaptureCopyResult copied = commit.CopyCapturedRegionAsync(Solid(48, 32)).GetAwaiter().GetResult();
 
-            Assert.False(copied);
+            Assert.Equal(CaptureCopyResult.Failed, copied);
             Assert.Same(record, queue.Find(record.Id));
             Assert.True(File.Exists(queue.GetFilePath(record, CaptureFileNames.Original)));
             Assert.True(File.Exists(queue.GetFilePath(record, CaptureFileNames.Rendered)));

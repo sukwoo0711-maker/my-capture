@@ -51,9 +51,9 @@ public sealed class CapturePngTests(ITestOutputHelper output)
         Assert.True(ScreenPngEncoder.Supports(image));
         var record = CapturePersistenceService.CreatePendingRecord(image, 1, "", "", sourcePageUrl: Url);
         var png = new CapturePng(image, Url);
-        Task<bool> copying = fixture.Commit.CopyCapturedRegionAsync(image, sourcePageUrl: Url, png: png);
+        Task<CaptureCopyResult> copying = fixture.Commit.CopyCapturedRegionAsync(image, sourcePageUrl: Url, png: png);
         Task<CaptureRecord> saving = fixture.Persistence.PersistPendingOriginalAsync(record, image, png: png);
-        Assert.True(copying.GetAwaiter().GetResult());
+        Assert.Equal(CaptureCopyResult.Copied, copying.GetAwaiter().GetResult());
         Assert.Same(record, saving.GetAwaiter().GetResult());
         byte[] encoded = png.Encode(image, Url);
         Assert.Same(encoded, png.Encode(image, Url));
@@ -191,10 +191,10 @@ public sealed class CapturePngTests(ITestOutputHelper output)
             return PngSourceUrlMetadata.WithSourceUrl(bytes, url);
         });
         long writes = RecordingClipboard.WriteCount;
-        Task<bool> copying = fixture.Commit.CopyCapturedRegionAsync(image, "Source", showTitle, Url,
+        Task<CaptureCopyResult> copying = fixture.Commit.CopyCapturedRegionAsync(image, "Source", showTitle, Url,
             png: png, copiedToClipboard: ClipboardCapture.From(pending).Publish);
         Task<CaptureRecord> saving = fixture.Persistence.PersistPendingOriginalAsync(pending, image, png: png);
-        Assert.True(copying.GetAwaiter().GetResult());
+        Assert.Equal(CaptureCopyResult.Copied, copying.GetAwaiter().GetResult());
         Assert.Same(pending, saving.GetAwaiter().GetResult());
         Assert.Equal(writes + 1, RecordingClipboard.WriteCount);
         Assert.Equal(ClipboardCapture.From(pending), ClipboardCapture.Current);
@@ -417,7 +417,7 @@ public sealed class CapturePngTests(ITestOutputHelper output)
             if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
             return ImageCodec.EncodePng(bitmap, url);
         });
-        Task<bool> copying = fixture.Commit.CopyCapturedRegionAsync(image, sourcePageUrl: Url, png: png);
+        Task<CaptureCopyResult> copying = fixture.Commit.CopyCapturedRegionAsync(image, sourcePageUrl: Url, png: png);
         var pending = CapturePersistenceService.CreatePendingRecord(image, 1, "", "", sourcePageUrl: Url);
         try
         {
@@ -425,7 +425,7 @@ public sealed class CapturePngTests(ITestOutputHelper output)
             ClipboardWriter.SetText("newer fixture data");
         }
         finally { release.Set(); }
-        Assert.False(copying.GetAwaiter().GetResult());
+        Assert.Equal(CaptureCopyResult.KeptNewer, copying.GetAwaiter().GetResult());
         Assert.Same(pending, fixture.Persistence.PersistPendingOriginalAsync(pending, image, png: png).GetAwaiter().GetResult());
         Assert.Equal("newer fixture data", RecordingClipboard.LastWrite!.Formats[DataFormats.UnicodeText]);
         Assert.Equal(ImageCodec.EncodePng(image, Url), fixture.Read(pending, CaptureFileNames.Original));
@@ -440,11 +440,11 @@ public sealed class CapturePngTests(ITestOutputHelper output)
         var png = new CapturePng(image, Url, encoder: (bitmap, url) =>
             ++calls == 1 ? throw new IOException("fixture encoder") : ImageCodec.EncodePng(bitmap, url));
         var pending = CapturePersistenceService.CreatePendingRecord(image, 1, "", "", sourcePageUrl: Url);
-        Assert.False(fixture.Commit.CopyCapturedRegionAsync(image, sourcePageUrl: Url, png: png).GetAwaiter().GetResult());
+        Assert.Equal(CaptureCopyResult.Failed, fixture.Commit.CopyCapturedRegionAsync(image, sourcePageUrl: Url, png: png).GetAwaiter().GetResult());
         fixture.Persistence.BeforeRecordMetadataCommit = _ => throw new IOException("fixture metadata");
-        Task<bool> copying = fixture.Commit.CopyCapturedRegionAsync(image, sourcePageUrl: Url, png: png);
+        Task<CaptureCopyResult> copying = fixture.Commit.CopyCapturedRegionAsync(image, sourcePageUrl: Url, png: png);
         Assert.Throws<IOException>(() => fixture.Persistence.PersistPendingOriginalAsync(pending, image, png: png).GetAwaiter().GetResult());
-        Assert.True(copying.GetAwaiter().GetResult());
+        Assert.Equal(CaptureCopyResult.Copied, copying.GetAwaiter().GetResult());
         Assert.Equal(2, calls);
         Assert.Equal(fixture.Read(pending, CaptureFileNames.Original),
             Assert.IsType<byte[]>(RecordingClipboard.LastWrite!.Formats["PNG"]));

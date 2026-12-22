@@ -13,6 +13,29 @@ using MyCapture.Platform.Imaging;
 
 namespace MyCapture.App.Editing;
 
+/// <summary>How the automatic copy of a capture ended.</summary>
+internal enum CaptureCopyResult
+{
+    /// <summary>The clipboard did not take the capture.</summary>
+    Failed,
+
+    Copied,
+
+    /// <summary>Something copied after the capture is on the clipboard and stays there. Nothing failed.</summary>
+    KeptNewer,
+}
+
+internal static class CaptureCopyResultText
+{
+    /// <summary>What a saved capture's receipt says of the clipboard; a copy that failed has its own notice.</summary>
+    internal static string ReceiptText(this CaptureCopyResult copied) => UiText.Get(copied switch
+    {
+        CaptureCopyResult.Copied => "Capture.CopiedAndSaved",
+        CaptureCopyResult.KeptNewer => "Capture.SavedCopyKept",
+        _ => "Capture.Saved",
+    });
+}
+
 /// <summary>
 /// Executes an editor commit: flatten, persist into the queue, and perform whatever
 /// clipboard/export the chosen <see cref="EditorCommitAction"/> requires.
@@ -111,6 +134,10 @@ internal sealed class CaptureCommitService
 
     internal bool IsRecordBeingWritten(Guid recordId) => _persistence.IsWriteInProgress(recordId);
 
+    internal bool IsRecordSaving(Guid recordId) => _persistence.IsSaving(recordId);
+
+    internal bool IsRecordInEditor(Guid recordId) => _persistence.HasEditSession(recordId);
+
     internal CaptureEditSession BeginEditSession(CaptureRecord record) =>
         new(record, _persistence.AcquireEditLease(record.Id));
 
@@ -120,7 +147,7 @@ internal sealed class CaptureCommitService
     /// persistence in every after-capture mode, independently of quick-save preferences
     /// and later editor actions.
     /// </summary>
-    internal async Task<bool> CopyCapturedRegionAsync(BitmapSource capturedBitmap, string? sourceWindowTitle = null,
+    internal async Task<CaptureCopyResult> CopyCapturedRegionAsync(BitmapSource capturedBitmap, string? sourceWindowTitle = null,
         bool? showSourceWindowTitle = null, string? sourcePageUrl = null, CaptureProvenance? provenance = null,
         Task<CaptureProvenance>? pendingProvenance = null, CapturePng? png = null, Action<uint>? copiedToClipboard = null)
     {
@@ -129,15 +156,22 @@ internal sealed class CaptureCommitService
         try
         {
             Task<BitmapSource> rendering = RenderCapturedImageAsync(capturedBitmap, sourceWindowTitle, showSourceWindowTitle, png);
+            bool keptNewer = false;
             bool copied = _copyOverride is null
-                ? await ClipboardImageService.CopyCaptureAsync(rendering, sourcePageUrl, provenance, pendingProvenance, png, copiedToClipboard)
+                ? await ClipboardImageService.CopyCaptureAsync(rendering, sourcePageUrl, provenance, pendingProvenance, png, copiedToClipboard,
+                    keptNewer: () => keptNewer = true)
                 : await _copyOverride(await rendering, sourcePageUrl);
+            if (keptNewer)
+            {
+                _log.LogInformation("Automatic captured-region copy left a newer copy on the clipboard");
+                return CaptureCopyResult.KeptNewer;
+            }
             if (!copied)
             {
                 _log.LogWarning("Automatic captured-region clipboard copy failed");
             }
 
-            return copied;
+            return copied ? CaptureCopyResult.Copied : CaptureCopyResult.Failed;
         }
         catch (Exception ex) when (ex is IOException
                                    or COMException
@@ -149,7 +183,7 @@ internal sealed class CaptureCommitService
             // Persistence and clipboard integration are deliberately separate at the caller.
             // A clipboard fault must never turn a successful capture into a failed or missing one.
             _log.LogWarning(ex, "Automatic captured-region clipboard copy threw");
-            return false;
+            return CaptureCopyResult.Failed;
         }
     }
 

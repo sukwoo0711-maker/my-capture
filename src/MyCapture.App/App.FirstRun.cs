@@ -3,6 +3,7 @@ using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using MyCapture.App.Capture;
+using MyCapture.App.Editing;
 using MyCapture.App.Settings;
 using MyCapture.App.Themes;
 using MyCapture.Core.Settings;
@@ -431,13 +432,13 @@ public partial class App
         catch (Exception ex) { _log?.LogWarning(ex, "Could not save first-use tip state"); }
     }
 
-    private void ShowCaptureToast(Core.Queue.CaptureRecord record, bool copied)
+    private void ShowCaptureToast(Core.Queue.CaptureRecord record, CaptureCopyResult copied)
     {
         if (_settings is null || _shellPresenter is null || _hotkeys?.Failures.Count > 0) return;
         bool first = !_settings.General.FirstCaptureTipShown;
         if (!first && _settings.General.AfterCapture != AfterCaptureAction.ClipboardOnly) return;
         bool shown = _shellPresenter.ShowCaptureReceipt(CaptureSelectionProvenance.ReceiptText(
-                UiText.Get(copied ? "Capture.CopiedAndSaved" : "Capture.Saved"), Core.Capture.CaptureProvenance.FromRecord(record)),
+                copied.ReceiptText(), Core.Capture.CaptureProvenance.FromRecord(record)),
             () => EnsureGalleryWindow()?.OpenCapture(record.Id, edit: false),
             first ? UiText.Get("Onboard_FirstCaptureToastTip") : null,
             first ? async () => await PinCaptureFromTipAsync(record) : null, answersCommand: true);

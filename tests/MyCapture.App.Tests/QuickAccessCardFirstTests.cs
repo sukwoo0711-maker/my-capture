@@ -15,6 +15,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Capture;
 using MyCapture.App.Diagnostics;
 using MyCapture.App.Editing;
+using MyCapture.App.Pinning;
 using MyCapture.App.Store;
 using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
@@ -599,7 +600,7 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
             card.ShortcutActions["Close"]();
             copy.SetResult(false);
             shell.Wait(handler);
-            Assert.Equal((UiText.Get("Text_422F61DDCB7C"), UiText.Get("Text_9E0860CEAEC2")), Assert.Single(shell.Notices));
+            Assert.Equal((UiText.Get("Text_422F61DDCB7C"), UiText.Get("Capture.CopyFailedLibrary")), Assert.Single(shell.Notices));
         }
 
         // Neither saved nor copied: the card shows the save failure, the notification the copy's retry in the editor.
@@ -1103,7 +1104,17 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
 
         internal void SetPersistence(CapturePersistenceService? persistence) => Set("_persistence", persistence);
 
+        /// <summary>The app whose handlers this shell runs.</summary>
+        internal App App => _app;
+
+        /// <summary>The pins a capture taken with F3 opens in.</summary>
+        internal void UsePins(PinManager pins) => Set("_pins", pins);
+
         internal void UseReceiptPresenter(ThemedShellPresenter presenter) => Set("_shellPresenter", presenter);
+
+        /// <summary>Copies through the clipboard service, whose writes the test process records, instead of <see cref="CopyResult"/>.</summary>
+        internal void UseClipboard() => Set("_commit", new CaptureCommitService(Persistence, () => Settings, () => Paths,
+            NullLogger<CaptureCommitService>.Instance));
 
         /// <summary>
         /// The real coordinator around the handler, as App.InitializeShell wires it; the recovery editor never opens here.
@@ -1211,8 +1222,8 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
             if (Directory.Exists(_root)) TestRecycleBin.DeleteDirectory(_root, recursive: true);
         }
 
-        private object? Get(string name) => typeof(App).GetField(name, Flags)!.GetValue(_app);
+        internal object? Get(string name) => typeof(App).GetField(name, Flags)!.GetValue(_app);
 
-        private void Set(string name, object? value) => typeof(App).GetField(name, Flags)!.SetValue(_app, value);
+        internal void Set(string name, object? value) => typeof(App).GetField(name, Flags)!.SetValue(_app, value);
     }
 }

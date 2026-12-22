@@ -140,8 +140,8 @@ public sealed class PreservedCaptureDeliveryTests : KoreanCaptionTest
 
     [Theory]
     [InlineData(AfterCaptureAction.Editor, true, "Text_9E0860CEAEC2")]
-    [InlineData(AfterCaptureAction.QuickAccess, true, "Text_9E0860CEAEC2")]
-    [InlineData(AfterCaptureAction.ClipboardOnly, true, "Text_9E0860CEAEC2")]
+    [InlineData(AfterCaptureAction.QuickAccess, true, "Capture.CopyFailedLibrary")]
+    [InlineData(AfterCaptureAction.ClipboardOnly, true, "Capture.CopyFailedLibrary")]
     [InlineData(AfterCaptureAction.Editor, false, "Text_4048C8E18C61")]
     [InlineData(AfterCaptureAction.QuickAccess, false, "Text_4048C8E18C61")]
     [InlineData(AfterCaptureAction.ClipboardOnly, false, "Text_4048C8E18C61")]

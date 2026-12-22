@@ -3411,6 +3411,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="QuickAccess.CopyingText" xml:space="preserve"><value>텍스트 인식 중…</value></data>
   <data name="QuickAccess.TextCopied" xml:space="preserve"><value>텍스트 복사됨</value></data>
   <data name="QuickAccess.CopyFailed" xml:space="preserve"><value>복사하지 못했습니다 · {0}로 다시 시도</value></data>
+  <data name="QuickAccess.CopyKept" xml:space="preserve"><value>새로 복사한 내용을 유지했습니다</value></data>
   <data name="QuickAccess.EditFailed" xml:space="preserve"><value>편집기를 열지 못했습니다 · {0}로 다시 시도</value></data>
   <data name="QuickAccess.PinFailed" xml:space="preserve"><value>핀으로 띄우지 못했습니다 · {0}로 다시 시도</value></data>
   <data name="QuickAccess.SaveFailed" xml:space="preserve"><value>저장하지 못했습니다 · {0}로 다시 시도</value></data>
@@ -3632,10 +3633,12 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Capture.AfterClipboard" xml:space="preserve"><value>클립보드에만 복사</value></data>
   <data name="Capture.CopiedAndSaved" xml:space="preserve"><value>클립보드에 복사됨 · 라이브러리에 저장됨</value></data>
   <data name="Capture.Saved" xml:space="preserve"><value>라이브러리에 저장됨</value></data>
+  <data name="Capture.SavedCopyKept" xml:space="preserve"><value>라이브러리에 저장됨 · 새로 복사한 내용 유지</value></data>
   <data name="SavedLocation.Title" xml:space="preserve"><value>라이브러리에 저장됨</value></data>
   <data name="SavedLocation.Hotkey" xml:space="preserve"><value>{0} 키로 라이브러리를 엽니다.</value></data>
   <data name="SavedLocation.NotificationArea" xml:space="preserve"><value>알림 영역의 MyCapture 아이콘에서 라이브러리를 엽니다.</value></data>
   <data name="Capture.CopyFailedRecapture" xml:space="preserve"><value>캡처를 복사하지 못했습니다. 다시 캡처하십시오.</value></data>
+  <data name="Capture.CopyFailedLibrary" xml:space="preserve"><value>캡처는 라이브러리에 저장했지만 클립보드에 복사하지 못했습니다. 라이브러리에서 다시 복사하십시오.</value></data>
   <data name="Shortcuts.ShowHints" xml:space="preserve"><value>버튼에 단축키 표시</value></data>
   <data name="Crop.Ratio" xml:space="preserve"><value>비율</value></data>
   <data name="Crop.Free" xml:space="preserve"><value>자유</value></data>

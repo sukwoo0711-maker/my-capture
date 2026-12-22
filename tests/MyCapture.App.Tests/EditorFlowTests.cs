@@ -567,10 +567,12 @@ public sealed class EditorFlowTests
         using var language = UiText.UseLanguage("ko-KR");
         using EditorWindowHost host = EditorWindowHost.Create();
         Assert.Equal(string.Empty, host.Editor.StatusText);
-        host.Editor.ShowCaptureReceipt(copiedToClipboard: true);
+        host.Editor.ShowCaptureReceipt(CaptureCopyResult.Copied);
         Assert.Equal("클립보드에 복사됨 · 라이브러리에 저장됨", host.Editor.StatusText);
-        host.Editor.ShowCaptureReceipt(copiedToClipboard: false);
+        host.Editor.ShowCaptureReceipt(CaptureCopyResult.Failed);
         Assert.Equal("라이브러리에 저장됨", host.Editor.StatusText);
+        host.Editor.ShowCaptureReceipt(CaptureCopyResult.KeptNewer);
+        Assert.Equal("라이브러리에 저장됨 · 새로 복사한 내용 유지", host.Editor.StatusText);
     });
 
     [Fact]
