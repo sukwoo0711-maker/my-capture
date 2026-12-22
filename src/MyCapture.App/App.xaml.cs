@@ -506,6 +506,7 @@ public partial class App : Application
         _tray.ScrollingCaptureRequested += (_, _) => HandleScrollingCapture();
         _tray.RecordRegionRequested += (_, _) => HandleRecordRegion();
         _tray.GalleryRequested += (_, _) => HandleGalleryRequested();
+        _tray.PointerSettled += (_, _) => RequestLibraryPrewarm();
         _tray.SettingsRequested += (_, _) => HandleSettingsRequested();
         _tray.ExitRequested += async (_, _) => await RequestSafeShutdownAsync();
         InitializeTextCapture();

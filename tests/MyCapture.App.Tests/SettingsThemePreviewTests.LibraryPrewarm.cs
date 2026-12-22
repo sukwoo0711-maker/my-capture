@@ -99,8 +99,8 @@ public sealed partial class SettingsThemePreviewTests
         });
 
     [Fact]
-    public Task LibraryPrewarm_WaitsForTheEditorAndForWorkAndIsAskedAgainWhenTheAppFallsIdle() =>
-        RunIsolated(nameof(LibraryPrewarm_WaitsForTheEditorAndForWorkAndIsAskedAgainWhenTheAppFallsIdle), () =>
+    public Task LibraryPrewarm_IsDroppedWhileTheAppWorksAndRunsOnTheNextVisitOfThePointer() =>
+        RunIsolated(nameof(LibraryPrewarm_IsDroppedWhileTheAppWorksAndRunsOnTheNextVisitOfThePointer), () =>
         {
             Application application = CreateLibraryMotionApplication();
             using var scope = UiText.UseLanguage("ko-KR");
@@ -112,34 +112,27 @@ public sealed partial class SettingsThemePreviewTests
             void Set(string field, object value) => typeof(App).GetField(field, Instance)!.SetValue(app, value);
             void Call(string method, params object?[] arguments) => typeof(App).GetMethod(method, Instance)!.Invoke(app, arguments);
             typeof(DispatcherObject).GetField("_dispatcher", Instance)!.SetValue(app, Dispatcher.CurrentDispatcher);
-            Set("_capturePersistenceTask", Task.CompletedTask);
             Set("_sourceBackfillTask", Task.CompletedTask);
             Set("_galleryWindow", f.Window);
             var memory = new IdleMemoryReclamation();
             Set("_idleMemory", memory);
             try
             {
-                // The image editor goes first.
+                // Work in progress drops the visit without a timer that would ask again.
+                Set("_capturePersistenceTask", new TaskCompletionSource().Task);
                 Call("RequestLibraryPrewarm");
+                PumpIdle();
+                Set("_capturePersistenceTask", Task.CompletedTask);
                 PumpIdle();
                 Assert.Equal(0, rows.ActualWidth);
 
-                // Work in progress drops the request without a timer that would ask again.
-                Set("_editorPrewarmEnded", true);
-                Set("_indexingRunning", true);
-                Call("RequestLibraryPrewarm");
+                // The memory a quiet moment gives back does not prepare a window nobody asked for.
+                Call("ReclaimIdleMemory", null, EventArgs.Empty);
                 PumpIdle();
                 Assert.Equal(0, rows.ActualWidth);
 
-                // The end of that work reaches the idle collection, which asks again. A mouse button held on
-                // the real desktop counts as work too, so ask until it is free.
-                Set("_indexingRunning", false);
-                DateTime deadline = DateTime.UtcNow.AddSeconds(20);
-                while (rows.ActualWidth == 0 && DateTime.UtcNow < deadline)
-                {
-                    Call("ReclaimIdleMemory", null, EventArgs.Empty);
-                    PumpIdle();
-                }
+                Call("RequestLibraryPrewarm");
+                PumpIdle();
                 Assert.True(rows.ActualWidth > 0);
                 Assert.False(f.Window.IsVisible);
 

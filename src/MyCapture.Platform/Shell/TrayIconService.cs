@@ -72,6 +72,8 @@ public sealed class TrayIconService : IDisposable
     private bool _usesVersion4;
     private bool _scrollingCaptureActive;
     private bool _hotkeysPaused;
+    private long _pointerCame, _pointerSeen = long.MinValue / 2;
+    private bool _pointerSettled;
     private volatile bool _disposed;
 
     public TrayIconService(
@@ -97,9 +99,17 @@ public sealed class TrayIconService : IDisposable
     public event EventHandler? RecordRegionRequested;
     public event EventHandler? CaptureTextRequested;
 
+    /// <summary>
+    /// The pointer stays on the icon or its button goes down, which comes before a click on it. Raised once
+    /// per visit; a pointer that only crosses the icon on its way elsewhere is gone sooner.
+    /// </summary>
+    public event EventHandler? PointerSettled;
+
     public TrayIconState State => _state;
 
     public int CaptureCount => _captureCount;
+
+    internal const int PointerSettledMs = 60, PointerLeftMs = 500;
 
     /// <summary>True once <see cref="Initialize"/> has run; updates before that throw.</summary>
     public bool IsInitialized => _initialized;
@@ -426,7 +436,26 @@ public sealed class TrayIconService : IDisposable
                 NativeMethods.POINT? anchor = _usesVersion4 ? PointFromPackedValue(e.WParam) : null;
                 QueueShellAction(() => ShowContextMenu(anchor), IsKeyboardActivation(notification, e.WParam));
                 break;
+
+            case NativeMethods.WM_MOUSEMOVE:
+            case NativeMethods.WM_LBUTTONDOWN:
+                NotePointer(Environment.TickCount64, pressed: notification == NativeMethods.WM_LBUTTONDOWN);
+                break;
         }
+    }
+
+    /// <summary>The taskbar repeats its message for as long as the pointer moves on the icon and says nothing when it leaves.</summary>
+    internal void NotePointer(long now, bool pressed = false)
+    {
+        if (now - _pointerSeen > PointerLeftMs)
+        {
+            _pointerCame = now;
+            _pointerSettled = false;
+        }
+        _pointerSeen = now;
+        if (_pointerSettled || !pressed && now - _pointerCame < PointerSettledMs) return;
+        _pointerSettled = true;
+        QueueShellAction(() => PointerSettled?.Invoke(this, EventArgs.Empty));
     }
 
     internal static bool IsKeyboardActivation(int notification, nint packedPoint) =>

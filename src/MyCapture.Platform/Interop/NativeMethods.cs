@@ -365,6 +365,8 @@ internal static partial class NativeMethods
     internal const uint NOTIFYICON_VERSION_4 = 4;
     internal const int NOTIFYICON_CALLBACK_MESSAGE = WM_APP + 42;
 
+    internal const int WM_MOUSEMOVE = 0x0200;
+    internal const int WM_LBUTTONDOWN = 0x0201;
     internal const int WM_LBUTTONUP = 0x0202;
     internal const int WM_LBUTTONDBLCLK = 0x0203;
 

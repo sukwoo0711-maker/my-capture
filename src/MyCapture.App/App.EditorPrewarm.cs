@@ -12,7 +12,6 @@ public partial class App
     private EditorPrewarmGalleryGate? _editorPrewarmGallery;
     private DispatcherTimer? _editorPrewarmRetry;
     private bool _imageEditorOpened;
-    private bool _editorPrewarmEnded;
 
     private void StartEditorPrewarm()
     {
@@ -43,15 +42,9 @@ public partial class App
             if (await AnnotationEditorPrewarm.RunAtIdleAsync(() =>
                 EditorPrewarmStopped() || EditorPrewarmBusy() || _editorPrewarmGallery?.IsVisible == true))
                 timing?.Complete();
-            else
-            {
-                _editorPrewarm?.Interrupted();
-                return;
-            }
+            else _editorPrewarm?.Interrupted();
         }
         catch (Exception ex) { _log?.LogDebug(ex, "Image editor prewarm failed"); }
-        _editorPrewarmEnded = true;
-        RequestLibraryPrewarm();
     }
 
     private void RequestEditorPrewarm()

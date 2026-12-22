@@ -4,8 +4,8 @@ using System.Windows.Threading;
 namespace MyCapture.App.Gallery;
 
 /// <summary>
-/// Prepares the library window while the resident app is idle after launch, so the first open only has to show
-/// it. This is the window the user gets: closing it hides it, so it is built once either way.
+/// Prepares the library window just before it is likely to be asked for, so the first open only has to show it.
+/// This is the window the user gets: closing it hides it, so it is built once either way.
 /// </summary>
 internal static class GalleryPrewarm
 {

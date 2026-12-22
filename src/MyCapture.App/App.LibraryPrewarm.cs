@@ -10,34 +10,32 @@ public partial class App
     private EditorPrewarmScheduler? _libraryPrewarm;
 
     /// <summary>
-    /// Prepares the library window once the image editor's turn is over. Building it holds this thread for a
-    /// moment, so it waits, like a memory collection, until nothing of the app is in use. A request that meets
-    /// work is dropped: every flow that ends asks again (see <see cref="ReclaimIdleMemory"/>), so nothing polls.
+    /// Prepares the library window when the pointer settles on the tray icon, a moment before the click that
+    /// opens it. Prepared with the app, it made every capture carry its memory whether it was ever opened or
+    /// not. A visit that meets work is dropped: the next one asks again, so nothing polls.
     /// </summary>
     private void RequestLibraryPrewarm()
     {
-        if (!_editorPrewarmEnded && !EditorPrewarmStopped()) return;
         _libraryPrewarm ??= new EditorPrewarmScheduler(
             action => Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, action),
-            () => !CanReclaimIdleMemory(),
+            EditorPrewarmBusy,
             LibraryPrewarmStopped,
             static () => { },
             () => _ = WarmLibraryAtIdleAsync());
         _libraryPrewarm.Request();
     }
 
-    // The gate exists once the library has been on screen. The first-page probe measures an unprepared open.
+    // The gate exists once the library has been on screen.
     private bool LibraryPrewarmStopped() =>
-        _editorPrewarmGallery is not null || _shutdownRequested || Dispatcher.HasShutdownStarted
-        || s_residentProbe is { } probe && (probe.LibraryFirstPage || probe.Has("no-library-prewarm"));
+        _editorPrewarmGallery is not null || _shutdownRequested || Dispatcher.HasShutdownStarted;
 
     private async Task WarmLibraryAtIdleAsync()
     {
         try
         {
-            // What the preparation left behind goes at the next quiet moment, not in the first capture: the
-            // picture taken there has WPF ask for a collection that would carry all of it.
-            if (await GalleryPrewarm.RunAtIdleAsync(EnsureGalleryWindow, () => LibraryPrewarmStopped() || !CanReclaimIdleMemory()))
+            // The pointer may leave again. What the preparation left behind then goes at the next quiet moment,
+            // not in the next capture.
+            if (await GalleryPrewarm.RunAtIdleAsync(EnsureGalleryWindow, () => LibraryPrewarmStopped() || EditorPrewarmBusy()))
                 ScheduleIdleMemoryReclamation();
             else _libraryPrewarm?.Interrupted();
         }
