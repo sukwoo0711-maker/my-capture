@@ -19,6 +19,7 @@ public sealed record OcrTable(
 {
     public static OcrTable Empty { get; } = new([], [], false);
     public bool HasStructure => Columns.Count > 1 && Rows.Count > 1;
+    internal bool HasDataColumns => HasStructure && Columns.Any(column => column.IsNumeric);
     public OcrRect Bounds => Rows.SelectMany(row => row.Cells)
         .Where(cell => cell.Text.Length > 0).Select(cell => cell.Bounds)
         .Aggregate(default(OcrRect), OcrRect.Union);
@@ -35,6 +36,9 @@ public sealed record OcrParagraph(IReadOnlyList<string> Lines, OcrRect Bounds)
 public sealed record OcrExtraction(OcrTable Table, OcrCode Code,
     IReadOnlyList<OcrParagraph> Paragraphs, bool HasGeometry)
 {
+    internal OcrExtractionMode InitialMode => Table.HasDataColumns ? OcrExtractionMode.Table
+        : Code.Language is not null ? OcrExtractionMode.Code : OcrExtractionMode.Text;
+
     public string Text(bool joinLines) => string.Join("\n\n", Paragraphs.Select(paragraph =>
         string.Join(joinLines && !paragraph.SourceLines.Any(line => line.IsCodePayload) ? " " : "\n", paragraph.Lines)));
 }
@@ -42,6 +46,13 @@ public sealed record OcrExtraction(OcrTable Table, OcrCode Code,
 /// <summary>Reconstructs in reading axes; returned geometry always uses original image pixels.</summary>
 public static class OcrExtractionAnalyzer
 {
+    internal static string TextForCopy(OcrResult result)
+    {
+        if (result.Lines.Count == 0 || result.Lines.Any(line => line.IsCodePayload)) return result.Text;
+        var extraction = Analyze(result, preferNeuralTable: true);
+        return extraction.InitialMode == OcrExtractionMode.Code ? extraction.Code.Text : result.Text;
+    }
+
     public static OcrExtraction Analyze(OcrResult result, OcrRect? selection = null, bool preferNeuralTable = false)
     {
         ArgumentNullException.ThrowIfNull(result);
@@ -87,7 +98,7 @@ public static class OcrExtractionAnalyzer
         double origin = referenceRows.Count == 0 ? 0 : referenceRows.Min(row => row.Bounds.X);
         OcrTable returnedTable = preferNeuralTable ? NeuralTable(result, table, selection, orientation) : table;
         return ToOriginal(new(returnedTable, OcrCodeReconstructor.Build(codeRows, origin, referenceRows),
-            OcrTextReconstructor.Build(rows), true), orientation);
+            OcrTextReconstructor.Build(rows, table.HasDataColumns), true), orientation);
     }
 
     private static OcrExtraction AnalyzeWithPayloads(OcrResult result, OcrRect? selection, bool preferNeuralTable)
@@ -124,8 +135,7 @@ public static class OcrExtractionAnalyzer
     private static OcrTable NeuralTable(OcrResult result, OcrTable mergedTable, OcrRect? selection,
         OcrReadingOrientation orientation)
     {
-        if (result.NeuralLines.Count == 0 || !mergedTable.HasStructure
-            || !mergedTable.Columns.Any(column => column.IsNumeric))
+        if (result.NeuralLines.Count == 0 || !mergedTable.HasDataColumns)
             return mergedTable;
 
         // Across 104 synthetic tables, median detector/glyph line height was 1.81
@@ -172,7 +182,7 @@ public static class OcrExtractionAnalyzer
             }
         }
         OcrTable neuralTable = OcrTableReconstructor.Build(OcrLayoutRow.Build(readingWords), 1 / NeuralLineHeightRatio);
-        if (!neuralTable.HasStructure || !neuralTable.Columns.Any(column => column.IsNumeric))
+        if (!neuralTable.HasDataColumns)
             return mergedTable;
 
         if (neuralTable.Rows.Count != mergedTable.Rows.Count

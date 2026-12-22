@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using MyCapture.Core.Settings;
+using MyCapture.Ocr;
 
 namespace MyCapture.App.Ocr;
 
@@ -14,8 +15,8 @@ internal sealed partial class OcrResultWindow
     private bool _qualityOperation;
     private bool _recognitionOperation;
     private bool _accuracyReleased;
-    private bool? _modelReady;
-    private Task<bool>? _modelReadiness;
+    private OcrModelState? _modelState;
+    private Task<OcrModelState>? _modelReadiness;
     private long _accuracyRefreshVersion;
     private string _generatedText = string.Empty;
     private StackPanel _accuracyHeading = null!;
@@ -37,6 +38,9 @@ internal sealed partial class OcrResultWindow
     internal OcrQuality? ResultQuality { get; private set; }
     internal TextBox ResultTextBox => _textBox;
     internal bool HasEditedText => _tableEdits.Count > 0 || _textEdits.Count > 0;
+    private bool _confirming;
+    private bool _discarding;
+    private Action? _queuedPresentation;
     internal Func<bool> ConfirmReplaceEditedText { get; set; } = null!;
 
     private void InitializeAccuracyPresentation(StackPanel heading, WrapPanel commands)
@@ -45,6 +49,13 @@ internal sealed partial class OcrResultWindow
         _accuracyCommands = commands;
         ConfirmReplaceEditedText = () =>
         {
+            if (_discarding)
+            {
+                var dialog = new ThemedDialog(UiText.Get("Ocr_DiscardChanges"), Title,
+                    MessageBoxButton.OKCancel, MessageBoxResult.Cancel, okLabel: UiText.Get("Ocr_Discard"),
+                    destructive: true, cancelLabel: UiText.Get("Ocr_KeepEditing"));
+                return ThemedDialog.Present(this, dialog, MessageBoxImage.Question) == MessageBoxResult.OK;
+            }
             // Keep the operating-system dialog under either contrast palette.
             MessageBoxResult result = TryFindResource("ControlLanguage.Enabled") is false
                 ? MessageBox.Show(this, UiText.Get("Ocr_ReplaceEditedText"), Title,
@@ -137,17 +148,43 @@ internal sealed partial class OcrResultWindow
     internal void ConfigureAccuracy(OcrAccuracyOptions options, Func<OcrQuality, Task> changeQuality, Action cancel)
     {
         _accuracy = options;
-        _modelReady = null;
+        _modelState = null;
         _modelReadiness = null;
         _changeQuality = changeQuality;
         _cancelAccuracy = cancel;
         RefreshAccuracy();
     }
 
-    internal bool ConfirmReplacement()
+    internal void PresentAfterConfirmation(Action present)
     {
+        // A modal dialog pumps the dispatcher. Only the newest incoming capture
+        // may replace this one, and only after the user agrees to discard edits.
+        if (_confirming) _queuedPresentation = present;
+        else if (ConfirmReplacement(discard: true)) present();
+    }
+
+    internal bool ConfirmReplacement(bool discard = false)
+    {
+        if (_confirming) return false;
         CommitTableEdit();
-        return !HasEditedText || ConfirmReplaceEditedText();
+        if (!HasEditedText || (discard && (_tableEdits.Count == 0 || _delivered.Contains(OcrExtractionMode.Table))
+            && _textEdits.Keys.All(_delivered.Contains))) return true;
+        _confirming = true;
+        _discarding = discard;
+        long revision = EditRevision;
+        bool accepted;
+        Action? queued;
+        try { accepted = ConfirmReplaceEditedText(); }
+        finally
+        {
+            _confirming = _discarding = false;
+            queued = _queuedPresentation;
+            _queuedPresentation = null;
+        }
+        if (!accepted || revision != EditRevision || _allowClose) return false;
+        if (queued is null) return true;
+        queued();
+        return false;
     }
 
     internal void SetResultQuality(OcrQuality? quality)
@@ -177,27 +214,27 @@ internal sealed partial class OcrResultWindow
             AccuracyModelCheckTask = Task.CompletedTask;
             return;
         }
-        // IsReady can verify model hashes or wait on the store's verification lock.
+        // State can verify model hashes or wait on the store's verification lock.
         // Only the worker reads it; rendering uses the last completed answer.
-        Task<bool> check = _modelReadiness is { IsCompleted: false } pending ? pending
+        Task<OcrModelState> check = _modelReadiness is { IsCompleted: false } pending ? pending
             : _modelReadiness = Task.Run(() =>
             {
-                try { return accuracy.Model.IsReady; }
-                catch (Exception) { return false; }
+                try { return accuracy.Model.State; }
+                catch (Exception) { return OcrModelState.Missing; }
             });
         AccuracyModelCheckTask = ApplyModelReadinessAsync(accuracy, check, version);
     }
 
-    private async Task ApplyModelReadinessAsync(OcrAccuracyOptions accuracy, Task<bool> check, long version)
+    private async Task ApplyModelReadinessAsync(OcrAccuracyOptions accuracy, Task<OcrModelState> check, long version)
     {
-        bool ready = await check.ConfigureAwait(false);
+        OcrModelState state = await check.ConfigureAwait(false);
         if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
         try
         {
             await Dispatcher.InvokeAsync(() =>
             {
                 if (!ReferenceEquals(_accuracy, accuracy) || !ReferenceEquals(_modelReadiness, check)) return;
-                _modelReady = ready;
+                _modelState = state;
                 if (version == _accuracyRefreshVersion) UpdateAccuracyControls();
             });
         }
@@ -220,20 +257,29 @@ internal sealed partial class OcrResultWindow
         AccuracyDismiss.IsEnabled = !_recognitionOperation;
         AccuracyProgress.Visibility = Visibility.Collapsed;
         AccuracyCancel.Visibility = Visibility.Collapsed;
+        if (ResultQuality == OcrQuality.Accurate && _modelState == OcrModelState.BundledDetector)
+        {
+            AccuracySuggestion.Visibility = Visibility.Visible;
+            AccuracyAction.Visibility = AccuracyDismiss.Visibility = Visibility.Collapsed;
+            KoreanWordWrap.Show(AccuracySuggestionText, UiText.Get("Ocr_BundledDetector"));
+            return;
+        }
         AccuracyAction.Visibility = Visibility.Visible;
         AccuracyDismiss.Visibility = Visibility.Visible;
-        bool show = _accuracy is not null && _accuracy.Model.IsSupported && _modelReady.HasValue
+        bool show = _accuracy is not null && _accuracy.Model.IsSupported && _modelState.HasValue
             && ResultQuality != OcrQuality.Accurate
             && !_accuracy.ReadSettings().AccuracySuggestionDismissed;
         AccuracySuggestion.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show) return;
         OcrAccuracyOptions accuracy = _accuracy!;
-        bool ready = _modelReady == true;
+        bool ready = _modelState == OcrModelState.Complete;
+        long bytes = _modelState == OcrModelState.BundledDetector
+            ? OcrModelCatalog.Detection.ExpectedBytes!.Value : accuracy.Model.DownloadBytes;
         string key = ready ? "Ocr_AccurateAgain" : "Ocr_DownloadAccurateAgain";
         AccuracyAction.Content = UiText.Get(key);
         AutomationProperties.SetName(AccuracyAction, UiText.Get(key));
         KoreanWordWrap.Show(AccuracySuggestionText, UiText.Get("Ocr_AccuracySuggestion") + (ready ? string.Empty : " " +
-            UiText.Format("Ocr_AccuracyDownloadSize", Math.Ceiling(accuracy.Model.DownloadBytes / 1_000_000d)) +
+            UiText.Format("Ocr_AccuracyDownloadSize", Math.Ceiling(bytes / 1_000_000d)) +
             (accuracy.Model.IsMetered ? " " + UiText.Get("Ocr_AccuracyMetered") : string.Empty)));
     }
 

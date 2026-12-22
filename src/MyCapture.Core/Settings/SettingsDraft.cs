@@ -812,6 +812,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _ocrQuality = OcrQualityNames.ToSetting(s.Ocr.Quality);
         _cacheResults = s.Ocr.CacheResults;
         _preservedAccuracySuggestionDismissed = s.Ocr.AccuracySuggestionDismissed;
+        _tableCopyFormat = s.Ocr.TableCopyFormat;
 
         _lastAnnotationTool = s.Annotation.LastTool;
         _annotationStrokeStyle = s.Annotation.StrokeStyle;
@@ -1058,6 +1059,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
                 UpscaleFactor = OcrQualityProfile.UpscaleFactor(OcrQualityNames.Parse(_ocrQuality)),
                 CacheResults = _cacheResults,
                 AccuracySuggestionDismissed = _preservedAccuracySuggestionDismissed,
+                TableCopyFormat = _tableCopyFormat,
             },
             Annotation =
             {
@@ -1562,6 +1564,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     private bool _preservedPinSizeTipShown;
     private int _preservedSavedLocationTipCount;
     private bool _preservedAccuracySuggestionDismissed;
+    private OcrTableCopyFormat _tableCopyFormat;
     private int _preservedClickThroughHintShownCount;
     private int _preservedRecordingBitrateBitsPerSecond;
     private double _preservedRecordingCoarseStepSeconds;

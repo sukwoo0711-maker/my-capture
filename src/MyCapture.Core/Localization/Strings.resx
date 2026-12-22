@@ -3274,6 +3274,10 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Ocr_QualityFast" xml:space="preserve"><value>빠름</value></data>
   <data name="Ocr_QualityBalanced" xml:space="preserve"><value>균형</value></data>
   <data name="Ocr_QualityAccurate" xml:space="preserve"><value>정확</value></data>
+  <data name="Ocr_BundledDetector" xml:space="preserve"><value>추가 모델을 받기 전까지 내장 모델로 글자를 찾습니다.</value></data>
+  <data name="Ocr_DiscardChanges" xml:space="preserve"><value>복사하거나 저장하지 않은 수정 내용을 지우시겠습니까?</value></data>
+  <data name="Ocr_Discard" xml:space="preserve"><value>지우기</value></data>
+  <data name="Ocr_KeepEditing" xml:space="preserve"><value>계속 고치기</value></data>
   <data name="Ocr_AccuracySuggestion" xml:space="preserve"><value>정확 모델을 쓰면 작은 글자와 한글을 더 정확하게 인식합니다.</value></data>
   <data name="Ocr_AccurateAgain" xml:space="preserve"><value>정확하게 다시 인식</value></data>
   <data name="Ocr_DownloadAccurateAgain" xml:space="preserve"><value>정확 모델 내려받고 다시 인식</value></data>

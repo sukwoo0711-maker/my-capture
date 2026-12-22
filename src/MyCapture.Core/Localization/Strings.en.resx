@@ -3274,6 +3274,10 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Ocr_QualityFast" xml:space="preserve"><value>Fast</value></data>
   <data name="Ocr_QualityBalanced" xml:space="preserve"><value>Balanced</value></data>
   <data name="Ocr_QualityAccurate" xml:space="preserve"><value>Accurate</value></data>
+  <data name="Ocr_BundledDetector" xml:space="preserve"><value>The built-in model locates text until the additional model is downloaded.</value></data>
+  <data name="Ocr_DiscardChanges" xml:space="preserve"><value>Discard edits you haven’t copied or saved?</value></data>
+  <data name="Ocr_Discard" xml:space="preserve"><value>Discard</value></data>
+  <data name="Ocr_KeepEditing" xml:space="preserve"><value>Keep editing</value></data>
   <data name="Ocr_AccuracySuggestion" xml:space="preserve"><value>The Accurate model improves recognition of small text and Korean.</value></data>
   <data name="Ocr_AccurateAgain" xml:space="preserve"><value>Recognize again with Accurate</value></data>
   <data name="Ocr_DownloadAccurateAgain" xml:space="preserve"><value>Download Accurate and recognize again</value></data>

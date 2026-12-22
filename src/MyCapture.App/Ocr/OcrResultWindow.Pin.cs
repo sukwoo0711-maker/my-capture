@@ -39,7 +39,7 @@ internal sealed partial class OcrResultWindow
     internal async Task RequestPinAsync()
     {
         CommitTableEdit();
-        string text = ExtractionMode == OcrExtractionMode.Table ? OcrTableExport.Tsv(CurrentTable()) : ActiveText;
+        string text = ExtractionMode == OcrExtractionMode.Table ? OcrTableExport.PinTsv(CurrentTable()) : ActiveText;
         if (_pinning || _recognitionOperation || _qualityOperation
             || ExtractionMode == OcrExtractionMode.Translation || string.IsNullOrWhiteSpace(text)) return;
         var request = new OcrPinRequest(text, ExtractionMode);

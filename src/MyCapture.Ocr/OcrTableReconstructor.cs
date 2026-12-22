@@ -1,8 +1,9 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace MyCapture.Ocr;
 
-internal static class OcrTableReconstructor
+internal static partial class OcrTableReconstructor
 {
     internal static OcrTable Build(IReadOnlyList<OcrLayoutRow> source, double columnGapHeightScale = 1)
     {
@@ -28,7 +29,8 @@ internal static class OcrTableReconstructor
         int count = runs.Where(row => row.Count >= 2).GroupBy(row => row.Count)
             .OrderByDescending(grouping => grouping.Count()).ThenByDescending(grouping => grouping.Key)
             .Select(grouping => grouping.Key).FirstOrDefault(1);
-        var reference = runs.FirstOrDefault(row => row.Count == count) ?? runs[0];
+        var aligned = FindReference(runs, count);
+        var reference = aligned ?? runs.FirstOrDefault(row => row.Count == count) ?? runs[0];
         count = reference.Count;
         if (first >= 0 && last > first)
         {
@@ -49,7 +51,7 @@ internal static class OcrTableReconstructor
             for (int index = 0; index < row.Count; index++)
             {
                 OcrLayoutRun run = row[index];
-                int column = row.Count == count ? index : Enumerable.Range(0, count)
+                int column = aligned is null && row.Count == count ? index : Enumerable.Range(0, count)
                     .MinBy(candidate => Distance(run.Bounds, reference[candidate].Bounds));
                 buckets[column].AddRange(run.Words);
             }
@@ -92,6 +94,36 @@ internal static class OcrTableReconstructor
         return new(cells.Select(row => new OcrTableRow(row)).ToArray(), columns, header);
     }
 
+    // A wider row can reveal empty columns, but a gap inside a cell is not a column
+    // boundary if another run spans both anchors. Index the furthest right edge of
+    // every run starting before each candidate boundary, even on very tall captures.
+    private static List<OcrLayoutRun>? FindReference(List<List<OcrLayoutRun>> rows, int modalCount)
+    {
+        if (modalCount < 2 || rows.All(row => row.Count == modalCount)) return null;
+        OcrRect[] bounds = rows.SelectMany(row => row).Select(run => run.Bounds).OrderBy(b => b.X).ToArray();
+        double[] right = new double[bounds.Length];
+        for (int i = 0; i < bounds.Length; i++)
+            right[i] = i == 0 ? bounds[i].Right : Math.Max(right[i - 1], bounds[i].Right);
+
+        foreach (var row in rows.Where(row => row.Count >= modalCount).OrderByDescending(row => row.Count))
+        {
+            bool spans = false;
+            for (int i = 1; i < row.Count; i++)
+            {
+                int low = 0, high = bounds.Length;
+                while (low < high)
+                {
+                    int middle = low + (high - low) / 2;
+                    if (bounds[middle].X < row[i - 1].Bounds.Right) low = middle + 1;
+                    else high = middle;
+                }
+                if (low > 0 && right[low - 1] > row[i].Bounds.X) { spans = true; break; }
+            }
+            if (!spans) return row;
+        }
+        return null;
+    }
+
     private static bool IsSparseBoundaryRow(OcrLayoutRow row, OcrLayoutRow adjacent,
         IReadOnlyList<OcrLayoutRun> reference, double gap, double pitch, double tolerance)
     {
@@ -121,9 +153,18 @@ internal static class OcrTableReconstructor
         Math.Min(Math.Abs(value.X - anchor.X), Math.Min(Math.Abs(value.Right - anchor.Right),
             Math.Abs(value.X + value.Width / 2 - anchor.X - anchor.Width / 2)));
 
+    [GeneratedRegex(@"\A(?:0[xX][\da-fA-F]+|[\da-fA-F]+[hH]|\[\d+:\d+\]|\d+'[hH][\da-fA-F]+)\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex RegisterValue();
+
+    // "FFh" is a register value; "each", "EACH" and "beach" are words that happen to use A to F.
+    private static bool IsWordInHexLetters(string value) => !value.Any(char.IsAsciiDigit)
+        && (value.Length % 2 == 0 || value[..^1].Any(char.IsAsciiLetterLower));
+
     internal static bool IsNumeric(string text)
     {
         string value = text.Trim().TrimStart('$', '₩', '€', '£', '¥').TrimEnd('%').Trim();
+        if (RegisterValue().IsMatch(value) && !IsWordInHexLetters(value)) return true;
         // OCR can represent a thousands separator as a space. This is only an alignment
         // classification; exported text stays exactly as recognized.
         string[] parts = value.TrimStart('+', '-').Split('.');

@@ -65,6 +65,7 @@ public partial class App : Application
     private OcrIndexingService? _automaticIndexer;
     private readonly CancellationTokenSource _indexingCancellation = new();
     private bool _indexingRunning;
+    private bool _indexingDeferred;
     private bool _indexingRequested;
     private CancellationTokenSource? _automaticIndexingPassCancellation;
     private CapturePersistenceService? _persistence;
@@ -355,9 +356,16 @@ public partial class App : Application
         // Accurate uses downloaded PP-OCR models, including settings migrated from Enhanced.
         // Switching to Accurate also prepares missing models before the next recognition.
         if (OcrQualityProfile.UseNeuralModel(_settings.Ocr.Quality)) StartOcrModelDownload();
+        var power = new WindowsOcrDownloadEnvironment();
         _automaticIndexer = new OcrIndexingService(
             _galleryController!, _ocrService, record => _queue!.GetDirectory(record),
-            () => _settings!.Ocr, _services.GetRequiredService<ILogger<OcrIndexingService>>(), Dispatcher);
+            () => _settings!.Ocr, _services.GetRequiredService<ILogger<OcrIndexingService>>(), Dispatcher)
+        {
+            ShouldDeferAutomaticPass = async () =>
+                await Dispatcher.InvokeAsync(() => _overlay?.IsSelecting == true || _recorder?.HasRecordingSession == true,
+                    DispatcherPriority.Background, _indexingCancellation.Token)
+                || await Task.Run(() => power.IsBatterySaverOn == true, _indexingCancellation.Token),
+        };
         _persistence!.ImagePersisted += (_, _) =>
             _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
             {
@@ -385,6 +393,12 @@ public partial class App : Application
                 _ocrModelPreparation.CancelForQuality(_settings!.Ocr.Quality);
                 _settingsWindow?.RefreshOcrQuality();
             }, new OcrAccuracyModel(_services.GetRequiredService<OcrModelStore>(), new WindowsOcrDownloadEnvironment())));
+        _ocrPresenter.Window.ConfigureTableCopy(_settings.Ocr.TableCopyFormat, format =>
+        {
+            _settings!.Ocr.TableCopyFormat = format;
+            _services.GetRequiredService<SettingsStore>().SaveInBackground(
+                _settings.DeepClone(), "Could not persist the OCR table copy format");
+        });
         // Text copied from the OCR window counts toward the Store rating invitation; a refused copy blocks it.
         _ocrPresenter.TextCopied += copied => _storeRating?.RecordCapture(copied);
         _ocrPresenter.PinRequested += (_, request) =>
@@ -1968,7 +1982,31 @@ public partial class App : Application
                 _indexingRequested = false;
                 using var passCancellation = CancellationTokenSource.CreateLinkedTokenSource(_indexingCancellation.Token);
                 _automaticIndexingPassCancellation = passCancellation;
-                try { await _automaticIndexer.IndexMissingAsync(cancellationToken: passCancellation.Token, automatic: true); }
+                try
+                {
+                    var outcome = await _automaticIndexer.IndexMissingAsync(
+                        cancellationToken: passCancellation.Token, automatic: true);
+                    if (outcome == OcrIndexingOutcome.Deferred)
+                    {
+                        // Poll only while there is deferred work. Keep the indexer's gate
+                        // free for manual requests, imports and library maintenance.
+                        _indexingDeferred = true;
+                        ScheduleIdleMemoryReclamation();
+                        try
+                        {
+                            do { await Task.Delay(TimeSpan.FromSeconds(2), passCancellation.Token); }
+                            while (await _automaticIndexer.ShouldDeferAutomaticPass!());
+                        }
+                        finally
+                        {
+                            _indexingDeferred = false;
+                            CancelIdleMemoryReclamation();
+                        }
+                        passCancellation.Token.ThrowIfCancellationRequested();
+                        _indexingRequested = true;
+                    }
+                }
+                catch (OperationCanceledException) when (passCancellation.IsCancellationRequested) { return; }
                 finally { _automaticIndexingPassCancellation = null; }
                 _galleryWindow?.RefreshFromQueue();
             }
@@ -2266,7 +2304,14 @@ public partial class App : Application
             {
                 // Download only. Session creation stays on the first Accurate OCR so a
                 // native ONNX fault during startup cannot take down the tray process.
-                await download.EnsureAsync(quality, isBackground, token, deferForBatterySaver).ConfigureAwait(false);
+                if (await download.EnsureAsync(quality, isBackground, token, deferForBatterySaver).ConfigureAwait(false)
+                    && !Dispatcher.HasShutdownStarted && !token.IsCancellationRequested)
+                {
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (_ocrPresenter?.Window is { IsVisible: true } window) window.RefreshAccuracy();
+                    }, DispatcherPriority.Background, token);
+                }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex)
