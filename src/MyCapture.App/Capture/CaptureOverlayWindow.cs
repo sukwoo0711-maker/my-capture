@@ -548,6 +548,11 @@ internal sealed class CaptureOverlayWindow : Window
         string sourceTitle = sourceWindow?.Title ?? string.Empty;
         string sourcePageUrl = WindowCandidateService.ResolveSourcePageUrl(windows, selectedScreenRegion);
         CaptureSourceDetails sourceDetails = sourceWindow?.Source ?? CaptureSourceDetails.Empty;
+        // No window covers the centre, so this one was named by how much of it the region takes in. When
+        // windows had moved around the pixels, another may have come to the centre: keep no details then.
+        if (windows is ConfirmedWindows { LayoutHeld: false }
+            && sourceWindow?.ScreenBounds.Contains(selectedScreenRegion.Center) == false)
+            sourceDetails = CaptureSourceDetails.Empty;
         if (detectedWindow is not null)
         {
             // A clicked window is the source even when another window overlaps its centre.

@@ -2,6 +2,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Capture;
 using MyCapture.App.Gallery;
+using MyCapture.Core.Capture;
 using MyCapture.Core.Primitives;
 using MyCapture.Core.Queue;
 using MyCapture.Platform.Capture;
@@ -115,15 +116,15 @@ public sealed class CapturePageContextTests
     }
 
     [Theory]
-    [InlineData("move-before-probe-completes")]
-    [InlineData("move-during-frame")]
-    [InlineData("raised-occluder")]
-    [InlineData("new-window")]
-    [InlineData("removed-window")]
-    [InlineData("window-title")]
-    [InlineData("process-reuse")]
-    [InlineData("window-handle")]
-    public async Task WindowLayoutOrIdentityDrift_OmitsUrlEvenWhenDocumentSnapshotRemainsEqual(string drift)
+    [InlineData("move-before-probe-completes", false)]
+    [InlineData("move-during-frame", false)]
+    [InlineData("raised-occluder", false)]
+    [InlineData("new-window", false)]
+    [InlineData("removed-window", true)] // It was behind the browser; no pixel of the browser changed.
+    [InlineData("window-title", false)]
+    [InlineData("process-reuse", false)]
+    [InlineData("window-handle", false)]
+    public async Task WindowLayoutOrIdentityDrift_OmitsUrlEvenWhenDocumentSnapshotRemainsEqual(string drift, bool kept)
     {
         WindowCandidate other = new(new IntPtr(11), new RectD(-300, 50, 200, 200), "Other", ProcessId: 99);
         WindowCandidate[] original = [Browser, other];
@@ -156,9 +157,10 @@ public sealed class CapturePageContextTests
         });
         Assert.Equal(1, acquisitions);
         Assert.Equal(2, refreshes);
-        Assert.Equal(1, reads); // No reason to probe a later document once geometry is untrustworthy.
+        Assert.Equal(kept ? 2 : 1, reads); // No reason to probe a later document once geometry is untrustworthy.
         Assert.Same(expectedFrame, result.Frame);
-        Assert.All(result.Windows, candidate => Assert.Empty(candidate.SourcePageUrl));
+        Assert.Equal(kept ? Url : "", result.Windows[0].SourcePageUrl);
+        Assert.Empty(result.Windows[1].SourcePageUrl);
     }
 
     [Theory]
@@ -295,13 +297,13 @@ public sealed class CapturePageContextTests
     }
 
     [Theory]
-    [InlineData("move", 1)]
-    [InlineData("move", 2)]
-    [InlineData("title", 2)]
-    [InlineData("pid", 2)]
-    [InlineData("remove", 2)]
-    [InlineData("reorder", 2)]
-    public async Task ExcludedWindowDriftStillInvalidatesAllUrls(string drift, int changedRefresh)
+    [InlineData("move", 1, true)]
+    [InlineData("move", 2, true)]
+    [InlineData("title", 2, true)]
+    [InlineData("pid", 2, true)]
+    [InlineData("remove", 2, true)]
+    [InlineData("reorder", 2, false)] // It came in front of the browser.
+    public async Task ExcludedWindowDriftInvalidatesTheUrlOnlyFromInFront(string drift, int changedRefresh, bool kept)
     {
         WindowCandidate covered = new(new IntPtr(11), new RectD(-300, 50, 100, 100), "Covered", ProcessId: 99);
         WindowCandidate[] original = [Browser, covered];
@@ -327,10 +329,206 @@ public sealed class CapturePageContextTests
         }, () => ++refreshes == changedRefresh ? mutated : original);
 
         Assert.Equal(1, acquisitions);
-        Assert.Equal(1, reads);
+        Assert.Equal(kept ? 2 : 1, reads);
         Assert.Equal(2, refreshes);
-        Assert.Equal(original, result.Windows);
-        Assert.All(result.Windows, candidate => Assert.Empty(candidate.SourcePageUrl));
+        Assert.Equal([kept ? Browser with { SourcePageUrl = Url } : Browser, covered], result.Windows);
+    }
+
+    private static readonly CaptureSourceDetails BrowserApp = new("Browser", @"C:\Apps\browser.exe");
+
+    private static Task<IReadOnlyDictionary<IntPtr, BrowserDocumentSnapshot>> BrowserPages(IReadOnlyList<WindowCandidate> _) =>
+        Task.FromResult<IReadOnlyDictionary<IntPtr, BrowserDocumentSnapshot>>(
+            new Dictionary<IntPtr, BrowserDocumentSnapshot> { [Browser.Handle] = Page });
+
+    private static Task<IReadOnlyDictionary<IntPtr, WindowSourceSnapshot>> BrowserApps(IReadOnlyList<WindowCandidate> _) =>
+        Task.FromResult<IReadOnlyDictionary<IntPtr, WindowSourceSnapshot>>(new Dictionary<IntPtr, WindowSourceSnapshot>
+        {
+            [Browser.Handle] = new(Browser.ProcessId, BrowserApp.AppName, BrowserApp.AppPath, string.Empty),
+        });
+
+    [Theory]
+    // Another window on the desktop, away from the browser or behind it.
+    [InlineData("counting title", true)]
+    [InlineData("counting title in front", true)] // Its pixels are its own; the browser's are where they were.
+    [InlineData("moved elsewhere", true)]
+    [InlineData("opened elsewhere", true)]
+    [InlineData("opened behind", true)]
+    [InlineData("closed elsewhere", true)]
+    // Anything that can put other pixels over the browser, or show the browser changed.
+    [InlineData("opened in front", false)]
+    [InlineData("opened over one corner", false)]
+    [InlineData("moved in front", false)]
+    [InlineData("front window moved", false)]
+    [InlineData("front window closed", false)]
+    [InlineData("front window raised over it", false)]
+    [InlineData("front handle reused", false)]
+    [InlineData("front window lost its title", false)]
+    [InlineData("own title", false)]
+    [InlineData("own place", false)]
+    [InlineData("own process", false)]
+    [InlineData("closed", false)]
+    public async Task AWindowKeepsItsSourceWhileItAndTheWindowsOverItHold(string change, bool kept)
+    {
+        // In front of the browser's left edge; the browser; a window away from both.
+        WindowCandidate front = new(new IntPtr(11), new RectD(-450, 0, 100, 100), "Player 0:41", ProcessId: 99);
+        WindowCandidate away = new(new IntPtr(12), new RectD(100, 0, 200, 200), "Build 12%", ProcessId: 77);
+        WindowCandidate opened(double x, double y) => new(new IntPtr(13), new RectD(x, y, 120, 120), "Note", ProcessId: 55);
+        WindowCandidate[] original = [front, Browser, away];
+        WindowCandidate[] changed = change switch
+        {
+            "counting title" => [front, Browser, away with { Title = "Build 13%" }],
+            "counting title in front" => [front with { Title = "Player 0:42" }, Browser, away],
+            "moved elsewhere" => [front, Browser, away with { ScreenBounds = new RectD(120, 0, 200, 200) }],
+            "opened elsewhere" => [opened(400, 400), front, Browser, away],
+            "opened behind" => [front, Browser, opened(-300, 100), away],
+            "closed elsewhere" => [front, Browser],
+            "opened in front" => [opened(-300, 100), front, Browser, away],
+            "opened over one corner" => [opened(-20, 280), front, Browser, away],
+            "moved in front" => [away with { ScreenBounds = new RectD(-200, 0, 200, 200) }, front, Browser],
+            "front window moved" => [front with { ScreenBounds = new RectD(-440, 0, 100, 100) }, Browser, away],
+            "front window closed" => [Browser, away],
+            "front window raised over it" => [Browser, front, away],
+            "front handle reused" => [front with { ProcessId = 100 }, Browser, away],
+            "front window lost its title" => [front with { Title = "" }, Browser, away],
+            "own title" => [front, Browser with { Title = "Other tab — Browser" }, away],
+            "own place" => [front, Browser with { ScreenBounds = new RectD(-399, 0, 400, 300) }, away],
+            "own process" => [front, Browser with { ProcessId = 43 }, away],
+            "closed" => [front, away],
+            _ => throw new ArgumentOutOfRangeException(nameof(change)),
+        };
+        foreach (int changedSample in new[] { 1, 2, 0 }) // Before the pixels, after them, and both.
+        {
+            int samples = 0;
+            var result = await CapturePageContext.AcquireAsync(original, Frame, BrowserPages,
+                () => ++samples == changedSample || changedSample == 0 ? changed : original, BrowserApps);
+            CaptureSelectionSource source = CaptureOverlayWindow.ResolveSelectionSource(result.Windows,
+                new RectD(-300, 50, 100, 100), detectedWindow: null, wholeMonitor: false);
+            Assert.Equal(Browser.Title, source.Title);
+            Assert.Equal(kept ? Url : "", source.PageUrl);
+            Assert.Equal(kept ? BrowserApp.AppName : "", source.Details.AppName);
+        }
+    }
+
+    [Theory]
+    [InlineData("counting title", true)]
+    [InlineData("opened at the centre", false)]
+    [InlineData("moved to the centre", false)]
+    [InlineData("opened elsewhere", false)]
+    public async Task ASelectionCentredOnTheDesktopNamesNoWindowOnceTheDesktopChanged(string change, bool kept)
+    {
+        // The region takes in the browser's right edge and its centre is empty desktop, so the browser is named by
+        // how much of it is inside, although a window that came to the centre is what the picture shows.
+        WindowCandidate away = new(new IntPtr(12), new RectD(600, 0, 200, 200), "Build 12%", ProcessId: 77);
+        WindowCandidate[] original = [Browser, away];
+        WindowCandidate[] changed = change switch
+        {
+            "counting title" => [Browser, away with { Title = "Build 13%" }],
+            "opened at the centre" => [new(new IntPtr(13), new RectD(50, 50, 100, 100), "Note", ProcessId: 55), Browser, away],
+            "moved to the centre" => [Browser, away with { ScreenBounds = new RectD(50, 0, 200, 200) }],
+            _ => [Browser, away, new(new IntPtr(13), new RectD(900, 900, 100, 100), "Note", ProcessId: 55)],
+        };
+        int samples = 0;
+        var result = await CapturePageContext.AcquireAsync(original, Frame, BrowserPages,
+            () => ++samples == 2 ? changed : original, BrowserApps);
+        var region = new RectD(-100, 0, 400, 200);
+        CaptureSelectionSource source = CaptureOverlayWindow.ResolveSelectionSource(result.Windows, region, null, false);
+        Assert.Equal(Browser.Title, source.Title);
+        Assert.Empty(source.PageUrl); // No page is ever taken from a window that is not at the centre.
+        Assert.Equal(kept ? BrowserApp.AppName : "", source.Details.AppName);
+        // The same window clicked is named by itself, and it held.
+        Assert.Equal(BrowserApp.AppName, CaptureOverlayWindow.ResolveSelectionSource(result.Windows, Browser.ScreenBounds,
+            Browser, false).Details.AppName);
+    }
+
+    /// <summary>
+    /// Whatever happens to the desktop around the pixels, a page or application that is kept belongs to the
+    /// window that the lists taken beside the pixels name for the same selection. The readers here notice
+    /// nothing, so only the window checks stand between one window's address and another's picture.
+    /// </summary>
+    [Fact]
+    public async Task ASourceIsNeverKeptForAWindowThePixelsDoNotShow()
+    {
+        var random = new Random(700);
+        static string AppOf(WindowCandidate window) => "App" + window.Handle;
+        static string UrlOf(WindowCandidate window) => "https://example.com/window/" + window.Handle;
+        static Task<IReadOnlyDictionary<IntPtr, BrowserDocumentSnapshot>> Pages(IReadOnlyList<WindowCandidate> windows) =>
+            Task.FromResult<IReadOnlyDictionary<IntPtr, BrowserDocumentSnapshot>>(windows.ToDictionary(window => window.Handle,
+                window => new BrowserDocumentSnapshot(window.ProcessId, window.Title, "document", UrlOf(window))));
+        static Task<IReadOnlyDictionary<IntPtr, WindowSourceSnapshot>> Apps(IReadOnlyList<WindowCandidate> windows) =>
+            Task.FromResult<IReadOnlyDictionary<IntPtr, WindowSourceSnapshot>>(windows.ToDictionary(window => window.Handle,
+                window => new WindowSourceSnapshot(window.ProcessId, AppOf(window), @"C:\Apps\" + window.Handle + ".exe", string.Empty)));
+        RectD Place() => new(random.Next(0, 9) * 100, random.Next(0, 7) * 100, random.Next(1, 6) * 100, random.Next(1, 5) * 100);
+        WindowCandidate Open(int handle) => new(new IntPtr(handle), Place(),
+            random.Next(5) == 0 ? "" : "Window " + handle, ProcessId: (uint)handle);
+        WindowCandidate[] Drift(WindowCandidate[] windows)
+        {
+            var list = windows.ToList();
+            for (int step = random.Next(0, 3); step > 0 && list.Count > 0; step--)
+            {
+                int index = random.Next(list.Count);
+                switch (random.Next(8))
+                {
+                    case 0: case 1: list[index] = list[index] with { Title = list[index].Title.Length == 0 ? "Named" : "Window *" }; break;
+                    case 2: list[index] = list[index] with { ScreenBounds = Place() }; break;
+                    case 3: list.RemoveAt(index); break;
+                    case 4: list.Insert(random.Next(list.Count + 1), Open(90 + step)); break;
+                    case 5: (WindowCandidate raised, int from) = (list[index], index); list.RemoveAt(from); list.Insert(0, raised); break;
+                    case 6: list[index] = list[index] with { ProcessId = 500 }; break;
+                    default: break;
+                }
+            }
+            return list.ToArray();
+        }
+
+        int kept = 0, keptThroughChange = 0, dropped = 0;
+        for (int round = 0; round < 1500; round++)
+        {
+            WindowCandidate[] original = Enumerable.Range(1, random.Next(2, 7)).Select(Open).ToArray();
+            WindowCandidate[] before = random.Next(2) == 0 ? original : Drift(original);
+            WindowCandidate[] after = random.Next(2) == 0 ? before : Drift(before);
+            int samples = 0;
+            var result = await CapturePageContext.AcquireAsync(original, Frame, Pages, () => samples++ == 0 ? before : after, Apps);
+            bool changed = !original.SequenceEqual(before) || !original.SequenceEqual(after);
+            for (int pick = 0; pick < 8; pick++)
+            {
+                WindowCandidate? clicked = pick % 4 == 0 ? original[random.Next(original.Length)] : null;
+                RectD region = clicked?.ScreenBounds ?? Place();
+                CaptureSelectionSource source = CaptureOverlayWindow.ResolveSelectionSource(result.Windows, region, clicked, false);
+                if (source.HasNoDetails) { dropped++; continue; }
+                kept++;
+                if (changed) keptThroughChange++;
+                bool named = clicked is { Title.Length: > 0 };
+                foreach (WindowCandidate[] sample in new[] { before, after })
+                {
+                    if (!source.Details.IsEmpty)
+                    {
+                        WindowCandidate shown = Assert.IsType<WindowCandidate>(named
+                            ? sample.FirstOrDefault(window => window.Handle == clicked!.Handle)
+                            : WindowCandidateService.ResolveSourceWindow(sample, region));
+                        Assert.Equal((source.Title, source.Details.AppName), (shown.Title, AppOf(shown)));
+                        if (named) Assert.Equal(InFront(original, shown.Handle), InFront(sample, shown.Handle));
+                    }
+                    if (source.PageUrl.Length > 0)
+                    {
+                        // A page is taken from the window at the centre, titled or not.
+                        WindowCandidate shown = Assert.IsType<WindowCandidate>(sample.FirstOrDefault(window => named
+                            ? window.Handle == clicked!.Handle : window.ScreenBounds.Contains(region.Center)));
+                        Assert.Equal((source.Title, source.PageUrl), (shown.Title, UrlOf(shown)));
+                    }
+                }
+            }
+        }
+        // Without these the rule could hold by keeping nothing.
+        Assert.True(keptThroughChange > 500, $"kept {kept}, through a change {keptThroughChange}, dropped {dropped}");
+
+        static IEnumerable<(IntPtr, RectD)> InFront(WindowCandidate[] windows, IntPtr handle)
+        {
+            RectD own = windows.First(window => window.Handle == handle).ScreenBounds;
+            return windows.TakeWhile(window => window.Handle != handle)
+                .Where(window => window.ScreenBounds.Left < own.Right && window.ScreenBounds.Right > own.Left
+                    && window.ScreenBounds.Top < own.Bottom && window.ScreenBounds.Bottom > own.Top)
+                .Select(window => (window.Handle, window.ScreenBounds)).ToArray();
+        }
     }
 
     [Fact]

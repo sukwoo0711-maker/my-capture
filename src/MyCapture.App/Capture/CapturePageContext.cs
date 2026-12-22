@@ -1,4 +1,6 @@
+using System.Collections.ObjectModel;
 using MyCapture.Core.Capture;
+using MyCapture.Core.Primitives;
 using MyCapture.Platform.Capture;
 
 namespace MyCapture.App.Capture;
@@ -8,6 +10,12 @@ namespace MyCapture.App.Capture;
 /// browser tab: the first read starts with the pixel grab, the second after both have finished, and
 /// only what both reads agree on is kept.
 /// </summary>
+/// <remarks>
+/// Each window is judged on its own. Its details are kept when the window itself and the windows in
+/// front of it that overlap it were the same right before and right after the pixels as in the
+/// selector's list. A title counting up, or a window opening, elsewhere on the desktop says nothing
+/// about the window the user captures.
+/// </remarks>
 internal static class CapturePageContext
 {
     /// <param name="readSources">
@@ -58,23 +66,22 @@ internal static class CapturePageContext
             ? Task.FromResult(NoSources)
             : ReadSafeAsync(readSources, probeCandidates);
         if (pixelsNotBefore is not null) await pixelsNotBefore.ConfigureAwait(false);
-        (FrozenFrame frame, bool stableWindows) = await Task.Run(() =>
+        (FrozenFrame frame, HashSet<IntPtr> held, bool layoutHeld) = await Task.Run(() =>
         {
             // Sample native geometry/z-order right beside the pixel call, independently of the
             // browser-document identity checks: the selector's list is from the hotkey.
             WindowCandidate[]? immediatelyBefore = ReadCandidatesSafe(refreshCandidates, original);
             FrozenFrame acquired = acquireFrame();
             WindowCandidate[]? immediatelyAfter = ReadCandidatesSafe(refreshCandidates, original);
-            bool stable = SameOrderedWindows(original, immediatelyBefore)
-                && SameOrderedWindows(original, immediatelyAfter);
-            return (acquired, stable);
+            return (acquired, HeldWindows(original, immediatelyBefore, immediatelyAfter),
+                SameLayout(original, immediatelyBefore) && SameLayout(original, immediatelyAfter));
         }).ConfigureAwait(false);
-        return (frame, ConfirmAfterPixelsAsync(original, probeCandidates, stableWindows, beforePages, beforeSourcesRead,
+        return (frame, ConfirmAfterPixelsAsync(original, probeCandidates, held, layoutHeld, beforePages, beforeSourcesRead,
             read, readSources, readEditorDocuments));
     }
 
     private static async Task<IReadOnlyList<WindowCandidate>> ConfirmAfterPixelsAsync(
-        WindowCandidate[] original, WindowCandidate[] probeCandidates, bool stableWindows,
+        WindowCandidate[] original, WindowCandidate[] probeCandidates, HashSet<IntPtr> held, bool layoutHeld,
         Task<IReadOnlyDictionary<IntPtr, BrowserDocumentSnapshot>> beforePages,
         Task<IReadOnlyDictionary<IntPtr, WindowSourceSnapshot>> beforeSourcesRead,
         Func<IReadOnlyList<WindowCandidate>, Task<IReadOnlyDictionary<IntPtr, BrowserDocumentSnapshot>>> read,
@@ -86,14 +93,12 @@ internal static class CapturePageContext
         await Task.WhenAll(beforePages, beforeSourcesRead).ConfigureAwait(false);
         IReadOnlyDictionary<IntPtr, BrowserDocumentSnapshot> before = await beforePages.ConfigureAwait(false);
         IReadOnlyDictionary<IntPtr, WindowSourceSnapshot> beforeSources = await beforeSourcesRead.ConfigureAwait(false);
-        // Only a document seen by the first read can pass StableUrl. Keep original
-        // z-order here, while the topology checks above still inspect every window.
-        WindowCandidate[] afterCandidates = stableWindows
-            ? probeCandidates.Where(candidate => before.ContainsKey(candidate.Handle)).ToArray()
-            : [];
-        WindowCandidate[] afterSourceCandidates = stableWindows && readSources is not null
-            ? probeCandidates.Where(candidate => beforeSources.ContainsKey(candidate.Handle)).ToArray()
-            : [];
+        // Only a document seen by the first read can pass StableUrl, and only for a window the
+        // pixels show as the selector lists it. Keep original z-order here.
+        WindowCandidate[] afterCandidates = probeCandidates
+            .Where(candidate => held.Contains(candidate.Handle) && before.ContainsKey(candidate.Handle)).ToArray();
+        WindowCandidate[] afterSourceCandidates = readSources is null ? [] : probeCandidates
+            .Where(candidate => held.Contains(candidate.Handle) && beforeSources.ContainsKey(candidate.Handle)).ToArray();
         Task<IReadOnlyDictionary<IntPtr, BrowserDocumentSnapshot>> afterPages = afterCandidates.Length == 0
             ? Task.FromResult<IReadOnlyDictionary<IntPtr, BrowserDocumentSnapshot>>(new Dictionary<IntPtr, BrowserDocumentSnapshot>())
             : ReadSafeAsync(read, afterCandidates);
@@ -105,21 +110,23 @@ internal static class CapturePageContext
         IReadOnlyDictionary<IntPtr, WindowSourceSnapshot> afterSources = await afterSourcesRead.ConfigureAwait(false);
         WindowCandidate[] confirmed = original.Select(candidate =>
         {
+            bool stable = held.Contains(candidate.Handle);
             CaptureSourceDetails? source = readSources is null ? candidate.Source
-                : stableWindows ? StableSource(candidate, beforeSources, afterSources) : null;
+                : stable ? StableSource(candidate, beforeSources, afterSources) : null;
             // A local file both page reads agree on (a PDF opened from disk) is the window's document.
-            if (stableWindows)
+            if (stable)
                 source = CaptureSourceDetails.WithDocument(source, StableLocalFile(candidate, before, after),
                     CaptureDocumentOrigin.Browser);
             return candidate with
             {
-                SourcePageUrl = stableWindows ? StableUrl(candidate, before, after) : string.Empty,
+                SourcePageUrl = stable ? StableUrl(candidate, before, after) : string.Empty,
                 Source = source,
             };
         }).ToArray();
-        return readEditorDocuments is null || !stableWindows
-            ? confirmed
-            : await AddEditorDocumentsAsync(confirmed, beforeSources, readEditorDocuments).ConfigureAwait(false);
+        // A window that did not hold has no source here, so the editor read never asks about it.
+        if (readEditorDocuments is not null && held.Count > 0)
+            confirmed = await AddEditorDocumentsAsync(confirmed, beforeSources, readEditorDocuments).ConfigureAwait(false);
+        return new ConfirmedWindows(confirmed, layoutHeld);
     }
 
     /// <summary>
@@ -191,17 +198,61 @@ internal static class CapturePageContext
         catch (Exception ex) when (ex is not OutOfMemoryException) { return null; }
     }
 
-    private static bool SameOrderedWindows(IReadOnlyList<WindowCandidate> original,
-        IReadOnlyList<WindowCandidate>? current)
+    /// <summary>The windows both samples around the pixels show unchanged and equally covered.</summary>
+    private static HashSet<IntPtr> HeldWindows(WindowCandidate[] original, WindowCandidate[]? before,
+        WindowCandidate[]? after)
     {
-        if (current is null || original.Count != current.Count) return false;
-        for (int index = 0; index < original.Count; index++)
+        var held = new HashSet<IntPtr>();
+        if (before is null || after is null) return held;
+        for (int index = 0; index < original.Length; index++)
+            if (HeldIn(original, index, before) && HeldIn(original, index, after)) held.Add(original[index].Handle);
+        return held;
+    }
+
+    /// <summary>
+    /// The window at <paramref name="index"/> is still itself in <paramref name="current"/>, behind the
+    /// same overlapping windows. A window that came in front of it, moved over it or left it could have
+    /// put other pixels where the selector's list still names this one.
+    /// </summary>
+    private static bool HeldIn(WindowCandidate[] original, int index, WindowCandidate[] current)
+    {
+        WindowCandidate window = original[index];
+        int front = 0;
+        foreach (WindowCandidate candidate in current)
         {
-            WindowCandidate first = original[index], last = current[index];
-            if (first.Handle != last.Handle || first.ProcessId != last.ProcessId
-                || first.ScreenBounds != last.ScreenBounds
-                || !string.Equals(first.Title, last.Title, StringComparison.Ordinal)) return false;
+            if (candidate.Handle == window.Handle)
+                return SameWindow(window, candidate) && string.Equals(window.Title, candidate.Title, StringComparison.Ordinal)
+                    && NextInFront(original, index, front) == index;
+            if (!Touches(candidate.ScreenBounds, window.ScreenBounds)) continue;
+            front = NextInFront(original, index, front);
+            if (front == index || !SameWindow(original[front], candidate)) return false;
+            front++;
         }
+        return false; // Closed, hidden or minimized since the hotkey.
+    }
+
+    /// <summary>The next window from <paramref name="start"/> on that overlaps the one at <paramref name="index"/> from the front.</summary>
+    private static int NextInFront(WindowCandidate[] windows, int index, int start)
+    {
+        while (start < index && !Touches(windows[start].ScreenBounds, windows[index].ScreenBounds)) start++;
+        return start;
+    }
+
+    // A front window's title may change without moving a pixel of the window behind it. Whether it has one
+    // still counts: an untitled window is passed over when a selection's window is named.
+    private static bool SameWindow(WindowCandidate first, WindowCandidate last) =>
+        first.Handle == last.Handle && first.ProcessId == last.ProcessId && first.ScreenBounds == last.ScreenBounds
+        && string.IsNullOrWhiteSpace(first.Title) == string.IsNullOrWhiteSpace(last.Title);
+
+    // Shared edges count: RectD.Contains puts a selection's centre on an edge in both windows.
+    private static bool Touches(RectD a, RectD b) =>
+        a.Left <= b.Right && a.Right >= b.Left && a.Top <= b.Bottom && a.Bottom >= b.Top;
+
+    private static bool SameLayout(WindowCandidate[] original, WindowCandidate[]? current)
+    {
+        if (current is null || original.Length != current.Length) return false;
+        for (int index = 0; index < original.Length; index++)
+            if (!SameWindow(original[index], current[index])) return false;
         return true;
     }
 
@@ -231,4 +282,16 @@ internal static class CapturePageContext
             || first.WindowTitle != candidate.Title) return null;
         return first;
     }
+}
+
+/// <summary>The selector's windows with the details confirmed for one picture.</summary>
+/// <param name="layoutHeld">
+/// False when any window moved, opened, closed or changed its place in the z-order around the pixels.
+/// The details of each window are still its own; a selection whose centre no window covers cannot tell
+/// whether another window had come there (<see cref="CaptureOverlayWindow.ResolveSelectionSource"/>).
+/// </param>
+internal sealed class ConfirmedWindows(IList<WindowCandidate> windows, bool layoutHeld)
+    : ReadOnlyCollection<WindowCandidate>(windows)
+{
+    internal bool LayoutHeld { get; } = layoutHeld;
 }
