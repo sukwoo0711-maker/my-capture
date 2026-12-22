@@ -258,6 +258,12 @@ existing high-contrast control emphasis. The type resource and style names are s
 the preserved contrast-theme emphasis. `ControlLabelTypography` binds local chrome to that role;
 it never changes source text or user document typography.
 
+Windows "Text size" (Settings, Accessibility): the settings, the library, the shortcut help and the first-run
+guide follow it up to 150 %. Such a window calls `TextScale.Follow`, which puts the larger `FontSize.*` values
+in that window's own resources, so its XAML takes sizes as `{DynamicResource FontSize.X}`, its code as
+`TextScale.Of(TypeScale.X)`, and a column that holds text is one of the window's lengths. At 100 % nothing is
+written. Every other window keeps the sizes above.
+
 `Space.Xs` / `Sm` / `Md` / `Lg` / `Xl` / `Xxl` are 4 / 8 / 12 / 16 / 24 / 32 DIP, respectively.
 `Padding.Control` is 12,8,12,8; `Padding.Panel` and `Padding.Card` are 16; `Padding.Toolbar` is 8.
 `Size.HitTarget` is 36 and `Size.HitTarget.Compact` is 32. `Size.IconGlyph` is 16. Keep the existing

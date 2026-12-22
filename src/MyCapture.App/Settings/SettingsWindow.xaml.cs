@@ -49,6 +49,8 @@ internal sealed partial class SettingsWindow : Window
         if (defaultCapturesRoot is not null) DefaultCapturesRoot = defaultCapturesRoot;
 
         InitializeComponent();
+        TextScale.Follow(this, lengths:
+            ["Settings.NavigationWidth", "Settings.LabelWidth", "Settings.HintWidth", "Settings.NumberWidth"]);
         CurrentVersionLabel.Text = ApplicationVersion.DisplayText;
         MonitorWindowPlacement.KeepOnPointerMonitor(this, marginDip: 0);
         InitializeAbout();

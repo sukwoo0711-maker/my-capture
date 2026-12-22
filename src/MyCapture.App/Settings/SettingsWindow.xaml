@@ -27,10 +27,16 @@
             <PathGeometry Figures="M10,9.25 L10,14 M10,6.25 L10,6.35" />
         </GeometryGroup>
 
+        <!-- The lengths that hold text. They grow with it when Windows shows larger text (TextScale). -->
+        <GridLength x:Key="Settings.NavigationWidth">200</GridLength>
+        <sys:Double x:Key="Settings.LabelWidth">144</sys:Double>
+        <sys:Double x:Key="Settings.HintWidth">128</sys:Double>
+        <sys:Double x:Key="Settings.NumberWidth">80</sys:Double>
+
         <!-- Labels share a column; descriptions wrap below the value. -->
         <Style x:Key="Settings.Label" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
-            <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSize.Body}" />
             <Setter Property="FontWeight" Value="{DynamicResource FontWeight.ControlLabel}" />
             <Setter Property="Margin" Value="0,0,0,2" />
             <Setter Property="TextWrapping" Value="Wrap" />
@@ -39,7 +45,7 @@
         <!-- Secondary description under a label. Muted on sunken surfaces stays AA. -->
         <Style x:Key="Settings.Description" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource Text.Muted}" />
-            <Setter Property="FontSize" Value="{StaticResource FontSize.Caption}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSize.Caption}" />
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="Margin" Value="0,0,0,4" />
         </Style>
@@ -49,7 +55,7 @@
              the only window title. With the 12 below the field before it, groups sit 24 apart. -->
         <Style x:Key="Settings.GroupHeading" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
-            <Setter Property="FontSize" Value="{StaticResource FontSize.BodyLarge}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSize.BodyLarge}" />
             <Setter Property="FontWeight" Value="{StaticResource FontWeight.Emphasis}" />
             <Setter Property="Margin" Value="0,12,0,8" />
         </Style>
@@ -66,7 +72,7 @@
              shared template's Margin="{TemplateBinding Padding}" applies the padding twice
              (a 53-high box with the text pushed 24 in). -->
         <Style x:Key="Settings.TextBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
-            <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSize.Body}" />
             <Setter Property="MinHeight" Value="{DynamicResource Size.HitTarget.Compact}" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Padding" Value="10,5" />
@@ -140,7 +146,7 @@
 
         <!-- A short number: wide enough for "0.125" or "7680". -->
         <Style x:Key="Settings.NumberBox" TargetType="TextBox" BasedOn="{StaticResource Settings.TextBox}">
-            <Setter Property="Width" Value="80" />
+            <Setter Property="Width" Value="{DynamicResource Settings.NumberWidth}" />
             <Setter Property="HorizontalAlignment" Value="Left" />
         </Style>
 
@@ -160,7 +166,7 @@
         <!-- Body-size text between inputs on one line ("Width", "×", "px"); dims with them. -->
         <Style x:Key="Settings.InlineText" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
-            <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSize.Body}" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Style.Triggers>
                 <Trigger Property="IsEnabled" Value="False">
@@ -190,12 +196,12 @@
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <TextBlock x:Name="FieldLabel" Style="{StaticResource Settings.Label}"
-                                       Margin="0,0,16,0" MaxWidth="144" TextWrapping="Wrap"
+                                       Margin="0,0,16,0" MaxWidth="{DynamicResource Settings.LabelWidth}" TextWrapping="Wrap"
                                        VerticalAlignment="Center"
                                        themes:KoreanWordWrap.Text="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}" />
                             <ContentPresenter x:Name="FieldValue" Grid.Column="1" VerticalAlignment="Center" />
                             <TextBlock x:Name="FieldHint" Grid.Column="2" Style="{StaticResource Settings.Description}"
-                                       Margin="8,0,0,0" MaxWidth="128" VerticalAlignment="Center"
+                                       Margin="8,0,0,0" MaxWidth="{DynamicResource Settings.HintWidth}" VerticalAlignment="Center"
                                        themes:KoreanWordWrap.Text="{TemplateBinding Hint}" />
                             <!-- Text notes take the description look; an element note (a named
                                  TextBlock kept current by code-behind) is shown as it is. -->
@@ -242,7 +248,7 @@
             <Setter Property="Padding" Value="10,5" />
             <Setter Property="MinHeight" Value="{DynamicResource Size.HitTarget.Compact}" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSize.Body}" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -342,7 +348,7 @@
                                                           themes:FluidMotion.Transition="Normal"
                                                           themes:FluidMotion.RotateTo="-90" />
                                                     <ContentPresenter Margin="8,0,0,0" VerticalAlignment="Center"
-                                                                      TextElement.FontSize="{StaticResource FontSize.BodyLarge}"
+                                                                      TextElement.FontSize="{DynamicResource FontSize.BodyLarge}"
                                                                       TextElement.FontWeight="{DynamicResource FontWeight.Emphasis}" />
                                                 </StackPanel>
                                             </Border>
@@ -398,13 +404,13 @@
                     </DataTemplate>
                 </Setter.Value>
             </Setter>
-            <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSize.Body}" />
             <Setter Property="Margin" Value="0,0,0,6" />
         </Style>
 
         <!-- Radio button built on the shared RadioButton style, at the checkbox text size. -->
         <Style x:Key="Settings.RadioButton" TargetType="RadioButton" BasedOn="{StaticResource {x:Type RadioButton}}">
-            <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSize.Body}" />
             <Setter Property="HorizontalAlignment" Value="Left" />
         </Style>
 
@@ -417,7 +423,7 @@
             <Setter Property="Padding" Value="10,9" />
             <Setter Property="Margin" Value="0,2" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSize.Body}" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -501,7 +507,7 @@
                     <ControlTemplate TargetType="TabControl">
                         <Grid>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="200" />
+                                <ColumnDefinition Width="{DynamicResource Settings.NavigationWidth}" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <Border x:Name="CategoryNavigation" Padding="0,0,16,0"
@@ -589,7 +595,7 @@
                             <StackPanel x:Name="SettingsSearchNoMatch" Grid.Column="1" Visibility="Collapsed" MaxWidth="360"
                                         Margin="40,24,24,24" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <TextBlock Text="{loc:Text Settings_SearchNoMatch}" Foreground="{DynamicResource Text.Primary}"
-                                           FontSize="{StaticResource FontSize.BodyLarge}" FontWeight="SemiBold"
+                                           FontSize="{DynamicResource FontSize.BodyLarge}" FontWeight="SemiBold"
                                            TextWrapping="Wrap" TextAlignment="Center" />
                                 <TextBlock x:Name="SettingsSearchNoMatchQuery" Style="{StaticResource Settings.Description}"
                                            Margin="0,6,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
@@ -1551,7 +1557,7 @@
                             <StackPanel>
                                 <TextBlock Style="{StaticResource Settings.Label}" Text="{loc:Text PrtScGuide_Heading}" />
                                 <TextBlock x:Name="PrtScGuideMessage" TextWrapping="Wrap" Margin="0,2,0,8"
-                                           Foreground="{DynamicResource Text.Primary}" FontSize="{StaticResource FontSize.Caption}" />
+                                           Foreground="{DynamicResource Text.Primary}" FontSize="{DynamicResource FontSize.Caption}" />
                                 <Button x:Name="PrtScGuideOpenSettings" Style="{StaticResource Button.Secondary}"
                                         HorizontalAlignment="Left" MinWidth="140"
                                         Content="{loc:Text PrtScGuide_OpenSettings}"
@@ -1750,7 +1756,7 @@
                 <TextBlock x:Name="ErrorSummaryHeading"
                            Foreground="{DynamicResource State.Danger}"
                            FontWeight="Bold"
-                           FontSize="{StaticResource FontSize.Body}"
+                           FontSize="{DynamicResource FontSize.Body}"
                            Text="{loc:Text Text_EF7DD8DA5437}"
                            AutomationProperties.Name="{loc:Text Text_FAE3A646286D}" />
                 <ItemsControl x:Name="ErrorList" Margin="0,4,0,0">
@@ -1758,7 +1764,7 @@
                         <DataTemplate>
                             <TextBlock themes:KoreanWordWrap.Text="{Binding}"
                                        Foreground="{DynamicResource Text.Primary}"
-                                       FontSize="{StaticResource FontSize.Caption}"
+                                       FontSize="{DynamicResource FontSize.Caption}"
                                        TextWrapping="Wrap"
                                        Margin="0,1,0,1" />
                         </DataTemplate>
@@ -1775,7 +1781,7 @@
                           HorizontalScrollBarVisibility="Disabled">
                 <TextBlock x:Name="SettingsStatus" TextWrapping="Wrap"
                            Foreground="{DynamicResource Text.Secondary}"
-                           FontSize="{StaticResource FontSize.Caption}"
+                           FontSize="{DynamicResource FontSize.Caption}"
                            AutomationProperties.LiveSetting="Polite" />
             </ScrollViewer>
         </Border>
@@ -1786,7 +1792,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock x:Name="CurrentVersionLabel" Foreground="{DynamicResource Text.Muted}"
-                       FontSize="{StaticResource FontSize.Caption}" VerticalAlignment="Center" />
+                       FontSize="{DynamicResource FontSize.Caption}" VerticalAlignment="Center" />
             <Button x:Name="CancelButton" Grid.Column="1" Style="{StaticResource Button.Secondary}"
                     Content="{loc:Text Dialog.Close}" MinWidth="88"
                     ToolTip="{loc:Text SettingsUx_CloseTip}" AutomationProperties.Name="{loc:Text Dialog.Close}"

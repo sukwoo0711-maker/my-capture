@@ -180,7 +180,7 @@ public sealed class Ux402RevisionTests
         using var culture = UiText.UseLanguage(language);
         string message = App.LibrarySaveFailureMessage(mode, new IOException("test-save-failure"));
         Assert.Contains(language == "ko" ? "라이브러리" : "library", message);
-        Assert.Equal(mode == AfterCaptureAction.Editor, message.Contains(language == "ko" ? "편집창" : "editor", StringComparison.Ordinal));
+        Assert.Equal(mode == AfterCaptureAction.Editor, message.Contains(language == "ko" ? "이미지 편집기" : "editor", StringComparison.Ordinal));
         Assert.Equal(mode != AfterCaptureAction.Editor, message.Contains(language == "ko" ? "다시 캡처" : "capture again", StringComparison.Ordinal));
     }
 

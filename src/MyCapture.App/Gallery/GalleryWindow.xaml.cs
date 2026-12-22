@@ -120,6 +120,7 @@ internal sealed partial class GalleryWindow : Window
         // when the window is shown or resized, not on every layout pass.
         DpiChanged += (_, _) => UpdateMetadataMinimumWidths();
         MyCapture.App.Themes.WorkspaceTheme.Attach(this, MyCapture.App.Themes.WorkspaceRole.Gallery, resourcesLoaded: true);
+        InitializeTextScale();
         _viewModel.EnableAsyncThumbnailLoading(Dispatcher);
         _viewModel.SetThumbnailLoadingEnabled(false);
         DataContext = _viewModel;
