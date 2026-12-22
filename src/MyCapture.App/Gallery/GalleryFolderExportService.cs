@@ -171,7 +171,8 @@ internal sealed class GalleryFolderExportService
             for (int index = 0; index < plan.Entries.Count; index++)
             {
                 GalleryFolderExportEntry entry = plan.Entries[index];
-                GalleryExportFiles.Copy(entry.Source, GalleryExportFiles.RelativeChild(batch, entry.RelativePath), cancellationToken);
+                GalleryExportFiles.Copy(entry.Source, GalleryExportFiles.RelativeChild(batch, entry.RelativePath), cancellationToken,
+                    pageUrl: entry.Record.SourcePageUrl);
                 StagedFileForTest?.Invoke(index + 1);
             }
             cancellationToken.ThrowIfCancellationRequested();

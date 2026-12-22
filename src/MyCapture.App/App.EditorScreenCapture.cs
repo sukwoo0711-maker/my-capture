@@ -25,7 +25,8 @@ public partial class App
                 // This capture has no edit session. Protect it while the copy or the posted
                 // receipt waits, including when persistence releases its own lease on return.
                 pendingReceipt = _queue?.AcquireEvictionLease(delivery.Pending.Id);
-                record = await _persistence.PersistPendingOriginalAsync(delivery.Pending, selection.SelectedBitmap, png: delivery.Png);
+                record = await _persistence.PersistPendingOriginalAsync(delivery.Pending, selection.SelectedBitmap, png: delivery.Png,
+                    lateSource: delivery.LateSource);
             }
             catch (Exception error)
             {
