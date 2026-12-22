@@ -107,6 +107,9 @@ internal sealed record PinContent
     /// </summary>
     internal BitmapSource? ImageIfPresent => Overlay is not null ? Overlay.Image : _image.Peek;
 
+    /// <summary>The picture for a menu row: <see cref="Image"/>, or a lightweight pin's small copy kept for it.</summary>
+    internal BitmapSource Preview => Overlay?.Image ?? _image.Preview;
+
     /// <summary>The pixels behind <see cref="Image"/> (without a translation's layer), and whether a bitmap holds them.</summary>
     internal PinPicture Picture => _image;
 

@@ -13,9 +13,13 @@ namespace MyCapture.App.Pinning;
 /// </summary>
 internal sealed class PinPicture
 {
+    // What the tray menu's preview box (30 x 22 DIP) covers on a 300% display.
+    private const int PreviewWidth = 90, PreviewHeight = 66;
+
     private static long _rebuilds;
     private readonly object _gate = new();
     private BitmapSource? _bitmap;
+    private BitmapSource? _preview;
     private NativePinPixelSource? _source;
     private WeakReference<BitmapSource>? _rebuilt;
     private bool _frame;
@@ -100,6 +104,22 @@ internal sealed class PinPicture
     }
 
     /// <summary>
+    /// The picture for a row of the tray menu: the held bitmap, or a small copy averaged from the native source
+    /// once and kept, so that opening the menu builds no full bitmap. Changed content is another picture.
+    /// </summary>
+    internal BitmapSource Preview
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _bitmap ?? (_preview ??= (_source ?? throw new ObjectDisposedException(nameof(PinPicture)))
+                    .CreatePreview(PreviewWidth, PreviewHeight));
+            }
+        }
+    }
+
+    /// <summary>
     /// Lets the bitmap go and keeps a share of <paramref name="source"/> instead, when the source is an exact
     /// copy of this bitmap (opaque, same format and size). Returns whether the bitmap is no longer held.
     /// </summary>
@@ -142,6 +162,7 @@ internal sealed class PinPicture
             if (_bitmap is { } held) return held;
             _bitmap = LiveRebuilt() ?? Rebuild();
             _rebuilt = null;
+            _preview = null;
             return _bitmap;
         }
     }
