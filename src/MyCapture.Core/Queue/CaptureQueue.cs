@@ -101,6 +101,8 @@ public sealed partial class CaptureQueue
     private readonly Lock _writeGate = new();
     private readonly SemaphoreSlim _publicationSlots = new(8, 8);
     private Task _publicationTail = Task.CompletedTask;
+    // The last queued job while it is nothing but new captures, so that the next one can still join it.
+    private NewCaptureGroup? _newCaptures;
     // Length of the index last written or loaded; sizes the next index buffer (#221).
     private int _lastIndexLength;
     // The copy each record had in its last publication, reused while the record's values are the
@@ -677,44 +679,135 @@ public sealed partial class CaptureQueue
     /// is also the staged metadata file. Keep its discoverable name until the index is
     /// durable, then give it its final name within the same serialized writer job.
     /// </summary>
+    /// <remarks>
+    /// Writing the index takes most of a publication. New captures that wait for the writer one right
+    /// after the other therefore share the last index, which names them all. The task still completes
+    /// only after the capture's own metadata and an index that names it are durable.
+    /// </remarks>
     public Task PublishPendingOriginalAsync(CaptureRecord record, CaptureWriteReservation reservation)
     {
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(reservation);
         lock (_writeGate)
         {
-            string pending = GetFilePath(record, CaptureFileNames.OriginalPending);
-            DetachedWrite meta = DetachedMetaWrite(record);
-            ReadOnlyMemory<byte> staged = default;
-            return EnqueuePublication(reservation, [meta, .. DetachedIndexWrites()], Commit, Write);
-
-            void Write(string path, ReadOnlyMemory<byte> content)
+            ThrowWhileMigrating();
+            var capture = new NewCapture(GetFilePath(record, CaptureFileNames.OriginalPending),
+                DetachedMetaWrite(record), DetachedIndexWrites(), reservation);
+            reservation.Accept(_publicationSlots);
+            if (_newCaptures?.TryAdd(capture) != true)
             {
-                if (path != meta.Path)
-                {
-                    WritePublicationBytes(path, content);
-                    return;
-                }
-
-                BeforePublicationWriteForTest?.Invoke(path, System.Text.Encoding.UTF8.GetString(content.Span));
-                // An atomic update preserves either the provisional JSON or the complete
-                // record. Both are understood by Load's pending-only recovery pass.
-                if (File.Exists(path) || (File.GetAttributes(pending) & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("The new capture's metadata destination is not available.");
-                AtomicFile.WritePendingMetadata(pending, content.Span);
-                staged = content;
+                var group = new NewCaptureGroup(capture);
+                EnqueueJob(() => PublishNewCaptures(group.Start()));
+                _newCaptures = group;
             }
+            return capture.Published;
+        }
+    }
 
-            void Commit()
+    // On the writer thread.
+    private void PublishNewCaptures(NewCapture[] captures)
+    {
+        bool together = false;
+        if (captures.Length > 1)
+        {
+            try
             {
-                // A failed or conflicting save must not promote unrelated bytes or
-                // overwrite metadata that appeared during publication of the index.
-                var file = new FileInfo(pending);
-                if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length != staged.Length
-                    || !staged.Span.SequenceEqual(File.ReadAllBytes(pending)))
-                    throw new IOException("The pending capture metadata was replaced.");
-                File.Move(pending, meta.Path);
+                WriteNewCaptures(captures);
+                together = true;
             }
+            catch (Exception ex)
+            {
+                _log.LogWarning(ex, "Could not publish {Count} new captures together; publishing each one alone", captures.Length);
+            }
+        }
+        // One that waited for nobody, or a write that failed: every capture gets an index and a result of its own.
+        foreach (NewCapture capture in captures)
+        {
+            capture.Finish(() =>
+            {
+                if (!together) WriteNewCaptures([capture]);
+                capture.Promote();
+            });
+        }
+    }
+
+    // Serializes every file before it writes any, and the index of the last capture after all metadata.
+    private void WriteNewCaptures(NewCapture[] captures)
+    {
+        foreach (NewCapture capture in captures) capture.Stage();
+        (string Path, ReadOnlyMemory<byte> Content)[] index =
+            Array.ConvertAll(captures[^1].Index, file => (file.Path, file.Serialize()));
+        foreach (NewCapture capture in captures) capture.WriteMetadata(BeforePublicationWriteForTest);
+        foreach ((string path, ReadOnlyMemory<byte> content) in index) WritePublicationBytes(path, content);
+    }
+
+    /// <summary>New captures queued one right after the other, until the writer starts on them.</summary>
+    private sealed class NewCaptureGroup(NewCapture first)
+    {
+        private readonly List<NewCapture> _captures = [first];
+        private bool _started;
+
+        internal bool TryAdd(NewCapture capture)
+        {
+            lock (_captures)
+            {
+                if (!_started) _captures.Add(capture);
+                return !_started;
+            }
+        }
+
+        internal NewCapture[] Start()
+        {
+            lock (_captures)
+            {
+                _started = true;
+                NewCapture[] captures = [.. _captures];
+                _captures.Clear(); // The queue keeps this group until its next job, and every capture holds an index.
+                return captures;
+            }
+        }
+    }
+
+    /// <summary>The first publication of a capture: what it writes, as of the call, and how it ended.</summary>
+    private sealed class NewCapture(string pending, DetachedWrite meta, DetachedWrite[] index, CaptureWriteReservation reservation)
+    {
+        private readonly TaskCompletionSource _published = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private ReadOnlyMemory<byte> _staged;
+
+        internal DetachedWrite[] Index => index;
+        internal Task Published => _published.Task;
+
+        internal void Stage() => _staged = meta.Serialize();
+
+        internal void WriteMetadata(Action<string, string>? observe)
+        {
+            observe?.Invoke(meta.Path, System.Text.Encoding.UTF8.GetString(_staged.Span));
+            // An atomic update preserves either the provisional JSON or the complete
+            // record. Both are understood by Load's pending-only recovery pass.
+            if (File.Exists(meta.Path) || (File.GetAttributes(pending) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("The new capture's metadata destination is not available.");
+            AtomicFile.WritePendingMetadata(pending, _staged.Span);
+        }
+
+        internal void Promote()
+        {
+            // A failed or conflicting save must not promote unrelated bytes or
+            // overwrite metadata that appeared during publication of the index.
+            var file = new FileInfo(pending);
+            if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length != _staged.Length
+                || !_staged.Span.SequenceEqual(File.ReadAllBytes(pending)))
+                throw new IOException("The pending capture metadata was replaced.");
+            File.Move(pending, meta.Path);
+        }
+
+        internal void Finish(Action publish)
+        {
+            Exception? failure = null;
+            try { publish(); }
+            catch (Exception ex) { failure = ex; }
+            reservation.Complete();
+            if (failure is null) _published.SetResult();
+            else _published.SetException(failure);
         }
     }
 
@@ -812,9 +905,24 @@ public sealed partial class CaptureQueue
     // leaves every file untouched and faults only this job. A failed predecessor does not poison
     // later writes: each caller observes its own failure, and recovery may publish next.
     private Task EnqueuePublication(CaptureWriteReservation? reservation, DetachedWrite[] files,
-        Action? afterDurableWrite = null, Action<string, ReadOnlyMemory<byte>>? writeFile = null)
-        => EnqueuePublication(reservation, () => Array.ConvertAll(files, file => (file.Path, file.Serialize())),
-            writeFile ?? WritePublicationBytes, afterDurableWrite);
+        Action? afterDurableWrite = null)
+    {
+        ThrowWhileMigrating();
+        // Synchronous owner saves bypass the async pool: slots can belong to awaiters whose
+        // continuations still need that owner thread. Waiting for those slots here deadlocks.
+        reservation?.Accept(_publicationSlots);
+        return EnqueueJob(() =>
+        {
+            try
+            {
+                (string Path, ReadOnlyMemory<byte> Content)[] contents =
+                    Array.ConvertAll(files, file => (file.Path, file.Serialize()));
+                foreach ((string path, ReadOnlyMemory<byte> content) in contents) WritePublicationBytes(path, content);
+                afterDurableWrite?.Invoke();
+            }
+            finally { reservation?.Complete(); }
+        });
+    }
 
     private void WritePublicationBytes(string path, ReadOnlyMemory<byte> content)
     {
@@ -825,30 +933,23 @@ public sealed partial class CaptureQueue
         else AtomicFile.WriteAllBytes(path, content.Span);
     }
 
-    private Task EnqueuePublication<T>(CaptureWriteReservation? reservation, Func<(string Path, T Content)[]> files,
-        Action<string, T> writeFile, Action? afterDurableWrite)
+    private void ThrowWhileMigrating()
     {
         if (_migrationPublicationBlocked) throw new IOException("Complete migration recovery before saving the library.");
-        // Synchronous owner saves bypass the async pool: slots can belong to awaiters whose
-        // continuations still need that owner thread. Waiting for those slots here deadlocks.
-        reservation?.Accept(_publicationSlots);
+    }
+
+    // Under _writeGate, as every publication.
+    private Task EnqueueJob(Action job)
+    {
+        // A capture that comes later must not go before this job: its index would name more captures
+        // than the one this job writes over it.
+        _newCaptures = null;
         // Each job runs on its own thread (LongRunning), not a thread-pool worker. Owner-thread
         // Save() blocks until the job finishes, and the pool starts with one worker per CPU: on a
         // 2-core PC, two blocked or long pool items made the job wait seconds for thread
         // injection. Jobs still run one at a time because each continues the previous tail.
-        _publicationTail = _publicationTail.ContinueWith(_ =>
-        {
-            try
-            {
-                foreach ((string path, T content) in files())
-                {
-                    writeFile(path, content);
-                }
-                afterDurableWrite?.Invoke();
-            }
-            finally { reservation?.Complete(); }
-        }, CancellationToken.None, TaskContinuationOptions.LongRunning, TaskScheduler.Default);
-        return _publicationTail;
+        return _publicationTail = _publicationTail.ContinueWith(_ => job(),
+            CancellationToken.None, TaskContinuationOptions.LongRunning, TaskScheduler.Default);
     }
 
     public string GetDirectory(CaptureRecord record)

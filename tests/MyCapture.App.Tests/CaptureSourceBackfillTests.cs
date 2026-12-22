@@ -35,6 +35,9 @@ public sealed class CaptureSourceBackfillTests
         using var library = new Library();
         CaptureRecord record = library.SaveWithoutSource();
         long bytesBefore = record.TotalBytes;
+        long added = PngSourceUrlMetadata.WithSourceUrl(File.ReadAllBytes(
+            library.Queue.GetFilePath(record, CaptureFileNames.Original)), Url).Length
+            - new FileInfo(library.Queue.GetFilePath(record, CaptureFileNames.Original)).Length;
         int persisted = 0;
         library.Persistence.ImagePersisted += (_, _) => persisted++;
 
@@ -66,7 +69,10 @@ public sealed class CaptureSourceBackfillTests
             Assert.False(File.Exists(path + AtomicFile.BackupSuffix));
         }
 
-        Assert.True(record.TotalBytes > bytesBefore);
+        // One picture under both names before the link is added, and one after it.
+        Assert.True(MyCapture.Core.Storage.SharedFile.IsSame(library.Queue.GetFilePath(record, CaptureFileNames.Original),
+            library.Queue.GetFilePath(record, CaptureFileNames.Rendered)));
+        Assert.Equal(added, record.TotalBytes - bytesBefore);
     });
 
     [Fact]

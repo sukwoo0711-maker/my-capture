@@ -83,6 +83,8 @@ internal sealed class CapturePersistenceService
 
     internal Func<BitmapSource, byte[]> EncodeAssetPng { get; set; } = ImageCodec.EncodePng;
 
+    internal Func<string, string, bool> LinkFile { get; set; } = SharedFile.TryLink;
+
     /// <summary>
     /// Test-only observer invoked at the start of each file-system step of
     /// <see cref="FinalizeAsync"/> ("scan", "pending", "commit", "rollback", "cleanup"), on the
@@ -401,9 +403,15 @@ internal sealed class CapturePersistenceService
     /// </summary>
     private long AddSourceUrlToImages(string directory, string url)
     {
-        long added = 0;
+        string original = Path.Combine(directory, CaptureFileNames.Original);
+        string rendered = Path.Combine(directory, CaptureFileNames.Rendered);
+        long before = ImageBytes(original, rendered);
+        bool shared = SharedFile.IsSame(original, rendered);
         foreach (string name in new[] { CaptureFileNames.Original, CaptureFileNames.Rendered })
         {
+            // original.png has just left the file both names shared. Its new one serves both again.
+            if (shared && name == CaptureFileNames.Rendered && !SharedFile.IsSame(original, rendered)
+                && LinkFile(original, rendered)) break;
             string path = Path.Combine(directory, name);
             for (int attempt = 1; ; attempt++)
             {
@@ -415,7 +423,6 @@ internal sealed class CapturePersistenceService
                     byte[] withUrl = PngSourceUrlMetadata.WithSourceUrl(png, url);
                     if (withUrl.Length == png.Length) break;
                     AtomicFile.WriteExportBytes(path, withUrl);
-                    added += withUrl.Length - png.Length;
                     break;
                 }
                 catch (IOException ex) when (attempt < 4)
@@ -433,8 +440,12 @@ internal sealed class CapturePersistenceService
             }
         }
 
-        return added;
+        return ImageBytes(original, rendered) - before;
     }
+
+    /// <summary>What the two pictures take on the drive; one file under both names counts once.</summary>
+    private static long ImageBytes(string original, string rendered) =>
+        SafeFileLength(original) + (SharedFile.IsSame(original, rendered) ? 0 : SafeFileLength(rendered));
 
     /// <summary>The late page and application details being written into this capture, if any.</summary>
     internal Task WaitForSourceBackfillAsync(Guid recordId) =>
@@ -645,28 +656,19 @@ internal sealed class CapturePersistenceService
         string renderedPath = Path.Combine(directory, CaptureFileNames.Rendered);
         if (preserveRendered)
         {
-            bytes += SafeFileLength(renderedPath);
+            bytes += SharedFile.IsSame(originalPath, renderedPath) ? 0 : SafeFileLength(renderedPath);
         }
         else if (initialRendered is not null && !ReferenceEquals(initialRendered, original))
         {
             bytes += png?.Save(initialRendered, renderedPath, record.SourcePageUrl)
                 ?? ImageCodec.SavePng(initialRendered, renderedPath, record.SourcePageUrl);
         }
-        else if (rewriteOriginal)
+        else if (!rewriteOriginal || !LinkFile(originalPath, renderedPath))
         {
-            // For a fresh capture the encoder already holds the exact PNG, including
-            // its URL. Don't reopen and copy the original through the file system.
-            if (png is not null && original.IsFrozen && !File.Exists(renderedPath))
-                bytes += png.Save(original, renderedPath, record.SourcePageUrl);
-            else
-            {
-                File.Copy(originalPath, renderedPath, overwrite: true);
-                bytes += SafeFileLength(renderedPath);
-            }
-        }
-        else
-        {
-            bytes += ImageCodec.SavePng(original, renderedPath, record.SourcePageUrl);
+            // Normally the picture just written serves both names: it is written, flushed and
+            // counted once, and the first edit gives rendered.png a file of its own.
+            bytes += png?.Save(original, renderedPath, record.SourcePageUrl)
+                ?? ImageCodec.SavePng(original, renderedPath, record.SourcePageUrl);
         }
 
         OriginalStage(record.Id, "rendered");
