@@ -57,24 +57,29 @@ public sealed class WindowsRecycleBinTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The Recycle Bin is only for captures the user deletes from the library: the single
-    /// product construction is the library deletion service's wiring in App startup.
+    /// The Recycle Bin is only for what the user made and chose to remove: captures leaving the library,
+    /// and recordings that are discarded or cannot be opened.
     /// </summary>
     [Fact]
-    public void ProductCode_UsesTheRecycleBinOnlyForLibraryDeletion()
+    public void ProductCode_UsesTheRecycleBinOnlyForWhatTheUserMade()
     {
         string? root = AppContext.BaseDirectory;
         while (root is not null && !File.Exists(Path.Combine(root, "MyCapture.slnx"))) root = Path.GetDirectoryName(root);
         Assert.NotNull(root);
-        var uses = Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
+        string source = Path.Combine(root, "src");
+        string[] uses = Directory.EnumerateFiles(source, "*.cs", SearchOption.AllDirectories)
             .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .SelectMany(file => File.ReadLines(file).Select((line, index) => (file, line, index)))
-            .Where(item => item.line.Contains("WindowsRecycleBin()", StringComparison.Ordinal))
-            .Select(item => $"{Path.GetRelativePath(root, item.file)}:{item.index + 1}")
-            .ToArray();
-        string use = Assert.Single(uses);
-        Assert.StartsWith(Path.Combine("src", "MyCapture.App", "App.xaml.cs"), use);
-        Assert.Contains("new RecoverableLibraryService(", File.ReadAllText(Path.Combine(root, "src", "MyCapture.App", "App.xaml.cs")));
+            .SelectMany(file => File.ReadLines(file).Where(line => line.Contains("WindowsRecycleBin()", StringComparison.Ordinal))
+                .Select(_ => Path.GetRelativePath(source, file).Replace('\\', '/')))
+            .Order(StringComparer.Ordinal).ToArray();
+        // Every use is listed, one entry each; what the app made for itself is deleted instead (OwnedFileRemovalTests).
+        Assert.Equal(
+        [
+            "MyCapture.App/App.InterruptedRecordings.cs", // A recording cut off by a crash, once the user removes it.
+            "MyCapture.App/App.xaml.cs", // Captures leaving the library.
+            "MyCapture.App/Recording/RegionRecordingCoordinator.cs", // A recording the user discards instead of saving.
+        ], uses);
+        Assert.Contains("new RecoverableLibraryService(", File.ReadAllText(Path.Combine(source, "MyCapture.App", "App.xaml.cs")));
     }
 
     [RecycleBinCanaryFact]
