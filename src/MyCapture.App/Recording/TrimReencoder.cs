@@ -151,11 +151,6 @@ internal static class TrimReencoder
                     "Hardware video decode failed during MP4 export; retrying with the software decoder.");
                 attempt = attempt with { PreferHardwareDecode = false };
             }
-            catch (Exception failure) when (expectedAudio.Present
-                && failure is not OperationCanceledException and not RecordingAudioPreservationException)
-            {
-                throw new RecordingAudioPreservationException(failure);
-            }
             finally
             {
                 encoder?.Dispose();

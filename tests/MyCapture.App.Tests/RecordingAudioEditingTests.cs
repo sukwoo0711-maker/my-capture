@@ -4,7 +4,9 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Recording;
+using MyCapture.App.Themes;
 using MyCapture.App.Threading;
+using MyCapture.Core.Localization;
 using MyCapture.Core.Recording;
 using MyCapture.Platform.Recording;
 using Xunit;
@@ -122,6 +124,23 @@ public sealed class RecordingAudioEditingTests
                 }, NullLogger.Instance), failure), NullLogger.Instance,
                 renderOptions: new() { PreferHardwareDecode = false })));
         Assert.Equal(original, SHA256.HashData(File.ReadAllBytes(source.OutputPath)));
+        Assert.Equal(0, MediaFoundationAudioReader.ActiveReaders);
+    }
+
+    [Theory]
+    [InlineData("frame")]
+    [InlineData("finish")]
+    public async Task AFailureThatHasNothingToDoWithTheSoundKeepsItsOwnReason(string failure)
+    {
+        using var culture = UiText.UseLanguage("ko-KR");
+        string root = OwnedTestDirectory.Create("mc-audio-other-failure-");
+        RecordingResult source = Encode(Path.Combine(root, "source.mp4"));
+        var error = await Assert.ThrowsAsync<IOException>(() => StaThreadTask.RunAsync(() =>
+            TrimReencoder.Reencode(source.OutputPath, Path.Combine(root, "rejected.mp4"), 0, 3000, source,
+                options => new FaultEncoder(new MediaFoundationVideoEncoder(options with { AllowHardwareEncoder = false },
+                    NullLogger.Instance), failure), NullLogger.Instance,
+                renderOptions: new() { PreferHardwareDecode = false })));
+        Assert.Equal(UiText.Get("Dialog.DiskFullUnknownDrive"), ThemedDialog.RecoveryMessage(error));
         Assert.Equal(0, MediaFoundationAudioReader.ActiveReaders);
     }
 
@@ -352,13 +371,22 @@ public sealed class RecordingAudioEditingTests
         public int Height => inner.Height;
         public AudioEncoderState AudioState => failure == "setup" ? AudioEncoderState.Unavailable : AudioEncoderState.Available;
         public string? AudioUnavailableReason => failure;
-        public void WriteFrame(in EncoderFrame frame) => inner.WriteFrame(frame);
+        public void WriteFrame(in EncoderFrame frame)
+        {
+            if (failure == "frame") throw DiskFull();
+            inner.WriteFrame(frame);
+        }
         public void WriteAudio(in RecordingAudioBlock block)
         {
             if (failure == "write") throw new IOException("Injected audio write failure");
             if (failure != "validation") inner.WriteAudio(block);
         }
-        public void Complete() => inner.Complete();
+        public void Complete()
+        {
+            if (failure == "finish") throw DiskFull();
+            inner.Complete();
+        }
+        private static IOException DiskFull() => new("Injected full disk", UserFacingError.DiskFullHResult);
         public void Dispose() => inner.Dispose();
     }
 }
