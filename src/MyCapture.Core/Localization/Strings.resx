@@ -4327,7 +4327,9 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="GifExport.CopiedFile" xml:space="preserve"><value>GIF 파일을 복사했습니다.</value></data>
   <data name="GifExport.CopyFailed" xml:space="preserve"><value>GIF 파일을 복사하지 못했습니다.</value></data>
   <data name="Gallery.Compare.Diff" xml:space="preserve"><value>차이 강조</value></data>
-  <data name="Gallery.Compare.Count" xml:space="preserve"><value>다른 픽셀 {0:N0}개</value></data>
+  <data name="Gallery.Compare.Count" xml:space="preserve"><value>다른 픽셀 {0:N0}개 · {1}</value></data>
+  <data name="Gallery.Compare.Share" xml:space="preserve"><value>{0:0.#}%</value></data>
+  <data name="Gallery.Compare.ShareTrace" xml:space="preserve"><value>0.1% 미만</value></data>
   <data name="Gallery.Compare.Same" xml:space="preserve"><value>일치</value></data>
   <data name="Gallery.Compare.Calculating" xml:space="preserve"><value>비교 중</value></data>
   <data name="Combine.Width" xml:space="preserve"><value>너비 맞춤 (px)</value></data>

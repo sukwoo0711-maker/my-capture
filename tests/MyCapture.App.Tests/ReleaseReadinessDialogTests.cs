@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using MyCapture.App.Editing;
 using MyCapture.App.Gallery;
 using MyCapture.App.Themes;
@@ -51,6 +52,38 @@ public sealed class ReleaseReadinessDialogTests
             GalleryCompareWindow.SwapSidesCommand.Execute(null, window);
             Assert.Equal(0, Grid.GetColumn(sides[0]));
             Assert.Equal(1, Grid.GetColumn(sides[1]));
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public void CompareShowsTheCardsClockAndTheShareThatChanged() => StaTestHost.Run(() =>
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        using var language = UiText.UseLanguage("ko-KR");
+        BitmapSource first = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null, new int[4], 8);
+        BitmapSource second = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null, new[] { -1, 0, 0, 0 }, 8);
+        first.Freeze();
+        second.Freeze();
+        var taken = new DateTimeOffset(2026, 12, 22, 15, 4, 5, TimeSpan.FromHours(9));
+        var window = new GalleryCompareWindow(first, second, "First", taken, "Second", taken.AddSeconds(3));
+        try
+        {
+            var root = Assert.IsType<DockPanel>(window.Content);
+            string[] times = root.Children.OfType<Grid>().Single().Children.OfType<StackPanel>()
+                .Select(side => side.Children.OfType<TextBlock>().Last().Text).ToArray();
+            // The day's own format differs between Windows versions; the clock reads as on a card, without the offset.
+            Assert.EndsWith("오후 3:04:05", times[0]);
+            Assert.EndsWith("오후 3:04:08", times[1]);
+
+            DockPanel toolbar = root.Children.OfType<DockPanel>().Single();
+            toolbar.Children.OfType<ComboBox>().Single().SelectedIndex = 2;
+            TextBlock count = toolbar.Children.OfType<TextBlock>().Single();
+            string calculating = UiText.Get("Gallery.Compare.Calculating");
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            while ((count.Text.Length == 0 || count.Text == calculating) && DateTime.UtcNow < deadline)
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+            Assert.Equal("다른 픽셀 1개 · 25%", count.Text);
         }
         finally { window.Close(); }
     });
