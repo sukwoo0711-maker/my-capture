@@ -64,9 +64,18 @@ internal sealed partial class RecordingControlWindow
     /// <summary>A change in Settings is for the next recording, never for a running one.</summary>
     internal void RefreshSystemAudio(bool enabled)
     {
-        if (_audioSessionStarted) return;
+        if (_audioSessionStarted || _systemAudioRequested == enabled) return;
         _systemAudioRequested = _settings.RecordSystemAudio = enabled;
+        PrepareForAudioChoice();
         PresentAudioButton();
+    }
+
+    /// <summary>The file opened ahead of the start has a sound stream or none; it is opened again for the other choice.</summary>
+    private void PrepareForAudioChoice()
+    {
+        if (_audioSessionStarted || !IsLoaded) return;
+        ReleasePreparation();
+        SchedulePreparation(PreparationQuiet);
     }
 
     /// <summary>The bar's switch. The choice is also kept for the next recording.</summary>
@@ -75,6 +84,7 @@ internal sealed partial class RecordingControlWindow
         if (!CanChangeAudio) return false;
         _systemAudioRequested = _settings.RecordSystemAudio = enabled;
         _systemAudioUnavailable = false;
+        PrepareForAudioChoice();
         SystemAudioChanged?.Invoke(enabled);
         _ = _recorder?.SetSystemAudio(enabled);
         PresentAudioButton();

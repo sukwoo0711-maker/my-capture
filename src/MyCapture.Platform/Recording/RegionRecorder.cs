@@ -92,6 +92,11 @@ public sealed record RecordingPerformance(double InitializationMs, double Captur
 /// <see cref="RecordingPauseTimeline"/> removes every paused span from the timestamps, so
 /// the clip continues seamlessly after a resume and its length is the recorded time only.
 /// </para>
+/// <para>
+/// Opening the encoder takes about half a second. <see cref="Prepare"/> does it while the user has
+/// not started yet, on the same capture thread, which then waits; <see cref="Start"/> only lets it
+/// go on.
+/// </para>
 /// </remarks>
 public sealed partial class RegionRecorder : IDisposable
 {
@@ -115,6 +120,11 @@ public sealed partial class RegionRecorder : IDisposable
     private bool _captureParked;
 
     private Thread? _thread;
+    private VideoEncoderOptions? _options;
+    private RectD _region;
+    private volatile bool _started;
+    private bool _preparationOver;
+    private long _startRequestedAt;
     private volatile bool _stopRequested;
     private volatile bool _hasRecordedFrames;
     private IVideoEncoder? _encoder;
@@ -171,7 +181,8 @@ public sealed partial class RegionRecorder : IDisposable
         _audioSourceFactory = audioSourceFactory;
     }
 
-    public bool IsRecording => _thread is { IsAlive: true };
+    /// <summary>True from <see cref="Start"/> until the capture thread ends; a prepared recorder is not recording.</summary>
+    public bool IsRecording => _started && _thread is { IsAlive: true };
 
     /// <summary>
     /// True once the encoder has accepted a frame of the current recording, until the next start.
@@ -262,9 +273,72 @@ public sealed partial class RegionRecorder : IDisposable
     }
 
     /// <summary>
-    /// Opens the encoder and starts the capture thread.
+    /// Opens the capture session and the encoder for a recording that has not started yet, so that
+    /// <see cref="Start"/> with the same arguments records at once. Until then nothing is captured
+    /// and the PC is not kept awake. A failure is only logged: the start opens both again.
+    /// <see cref="Dispose"/> closes them when no recording follows; the output path then holds an
+    /// incomplete file.
+    /// </summary>
+    public void Prepare(RectD screenRegion, string outputPath, RecordingSettings settings) =>
+        Open(screenRegion, outputPath, settings, startNow: false);
+
+    /// <summary>
+    /// Starts recording: at once with what <see cref="Prepare"/> opened for the same region, file and
+    /// settings, otherwise after opening the encoder.
     /// </summary>
     public void Start(RectD screenRegion, string outputPath, RecordingSettings settings)
+    {
+        if (!TryStartPrepared(screenRegion, outputPath, settings))
+        {
+            Open(screenRegion, outputPath, settings, startNow: true);
+        }
+
+        _log.LogInformation(
+            "Recording started: {Width}x{Height} @ {Fps}fps, {Bitrate}bps -> {Path}",
+            _grabber.Width,
+            _grabber.Height,
+            _options!.Fps,
+            _options.BitrateBitsPerSecond,
+            LogText.SingleLine(outputPath));
+    }
+
+    private bool TryStartPrepared(RectD screenRegion, string outputPath, RecordingSettings settings)
+    {
+        if (_started || _thread is not { IsAlive: true } || _region != screenRegion
+            || _options != CreateOptions(outputPath, settings))
+        {
+            return false;
+        }
+
+        lock (_pauseGate)
+        {
+            if (_preparationOver || _stopRequested)
+            {
+                return false;
+            }
+
+            _startRequestedAt = Stopwatch.GetTimestamp();
+            _started = true;
+            Monitor.PulseAll(_pauseGate);
+            return true;
+        }
+    }
+
+    private VideoEncoderOptions CreateOptions(string outputPath, RecordingSettings settings) => new(
+        outputPath,
+        _grabber.Width,
+        _grabber.Height,
+        settings.TargetFps,
+        settings.BitrateBitsPerSecond > 0
+            ? settings.BitrateBitsPerSecond
+            : VideoEncoderOptions.DeriveBitrate(_grabber.Width, _grabber.Height, settings.TargetFps))
+    {
+        Audio = settings.RecordSystemAudio ? new AudioEncoderOptions() : null,
+        // What was on the screen cannot be recorded again, whatever stops this process.
+        SurvivesInterruption = true,
+    };
+
+    private void Open(RectD screenRegion, string outputPath, RecordingSettings settings, bool startNow)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
@@ -273,6 +347,9 @@ public sealed partial class RegionRecorder : IDisposable
         {
             throw new InvalidOperationException("A recording is already in progress.");
         }
+
+        // Something else was prepared. Its file may be the one to write now.
+        Release(Timeout.Infinite);
 
         Interlocked.Exchange(ref _recordingStarted, 0);
         Interlocked.Exchange(ref _recordingEnded, 0);
@@ -287,23 +364,13 @@ public sealed partial class RegionRecorder : IDisposable
             _captureParked = false;
         }
 
-        _grabber.Open(screenRegion);
-
-        int bitrate = settings.BitrateBitsPerSecond > 0
-            ? settings.BitrateBitsPerSecond
-            : VideoEncoderOptions.DeriveBitrate(_grabber.Width, _grabber.Height, settings.TargetFps);
-
-        var options = new VideoEncoderOptions(
-            outputPath,
-            _grabber.Width,
-            _grabber.Height,
-            settings.TargetFps,
-            bitrate)
-        {
-            Audio = _audioRequested ? new AudioEncoderOptions() : null,
-            // What was on the screen cannot be recorded again, whatever stops this process.
-            SurvivesInterruption = true,
-        };
+        _grabber.Open(screenRegion, startNow);
+        VideoEncoderOptions options = CreateOptions(outputPath, settings);
+        _options = options;
+        _region = screenRegion;
+        _startRequestedAt = Stopwatch.GetTimestamp();
+        _preparationOver = false;
+        _started = startNow;
 
         // The encoder is created INSIDE the capture thread (see CaptureLoop), not here. The
         // Media Foundation Sink Writer is an apartment-bound COM object: if it is created on
@@ -323,14 +390,6 @@ public sealed partial class RegionRecorder : IDisposable
         // relying on the runtime default for a fresh thread.
         _thread.SetApartmentState(ApartmentState.MTA);
         _thread.Start();
-
-        _log.LogInformation(
-            "Recording started: {Width}x{Height} @ {Fps}fps, {Bitrate}bps -> {Path}",
-            _grabber.Width,
-            _grabber.Height,
-            settings.TargetFps,
-            bitrate,
-            LogText.SingleLine(outputPath));
     }
 
     /// <summary>
@@ -343,7 +402,7 @@ public sealed partial class RegionRecorder : IDisposable
     public RecordingResult Stop()
     {
         // Closing the window can stop the recorder while a background stop is already waiting.
-        Thread thread = _thread ?? throw new InvalidOperationException("No recording is in progress.");
+        Thread thread = (_started ? _thread : null) ?? throw new InvalidOperationException("No recording is in progress.");
         RequestStopAndWake();
         thread.Join();
         _thread = null;
@@ -358,7 +417,6 @@ public sealed partial class RegionRecorder : IDisposable
 
     private void CaptureLoop(RecordingClock clock, VideoEncoderOptions options)
     {
-        long initializationStarted = Stopwatch.GetTimestamp();
         double initializationMs = 0, captureTotal = 0, captureMax = 0, encodeTotal = 0, encodeMax = 0;
         // Counted after the encoder took the frame; the clock counts a frame when it is claimed.
         long writtenFrames = 0;
@@ -401,6 +459,11 @@ public sealed partial class RegionRecorder : IDisposable
             // COM objects live in the same apartment that will write every frame.
             _encoder = _encoderFactory(options);
             ReadAudioState(options);
+            bool prepared = !_started;
+            if (prepared && !WaitForStart())
+            {
+                return; // Nobody recorded with it.
+            }
 
             // Always execute one capture iteration after encoder initialisation. H.264 MFT
             // startup can occasionally take longer than a very short recording; if Stop was
@@ -446,18 +509,28 @@ public sealed partial class RegionRecorder : IDisposable
                             Interlocked.Exchange(ref _recordingStarted, epoch);
                             StartAudio(epoch, options.Fps);
                         }
-                        initializationMs = Stopwatch.GetElapsedTime(initializationStarted).TotalMilliseconds;
+                        initializationMs = Stopwatch.GetElapsedTime(_startRequestedAt).TotalMilliseconds;
                     }
                     // Nobody has to touch the PC during a long recording, and a sleeping PC or a
                     // switched-off display would end up in the clip.
                     KeepAwake(true);
                     phaseStarted = Stopwatch.GetTimestamp();
-                    _encoder!.WriteFrame(new EncoderFrame(
-                        pixels,
-                        _grabber.Width,
-                        _grabber.Height,
-                        _grabber.Stride,
-                        timestampMs));
+                    var frame = new EncoderFrame(pixels, _grabber.Width, _grabber.Height, _grabber.Stride, timestampMs);
+                    try
+                    {
+                        _encoder!.WriteFrame(frame);
+                    }
+                    catch (Exception ex) when (prepared && writtenFrames == 0)
+                    {
+                        // It has been waiting since the region was chosen. The PC may have slept or
+                        // the display driver restarted; the recording starts all the same.
+                        _log.LogWarning(ex, "The encoder opened ahead of the recording no longer works; opening it again");
+                        prepared = false;
+                        _encoder!.Dispose();
+                        _encoder = _encoderFactory(options);
+                        ReadReplacedAudioState(options);
+                        _encoder.WriteFrame(frame);
+                    }
                     Interlocked.Exchange(ref _lastVideoTimestamp100ns, (long)(timestampMs * 10_000));
                     writtenFrames++;
                     lastWrittenMs = timestampMs;
@@ -499,6 +572,10 @@ public sealed partial class RegionRecorder : IDisposable
                 _result.EffectiveFps,
                 _result.PauseCount,
                 _result.PausedMs);
+        }
+        catch (Exception ex) when (GiveUpPreparation())
+        {
+            _log.LogWarning(ex, "Could not open the recording ahead of time; the start tries again");
         }
         catch (Exception ex)
         {
@@ -547,6 +624,29 @@ public sealed partial class RegionRecorder : IDisposable
                 _grabber.Dispose();
                 delay?.Dispose();
             }
+        }
+    }
+
+    /// <summary>True when nothing has started yet; a start from now on opens everything itself.</summary>
+    private bool GiveUpPreparation()
+    {
+        lock (_pauseGate)
+        {
+            return _preparationOver = !_started;
+        }
+    }
+
+    /// <summary>Waits with everything open. False when the recorder is released without a start.</summary>
+    private bool WaitForStart()
+    {
+        lock (_pauseGate)
+        {
+            while (!_started && !_stopRequested)
+            {
+                Monitor.Wait(_pauseGate);
+            }
+
+            return _started;
         }
     }
 
@@ -642,15 +742,21 @@ public sealed partial class RegionRecorder : IDisposable
         }
     }
 
-    public void Dispose()
+    /// <summary>
+    /// Ends the capture thread. For a recording that was only prepared this waits until its file is
+    /// free, which can take as long as opening the encoder did.
+    /// </summary>
+    public void Dispose() => Release(_started ? 2000 : Timeout.Infinite);
+
+    private void Release(int timeoutMs)
     {
         // The encoder is created, used, completed AND disposed entirely on the capture
-        // thread (see CaptureLoop's finally), so Dispose only needs to make sure that
+        // thread (see CaptureLoop's finally), so this only needs to make sure that
         // thread has finished; touching the MF COM objects from here would cross apartments.
-        if (IsRecording)
+        if (_thread is { IsAlive: true } thread)
         {
             RequestStopAndWake();
-            _thread?.Join(2000);
+            thread.Join(timeoutMs);
         }
     }
 }

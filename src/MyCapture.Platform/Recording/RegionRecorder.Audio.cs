@@ -51,6 +51,22 @@ public sealed partial class RegionRecorder
         _audioEncoderState = options.Audio is null ? AudioEncoderState.Disabled
             : _encoder is IAudioVideoEncoder encoder ? encoder.AudioState : AudioEncoderState.Unavailable;
 
+    /// <summary>
+    /// For an encoder that takes the place of one opened ahead of the start, when the first frame is
+    /// already there: sound that only one of the two can write starts or ends here.
+    /// </summary>
+    private void ReadReplacedAudioState(VideoEncoderOptions options)
+    {
+        ReadAudioState(options);
+        RecordingAudioSession? unwritable = null;
+        lock (_pauseGate)
+        {
+            if (_audioEncoderState != AudioEncoderState.Available) (unwritable, _audio) = (_audio, null);
+            else if (_audio is null) StartAudio(Interlocked.Read(ref _recordingStarted), options.Fps);
+        }
+        unwritable?.Dispose();
+    }
+
     /// <summary>Called at the first frame with the pause gate held, so both streams start at its time.</summary>
     private void StartAudio(long epoch, int fps)
     {

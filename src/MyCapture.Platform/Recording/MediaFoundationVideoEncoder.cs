@@ -66,6 +66,7 @@ public sealed partial class MediaFoundationVideoEncoder : IAudioVideoEncoder
     private IMFSinkWriter? _writer;
     private int _streamIndex;
     private long _sampleDurationTicks; // 100ns units
+    private bool _hasFrames;
     private bool _finalized;
     private bool _disposed;
 
@@ -552,6 +553,7 @@ public sealed partial class MediaFoundationVideoEncoder : IAudioVideoEncoder
                 Check(sample.SetSampleDuration(_sampleDurationTicks), nameof(IMFSample.SetSampleDuration));
 
                 Check(_writer.WriteSample(_streamIndex, sample), nameof(IMFSinkWriter.WriteSample));
+                _hasFrames = true;
             }
             finally
             {
@@ -607,7 +609,7 @@ public sealed partial class MediaFoundationVideoEncoder : IAudioVideoEncoder
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
-                // It stays a valid fragmented MP4, and the library tries again before it publishes it.
+                // Every frame is in the file. The library tries again before it publishes it.
                 _log.LogWarning(ex, "Could not index the finished recording; it stays a fragmented MP4");
                 return;
             }
@@ -667,8 +669,12 @@ public sealed partial class MediaFoundationVideoEncoder : IAudioVideoEncoder
         try
         {
             // A recording that is disposed without an explicit Complete (e.g. on a crash
-            // path) still gets a best-effort finalise so the MP4 is playable.
-            Complete();
+            // path) still gets a best-effort finalise so the MP4 is playable. One that was
+            // opened ahead of time and never started has nothing to finalise.
+            if (_hasFrames)
+            {
+                Complete();
+            }
         }
         catch (Exception ex)
         {
