@@ -106,7 +106,8 @@ internal sealed class VideoExportDialog : Window
     private GifRecommendation? _recommendation;
     // A sample that covered the whole kept range already is the exact GIF: exporting copies it.
     private VideoExportCalculation? _result;
-    private string? _savedPath;
+    // What the present settings made, and where the user saved it. A file made only to be copied is not saved.
+    private string? _madePath, _savedPath;
     // An unedited recording is exported as the file it is, so its size is known; zero until it is read.
     private long _sourceBytes;
     private bool _working;
@@ -621,7 +622,7 @@ internal sealed class VideoExportDialog : Window
         {
             ShowStatus(UiText.Get("MediaExport_Hint"));
             _openFolder.Visibility = Visibility.Collapsed;
-            _savedPath = null;
+            _madePath = _savedPath = null;
         }
 
         // The staged whole-range GIF matches one quality/speed only.
@@ -1221,7 +1222,8 @@ internal sealed class VideoExportDialog : Window
         if (_working || _closed || _closeRequested) return;
         bool gif = IsGif;
         string extension = gif ? ".gif" : ".mp4";
-        string? destination = copy ? await ReserveCopyAsync(extension) : ChooseDestination(extension);
+        string? chosen = copy ? null : ChooseDestination(extension);
+        string? destination = copy ? await ReserveCopyAsync(extension) : chosen;
         if (destination is null || _closed || _closeRequested || _working) return;
         int target = TargetReductionPercent;
         GifExportQuality quality = SelectedQuality;
@@ -1339,7 +1341,8 @@ internal sealed class VideoExportDialog : Window
             }, "MyCapture export");
             temporary = null;
             if (_closed) return;
-            _savedPath = full;
+            _madePath = full;
+            _savedPath = chosen;
             string name = Path.GetFileName(full), size = FormatSize(savedBytes);
             string result = adjusted is not null
                 ? UiText.Format(copy ? "MediaExport_CopiedAdjusted" : "GifExport_SavedAdjusted", name, size,
@@ -1409,7 +1412,7 @@ internal sealed class VideoExportDialog : Window
     internal async Task CopyAsync()
     {
         if (_working || _closed || _closeRequested || !_copy.IsEnabled) return;
-        if (_savedPath is { } made && File.Exists(made))
+        if (_madePath is { } made && File.Exists(made))
             await CopyFileAsync(made, UiText.Format("MediaExport_Copied", Path.GetFileName(made), FormatSize(new FileInfo(made).Length)));
         else
             await ExportAsync(copy: true);
@@ -1420,7 +1423,7 @@ internal sealed class VideoExportDialog : Window
         _copy.IsEnabled = false;
         bool copied = await ClipboardImageService.CopyFilesAsync([file]);
         _copy.IsEnabled = !_working && !_closeRequested;
-        if (!_closed && _savedPath == file) ShowStatus(copied ? result : UiText.Get("Text_75425A6D9BE8"), failed: !copied);
+        if (!_closed && _madePath == file) ShowStatus(copied ? result : UiText.Get("Text_75425A6D9BE8"), failed: !copied);
     }
 
     /// <summary>The folder a copied export is made in; tests give one of their own.</summary>
@@ -1470,7 +1473,7 @@ internal sealed class VideoExportDialog : Window
             _progressRow.Start(UiText.Get("MediaExport_Exporting"));
             ShowStatus(UiText.Get("MediaExport_Exporting"));
             _openFolder.Visibility = Visibility.Collapsed;
-            _savedPath = null;
+            _madePath = _savedPath = null;
         }
     }
 
