@@ -187,6 +187,7 @@ public sealed class OwnedFileRemovalTests : IDisposable
         Assert.Equal(
         [
             "MyCapture.App/Editing/StampStore.cs", // A registered stamp: the only copy once its picture is gone.
+            "MyCapture.App/Gallery/HandedOutFile.cs", // A copy another program has since saved the user's work into.
             "MyCapture.App/Recording/VideoLibraryService.cs", // A recording that could not be finished or read.
             "MyCapture.Setup/FileRemoval.cs", // An installation folder that may hold files of the user's own.
         ], callers);

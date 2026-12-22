@@ -741,12 +741,12 @@ public sealed class CaptureKeyPanelTests(ITestOutputHelper output)
     public void MonitorAndPointerMovesDoNotRebuildRowsOrLoseWorkAreaContainment(bool native) => StaTestHost.Run(() =>
     {
         PointD pointer = new(700, 100);
-        TimeSpan now = TimeSpan.Zero;
+        // The hover frame lands at once: on its way between two windows it can cover both places the panel
+        // has on so small a monitor.
+        bool? motion = FluidMotion.AnimationsEnabledOverrideForTest;
+        FluidMotion.AnimationsEnabledOverrideForTest = false;
         var view = new KeyPanelSelector(native);
         view.ReadCursor = () => pointer;
-        // Each frame comes long after the last, so the hover frame has always landed: a shape between two
-        // windows can cover both places the panel has on so small a monitor.
-        view.ReadClock = () => now += TimeSpan.FromSeconds(1);
         view.ReadMonitors = () => new[]
         {
             new MonitorInfo("one", new RectD(0, 0, 640, 720), new RectD(0, 0, 640, 680), 96, true),
@@ -760,7 +760,8 @@ public sealed class CaptureKeyPanelTests(ITestOutputHelper output)
             int builds = Panel(view).ContentBuildCount;
             for (int i = 0; i < 40; i++)
             {
-                pointer = new PointD(i % 2 == 0 ? 400 : 900, 100 + i);
+                // Above the panel: beside a pointer level with it, the size of the whole monitor covers both places.
+                pointer = new PointD(i % 2 == 0 ? 400 : 900, 100 + (i / 2));
                 view.UpdatePointer(false, false);
                 Render(view);
                 Rect bounds = view.KeyPanelBoundsForTest!.Value;
@@ -768,7 +769,7 @@ public sealed class CaptureKeyPanelTests(ITestOutputHelper output)
                 Assert.Equal(builds, Panel(view).ContentBuildCount);
             }
         }
-        finally { view.ReleaseResources(); }
+        finally { view.ReleaseResources(); FluidMotion.AnimationsEnabledOverrideForTest = motion; }
     });
 
     [Theory]
