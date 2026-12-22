@@ -90,7 +90,7 @@ internal sealed class PinHoverBar : Window
         AutomationProperties.SetName(this, UiText.Get("Onboard_PinBarName"));
 
         CopyButton = BarButton(SymbolGeometry("Icon.Copy"), UiText.Get("QuickAccess.Copy"), CopyKey);
-        // The pin menu's own "Copy text" command and its gesture: the kept original text, or the
+        // The pin menu's own copy of all the text and its gesture: the kept original text, or the
         // picture's text read on this PC. A mouse gesture, so it names it in the tooltip only.
         TextCopyButton = BarButton(SymbolGeometry("Icon.Ocr"), UiText.Get("Text_03A1596F1681"), key: null);
         TextCopyButton.ToolTip = $"{UiText.Get("Text_03A1596F1681")} ({UiText.Get("Text_C7011B8D345C")})";

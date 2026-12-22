@@ -1710,9 +1710,12 @@
     <value>원문 텍스트 복사</value>
     <comment>src\MyCapture.App\Pinning\PinWindow.cs</comment>
   </data>
+  <data name="Pin_CopyAllText" xml:space="preserve"><value>모든 텍스트 복사</value></data>
+  <data name="Pin_CopyAllTextHelp" xml:space="preserve"><value>이미지에서 읽은 텍스트를 모두 복사합니다.</value></data>
   <data name="Pin_SelectText" xml:space="preserve">
     <value>글자 선택</value>
   </data>
+  <data name="Pin_SelectTextHelp" xml:space="preserve"><value>필요한 부분만 끌어서 선택한 뒤 Ctrl+C로 복사합니다.</value></data>
   <data name="Pin_SelectTextRecognizing" xml:space="preserve">
     <value>글자 인식 중…</value>
   </data>
@@ -2186,7 +2189,7 @@
     <comment>src\MyCapture.App\Recording\RegionRecordingCoordinator.cs</comment>
   </data>
   <data name="Text_BB7798D87E07" xml:space="preserve">
-    <value>핀을 만들 때 보존한 원문 텍스트를 복사합니다.</value>
+    <value>핀을 만들 때 보존한 원문 텍스트를 모두 복사합니다.</value>
     <comment>src\MyCapture.App\Pinning\PinWindow.cs</comment>
   </data>
   <data name="Text_BBA2EFF5675C" xml:space="preserve">

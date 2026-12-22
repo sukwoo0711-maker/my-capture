@@ -182,7 +182,7 @@ public sealed class PinCopyClarityTests
             Assert.Equal(w.Image, FirstCopyItem(image).Header);
             Assert.Equal("Ctrl+C", FirstCopyItem(image).InputGestureText);
             Assert.DoesNotContain(w.ImageOnly, imageHeaders);
-            Assert.Contains(UiText.Get("Text_03A1596F1681"), imageHeaders);
+            Assert.Contains(UiText.Get("Pin_CopyAllText"), imageHeaders);
 
             string[] textHeaders = Headers(text);
             Assert.Equal(w.TextImage, FirstCopyItem(text).Header);
@@ -202,6 +202,31 @@ public sealed class PinCopyClarityTests
             Assert.Contains(UiText.Get("Text_976A6C92B870"), textHeaders);
         }
         finally { image.Close(); text.Close(); }
+    });
+
+    [Theory]
+    [InlineData("ko-KR", "모든 텍스트 복사", "원문 텍스트 복사", "글자 선택")]
+    [InlineData("en-US", "Copy all text", "Copy original text", "Select text")]
+    public void MenuTellsCopyingAllTheTextFromSelectingSomeOfIt(string language, string all, string original, string select) => StaTestHost.Run(() =>
+    {
+        using var culture = UiText.UseLanguage(language);
+        PinWindow image = NewPin(null, readsPictures: true);
+        PinWindow text = NewPin(Source);
+        try
+        {
+            foreach ((PinWindow pin, string copy) in new[] { (image, all), (text, original) })
+            {
+                string[] tips = new[] { copy, select }.Select(header => Assert.IsType<string>(Item(pin, header).ToolTip)).ToArray();
+                Assert.All(tips, tip => Assert.NotEmpty(tip));
+                Assert.NotEqual(tips[0], tips[1]);
+                // The sentence a screen reader reads is the one shown.
+                Assert.Equal(tips, new[] { copy, select }.Select(header => AutomationProperties.GetHelpText(Item(pin, header))));
+            }
+        }
+        finally { image.Close(); text.Close(); }
+
+        static MenuItem Item(PinWindow pin, string header) =>
+            pin.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, header));
     });
 
     [Fact]
@@ -258,11 +283,12 @@ public sealed class PinCopyClarityTests
         return image;
     }
 
-    private static PinWindow NewPin(string? source, int width = 480)
+    private static PinWindow NewPin(string? source, int width = 480, bool readsPictures = false)
     {
         BitmapSource image = Picture();
         PinContent content = source is null ? PinContent.FromImage(image) : PinContent.FromText(image, source, false);
-        return new PinWindow(content, new PinViewState(width, 180, 1, 1, 0.1), -10000, -10000, () => new PinSettings())
+        return new PinWindow(content, new PinViewState(width, 180, 1, 1, 0.1), -10000, -10000, () => new PinSettings(),
+            recognizeSelection: readsPictures ? (_, _) => throw new InvalidOperationException("Nothing is read before the command.") : null)
         {
             ShowActivated = false,
             ReadWorkArea = _ => new RectD(-12000, -12000, 4000, 4000),

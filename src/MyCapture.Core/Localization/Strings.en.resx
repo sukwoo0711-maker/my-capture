@@ -1710,9 +1710,12 @@ This cannot be undone.</value>
     <value>Copy original text</value>
     <comment>src\MyCapture.App\Pinning\PinWindow.cs</comment>
   </data>
+  <data name="Pin_CopyAllText" xml:space="preserve"><value>Copy all text</value></data>
+  <data name="Pin_CopyAllTextHelp" xml:space="preserve"><value>Copies all the text read from the image.</value></data>
   <data name="Pin_SelectText" xml:space="preserve">
     <value>Select text</value>
   </data>
+  <data name="Pin_SelectTextHelp" xml:space="preserve"><value>Drag to select only the part you need, then press Ctrl+C.</value></data>
   <data name="Pin_SelectTextRecognizing" xml:space="preserve">
     <value>Recognizing text…</value>
   </data>
@@ -2186,7 +2189,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Recording\RegionRecordingCoordinator.cs</comment>
   </data>
   <data name="Text_BB7798D87E07" xml:space="preserve">
-    <value>Copy the original text kept when this pin was created.</value>
+    <value>Copies all the original text kept when this pin was created.</value>
     <comment>src\MyCapture.App\Pinning\PinWindow.cs</comment>
   </data>
   <data name="Text_BBA2EFF5675C" xml:space="preserve">

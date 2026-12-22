@@ -265,7 +265,7 @@ public sealed class PinHoverBarLayoutTests
             picture.Freeze();
             foreach ((PinContent content, string[] iconRows) in new[]
             {
-                (PinContent.FromImage(picture), new[] { "Text_DFC084A111D0", "Pin_CopyImageName", "Text_03A1596F1681", "Dialog.Close" }),
+                (PinContent.FromImage(picture), new[] { "Text_DFC084A111D0", "Pin_CopyImageName", "Pin_CopyAllText", "Dialog.Close" }),
                 (PinContent.FromText(ClipboardTextRenderer.Render(text, false), text, false),
                     new[] { "Text_DFC084A111D0", "Pin_CopyTextImageName", "Text_976A6C92B870", "Dialog.Close" }),
             })
