@@ -12,7 +12,6 @@ internal static class MediaFoundationVideoTrackDuration
     internal static bool TryRead(string path, out double milliseconds)
     {
         // The source is the same caller-selected local file opened by the MF video reader.
-        // codeql[cs/path-injection]
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         milliseconds = 0;
         Span<byte> signature = stackalloc byte[8];

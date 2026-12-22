@@ -234,7 +234,6 @@ public sealed class MediaFoundationAudioReader : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         string path = Path.GetFullPath(sourcePath);
         // The caller explicitly selected this local media file, as with the video reader.
-        // codeql[cs/path-injection]
         if (!File.Exists(path)) throw new FileNotFoundException("The source audio is unavailable.", path);
         return path;
     }
