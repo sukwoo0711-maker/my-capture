@@ -124,6 +124,13 @@ public sealed record VideoEncoderOptions(
     public bool FullRange { get; init; }
 
     /// <summary>
+    /// Writes the file in self-contained pieces (a fragmented MP4) while it is being recorded, so a
+    /// process or PC that stops halfway loses only the last piece, and turns it into an ordinary
+    /// MP4 when it is completed. Off for renders and exports, which can simply be made again.
+    /// </summary>
+    public bool SurvivesInterruption { get; init; }
+
+    /// <summary>
     /// A frame-size- and rate-aware default bitrate when none is specified.
     /// </summary>
     /// <remarks>

@@ -288,7 +288,11 @@ public sealed class RegionRecorder : IDisposable
             _grabber.Width,
             _grabber.Height,
             settings.TargetFps,
-            bitrate);
+            bitrate)
+        {
+            // What was on the screen cannot be recorded again, whatever stops this process.
+            SurvivesInterruption = true,
+        };
 
         // The encoder is created INSIDE the capture thread (see CaptureLoop), not here. The
         // Media Foundation Sink Writer is an apartment-bound COM object: if it is created on

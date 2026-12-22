@@ -15,11 +15,17 @@ internal static class FrameIndexClip
     private const int Bits = 12;
 
     /// <summary>Encodes one frame per timestamp; the stream ends one nominal frame after the last.</summary>
-    internal static void Encode(string path, int width, int height, int fps, IReadOnlyList<double> timestampsMs)
+    /// <param name="recording">Written the way a recording is, so a crash leaves its beginning.</param>
+    /// <param name="beforeComplete">Runs once every frame is written, before the file is completed.</param>
+    internal static void Encode(string path, int width, int height, int fps, IReadOnlyList<double> timestampsMs,
+        bool recording = false, Action? beforeComplete = null)
     {
         int stride = width * 4;
         byte[] pixels = new byte[stride * height];
-        var options = new VideoEncoderOptions(path, width, height, fps, VideoEncoderOptions.DeriveBitrate(width, height, fps));
+        var options = new VideoEncoderOptions(path, width, height, fps, VideoEncoderOptions.DeriveBitrate(width, height, fps))
+        {
+            SurvivesInterruption = recording,
+        };
         using var encoder = new MediaFoundationVideoEncoder(options, NullLogger.Instance);
         for (int index = 0; index < timestampsMs.Count; index++)
         {
@@ -27,6 +33,7 @@ internal static class FrameIndexClip
             encoder.WriteFrame(new EncoderFrame(pixels, width, height, stride, timestampsMs[index]));
         }
 
+        beforeComplete?.Invoke();
         encoder.Complete();
     }
 
