@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using MyCapture.App.Recording;
 using MyCapture.Core.Settings;
 
@@ -11,21 +10,8 @@ public partial class App
 
     internal static PlaybackAudioPreference PlaybackAudioForWindow() =>
         Current is App app && app._settings is not null
-            ? app._playbackAudioPreference ??= new PlaybackAudioPreference(
-                () => app._settings!.Recording.PlaybackMuted,
-                app.SavePlaybackMute)
+            ? app._playbackAudioPreference ??= PlaybackAudioPreference.Saved(
+                () => app._settings!,
+                app._services!.GetRequiredService<SettingsStore>())
             : PlaybackAudioPreference.InMemory();
-
-    private void SavePlaybackMute(bool muted)
-    {
-        AppSettings settings = _settings!;
-        bool previous = settings.Recording.PlaybackMuted;
-        settings.Recording.PlaybackMuted = muted;
-        try { _services!.GetRequiredService<SettingsStore>().Save(settings); }
-        catch (Exception error)
-        {
-            settings.Recording.PlaybackMuted = previous;
-            _services?.GetService<ILogger<App>>()?.LogWarning(error, "Could not save the playback mute preference");
-        }
-    }
 }

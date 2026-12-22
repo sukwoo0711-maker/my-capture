@@ -79,7 +79,8 @@ internal static class TrimReencoder
         RecordingAudioExpectation expectedAudio;
         try
         {
-            expectedAudio = recording.ExpectedAudio == true ? new(true, 48_000, 2)
+            expectedAudio = recording.ExpectedAudio is bool present
+                ? new(present, present ? 48_000 : 0, present ? 2 : 0)
                 : RecordingAudioExpectation.FromSource(sourcePath);
         }
         catch (Exception error) { throw new RecordingAudioPreservationException(error); }
@@ -149,11 +150,6 @@ internal static class TrimReencoder
                     failure.InnerException,
                     "Hardware video decode failed during MP4 export; retrying with the software decoder.");
                 attempt = attempt with { PreferHardwareDecode = false };
-            }
-            catch (Exception failure) when (expectedAudio.Present
-                && failure is not OperationCanceledException and not RecordingAudioPreservationException)
-            {
-                throw new RecordingAudioPreservationException(failure);
             }
             finally
             {

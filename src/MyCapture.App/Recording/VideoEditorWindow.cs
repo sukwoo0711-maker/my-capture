@@ -2865,7 +2865,9 @@ internal sealed partial class VideoEditorWindow : Window
         PausePlayback();
         try
         {
-            _exportDialog = new VideoExportDialog(_recording, BuildCurrentDocument(), _loggerFactory, gif) { Owner = this };
+            // Unknown stays unknown unless the editor found a sound; the export then looks for itself.
+            _exportDialog = new VideoExportDialog(_recording with { ExpectedAudio = _recording.ExpectedAudio ?? (_audio.HasAudio ? true : null) },
+                BuildCurrentDocument(), _loggerFactory, gif) { Owner = this };
             if (ExportDialogHostForTest is { } host) host(_exportDialog);
             else _ = _exportDialog.ShowDialog();
         }

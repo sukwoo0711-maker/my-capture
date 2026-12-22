@@ -68,7 +68,7 @@ MyCapture는 윈도우용 무료 화면 캡처(캡쳐)·화면 고정·이미지
 
 라이브러리는 창 제목과 이미지 속 글자로 지난 캡처를 찾으며, 폴더로 정리하고 폴더나 ZIP으로 내보냅니다. 새로 설치하면 보관 기간 제한이 없고, 폴더 밖 항목이 1,000개를 넘을 때만 오래된 항목부터 정리합니다. 차지하는 용량으로는 지우지 않습니다. 보관으로 표시하거나 폴더에 넣은 항목은 자동 정리에서 제외합니다.
 
-영역·창·전체 화면·지연·스크롤 캡처를 지원합니다. 스크롤 캡처는 한 번에 최대 40프레임, 세로 32,760픽셀, 256MB까지 이어 붙이고, 한도에 닿으면 거기까지 이어 붙인 이미지를 엽니다. 녹화는 화면만 기록하며 소리는 녹음하지 않습니다. 영역 녹화는 MP4로 저장하고, 영상 편집기에서 구간을 자르고 텍스트를 넣은 뒤 MP4나 GIF로 내보냅니다.
+영역·창·전체 화면·지연·스크롤 캡처를 지원합니다. 스크롤 캡처는 한 번에 최대 40프레임, 세로 32,760픽셀, 256MB까지 이어 붙이고, 한도에 닿으면 거기까지 이어 붙인 이미지를 엽니다. 영역 녹화는 MP4로 저장하며 시스템 소리도 함께 담을 수 있습니다(기본값은 꺼짐). 영상 편집기에서 구간을 자르고 텍스트를 넣은 뒤 MP4나 GIF로 내보냅니다.
 
 공유하기 전에는 이미지 편집기에서 화살표, 텍스트, 단계 번호를 넣고 블러나 모자이크로 일부를 가립니다. 자동 가리기는 인식한 글자에서 이메일, 국내 전화번호, 카드번호, 주민등록번호, IPv4 주소와 지원 형식의 API 키·토큰을 찾아 가립니다. 주석과 가림막은 비파괴 레이어로 남아 나중에 수정합니다.
 
@@ -89,7 +89,7 @@ MyCapture는 윈도우용 무료 화면 캡처(캡쳐)·화면 고정·이미지
 - 이미지 핀과 글자 인식 결과의 한국어·영어 번역(이 PC에서 처리)
 - 라이브러리: 창 제목·이미지 속 글자 검색, 폴더 정리, 보관, 폴더·ZIP 내보내기
 - 영역·창·전체 화면·지연 캡처, 스크롤 캡처(최대 40프레임, 세로 32,760픽셀)
-- 영역 녹화(MP4, 소리 없음), 구간 자르기·텍스트 넣기, MP4·GIF 내보내기
+- 영역 녹화(MP4, 시스템 소리 선택), 구간 자르기·텍스트 넣기, MP4·GIF 내보내기
 - 공유 전 정리: 화살표·텍스트·단계 번호·블러·모자이크, 이메일·카드번호·토큰 자동 가리기
 - 광고·계정 없음, 캡처·글자 인식은 이 PC에서 처리, MIT 라이선스 소스 공개
 - 한국어·영어, Windows 설정 따르기·밝게·어둡게·고대비 테마, 키보드·스크린 리더 접근성
@@ -106,7 +106,7 @@ MyCapture는 윈도우용 무료 화면 캡처(캡쳐)·화면 고정·이미지
 6. Shift+F3으로 핀을 모두 숨기거나 다시 보이고, 트레이 메뉴에서 최근 닫은 핀을 위치·배율·불투명도 그대로 다시 엽니다.
 7. 이미지 속 오류 문구와 창 제목으로 라이브러리를 검색합니다.
 8. 공유하기 전에 단계 번호와 화살표를 넣고, 이메일·토큰·카드번호를 Ctrl+Shift+R로 가린 화면입니다.
-9. 영역·창·전체 화면 캡처, 클립보드 복사, 이미지 속 글자 복사는 Windows 캡처 도구와 같습니다. 영역 녹화는 소리 없이 화면만 기록합니다. 여기에 원문을 보관하는 표·코드 핀, 반투명·클릭 허용 핀, 닫은 핀 다시 열기, 스크롤 캡처가 더해집니다.
+9. 영역·창·전체 화면 캡처, 클립보드 복사, 이미지 속 글자 복사는 Windows 캡처 도구와 같습니다. 영역 녹화에는 시스템 소리도 담을 수 있습니다. 여기에 원문을 보관하는 표·코드 핀, 반투명·클릭 허용 핀, 닫은 핀 다시 열기, 스크롤 캡처가 더해집니다.
 
 ### 이 버전의 새로운 기능 (6.0.0)
 
@@ -224,7 +224,7 @@ A free Windows screenshot and pin-to-screen tool. Pin captures, Excel tables and
 
 ### Description
 
-MyCapture is a free Windows screenshot, pin-to-screen and image translation tool. Pin captures, Excel tables and code above your other windows with F3 and copy their original text back. Text in images is recognized (OCR) and translated between Korean and English on this PC. Region recording to MP4 without sound and GIF export are included.
+MyCapture is a free Windows screenshot, pin-to-screen and image translation tool. Pin captures, Excel tables and code above your other windows with F3 and copy their original text back. Text in images is recognized (OCR) and translated between Korean and English on this PC. Region recording to MP4, with system audio if you turn it on, and GIF export are included.
 
 Pins:
 
@@ -255,7 +255,7 @@ Translate turns Korean and English text in image pins and OCR results into the o
 
 Search the library by window title or by text inside images. Organize items into folders and export to a folder or ZIP. New installations keep items with no time limit; automatic cleanup removes the oldest items outside folders only after they pass 1,000 items, never because of the space they take up. Items marked Keep or stored in folders are never cleaned up automatically.
 
-Capture a region, window or full screen, or use delayed and scrolling capture. Scrolling capture joins up to 40 frames, 32,760 pixels in height or 256 MB, and opens what it has joined when it reaches a limit. Recording captures the screen only; no sound is recorded. Record a region to MP4, trim it, add text and export MP4 or GIF.
+Capture a region, window or full screen, or use delayed and scrolling capture. Scrolling capture joins up to 40 frames, 32,760 pixels in height or 256 MB, and opens what it has joined when it reaches a limit. Record a region to MP4, with system audio if you turn it on, trim it, add text and export MP4 or GIF.
 
 Before you share, add arrows, text and step numbers in the image editor, and blur or mosaic parts of the image. Auto-redact finds email addresses, Korean phone numbers, payment card numbers, Korean resident registration numbers, IPv4 addresses, and supported API key and token formats in recognized text and covers them. Annotations and covers stay on editable, non-destructive layers.
 
@@ -276,7 +276,7 @@ Requirements: Windows 11 or Windows 10 version 22H2 (x64). ARM64 PCs need Window
 - Translate Korean and English text in image pins and OCR results on this PC
 - Library search by window title or image text, folders, Keep, and folder or ZIP export
 - Region, window, full screen and delayed capture; scrolling capture up to 40 frames or 32,760 pixels high
-- Region recording to MP4, no sound; trim, add text, export MP4 or GIF
+- Region recording to MP4 with optional system audio; trim, add text, export MP4 or GIF
 - Before sharing: arrows, text, step numbers, blur, mosaic and Auto-redact for emails, card numbers and tokens
 - No ads or account; capture and text recognition stay on this PC; MIT-licensed source code
 - Korean and English; follow Windows, light, dark or high contrast themes; keyboard and screen reader access
@@ -293,7 +293,7 @@ Enter them in screenshot order. Each caption is 200 characters or fewer.
 6. Shift+F3 hides or shows all pins, and the tray menu reopens a closed pin with its position, zoom and opacity.
 7. Library search finds an error message inside an image. Window titles are searchable too.
 8. Step numbers and an arrow added before sharing, with an email address, token and card number covered by Ctrl+Shift+R.
-9. Like Snipping Tool, MyCapture captures, copies to the clipboard and extracts text. It adds table and code pins with original text, click-through pins and scrolling capture; recording is silent.
+9. Like Snipping Tool, MyCapture captures, copies to the clipboard, extracts text and records with system audio. It adds table and code pins with original text, click-through pins and scrolling capture.
 
 ### What's new in this version (6.0.0)
 

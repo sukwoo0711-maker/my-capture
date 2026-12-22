@@ -179,11 +179,7 @@ internal sealed class RecordingAudioEditEncoder : IVideoEncoder
         _buffer[outputOffset + 1] = _decoded.Samples[offset + 1];
     }
 
-    public void Complete()
-    {
-        try { _encoder.Complete(); }
-        catch (Exception error) { throw new RecordingAudioPreservationException(error); }
-    }
+    public void Complete() => _encoder.Complete();
 
     public void Dispose()
     {
