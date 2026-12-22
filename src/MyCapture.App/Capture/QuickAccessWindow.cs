@@ -231,6 +231,7 @@ internal sealed partial class QuickAccessWindow : Window
             Width -= 2 * ShadowBand; // Remove only the two shadow bands; keep the content width.
         }
         SetResourceReference(ForegroundProperty, "Text.Primary");
+        StandardWindowTheme.ApplyFloatingText(this, snapLayout: false);
         var panel = new StackPanel { Margin = new Thickness(8) };
         var close = _closeButton = Button("Dialog.Close", RequestClose);
         close.Content = Glyph("Icon.Close");

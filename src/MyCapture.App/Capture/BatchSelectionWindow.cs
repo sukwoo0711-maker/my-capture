@@ -65,6 +65,7 @@ internal sealed class BatchSelectionWindow : Window
         WindowStartupLocation = WindowStartupLocation.Manual;
         Topmost = true;
         ShowInTaskbar = false;
+        StandardWindowTheme.ApplyFloatingText(this);
         Left = bounds.Left / scale;
         Top = bounds.Top / scale;
         Width = bounds.Width / scale;

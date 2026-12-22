@@ -88,6 +88,7 @@ internal sealed class CountdownWindow : Window
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
         Topmost = true;
+        StandardWindowTheme.ApplyFloatingText(this);
         AllowsTransparency = CaptureWindowExclusion.SupportsLayeredWindows;
         Background = AllowsTransparency ? Brushes.Transparent : CaptureWindowExclusion.OpaqueBackground();
         if (!AllowsTransparency) ModernWindowChrome.SetEnabled(this, false);
