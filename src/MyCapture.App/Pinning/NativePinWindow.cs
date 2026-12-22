@@ -79,6 +79,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     private bool _draggedInGroup;
     private (int Left, int Top)? _groupDestination;
     private bool _gestureMoved;
+    private PinPressControl _pressControl;
     // A wheel or key zoom moves the zoom shown on the screen to the state's zoom (PinZoomMotion); the point
     // under the pointer stays where it is, so the surface's top-left follows from where the motion started.
     private PinZoomMotion? _zoomMotion;
@@ -187,6 +188,12 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     internal Func<int, bool>? KeyHandler { get; set; }
     /// <summary>A left press (clicks 1 or 2); returning true consumes it, so no move or resize starts.</summary>
     internal Func<NativePinPress, bool>? PressHandler { get; set; }
+    /// <summary>A middle press at a screen point.</summary>
+    internal Action<Point>? MiddlePressed { get; set; }
+    /// <summary>Whether Ctrl is down, asked when a press would activate the window (<see cref="PinPointerRules.KeepsActiveWindow"/>).</summary>
+    internal Func<bool>? ControlHeld { get; set; }
+    /// <summary>The pointer has left the press far enough: a move or a resize starts.</summary>
+    internal Action? GestureStarted { get; set; }
     /// <summary>WM_CONTEXTMENU: the screen point, or null from the keyboard.</summary>
     internal Action<Point?>? ContextMenuRequested { get; set; }
     /// <summary>WM_CLOSE (Alt+F4). Without a handler the window closes itself.</summary>
@@ -465,14 +472,14 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         ZoomShown?.Invoke(Zoom);
     }
 
-    /// <summary>A user reset to 100% around the pin's centre.</summary>
-    internal void ResetZoom()
+    /// <summary>A user reset to 100% around <paramref name="anchorPhysical"/>, or around the pin's centre.</summary>
+    internal void ResetZoom(Point? anchorPhysical = null)
     {
         VerifyOpen();
         if (State.IsClickThrough || IsExiting) return;
         double old = Zoom;
         State.ResetZoom();
-        ApplyZoomChange(old, Center, live: true, user: true);
+        ApplyZoomChange(old, anchorPhysical ?? Center, live: true, user: true);
         ZoomShown?.Invoke(Zoom);
     }
 
@@ -595,12 +602,14 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         }
     }
 
+    internal double FadeOpacityBy(double delta) => FadeOpacityTo(State.Opacity + delta);
+
     /// <summary>A user opacity change: the state moves now, the window fades to it over the normal duration.</summary>
-    internal double FadeOpacityBy(double delta)
+    internal double FadeOpacityTo(double opacity)
     {
         VerifyOpen();
         double from = DisplayedOpacity;
-        double target = State.AdjustOpacity(delta);
+        double target = State.SetOpacity(opacity);
         _opacityAnimating = FluidMotion.AnimationsEnabled && Math.Abs(target - from) > 1e-9;
         if (_opacityAnimating)
         {
@@ -1555,6 +1564,12 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     private void ContinueGesture(Point pointer)
     {
         if (!_dragging) return;
+        if (!_gestureMoved)
+        {
+            // Until then the press is a click: the pin stays where it is.
+            if (!PinPointerRules.IsDrag(pointer.X - _gesturePointer.X, pointer.Y - _gesturePointer.Y, DpiScale)) return;
+            GestureStarted?.Invoke();
+        }
         if (_resizeEdge == PinResizeEdge.None)
             (_dragPacer ??= new PinDragPacer(PlaceDrag)).Move(pointer, _snapping && SnapBypass?.Invoke() == true, _snapping);
         else ApplyGesture(pointer);
@@ -1665,6 +1680,9 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
                 if (CloseRequested is { } close) close(); else Dispose();
                 return IntPtr.Zero;
             case 0x0014: return new IntPtr(1); // No background brush/erase under per-pixel alpha.
+            case PinPointerRules.MouseActivate when NativePinWindowInterop.GetCursorPos(out var cursor)
+                && PinPointerRules.KeepsActiveWindow(lparam, _pressControl.Expects(ControlHeld?.Invoke() == true, (cursor.X, cursor.Y))):
+                return PinPointerRules.NoActivate;
             case 0x0006: // WM_ACTIVATE.
             {
                 bool active = (wparam.ToInt64() & 0xFFFF) != 0;
@@ -1702,13 +1720,19 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
                 // Client coordinates are the HWND's; the resize hit test needs the surface's.
                 Point local = MessagePoint(lparam);
                 long keys = wparam.ToInt64();
+                int clicks = message == 0x0203 ? 2 : 1;
                 bool control = (keys & 0x0008) != 0, shift = (keys & 0x0004) != 0; // MK_CONTROL, MK_SHIFT.
                 Point screen = ToScreen(local);
-                if (PressHandler is { } press && press(new NativePinPress(message == 0x0203 ? 2 : 1, control, shift, screen)))
+                control = _pressControl.Read(clicks, control, ((int)screen.X, (int)screen.Y));
+                if (PressHandler is { } press && press(new NativePinPress(clicks, control, shift, screen)))
                     return IntPtr.Zero;
                 BeginGesture(screen, new Point(local.X + _view.Left, local.Y + _view.Top), control);
                 return IntPtr.Zero;
             }
+            case 0x0207: // WM_MBUTTONDOWN.
+            case 0x0209: // WM_MBUTTONDBLCLK: the second of two quick presses (CS_DBLCLKS).
+                if (!IsExiting) MiddlePressed?.Invoke(ToScreen(MessagePoint(lparam)));
+                return IntPtr.Zero;
             case 0x0202: _dragPacer?.Flush(); EndGesture(); return IntPtr.Zero;
             case 0x0215: EndGesture(); return IntPtr.Zero; // WM_CAPTURECHANGED.
             case 0x0200:
@@ -1790,6 +1814,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         BeforeSettleRasterForTest = null;
         Action? closed = Closed;
         KeyHandler = null; PressHandler = null; ContextMenuRequested = null; CloseRequested = null;
+        MiddlePressed = null; ControlHeld = null; GestureStarted = null;
         ActiveChanged = null; GestureEnded = null; UserZoomChanged = null; Settled = null;
         UserOpacityChanged = null; Closed = null; Failed = null;
         BoundsChanged = null; ShownChanged = null; HoverChanged = null; ZoomShown = null; OpacityShown = null;

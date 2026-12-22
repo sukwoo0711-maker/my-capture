@@ -330,13 +330,6 @@ internal sealed partial class PinWindow
         HandleKeyDown(args, modifiers);
     }
 
-    internal void RecognizeAfterSwitch()
-    {
-        if (_isClosed) return;
-        Focus();
-        HandleCtrlDoubleClick();
-    }
-
     // ----- Native window callbacks -----
 
     internal void OnNativeActiveChanged(bool active)

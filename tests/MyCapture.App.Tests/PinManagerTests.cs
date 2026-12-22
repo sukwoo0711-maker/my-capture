@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging.Abstractions;
+using MyCapture.App.Diagnostics;
 using MyCapture.App.Pinning;
 using MyCapture.Core.Pin;
 using MyCapture.Core.Settings;
@@ -353,17 +354,15 @@ public sealed class PinManagerTests : KoreanCaptionTest
         RunSta(() =>
         {
             PinManager manager = NewManager();
+            var input = new SyntheticPinDragInput { Modifiers = ModifierKeys.Control };
+            manager.CreateDragInputForTest = () => input;
             BitmapSource? copied = null;
             PinWindow pin = manager.PinImage(SolidImage());
             pin.CopyRequested += (_, request) => copied = request.Image;
 
-            pin.SimulateCtrlSingleClickForTest();
-            Assert.True(pin.IsCtrlClickTimerRunning);
-            Assert.Null(copied);
-
-            // Single-click never overwrites the clipboard when the double-click interval expires.
-            pin.ForceCtrlClickTimeoutForTest();
-            Assert.False(pin.IsCtrlClickTimerRunning);
+            // A single Ctrl+click never overwrites the clipboard, and it starts no drag.
+            input.Down(pin);
+            Assert.False(input.Captured);
             Assert.Null(copied);
 
             manager.CloseAll();
@@ -376,19 +375,19 @@ public sealed class PinManagerTests : KoreanCaptionTest
         RunSta(() =>
         {
             PinManager manager = NewManager();
+            var input = new SyntheticPinDragInput { Modifiers = ModifierKeys.Control };
+            manager.CreateDragInputForTest = () => input;
             bool copied = false;
             BitmapSource? ocrImage = null;
             PinWindow pin = manager.PinImage(SolidImage());
             pin.CopyRequested += (_, _) => copied = true;
             pin.OcrRequested += (_, image) => ocrImage = image;
 
-            // A Ctrl+single-click arms the copy; a following Ctrl+double-click must stop the
-            // debounce (no copy) and request OCR instead — the two never race the clipboard.
-            pin.SimulateCtrlSingleClickForTest();
-            Assert.True(pin.IsCtrlClickTimerRunning);
-
-            pin.SimulateCtrlDoubleClickForTest();
-            Assert.False(pin.IsCtrlClickTimerRunning);
+            // The first press of a Ctrl+double-click copies nothing, and the second requests OCR
+            // instead of copying the image — the two never race the clipboard.
+            input.Down(pin);
+            Assert.Null(ocrImage);
+            input.DoubleClick(pin);
             Assert.False(copied);
             Assert.NotNull(ocrImage);
 
@@ -420,16 +419,17 @@ public sealed class PinManagerTests : KoreanCaptionTest
                 },
                 NullLogger.Instance);
             manager.OcrRequested += (_, _) => ocrRequested = true;
+            var input = new SyntheticPinDragInput { Modifiers = ModifierKeys.Control };
+            manager.CreateDragInputForTest = () => input;
             PinWindow pin = manager.PinRenderedText(SolidImage(), source, isTable: true);
 
-            pin.SimulateCtrlSingleClickForTest();
-            Assert.True(pin.IsCtrlClickTimerRunning);
-            pin.SimulateCtrlDoubleClickForTest();
+            input.Down(pin);
+            Assert.Null(copiedText);
+            input.DoubleClick(pin);
 
             Task<bool>? operation = manager.LastTextCopyOperationForTest;
             Assert.NotNull(operation);
             Assert.True(await operation!);
-            Assert.False(pin.IsCtrlClickTimerRunning);
             Assert.False(imageCopied);
             Assert.False(ocrRequested);
             Assert.Equal(source, copiedText);

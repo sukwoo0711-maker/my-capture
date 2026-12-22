@@ -304,7 +304,7 @@ public sealed class PinLightweightOneCopyWindowTests
 
                 Seen? recognized = null;
                 pin.OcrRequested += (_, image) => recognized = Seen.Of(image);
-                pin.OnNativeCtrlDoubleClick();
+                pin.SimulateCtrlDoubleClickForTest();
                 After("text recognition", recognized);
 
                 // The tray's open-pin thumbnail and other readers of the content's bitmap.
