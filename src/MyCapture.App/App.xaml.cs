@@ -1336,6 +1336,9 @@ public partial class App : Application
         EditorWrite = write;
         Task<CaptureSelectionSource>? lateSource = delivery.LateSource;
         QuickAccessFirst? first = delivery.First;
+        // A selector F3 pin answers now, while the save and the copy run: it waits for neither, stays open
+        // when either fails, and shows on the next turn, once the selector has closed.
+        Task pinned = e.PinRequested ? PinCapturedRegionAsync(e, delivery, pinSource) : Task.CompletedTask;
         try
         {
             if (_persistence is null || _commit is null)
@@ -1356,6 +1359,7 @@ public partial class App : Application
             write.RecoveryOriginal = e.SelectedBitmap;
             ReportCaptureSaveFailure(first, ex);
         }
+        await pinned;
 
         // A card shown first takes the saved capture now, while the copy may still run.
         bool receiptTaken = first is not null && _currentRecord is { } saved && BindQuickAccessFirst(first, saved);
@@ -1380,23 +1384,6 @@ public partial class App : Application
         ResolveStoreRatingCapture(first, delivered);
         if (_services is null || _currentRecord is null) CancelCaptureFlight(e.SelectedBitmap);
         // Without a card shown first (another mode, a text capture), the receipt shows once saved and copied.
-        if (e.PinRequested && _currentRecord is { } pinRecord && _commit is not null)
-        {
-            try
-            {
-                var image = await _commit.RenderCapturedImageAsync(e.SelectedBitmap, e.SourceTitle,
-                    pinRecord.InitialRenderShowsSourceWindowTitle);
-                var region = new Core.Primitives.RectD(e.Frame.ScreenBounds.Left + e.BitmapRegion.Left,
-                    e.Frame.ScreenBounds.Top + e.BitmapRegion.Top, e.BitmapRegion.Width, e.BitmapRegion.Height);
-                (_pins ?? throw new InvalidOperationException("Pinning is unavailable.")).PinImageAtRegion(
-                    image, Core.Capture.CaptureProvenance.FromRecord(pinRecord), region, PinCaptureLink.From(pinRecord), pinSource);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                _log?.LogWarning(ex, "Could not pin the selected capture");
-                NotifyPinFailed();
-            }
-        }
         if (!e.PinRequested && _services is not null && _currentRecord is { } receipt && !receiptTaken)
         {
             _latestReceipt = receipt.Id;

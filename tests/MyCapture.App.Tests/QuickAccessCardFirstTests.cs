@@ -15,6 +15,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Capture;
 using MyCapture.App.Diagnostics;
 using MyCapture.App.Editing;
+using MyCapture.App.Pinning;
 using MyCapture.App.Store;
 using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
@@ -1103,6 +1104,12 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
 
         internal void SetPersistence(CapturePersistenceService? persistence) => Set("_persistence", persistence);
 
+        /// <summary>The app whose handlers this shell runs.</summary>
+        internal App App => _app;
+
+        /// <summary>The pins a capture taken with F3 opens in.</summary>
+        internal void UsePins(PinManager pins) => Set("_pins", pins);
+
         internal void UseReceiptPresenter(ThemedShellPresenter presenter) => Set("_shellPresenter", presenter);
 
         /// <summary>
@@ -1211,8 +1218,8 @@ public sealed class QuickAccessCardFirstTests(ITestOutputHelper output) : Korean
             if (Directory.Exists(_root)) TestRecycleBin.DeleteDirectory(_root, recursive: true);
         }
 
-        private object? Get(string name) => typeof(App).GetField(name, Flags)!.GetValue(_app);
+        internal object? Get(string name) => typeof(App).GetField(name, Flags)!.GetValue(_app);
 
-        private void Set(string name, object? value) => typeof(App).GetField(name, Flags)!.SetValue(_app, value);
+        internal void Set(string name, object? value) => typeof(App).GetField(name, Flags)!.SetValue(_app, value);
     }
 }

@@ -31,19 +31,23 @@ public partial class App
                 return;
             }
             PinContent source = pin.PinnedContent;
-            if (source.CaptureLink is { } link && _queue.Find(link.Id) is { } record
-                && GalleryImageEdit.Matches(_queue, record, link.Revision))
+            if (source.CaptureLink is { } link)
             {
-                if (GalleryImageEdit.FindEditor(link.Id, link.Revision) is { } open && link.CanResume(open.Editor))
+                CaptureRecord? record = _queue.Find(link.Id);
+                bool current = record is not null && GalleryImageEdit.Matches(_queue, record, link.Revision);
+                if (current && GalleryImageEdit.FindEditor(link.Id, link.Revision) is { } open && link.CanResume(open.Editor))
                 {
                     _pins.BindEditor(open, pin);
                     WindowForeground.BringForward(open);
                     return;
                 }
-                if (link.Draft is null && _commit.IsRecordBusy(link.Id))
+                // A pin can open before its capture is in the library: an editor opened then would save a
+                // second item. A capture whose save failed opens as a picture of its own instead.
+                bool saving = (current || record is null) && _commit.IsRecordSaving(link.Id);
+                if (link.Draft is null && (saving || current && _commit.IsRecordInEditor(link.Id)))
                 {
                     ShowCommandNotice(UiText.Get("QuickAccess.Edit"), UiText.Get(
-                        _commit.IsRecordBeingWritten(link.Id) ? "Text_E20E28D53DCE" : "Text_63F240FA482C"));
+                        saving ? "Text_E20E28D53DCE" : "Text_63F240FA482C"));
                     return;
                 }
             }

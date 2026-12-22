@@ -381,6 +381,11 @@ internal sealed class CapturePersistenceService
 
     internal bool IsWriteInProgress(Guid recordId) => _busyRecords.ContainsKey(recordId) || IsBlocked(recordId);
 
+    /// <summary>A write of this capture is running now. A capture whose last save failed does not count.</summary>
+    internal bool IsSaving(Guid recordId) => _busyRecords.ContainsKey(recordId);
+
+    internal bool HasEditSession(Guid recordId) => _activeEditSessions.ContainsKey(recordId);
+
     internal IDisposable AcquireEditLease(Guid recordId)
     {
         IDisposable evictionLease = _queue.AcquireEvictionLease(recordId);

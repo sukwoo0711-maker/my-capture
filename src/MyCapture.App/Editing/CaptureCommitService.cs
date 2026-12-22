@@ -111,6 +111,10 @@ internal sealed class CaptureCommitService
 
     internal bool IsRecordBeingWritten(Guid recordId) => _persistence.IsWriteInProgress(recordId);
 
+    internal bool IsRecordSaving(Guid recordId) => _persistence.IsSaving(recordId);
+
+    internal bool IsRecordInEditor(Guid recordId) => _persistence.HasEditSession(recordId);
+
     internal CaptureEditSession BeginEditSession(CaptureRecord record) =>
         new(record, _persistence.AcquireEditLease(record.Id));
 

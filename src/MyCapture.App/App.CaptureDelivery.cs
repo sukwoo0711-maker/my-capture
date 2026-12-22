@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using MyCapture.App.Capture;
 using MyCapture.App.Diagnostics;
 using MyCapture.App.Editing;
+using MyCapture.App.Pinning;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Queue;
 using MyCapture.Core.Settings;
@@ -34,6 +35,35 @@ public partial class App
         // A selector F3 pin shows the pin instead of the card.
         QuickAccessFirst? first = copy is not null && !selection.PinRequested ? ShowQuickAccessFirst(selection, copy, preserveEditor) : null;
         return new CaptureDelivery(pending, lateSource, copy, first, png);
+    }
+
+    /// <summary>
+    /// Opens the pin of a capture taken with F3 on the turn after the selector closed, with the capture's own
+    /// identity: the library item being saved is this pin's item, and a source still being read reaches the
+    /// open pin (<see cref="PinContent.PendingProvenance"/>).
+    /// </summary>
+    private async Task PinCapturedRegionAsync(CaptureSelectionCompletedEventArgs selection, CaptureDelivery delivery,
+        RegionHistoryEntry? source)
+    {
+        if (_commit is null) return;
+        try
+        {
+            Task<System.Windows.Media.Imaging.BitmapSource> rendering = _commit.RenderCapturedImageAsync(selection.SelectedBitmap,
+                selection.SourceTitle, delivery.Pending.InitialRenderShowsSourceWindowTitle, delivery.Png);
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Send);
+            var image = await rendering;
+            var region = new Core.Primitives.RectD(selection.Frame.ScreenBounds.Left + selection.BitmapRegion.Left,
+                selection.Frame.ScreenBounds.Top + selection.BitmapRegion.Top,
+                selection.BitmapRegion.Width, selection.BitmapRegion.Height);
+            (_pins ?? throw new InvalidOperationException("Pinning is unavailable.")).PinImageAtRegion(image,
+                CaptureProvenance.FromRecord(delivery.Pending), region, PinCaptureLink.From(delivery.Pending), source,
+                delivery.LateSource is null ? null : CaptureSelectionProvenance.Pending(selection));
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            _log?.LogWarning(error, "Could not pin the selected capture");
+            NotifyPinFailed();
+        }
     }
 
     private void ReportCaptureSaveFailure(QuickAccessFirst? first, Exception error, bool preserveEditor = false)
