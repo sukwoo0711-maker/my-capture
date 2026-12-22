@@ -905,9 +905,10 @@ public sealed partial class CaptureQueue
     // leaves every file untouched and faults only this job. A failed predecessor does not poison
     // later writes: each caller observes its own failure, and recovery may publish next.
     private Task EnqueuePublication(CaptureWriteReservation? reservation, DetachedWrite[] files,
-        Action? afterDurableWrite = null)
+        Action? afterDurableWrite = null, Action<string, ReadOnlyMemory<byte>>? writeFile = null)
     {
         ThrowWhileMigrating();
+        writeFile ??= WritePublicationBytes;
         // Synchronous owner saves bypass the async pool: slots can belong to awaiters whose
         // continuations still need that owner thread. Waiting for those slots here deadlocks.
         reservation?.Accept(_publicationSlots);
@@ -917,7 +918,7 @@ public sealed partial class CaptureQueue
             {
                 (string Path, ReadOnlyMemory<byte> Content)[] contents =
                     Array.ConvertAll(files, file => (file.Path, file.Serialize()));
-                foreach ((string path, ReadOnlyMemory<byte> content) in contents) WritePublicationBytes(path, content);
+                foreach ((string path, ReadOnlyMemory<byte> content) in contents) writeFile(path, content);
                 afterDurableWrite?.Invoke();
             }
             finally { reservation?.Complete(); }
