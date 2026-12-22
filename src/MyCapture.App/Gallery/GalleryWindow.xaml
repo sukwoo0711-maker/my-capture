@@ -1937,6 +1937,49 @@
                     </Button>
                 </StackPanel>
 
+                <Expander x:Name="TagSection" Grid.Row="1" Style="{StaticResource LibraryUx.Section}"
+                          Header="{loc:Text Library.Tags.Title}" IsExpanded="True" Margin="0,0,0,4">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Bottom" Content="{loc:Text Library.Tags.More}" Style="{StaticResource LibraryUx.CommandButton}" HorizontalAlignment="Left"
+                                Click="OnMoreTagsClick" Visibility="{Binding HasMoreTags, Converter={StaticResource BoolToVisibility}}" />
+                        <!-- No tag on any capture yet: one quiet line, as the saved searches section has. -->
+                        <TextBlock x:Name="TagEmptyHint" DockPanel.Dock="Top" Text="{loc:Text Library.Tags.EmptyHint}"
+                                   Margin="12,2,10,4" TextWrapping="Wrap" FontSize="{StaticResource FontSize.Caption}"
+                                   Foreground="{DynamicResource Text.Secondary}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasItems, ElementName=TagList}" Value="False">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <ScrollViewer MaxHeight="304" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl x:Name="TagList" ItemsSource="{Binding VisibleTags}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <RadioButton Style="{StaticResource LibraryUx.NavItem}"
+                                                     IsChecked="{Binding IsSelected, Mode=OneWay}" Click="OnTagClick"
+                                                     ToolTip="{Binding Name}" AutomationProperties.Name="{Binding AccessibleName}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Name}" Margin="0,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Count}" Style="{StaticResource LibraryUx.NavCount}" />
+                                            </Grid>
+                                        </RadioButton>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Expander>
+
                 <Expander Grid.Row="2" Style="{StaticResource LibraryUx.Section}"
                           Header="{loc:Text Library.SavedSearch.Title}" IsExpanded="True" Margin="0,0,0,4">
                     <DockPanel>
@@ -1983,49 +2026,6 @@
                                                 </ContextMenu>
                                             </Button.ContextMenu>
                                         </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </DockPanel>
-                </Expander>
-
-                <Expander x:Name="TagSection" Grid.Row="1" Style="{StaticResource LibraryUx.Section}"
-                          Header="{loc:Text Library.Tags.Title}" IsExpanded="True" Margin="0,0,0,4">
-                    <DockPanel>
-                        <Button DockPanel.Dock="Bottom" Content="{loc:Text Library.Tags.More}" Style="{StaticResource LibraryUx.CommandButton}" HorizontalAlignment="Left"
-                                Click="OnMoreTagsClick" Visibility="{Binding HasMoreTags, Converter={StaticResource BoolToVisibility}}" />
-                        <!-- No tag on any capture yet: one quiet line, as the saved searches section has. -->
-                        <TextBlock x:Name="TagEmptyHint" DockPanel.Dock="Top" Text="{loc:Text Library.Tags.EmptyHint}"
-                                   Margin="12,2,10,4" TextWrapping="Wrap" FontSize="{StaticResource FontSize.Caption}"
-                                   Foreground="{DynamicResource Text.Secondary}">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasItems, ElementName=TagList}" Value="False">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                        <ScrollViewer MaxHeight="304" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                            <ItemsControl x:Name="TagList" ItemsSource="{Binding VisibleTags}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <RadioButton Style="{StaticResource LibraryUx.NavItem}"
-                                                     IsChecked="{Binding IsSelected, Mode=OneWay}" Click="OnTagClick"
-                                                     ToolTip="{Binding Name}" AutomationProperties.Name="{Binding AccessibleName}">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Text="{Binding Name}" Margin="0,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Grid.Column="1" Text="{Binding Count}" Style="{StaticResource LibraryUx.NavCount}" />
-                                            </Grid>
-                                        </RadioButton>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>

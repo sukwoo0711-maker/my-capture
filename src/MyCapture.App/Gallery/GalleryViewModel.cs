@@ -249,7 +249,7 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
         set
         {
             string next = value ?? string.Empty;
-            if (_searchQuery == next)
+            if (_searchQuery == next && !IsSearchComposing)
             {
                 return;
             }
@@ -366,7 +366,7 @@ public sealed partial class GalleryViewModel : INotifyPropertyChanged
         bool showFolders = string.IsNullOrWhiteSpace(_searchQuery) && _filter == GalleryFilter.All && _selectedTag is null;
         var searchMatchFields = prepared?.MatchFields ?? new Dictionary<Guid, CaptureMatchField>();
         DateTimeOffset now = _clock();
-        IReadOnlyList<GalleryGroupedRecords> grouped = prepared?.Groups ?? _controller.BuildGroups(_searchQuery, now, _scope, _sortOrder,
+        IReadOnlyList<GalleryGroupedRecords> grouped = prepared?.Groups ?? _controller.BuildGroups(_preparedQuery, now, _scope, _sortOrder,
             showFolders, searchMatchFields);
 
         var seenTiles = new HashSet<Guid>();

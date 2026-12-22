@@ -203,6 +203,49 @@ public sealed class CaptureSearchQueryTests
         Assert.False(CaptureSearchQuery.Parse("monthly").IsMatch(record));
     }
 
+    [Theory]
+    // Parts of the words and of the automatic name that the card does not show.
+    [InlineData("screen", false)]
+    [InlineData("age", false)]
+    [InlineData("shot", false)]
+    [InlineData("pn", false)]
+    [InlineData("미지", false)]
+    [InlineData("my", false)]
+    [InlineData("cap", false)]
+    [InlineData("mycapture", false)]
+    [InlineData("2026", false)]
+    [InlineData("202612", false)]
+    [InlineData("090000", false)]
+    [InlineData("-screen", true)]
+    // The whole word for the kind, and the name itself.
+    [InlineData("이미지", true)]
+    [InlineData("Image", true)]
+    [InlineData("PNG", true)]
+    [InlineData("동영상", false)]
+    [InlineData("mycapture_", true)]
+    [InlineData("mycapture_2026", true)]
+    [InlineData("20261222", true)]
+    [InlineData("20261222_090000.png", true)]
+    [InlineData("20261223", false)]
+    public void WordsTheCardDoesNotShowDoNotListEveryCapture(string text, bool expected)
+    {
+        var record = new CaptureRecord { CreatedAt = new DateTimeOffset(2026, 12, 22, 9, 0, 0, TimeSpan.FromHours(9)) };
+        string fileName = CaptureQueue.GetExportFileName(record, CaptureFolderNaming.DefaultPrefix);
+        Assert.Equal("MyCapture_20261222_090000.png", fileName);
+        Assert.Equal(expected, CaptureSearchQuery.Parse(text).IsMatch(record, exportFileName: fileName));
+    }
+
+    [Theory]
+    [InlineData("cap", true)] // "myCapture01" is the card's own caption.
+    [InlineData("capture01", true)]
+    [InlineData("png", false)]
+    [InlineData("g", false)]
+    public void ANumberedFolderNameOnTheCardMatchesInPart_WithoutItsExtension(string text, bool expected)
+    {
+        var record = new CaptureRecord { MediaKind = CaptureMediaKind.Video, FolderId = Guid.NewGuid(), FolderSequence = 1 };
+        Assert.Equal(expected, CaptureSearchQuery.Parse(text).IsMatch(record, exportFileName: "myCapture01.png"));
+    }
+
     [Fact]
     public void AttributionContainsOnlyPositiveMatchingFieldsAndFailureClearsIt()
     {

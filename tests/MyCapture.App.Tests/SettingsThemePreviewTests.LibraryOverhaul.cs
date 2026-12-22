@@ -35,6 +35,10 @@ public sealed partial class SettingsThemePreviewTests
     [InlineData(Key.F10, ModifierKeys.Shift, GalleryKeyCommand.ContextMenu)]
     [InlineData(Key.Apps, ModifierKeys.None, GalleryKeyCommand.ContextMenu)]
     [InlineData(Key.Left, ModifierKeys.Shift, GalleryKeyCommand.Navigate)]
+    [InlineData(Key.Home, ModifierKeys.None, GalleryKeyCommand.Navigate)]
+    [InlineData(Key.End, ModifierKeys.Shift, GalleryKeyCommand.Navigate)]
+    [InlineData(Key.PageUp, ModifierKeys.None, GalleryKeyCommand.Navigate)]
+    [InlineData(Key.PageDown, ModifierKeys.Control, GalleryKeyCommand.Navigate)]
     // A modifier that is not the key's own turns the command off.
     [InlineData(Key.T, ModifierKeys.Control, GalleryKeyCommand.None)]
     [InlineData(Key.G, ModifierKeys.Shift, GalleryKeyCommand.None)]

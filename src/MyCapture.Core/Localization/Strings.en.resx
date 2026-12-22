@@ -3320,7 +3320,7 @@ Open the library or Settings from the tray menu.</value></data>
   <data name="Library.Organize.Failed" xml:space="preserve"><value>Could not save. Check disk space and folder access, then try again. Your draft is still here.</value></data>
   <data name="Library.Action.Cancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="Library.Action.Save" xml:space="preserve"><value>Save</value></data>
-  <data name="Library.Archive.Title" xml:space="preserve"><value>Export selected captures to a new ZIP</value></data>
+  <data name="Library.Archive.Title" xml:space="preserve"><value>Export selected captures to a ZIP</value></data>
   <data name="Library.Archive.Action" xml:space="preserve"><value>Export ZIP</value></data>
   <data name="Library.Archive.Hint" xml:space="preserve"><value>Includes edited PNGs, current MP4s and folder structure. Filenames use capture titles. PNG source URLs are included when Include source URL is selected. Separate original images, recognized text, tags and settings files are excluded. Content visible in the images remains.</value></data>
   <data name="Library.Archive.Preparing" xml:space="preserve"><value>Preparing protected copies of the selected captures…</value></data>

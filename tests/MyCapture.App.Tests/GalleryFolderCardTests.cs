@@ -255,6 +255,16 @@ public sealed class GalleryFolderCardTests
         Assert.Same(c[0], GallerySelectionNavigation.FindFolderNeighbor(rows, c[0], -1));
         // Tile-to-tile movement is unchanged.
         Assert.Same(t[0], GallerySelectionNavigation.FindNeighbor(rows, t[0], true, -1));
+
+        // A page counts rows of cards only, keeps the column and stops at the last row; the ends include the folder cards.
+        Assert.Same(t[1], GallerySelectionNavigation.FindVertical(rows, c[1], 2));
+        Assert.Same(t[4], GallerySelectionNavigation.FindVertical(rows, t[0], 2));
+        Assert.Same(t[4], GallerySelectionNavigation.FindVertical(rows, c[0], 9));
+        Assert.Same(c[2], GallerySelectionNavigation.FindVertical(rows, t[2], -9));
+        Assert.Same(t[4], GallerySelectionNavigation.FindNeighbor(rows, t[0], true, 9));
+        Assert.Same(c[0], GallerySelectionNavigation.FindEnd(rows, last: false));
+        Assert.Same(t[5], GallerySelectionNavigation.FindEnd(rows, last: true));
+        Assert.Null(GallerySelectionNavigation.FindEnd([new GalleryHeaderRow("Today")], last: true));
     }
 
     [Fact]

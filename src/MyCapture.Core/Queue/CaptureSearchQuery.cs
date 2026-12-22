@@ -10,7 +10,11 @@ public enum CaptureSearchField
 }
 
 public sealed record CaptureSearchToken(CaptureSearchField Field, string Value, bool IsNegated,
-    int Start, int Length);
+    int Start, int Length)
+{
+    /// <summary>The last syllable is still being composed, so the word also stands for what it can become.</summary>
+    public bool IsComposing { get; init; }
+}
 
 /// <summary>A prepared query whose source spans also support removing individual conditions.</summary>
 public sealed class CaptureSearchQuery
@@ -31,7 +35,12 @@ public sealed class CaptureSearchQuery
     public string Text { get; }
     public IReadOnlyList<CaptureSearchToken> Tokens { get; }
 
-    public static CaptureSearchQuery Parse(string? query)
+    /// <summary>True while a word of this query is still being composed (see <see cref="HangulComposition"/>).</summary>
+    public bool IsComposing => Array.Exists(_tokens, static token => token.IsComposing);
+
+    /// <param name="query">The search text.</param>
+    /// <param name="composing">Position of the Korean syllable an input method is still composing, or -1.</param>
+    public static CaptureSearchQuery Parse(string? query, int composing = -1)
     {
         string text = query ?? string.Empty;
         var tokens = new List<CaptureSearchToken>();
@@ -44,17 +53,22 @@ public sealed class CaptureSearchQuery
             var value = new StringBuilder();
             bool quoted = false;
             int colon = -1;
+            int last = -1;
             while (i < text.Length && (quoted || !char.IsWhiteSpace(text[i])))
             {
                 char character = text[i++];
                 if (character == '"') { quoted = !quoted; continue; }
                 if (character == ':' && !quoted && colon < 0) colon = value.Length;
                 value.Append(character);
+                last = i - 1;
             }
             string term = value.ToString();
             CaptureSearchField field = colon > 0 ? ParseField(term[..colon]) : CaptureSearchField.Any;
             tokens.Add(new CaptureSearchToken(field,
-                field == CaptureSearchField.Any ? term : term[(colon + 1)..], negated, start, i - start));
+                field == CaptureSearchField.Any ? term : term[(colon + 1)..], negated, start, i - start)
+            {
+                IsComposing = last >= 0 && last == composing && HangulComposition.IsSyllable(text[last]),
+            });
         }
         return new CaptureSearchQuery(text, tokens.ToArray());
     }
@@ -123,36 +137,83 @@ public sealed class CaptureSearchQuery
 
         CaptureMatchField fields = CaptureMatchField.None;
         bool any = token.Field == CaptureSearchField.Any;
-        if ((any || token.Field == CaptureSearchField.Title) && Contains(record.Title, value))
+        if ((any || token.Field == CaptureSearchField.Title) && Contains(record.Title, token))
             fields |= CaptureMatchField.Title;
         if (!collectFields && fields != CaptureMatchField.None) return fields;
-        if ((any || token.Field == CaptureSearchField.Title) && Contains(record.SourceWindowTitle, value))
+        if ((any || token.Field == CaptureSearchField.Title) && Contains(record.SourceWindowTitle, token))
             fields |= CaptureMatchField.WindowTitle;
         if (!collectFields && fields != CaptureMatchField.None) return fields;
-        if (any && Contains(record.IsVideo ? "동영상 비디오 video recording mp4" : "이미지 사진 스크린샷 image screenshot png", value))
+        if (any && IsKindWord(record, value))
             fields |= CaptureMatchField.MediaType;
-        if ((any || token.Field == CaptureSearchField.Tag) && Contains(record.Tags, value))
+        if ((any || token.Field == CaptureSearchField.Tag) && Contains(record.Tags, token))
             fields |= CaptureMatchField.Tags;
         if (!collectFields && fields != CaptureMatchField.None) return fields;
-        if ((any || token.Field == CaptureSearchField.Url) && Contains(record.SourcePageUrl, value))
+        if ((any || token.Field == CaptureSearchField.Url) && Contains(record.SourcePageUrl, token))
             fields |= CaptureMatchField.SourcePageUrl;
-        if ((any || token.Field == CaptureSearchField.Folder) && Contains(record.SourceDocumentPath, value))
+        if ((any || token.Field == CaptureSearchField.Folder) && Contains(record.SourceDocumentPath, token))
             fields |= CaptureMatchField.SourceDocumentPath;
-        if (token.Field == CaptureSearchField.Folder && Contains(folderPath, value))
+        if (token.Field == CaptureSearchField.Folder && Contains(folderPath, token))
             fields |= CaptureMatchField.Folder;
         if (!collectFields && fields != CaptureMatchField.None) return fields;
-        if ((any || token.Field == CaptureSearchField.App) && Contains(CaptureTextSearch.SourceAppText(record), value))
+        if ((any || token.Field == CaptureSearchField.App) && Contains(CaptureTextSearch.SourceAppText(record), token))
             fields |= CaptureMatchField.SourceApp;
         if (!collectFields && fields != CaptureMatchField.None) return fields;
-        if ((any || token.Field == CaptureSearchField.Text) && Contains(record.OcrText, value))
+        if ((any || token.Field == CaptureSearchField.Text) && Contains(record.OcrText, token))
             fields |= CaptureMatchField.OcrText;
-        if (any && Contains(exportFileName, value))
+        if (any && MatchesExportFileName(exportFileName, token))
             fields |= CaptureMatchField.ExportFileName;
         return fields;
     }
 
-    private static bool Contains(string? text, string value) =>
-        !string.IsNullOrEmpty(text) && text.Contains(value, StringComparison.OrdinalIgnoreCase);
+    // Words for the kind of capture, which no card shows. A part of one ("screen", "age") would list
+    // every picture, so only the whole word counts.
+    private static readonly string[] ImageWords = ["이미지", "사진", "스크린샷", "image", "screenshot", "png"];
+    private static readonly string[] VideoWords = ["동영상", "비디오", "video", "recording", "mp4"];
+
+    private static bool IsKindWord(CaptureRecord record, string value)
+    {
+        foreach (string word in record.IsVideo ? VideoWords : ImageWords)
+            if (word.Equals(value, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// A title or a folder's numbered name is on the card, so any part of it counts. The name made from
+    /// the time of an untitled capture is not: only its own prefix or a whole date finds it, or "my",
+    /// "cap" and "2026" would list every one of them. The extension is on no card either.
+    /// </summary>
+    private static bool MatchesExportFileName(string? fileName, CaptureSearchToken token)
+    {
+        string value = token.Value;
+        if (string.IsNullOrEmpty(fileName)) return false;
+        if (IsNamedAfterTime(fileName) && !value.StartsWith(TimeNamePrefix, StringComparison.OrdinalIgnoreCase)
+            && !HasWholeDate(value)) return false;
+        if (token.IsComposing) return Contains(fileName, token);
+        int extension = value.Contains('.') ? -1 : fileName.LastIndexOf('.');
+        return fileName.AsSpan(0, extension < 0 ? fileName.Length : extension)
+            .Contains(value, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private const string TimeNamePrefix = "MyCapture_";
+
+    /// <summary>Eight digits, as in "20261222" or "20261222_090000".</summary>
+    private static bool HasWholeDate(string value)
+    {
+        int digits = 0;
+        foreach (char character in value)
+            if (char.IsAsciiDigit(character) && ++digits == 8) return true;
+        return false;
+    }
+
+    /// <summary>"MyCapture_20261222_090000.png", as <see cref="CaptureQueue.GetExportFileName(CaptureRecord, string)"/> writes it.</summary>
+    private static bool IsNamedAfterTime(string fileName) =>
+        fileName.Length >= TimeNamePrefix.Length + 15 && fileName.StartsWith(TimeNamePrefix, StringComparison.Ordinal)
+        && fileName[TimeNamePrefix.Length + 8] == '_'
+        && !fileName.AsSpan(TimeNamePrefix.Length, 8).ContainsAnyExceptInRange('0', '9');
+
+    private static bool Contains(string? text, CaptureSearchToken token) => !string.IsNullOrEmpty(text)
+        && (token.IsComposing ? HangulComposition.Contains(text, token.Value)
+            : text.Contains(token.Value, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The site condition generated by "show captures from this source": the URL's host must

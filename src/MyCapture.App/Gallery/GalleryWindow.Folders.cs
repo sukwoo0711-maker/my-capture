@@ -8,7 +8,9 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
+using MyCapture.Core.Capture;
 using MyCapture.Core.Queue;
+using MyCapture.Core.Settings;
 
 namespace MyCapture.App.Gallery;
 
@@ -25,7 +27,6 @@ internal sealed partial class GalleryWindow
     private GalleryFolderNode? _folderDragNode;
     private Point _folderDragStart;
     private bool _folderDragging;
-    private CancellationTokenSource? _folderDragCancellation;
 
     private void InitializeFolderActions()
     {
@@ -235,17 +236,17 @@ internal sealed partial class GalleryWindow
                 break;
             case Key.Up:
             case Key.Down:
+            case Key.PageUp:
+            case Key.PageDown:
+            case Key.Home:
+            case Key.End:
                 e.Handled = true;
                 if (e.Key == Key.Up && TryFocusDayHeadingAbove(card)) break;
-                object? target = GallerySelectionNavigation.FindVertical(_viewModel.Rows, card, e.Key == Key.Up ? -1 : 1);
-                if (target is GalleryFolderCardViewModel above) FocusFolderCard(above);
-                else if (target is GalleryItemViewModel tile)
-                {
-                    _viewModel.Select(tile.Id);
-                    GalleryTileRow? row = _viewModel.Rows.OfType<GalleryTileRow>().FirstOrDefault(r => r.Tiles.Contains(tile));
-                    if (row is not null) RowsList.ScrollIntoView(row);
-                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => FocusTile(RowsList, tile)));
-                }
+                object? target = FindKeyTarget(card, e.Key);
+                if (target is GalleryFolderCardViewModel folder) FocusFolderCard(folder);
+                else if (target is GalleryItemViewModel tile
+                    && _viewModel.Rows.OfType<GalleryTileRow>().FirstOrDefault(r => r.Tiles.Contains(tile)) is { } row)
+                    FocusTileInRow(row, tile);
                 break;
         }
     }
@@ -505,36 +506,49 @@ internal sealed partial class GalleryWindow
     private async Task ExportFolderScopeAsync(CaptureFolderScope scope, bool zip)
     {
         if (_archiveCancellation is not null) return;
-        var exporter = new GalleryFolderExportService(_queue);
-        GalleryFolderExportPlan plan;
-        try { plan = exporter.BuildPlan(scope); }
-        catch (InvalidOperationException ex)
-        {
-            _log.LogWarning(ex, "The selected folder export scope is no longer available");
-            _viewModel.Refresh();
-            KoreanWordWrap.Show(LibraryActionStatus, ExportFailureMessage(ex));
-            return;
-        }
-        if (plan.RootNames.Count == 0 || plan.Entries.Any(entry => !EnsureRecordReady(entry.Record.Id))) return;
+        if (PlanExport(exporter => exporter.BuildPlan(scope)) is not { } plan) return;
         var options = MyCapture.App.Editing.ImageExportOptionsPanel.ShowCopyOptions(this, _commitService.LastExportOptions);
         if (options is null) return;
-        string destination;
         if (zip)
         {
             string name = scope.FolderId is { } id ? _queue.FindFolder(id)!.Name
                 : scope.Date?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) ?? "MyCapture";
-            var dialog = new SaveFileDialog { Title = UiText.Get("Folder410.ZipExport"), Filter = "ZIP (*.zip)|*.zip",
-                DefaultExt = ".zip", AddExtension = true, CheckPathExists = true, OverwritePrompt = false,
-                FileName = CaptureFolderNaming.SafeStem(name) + ".zip" };
-            if (dialog.ShowDialog(this) != true) return;
-            destination = dialog.FileName;
+            if (ChooseArchive("Folder410.ZipExport", CaptureFolderNaming.SafeStem(name) + ".zip") is not { } archive) return;
+            await ExportAsync(plan, archive.Path, options, zip: true, archive.Replace);
         }
         else
         {
             var dialog = new OpenFolderDialog { Title = UiText.Get("Folder410.ExportDestination"), Multiselect = false };
             if (dialog.ShowDialog(this) != true) return;
-            destination = dialog.FolderName;
+            await ExportAsync(plan, dialog.FolderName, options, zip: false);
         }
+    }
+
+    /// <summary>What an export will hold; null when there is nothing to export yet or the captures are gone.</summary>
+    private GalleryFolderExportPlan? PlanExport(Func<GalleryFolderExportService, GalleryFolderExportPlan> build)
+    {
+        try
+        {
+            GalleryFolderExportPlan plan = build(new GalleryFolderExportService(_queue));
+            return plan.RootNames.Count == 0 || plan.Entries.Any(entry => !EnsureRecordReady(entry.Record.Id)) ? null : plan;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _log.LogWarning(ex, "The selected export scope is no longer available");
+            _viewModel.Refresh();
+            KoreanWordWrap.Show(LibraryActionStatus, ExportFailureMessage(ex));
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Writes the captures to a ZIP or a folder and reports the outcome in one way for both: the count and the
+    /// file name with a button that shows the place, or the reason it failed.
+    /// </summary>
+    internal async Task ExportAsync(GalleryFolderExportPlan plan, string destination, ImageExportOptions options, bool zip,
+        bool replace = false)
+    {
+        var exporter = new GalleryFolderExportService(_queue);
         using var cancellation = new CancellationTokenSource();
         _archiveCancellation = cancellation;
         using var activity = _queue.Activities.Start(zip ? LibraryActivityKind.ZipExport : LibraryActivityKind.FolderExport, cancellation.Cancel);
@@ -542,23 +556,24 @@ internal sealed partial class GalleryWindow
         ShowActionStatus(string.Empty);
         try
         {
-            if (zip) destination = UniqueArchivePath(destination);
             using var prepared = await exporter.PrepareAsync(plan, cancellation.Token);
             var progress = new Progress<int>(done =>
             {
+                // Ignore dispatcher callbacks queued by a completed or cancelled export.
                 if (ReferenceEquals(_archiveCancellation, cancellation))
                     activity.Report(done, plan.Entries.Count);
             });
-            if (zip) await GalleryFolderExportService.ExportZipAsync(prepared, destination, progress, cancellation.Token, options);
+            if (zip) await GalleryFolderExportService.ExportZipAsync(prepared, destination, progress, cancellation.Token, options, replace);
             else await GalleryFolderExportService.ExportDirectoryAsync(prepared, destination, progress, cancellation.Token, options);
             _commitService.RememberExportOptions(options);
-            KoreanWordWrap.Show(LibraryActionStatus, UiText.Format("Folder410.ExportDone", plan.Entries.Count)
-                + (zip ? " · " + Path.GetFileName(destination) : string.Empty));
+            ShowActionStatus(UiText.Format("Folder410.ExportDone", plan.Entries.Count)
+                + (zip ? " · " + Path.GetFileName(destination) : string.Empty),
+                UiText.Get("Dialog.OpenSaveLocation"), null, () => ShowSavedAsync(destination));
         }
         catch (OperationCanceledException) { KoreanWordWrap.Show(LibraryActionStatus, UiText.Get("Library.Archive.Cancelled")); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
-            _log.LogWarning(ex, "Could not export a virtual folder tree");
+            _log.LogWarning(ex, "Could not export captures");
             KoreanWordWrap.Show(LibraryActionStatus, ExportFailureMessage(ex));
         }
         finally
@@ -568,20 +583,9 @@ internal sealed partial class GalleryWindow
         }
     }
 
-    internal static string UniqueArchivePath(string requested)
-    {
-        string parent = Path.GetDirectoryName(Path.GetFullPath(requested))!;
-        string stem = Path.GetFileNameWithoutExtension(requested);
-        if (!string.Equals(Path.GetExtension(requested), ".zip", StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Choose a ZIP filename.");
-        string candidate = GalleryExportFiles.Child(parent, Path.GetFileName(requested));
-        for (int suffix = 2; File.Exists(candidate) || Directory.Exists(candidate); suffix++)
-        {
-            if (suffix > 10_000) throw new IOException("No available archive name.");
-            candidate = GalleryExportFiles.Child(parent, stem + "~" + suffix.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".zip");
-        }
-        return candidate;
-    }
+    /// <summary>A saved file is selected in its folder; a folder opens itself.</summary>
+    private async Task ShowSavedAsync(string path) => SetSourceActionStatus(
+        await SourceActions.OpenLocationAsync(CaptureProvenance.Create(documentPath: path), allowMissingParent: true));
 
     private static string ExportFailureMessage(Exception ex)
     {
@@ -593,6 +597,8 @@ internal sealed partial class GalleryWindow
             UnauthorizedAccessException => "Dialog.Access",
             FileNotFoundException or DirectoryNotFoundException => "Folder410.ExportMissing",
             InvalidOperationException => "Folder410.ExportChanged",
+            _ when code is 2 or 3 => "Folder410.ExportMissing",
+            _ when code is 5 => "Dialog.Access",
             _ when code is 80 or 183 => "Folder410.ExportNameExists",
             _ when code is 32 or 33 => "Folder410.ExportLocked",
             _ when code is 39 or 112 => "Folder410.ExportDiskFull",
@@ -613,7 +619,7 @@ internal sealed partial class GalleryWindow
 
     private async void OnFolderPointerDown(object sender, MouseButtonEventArgs e)
     {
-        if (_folderDragCancellation is not null || IsInsideButton(e.OriginalSource)) return;
+        if (IsInsideButton(e.OriginalSource)) return;
         if (_foldersBusy) return;
         _folderDragging = false;
         _folderDragNode = NodeAt(e.OriginalSource);
@@ -622,12 +628,11 @@ internal sealed partial class GalleryWindow
             await SelectFolderScopeAsync(CaptureFolderScope.ForFolder(id));
     }
 
-    private async void OnFolderPointerMove(object sender, MouseEventArgs e)
+    private void OnFolderPointerMove(object sender, MouseEventArgs e)
     {
         if (_folderDragNode is not null && e.LeftButton != MouseButtonState.Pressed)
         { CancelFolderDragPreparation(); return; }
-        if (_folderDragNode is not { } node || _folderDragCancellation is not null
-            || e.LeftButton != MouseButtonState.Pressed) return;
+        if (_folderDragNode is not { } node || e.LeftButton != MouseButtonState.Pressed) return;
         Point point = e.GetPosition(this);
         if (Math.Abs(point.X - _folderDragStart.X) < SystemParameters.MinimumHorizontalDragDistance
             && Math.Abs(point.Y - _folderDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
@@ -635,29 +640,8 @@ internal sealed partial class GalleryWindow
         if (!IsMouseCaptured) CaptureMouse();
         e.Handled = true;
         if (IsInsideFolderDragWindow(point)) return; // Internal moves never stage media.
-        using var cancellation = new CancellationTokenSource();
-        _folderDragCancellation = cancellation;
-        e.Handled = true;
-        try
-        {
-            var exporter = new GalleryFolderExportService(_queue);
-            GalleryFolderExportPlan plan = exporter.BuildPlan(node.Scope);
-            if (plan.Entries.Any(entry => !EnsureRecordReady(entry.Record.Id))) return;
-            using var prepared = await exporter.PrepareAsync(plan, cancellation.Token);
-            if (!IsVisible || Mouse.LeftButton != MouseButtonState.Pressed || _folderDragNode != node) return;
-            ReleaseMouseCapture();
-            DataObject data = GalleryDragExportService.CreateFileDropData(prepared.Paths);
-            if (node.FolderId is { } id)
-                data.SetData(GalleryFolderDragPayload.Format, new GalleryFolderDragPayload(_folderDragOwner, [], id), false);
-            _ = DragDrop.DoDragDrop(this, data, DragDropEffects.Copy);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
-            _log.LogWarning(ex, "Could not prepare a folder drag export");
-            KoreanWordWrap.Show(LibraryActionStatus, ExportFailureMessage(ex));
-        }
-        finally { _folderDragCancellation = null; CancelFolderDragPreparation(); }
+        CancelFolderDragPreparation();
+        DragFolderOut(node);
     }
 
     private bool IsInsideFolderDragWindow(Point point) =>
@@ -666,7 +650,7 @@ internal sealed partial class GalleryWindow
     private async void OnFolderPointerUp(object sender, MouseButtonEventArgs e)
     {
         GalleryFolderNode? source = _folderDragNode;
-        bool internalMove = _folderDragging && _folderDragCancellation is null && IsInsideFolderDragWindow(e.GetPosition(this));
+        bool internalMove = _folderDragging && IsInsideFolderDragWindow(e.GetPosition(this));
         var hit = InputHitTest(e.GetPosition(this));
         CaptureFolderScope target = NodeAt(hit!)?.Scope ?? CaptureFolderScope.All;
         bool treeTarget = hit is DependencyObject obj && IsFolderTreeTarget(obj);
@@ -694,7 +678,6 @@ internal sealed partial class GalleryWindow
         _folderDragNode = null;
         _folderDragging = false;
         if (IsMouseCaptured) ReleaseMouseCapture();
-        _folderDragCancellation?.Cancel();
     }
 
 
@@ -778,6 +761,7 @@ internal sealed partial class GalleryWindow
             if (import) await ImportFilesAsync(paths);
             return;
         }
+        _droppedInLibrary = true;
         bool dropped = await DropAsync(e.OriginalSource as DependencyObject, payload);
         e.Effects = dropped ? DragDropEffects.Copy : DragDropEffects.None;
     }

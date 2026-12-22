@@ -237,7 +237,7 @@ public sealed class GalleryFolderTests
     }
 
     [Fact]
-    public async Task NamedCaptureBatchUsesFolderNames_AndDropDisposalRemovesStagingImmediately()
+    public async Task NamedCaptureBatchUsesFolderNames_AndADroppedFileStaysForTheCleanup()
     {
         var f = new Fixture();
         var folder = await f.Queue.CreateFolderAsync("Names");
@@ -251,8 +251,11 @@ public sealed class GalleryFolderTests
             Assert.Equal("myCapture01.png", Path.GetFileName(path));
             prepared.MarkPublished();
         }
-        Assert.False(File.Exists(path));
-        Assert.False(Directory.Exists(Path.GetDirectoryName(path)!));
+        Assert.True(File.Exists(path));
+        string batch = Path.GetDirectoryName(path)!;
+        Directory.SetLastWriteTimeUtc(batch, DateTime.UtcNow.AddDays(-3));
+        exporter.CleanupExpiredBestEffort(DateTimeOffset.UtcNow.AddDays(-2));
+        Assert.False(Directory.Exists(batch));
         Assert.True(File.Exists(f.Queue.GetFilePath(record, CaptureFileNames.Rendered)));
     }
 

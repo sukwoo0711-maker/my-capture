@@ -171,7 +171,11 @@ internal sealed partial class GalleryWindow
     {
         _viewModel.Select(tile.Id);
         RowsList.ScrollIntoView(row);
-        _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => FocusTile(RowsList, tile)));
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (TileFocusForTest is { } focus) focus(tile);
+            else FocusTile(RowsList, tile);
+        }));
     }
 
     /// <summary>The day heading directly above a capture or folder card's row.</summary>
