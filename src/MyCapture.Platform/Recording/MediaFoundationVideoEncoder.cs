@@ -66,8 +66,6 @@ public sealed partial class MediaFoundationVideoEncoder : IAudioVideoEncoder
     private IMFSinkWriter? _writer;
     private int _streamIndex;
     private long _sampleDurationTicks; // 100ns units
-    // The picture written last. A repeated frame sends it again with its own time.
-    private IMFMediaBuffer? _lastInput;
     private bool _hasFrames;
     private bool _finalized;
     private bool _disposed;
@@ -502,10 +500,9 @@ public sealed partial class MediaFoundationVideoEncoder : IAudioVideoEncoder
 
         if (!frame.RepeatsPrevious || _lastInput is null)
         {
-            // A new buffer every time: the encoder may still be reading the last one.
-            ReleaseLastInput();
-            Check(MFCreateMemoryBuffer((uint)bufferBytes, out _lastInput), nameof(MFCreateMemoryBuffer));
-            Check(_lastInput.Lock(out IntPtr dest, out _, out _), nameof(IMFMediaBuffer.Lock));
+            _lastInput = null;
+            InputBuffer input = TakeInput((uint)bufferBytes);
+            Check(input.Buffer.Lock(out IntPtr dest, out _, out _), nameof(IMFMediaBuffer.Lock));
             try
             {
                 // Our grabber produces a TOP-DOWN BGRA frame (row 0 = top of the screen).
@@ -535,16 +532,16 @@ public sealed partial class MediaFoundationVideoEncoder : IAudioVideoEncoder
             }
             finally
             {
-                Check(_lastInput.Unlock(), nameof(IMFMediaBuffer.Unlock));
+                Check(input.Buffer.Unlock(), nameof(IMFMediaBuffer.Unlock));
             }
 
-            Check(_lastInput.SetCurrentLength((uint)bufferBytes), nameof(IMFMediaBuffer.SetCurrentLength));
+            _lastInput = input;
         }
 
         Check(MFCreateSample(out IMFSample sample), nameof(MFCreateSample));
         try
         {
-            Check(sample.AddBuffer(_lastInput), nameof(IMFSample.AddBuffer));
+            Check(sample.AddBuffer(_lastInput.Buffer), nameof(IMFSample.AddBuffer));
 
             // RGB32 input reaches the encoder through the Sink Writer's colour converter,
             // which delivers sample times rounded to the nearest 100 ns tick. NV12 skips
@@ -643,15 +640,6 @@ public sealed partial class MediaFoundationVideoEncoder : IAudioVideoEncoder
         Check(type.SetUINT64(ref k, packed), "IMFMediaType.SetUINT64(ratio)");
     }
 
-    private void ReleaseLastInput()
-    {
-        if (_lastInput is not null)
-        {
-            Marshal.ReleaseComObject(_lastInput);
-            _lastInput = null;
-        }
-    }
-
     private void ReleaseMediaFoundation()
     {
         if (_writer is not null)
@@ -660,7 +648,7 @@ public sealed partial class MediaFoundationVideoEncoder : IAudioVideoEncoder
             _writer = null;
         }
 
-        ReleaseLastInput();
+        ReleaseInputs();
 
         // Last, so the platform outlives the writer and the transforms it owns.
         _platform?.Dispose();
