@@ -258,7 +258,11 @@ public sealed unsafe class WgcRegionCaptureSession : IDisposable
     /// <summary>
     /// Copies the newest composed region into <paramref name="destination"/> as top-down BGRA.
     /// </summary>
-    public void CaptureInto(byte[] destination, int stride)
+    /// <returns>
+    /// False when nothing was composed since the previous capture into the same
+    /// <paramref name="destination"/>, which already holds that frame and is left as it is.
+    /// </returns>
+    public bool CaptureInto(byte[] destination, int stride)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_itemClosed)
@@ -302,12 +306,13 @@ public sealed unsafe class WgcRegionCaptureSession : IDisposable
         {
             // Nothing was composed since the previous capture; the buffer already holds it.
             Interlocked.Increment(ref _reusedCalls);
-            return;
+            return false;
         }
 
         ReadStaged(destination, stride);
         _lastDestination = destination;
         _lastStride = stride;
+        return true;
     }
 
     private void Initialize(IntPtr monitor, bool includeCursor, bool requestBorderless)

@@ -110,6 +110,24 @@ public sealed class RecordingWgcBackendTests
     });
 
     [Fact]
+    public void WgcGrabber_SaysWhenTheScreenHasNotChanged() => StaTestHost.Run(() =>
+    {
+        using var fixture = new PatternFixture();
+        using var wgc = new RegionFrameGrabber(fixture.Engine, false, backend: RecordingCaptureBackend.WindowsGraphicsCapture);
+        wgc.Open(fixture.Region);
+        byte[] last = (byte[])wgc.GrabInto().Clone();
+        Assert.False(wgc.FrameRepeated);
+        for (int grab = 0; grab < 20; grab++)
+        {
+            long reused = wgc.WgcDiagnostics?.ReusedCalls ?? 0;
+            byte[] pixels = wgc.GrabInto();
+            Assert.Equal(wgc.WgcDiagnostics?.ReusedCalls > reused, wgc.FrameRepeated);
+            if (wgc.FrameRepeated) Assert.Equal(last, pixels);
+            last = (byte[])pixels.Clone();
+        }
+    });
+
+    [Fact]
     public void WgcGrabber_RegionAcrossADisplayEdge_FallsBackToGdi() => StaTestHost.Run(() =>
     {
         var engine = new ScreenCaptureEngine(NullLogger<ScreenCaptureEngine>.Instance);

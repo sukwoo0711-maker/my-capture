@@ -505,7 +505,10 @@ public sealed class RegionRecorder : IDisposable
                     // switched-off display would end up in the clip.
                     KeepAwake(true);
                     phaseStarted = Stopwatch.GetTimestamp();
-                    var frame = new EncoderFrame(pixels, _grabber.Width, _grabber.Height, _grabber.Stride, timestampMs);
+                    var frame = new EncoderFrame(pixels, _grabber.Width, _grabber.Height, _grabber.Stride, timestampMs)
+                    {
+                        RepeatsPrevious = _grabber.FrameRepeated,
+                    };
                     try
                     {
                         _encoder!.WriteFrame(frame);

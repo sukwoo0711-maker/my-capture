@@ -236,6 +236,7 @@ public sealed class RecordingInterruptedTests
         Assert.Equal(sink.Count, result.EmittedFrames);
         // The failed copies kept the picture of the last good one.
         Assert.All(sink.Checksums.Skip(2).Take(4), checksum => Assert.Equal(sink.Checksums[1], checksum));
+        Assert.Equal([false, false, true, true, true, true, false, false, false], sink.Repeats.Take(9));
     }
 
     [Fact]
@@ -354,6 +355,7 @@ public sealed class RecordingInterruptedTests
     private sealed class CountingSink(int width, int height) : IVideoEncoder
     {
         private readonly List<int> _checksums = [];
+        private readonly List<bool> _repeats = [];
 
         public int Width => width;
 
@@ -365,11 +367,17 @@ public sealed class RecordingInterruptedTests
 
         internal int[] Checksums { get { lock (_checksums) return [.. _checksums]; } }
 
+        internal bool[] Repeats { get { lock (_checksums) return [.. _repeats]; } }
+
         public void WriteFrame(in EncoderFrame frame)
         {
             var hash = new HashCode();
             hash.AddBytes(frame.Pixels.AsSpan(0, frame.Stride * frame.Height));
-            lock (_checksums) _checksums.Add(hash.ToHashCode());
+            lock (_checksums)
+            {
+                _checksums.Add(hash.ToHashCode());
+                _repeats.Add(frame.RepeatsPrevious);
+            }
         }
 
         public void Complete() => OnComplete?.Invoke();
