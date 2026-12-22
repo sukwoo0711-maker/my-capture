@@ -773,7 +773,7 @@ internal sealed class RegionRecordingCoordinator
         EndSessionIfIdle();
     }
 
-    /// <summary>Tells the observer whether the finished recording reached the library; it never interrupts the flow.</summary>
+    /// <summary>Tells the observer whether the whole recording reached the library; it never interrupts the flow.</summary>
     private void ReportRecordingSaved(bool saved)
     {
         try { RecordingSaved?.Invoke(saved); }
@@ -790,13 +790,14 @@ internal sealed class RegionRecordingCoordinator
         openLatency.Mark(RecordingOpenStage.Finalize);
         _log.LogInformation(
             "Recording produced {Path} ({Frames}/{ExpectedFrames} frames, {Duration:0}ms, " +
-            "dropped {DroppedFrames}, effective {EffectiveFps:0.0}fps)",
+            "dropped {DroppedFrames}, effective {EffectiveFps:0.0}fps, interrupted {Interrupted})",
             result.OutputPath,
             result.EmittedFrames,
             result.ExpectedFrames,
             result.DurationMs,
             result.DroppedFrames,
-            result.EffectiveFps);
+            result.EffectiveFps,
+            result.Interrupted);
 
         VideoCaptureWriteSession? writeSession = _writeSession;
         if (writeSession is null)
@@ -844,7 +845,8 @@ internal sealed class RegionRecordingCoordinator
             return;
         }
 
-        ReportRecordingSaved(true);
+        // A recording that lost its end is saved, but it is no moment to ask for a rating.
+        ReportRecordingSaved(!result.Interrupted);
 
         if (controls is not null && ReferenceEquals(_controls, controls))
         {

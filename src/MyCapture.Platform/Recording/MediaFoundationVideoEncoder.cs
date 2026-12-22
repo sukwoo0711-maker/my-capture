@@ -1,5 +1,7 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
+using MyCapture.Core.Recording;
 
 namespace MyCapture.Platform.Recording;
 
@@ -44,6 +46,8 @@ public sealed partial class MediaFoundationVideoEncoder : IAudioVideoEncoder
     private static readonly Guid MF_MT_PIXEL_ASPECT_RATIO = new("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6");
     private static readonly Guid MF_MT_ALL_SAMPLES_INDEPENDENT = new("c9173739-5e56-461c-b713-46fb995cb95f");
     private static readonly Guid MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS = new("a634a91c-822b-41b9-a494-4de4643612b0");
+    private static readonly Guid MF_TRANSCODE_CONTAINERTYPE = new("150ff23f-4abc-478b-ac4f-e1916fba1cca");
+    private static readonly Guid MFTranscodeContainerType_FMPEG4 = new("9ba876f1-419f-4b77-a1e0-35959d9d4004");
     private static readonly Guid MF_MT_MPEG2_PROFILE = new("ad76a80b-2d5c-4e0b-b375-64e520137036");
     private static readonly Guid CODECAPI_AVEncCommonRateControlMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
     private static readonly Guid CODECAPI_AVEncCommonQuality = new("fcbf57a3-7ea5-4b0c-9644-69b40c39c391");
@@ -316,13 +320,19 @@ public sealed partial class MediaFoundationVideoEncoder : IAudioVideoEncoder
         _sampleDurationTicks = 10_000_000L / fps;
 
         // Attributes: enable hardware transforms so the OS uses a GPU H.264 MFT when present.
-        Check(MFCreateAttributes(out IMFAttributes attributes, 1), nameof(MFCreateAttributes));
+        Check(MFCreateAttributes(out IMFAttributes attributes, 2), nameof(MFCreateAttributes));
         try
         {
             Guid hwKey = MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS;
             Check(
                 attributes.SetUINT32(ref hwKey, _options.AllowHardwareEncoder && !ForceSoftwareForTest ? 1u : 0u),
                 "IMFAttributes.SetUINT32(hardware transforms)");
+            if (_options.SurvivesInterruption)
+            {
+                Guid container = MF_TRANSCODE_CONTAINERTYPE;
+                Guid fragmented = MFTranscodeContainerType_FMPEG4;
+                Check(attributes.SetGUID(ref container, ref fragmented), "IMFAttributes.SetGUID(container type)");
+            }
 
             Check(
                 MFCreateSinkWriterFromURL(_options.OutputPath, IntPtr.Zero, attributes, out _writer),
@@ -563,7 +573,45 @@ public sealed partial class MediaFoundationVideoEncoder : IAudioVideoEncoder
         }
 
         _finalized = true;
-        Check(_writer.FinalizeWriting(), nameof(IMFSinkWriter.FinalizeWriting));
+        try
+        {
+            Check(_writer.FinalizeWriting(), nameof(IMFSinkWriter.FinalizeWriting));
+        }
+        finally
+        {
+            if (_options.SurvivesInterruption)
+            {
+                // The writer holds the file open. A failed finalise (a full disk, a lost GPU) still
+                // leaves the fragments written before it.
+                ReleaseMediaFoundation();
+                MakeOrdinary();
+            }
+        }
+    }
+
+    /// <summary>Gives the finished fragmented file the single index ordinary MP4 files have.</summary>
+    private void MakeOrdinary()
+    {
+        const int SharingViolation = unchecked((int)0x80070020);
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                _ = FragmentedMp4.MakeOrdinary(_options.OutputPath);
+                return;
+            }
+            catch (IOException ex) when (ex.HResult == SharingViolation && attempt < 40)
+            {
+                // The file is new: a virus scanner or an indexer may be reading it just now.
+                Thread.Sleep(25);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                // It stays a valid fragmented MP4, and the library tries again before it publishes it.
+                _log.LogWarning(ex, "Could not index the finished recording; it stays a fragmented MP4");
+                return;
+            }
+        }
     }
 
     private static void SetGuidAttr(IMFMediaType type, Guid key, Guid value)

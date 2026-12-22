@@ -603,6 +603,16 @@ internal static partial class NativeMethods
     [LibraryImport("user32.dll", SetLastError = true)]
     internal static partial uint SendInput(uint cInputs, [In] INPUT[] pInputs, int cbSize);
 
+    // ----- Recording keep-awake -----
+
+    internal const uint ES_SYSTEM_REQUIRED = 0x00000001;
+    internal const uint ES_DISPLAY_REQUIRED = 0x00000002;
+    internal const uint ES_CONTINUOUS = 0x80000000;
+
+    /// <summary>Replaces the calling thread's power request and returns the previous one; the thread's end drops it.</summary>
+    [LibraryImport("kernel32.dll")]
+    internal static partial uint SetThreadExecutionState(uint flags);
+
     // ----- Recording frame pacing -----
 
     /// <summary>CREATE_WAITABLE_TIMER_HIGH_RESOLUTION; available since Windows 10 1803, before the supported host floor.</summary>

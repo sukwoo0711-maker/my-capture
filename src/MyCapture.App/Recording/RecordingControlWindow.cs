@@ -235,9 +235,9 @@ internal sealed partial class RecordingControlWindow : Window
     internal Func<Hotkey> ReadPauseHotkey { get; set; } = static () => ShortcutHelpWindow.ReadHotkeys().PauseRecording;
 
     /// <summary>
-    /// Set when the window closed (application exit, session end or a forced close) while
-    /// recording and the recorder still finalised a playable private MP4 without the normal
-    /// completion handshake. The owner keeps that clip for startup recovery.
+    /// Set when the window closed (application exit, session end or a forced close) after frames
+    /// were recorded but without the normal completion handshake. The owner keeps that private
+    /// MP4 for startup recovery, which decodes it before it reaches the library.
     /// </summary>
     internal bool FinalizedOnClose { get; private set; }
 
@@ -1619,7 +1619,6 @@ internal sealed partial class RecordingControlWindow : Window
                     // finalises the private MP4 (a paused span is simply not part of it); the
                     // owner keeps that file for startup recovery instead of discarding it.
                     _ = _recorder.Stop();
-                    FinalizedOnClose = true;
                 }
             }
             catch (Exception ex)
@@ -1628,6 +1627,9 @@ internal sealed partial class RecordingControlWindow : Window
             }
             finally
             {
+                // Also when the recording had just stopped by itself and its result was not
+                // collected yet: whatever was recorded cannot be recorded again.
+                FinalizedOnClose = !_finished && _recorder.HasRecordedFrames;
                 _recorder.Dispose();
                 _recorder = null;
             }

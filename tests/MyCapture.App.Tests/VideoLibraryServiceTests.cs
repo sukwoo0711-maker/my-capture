@@ -770,7 +770,8 @@ public sealed class VideoLibraryServiceTests
             CaptureQueue queue = NewQueue(paths);
             VideoLibraryService library = NewLibrary(queue, paths, bin);
             // Two media stacks agree here: the reader gave no duration and the player opened the
-            // container and found none either. That stays a verdict on the media, as before.
+            // container and found none either. That stays a verdict on the media, but a recording
+            // cannot be made again: it is kept, and the next start tells the user where it is.
             library.CaptureCompletionProbeForTest = (path, token) =>
                 VideoFrameRenderPipeline.Probe(
                     path,
@@ -784,12 +785,12 @@ public sealed class VideoLibraryServiceTests
             await Assert.ThrowsAsync<InvalidDataException>(() => library.CompleteCaptureAsync(capture, result));
             capture.Dispose();
 
-            Assert.False(capture.IsRetainedForRecovery);
+            Assert.True(capture.IsRetainedForRecovery);
             Assert.Empty(queue.Records);
-            Assert.False(File.Exists(capture.StagingOutputPath));
-            Assert.False(File.Exists(Path.Combine(directory, CaptureFileNames.VideoPending)));
-            Assert.Contains(capture.StagingOutputPath, bin.Moved);
-            Assert.False(library.IsBusy(capture.Record.Id));
+            Assert.True(File.Exists(capture.StagingOutputPath));
+            Assert.True(File.Exists(Path.Combine(directory, CaptureFileNames.VideoPending)));
+            Assert.Empty(bin.Moved);
+            Assert.True(library.IsBusy(capture.Record.Id));
         }
         finally
         {
@@ -883,10 +884,11 @@ public sealed class VideoLibraryServiceTests
     }
 
     [Theory]
-    [InlineData("empty")]
-    [InlineData("not-mp4")]
-    [InlineData("decoder-rejected")]
-    public async Task ConclusivelyDamagedEncoderOutput_IsStillRemovedLikeStartupRecovery(string damage)
+    [InlineData("empty", false)]
+    [InlineData("not-mp4", false)]
+    // The decoder's word alone does not prove that nothing can be saved, and there is no second take.
+    [InlineData("decoder-rejected", true)]
+    public async Task ConclusivelyDamagedEncoderOutput_IsStillRemovedLikeStartupRecovery(string damage, bool kept)
     {
         string root = NewRoot();
         try
@@ -919,13 +921,13 @@ public sealed class VideoLibraryServiceTests
             await Assert.ThrowsAsync<InvalidDataException>(() => library.CompleteCaptureAsync(capture, result));
             capture.Dispose();
 
-            Assert.False(capture.IsRetainedForRecovery);
+            Assert.Equal(kept, capture.IsRetainedForRecovery);
             Assert.Empty(queue.Records);
-            Assert.False(File.Exists(capture.StagingOutputPath));
-            Assert.False(File.Exists(Path.Combine(directory, CaptureFileNames.VideoPending)));
-            Assert.False(Directory.Exists(directory));
-            Assert.Contains(capture.StagingOutputPath, bin.Moved);
-            Assert.False(library.IsBusy(capture.Record.Id));
+            Assert.Equal(kept, File.Exists(capture.StagingOutputPath));
+            Assert.Equal(kept, File.Exists(Path.Combine(directory, CaptureFileNames.VideoPending)));
+            Assert.Equal(kept, Directory.Exists(directory));
+            Assert.Equal(!kept, bin.Moved.Contains(capture.StagingOutputPath));
+            Assert.Equal(kept, library.IsBusy(capture.Record.Id));
         }
         finally
         {

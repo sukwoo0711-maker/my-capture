@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using MyCapture.Core.Diagnostics;
 using MyCapture.Core.Primitives;
 using MyCapture.Core.Recording;
+using MyCapture.Platform.Interop;
 
 namespace MyCapture.Platform.Recording;
 
@@ -34,6 +35,12 @@ public sealed record RecordingResult(
 
     /// <summary>Number of times the user paused this recording.</summary>
     public int PauseCount { get; init; }
+
+    /// <summary>
+    /// True when capture or encoding failed before the user stopped the recording. The file and
+    /// every number here describe only the part that was recorded before the failure.
+    /// </summary>
+    public bool Interrupted { get; init; }
 
     private RecordingFrameMetrics Metrics => new(DurationMs, Fps, EmittedFrames);
 
@@ -109,11 +116,13 @@ public sealed partial class RegionRecorder : IDisposable
 
     private Thread? _thread;
     private volatile bool _stopRequested;
+    private volatile bool _hasRecordedFrames;
     private IVideoEncoder? _encoder;
     private RecordingResult? _result;
     private Exception? _failure;
     private long _recordingStarted;
     private long _recordingEnded;
+    private bool _keepingAwake;
 
     public bool IsReady => Interlocked.Read(ref _recordingStarted) != 0 && IsRecording && !_stopRequested;
 
@@ -165,10 +174,25 @@ public sealed partial class RegionRecorder : IDisposable
     public bool IsRecording => _thread is { IsAlive: true };
 
     /// <summary>
+    /// True once the encoder has accepted a frame of the current recording, until the next start.
+    /// From then on the output file holds something the user cannot record again.
+    /// </summary>
+    public bool HasRecordedFrames => _hasRecordedFrames;
+
+    /// <summary>
     /// Creates the inter-frame delay on the capture thread. Tests substitute the sleep
     /// fallback to prove both paths keep the same contract.
     /// </summary>
     internal Func<RecordingFrameDelay> FrameDelayFactory { get; init; } = static () => RecordingFrameDelay.Create();
+
+    /// <summary>
+    /// Asks Windows to keep the PC and its displays on, or drops that request. Called only on the
+    /// capture thread, which the request belongs to.
+    /// </summary>
+    internal Action<bool> RequestAwake { get; init; } = static awake => _ = NativeMethods.SetThreadExecutionState(
+        awake
+            ? NativeMethods.ES_CONTINUOUS | NativeMethods.ES_SYSTEM_REQUIRED | NativeMethods.ES_DISPLAY_REQUIRED
+            : NativeMethods.ES_CONTINUOUS);
 
     /// <summary>
     /// Pauses capture: no frame is grabbed or encoded until <see cref="Resume"/>, and the
@@ -253,6 +277,7 @@ public sealed partial class RegionRecorder : IDisposable
         Interlocked.Exchange(ref _recordingStarted, 0);
         Interlocked.Exchange(ref _recordingEnded, 0);
         _stopRequested = false;
+        _hasRecordedFrames = false;
         _result = null;
         _failure = null;
         ResetAudio(settings.RecordSystemAudio);
@@ -276,6 +301,8 @@ public sealed partial class RegionRecorder : IDisposable
             bitrate)
         {
             Audio = _audioRequested ? new AudioEncoderOptions() : null,
+            // What was on the screen cannot be recorded again, whatever stops this process.
+            SurvivesInterruption = true,
         };
 
         // The encoder is created INSIDE the capture thread (see CaptureLoop), not here. The
@@ -309,15 +336,16 @@ public sealed partial class RegionRecorder : IDisposable
     /// <summary>
     /// Signals the loop to stop and blocks until the file is finalised.
     /// </summary>
+    /// <remarks>
+    /// Throws only when nothing was recorded. A recording that failed after its first frame
+    /// returns the part before the failure, marked <see cref="RecordingResult.Interrupted"/>.
+    /// </remarks>
     public RecordingResult Stop()
     {
-        if (_thread is null)
-        {
-            throw new InvalidOperationException("No recording is in progress.");
-        }
-
+        // Closing the window can stop the recorder while a background stop is already waiting.
+        Thread thread = _thread ?? throw new InvalidOperationException("No recording is in progress.");
         RequestStopAndWake();
-        _thread.Join();
+        thread.Join();
         _thread = null;
 
         if (_failure is not null)
@@ -331,8 +359,36 @@ public sealed partial class RegionRecorder : IDisposable
     private void CaptureLoop(RecordingClock clock, VideoEncoderOptions options)
     {
         long initializationStarted = Stopwatch.GetTimestamp();
-        double captureTotal = 0, captureMax = 0, encodeTotal = 0, encodeMax = 0;
+        double initializationMs = 0, captureTotal = 0, captureMax = 0, encodeTotal = 0, encodeMax = 0;
+        // Counted after the encoder took the frame; the clock counts a frame when it is claimed.
+        long writtenFrames = 0;
+        double lastWrittenMs = 0;
         RecordingFrameDelay? delay = null;
+
+        RecordingResult CreateResult(
+            (double RecordedMs, double PausedMs, int PauseCount) timeline,
+            double finalizationMs,
+            bool interrupted) => new(
+                options.OutputPath,
+                // The call that failed may have blocked for seconds that are not in the file.
+                interrupted ? Math.Min(timeline.RecordedMs, lastWrittenMs + clock.FrameIntervalMs) : timeline.RecordedMs,
+                options.Fps,
+                writtenFrames,
+                _grabber.Width,
+                _grabber.Height)
+            {
+                Performance = new RecordingPerformance(initializationMs, captureTotal, captureMax, encodeTotal, encodeMax, finalizationMs)
+                {
+                    HighResolutionTimer = delay?.IsHighResolution == true,
+                },
+                PausedMs = timeline.PausedMs,
+                PauseCount = timeline.PauseCount,
+                Interrupted = interrupted,
+                // What a recording that broke off still holds is read from its file.
+                ExpectedAudio = interrupted ? null : _audioEncoderState == AudioEncoderState.Available,
+                AudioDiagnostics = AudioDiagnostics,
+            };
+
         try
         {
             delay = FrameDelayFactory();
@@ -345,7 +401,6 @@ public sealed partial class RegionRecorder : IDisposable
             // COM objects live in the same apartment that will write every frame.
             _encoder = _encoderFactory(options);
             ReadAudioState(options);
-            double initializationMs = 0;
 
             // Always execute one capture iteration after encoder initialisation. H.264 MFT
             // startup can occasionally take longer than a very short recording; if Stop was
@@ -358,6 +413,8 @@ public sealed partial class RegionRecorder : IDisposable
             {
                 if (ParkWhilePaused(clock.EmittedFrames > 0))
                 {
+                    KeepAwake(false);
+
                     // Never grab while paused, not even on the way out: a frame taken now would
                     // show the paused period at the timestamp where the recorded span ended.
                     if (_stopRequested)
@@ -391,6 +448,9 @@ public sealed partial class RegionRecorder : IDisposable
                         }
                         initializationMs = Stopwatch.GetElapsedTime(initializationStarted).TotalMilliseconds;
                     }
+                    // Nobody has to touch the PC during a long recording, and a sleeping PC or a
+                    // switched-off display would end up in the clip.
+                    KeepAwake(true);
                     phaseStarted = Stopwatch.GetTimestamp();
                     _encoder!.WriteFrame(new EncoderFrame(
                         pixels,
@@ -399,6 +459,9 @@ public sealed partial class RegionRecorder : IDisposable
                         _grabber.Stride,
                         timestampMs));
                     Interlocked.Exchange(ref _lastVideoTimestamp100ns, (long)(timestampMs * 10_000));
+                    writtenFrames++;
+                    lastWrittenMs = timestampMs;
+                    _hasRecordedFrames = true;
                     double encodeMs = Stopwatch.GetElapsedTime(phaseStarted).TotalMilliseconds;
                     encodeTotal += encodeMs;
                     encodeMax = Math.Max(encodeMax, encodeMs);
@@ -417,44 +480,12 @@ public sealed partial class RegionRecorder : IDisposable
                 }
             }
 
-            long endedAt = _time.GetTimestamp();
-            double recordedMs, pausedMs;
-            int pauseCount;
-            lock (_pauseGate)
-            {
-                // Stopping while paused closes the open span here, so the recorded duration
-                // ends where the last recorded span ended.
-                double rawEnd = RawElapsedMs(endedAt);
-                _pauses.End(rawEnd);
-                recordedMs = _pauses.ActiveElapsedMs(rawEnd);
-                pausedMs = _pauses.PausedMs(rawEnd);
-                pauseCount = _pauses.PauseCount;
-                Interlocked.Exchange(ref _recordingEnded, endedAt);
-                _audio?.RequestStop(endedAt);
-            }
-
+            (double RecordedMs, double PausedMs, int PauseCount) timeline = EndTimeline();
             FinishAudio();
             long finalizeStarted = Stopwatch.GetTimestamp();
             _encoder!.Complete();
-            double finalizationMs = Stopwatch.GetElapsedTime(finalizeStarted).TotalMilliseconds;
-
-            _result = new RecordingResult(
-                options.OutputPath,
-                recordedMs,
-                options.Fps,
-                clock.EmittedFrames,
-                _grabber.Width,
-                _grabber.Height)
-            {
-                Performance = new RecordingPerformance(initializationMs, captureTotal, captureMax, encodeTotal, encodeMax, finalizationMs)
-                {
-                    HighResolutionTimer = delay.IsHighResolution,
-                },
-                PausedMs = pausedMs,
-                PauseCount = pauseCount,
-                ExpectedAudio = _audioEncoderState == AudioEncoderState.Available,
-                AudioDiagnostics = AudioDiagnostics,
-            };
+            _result = CreateResult(
+                timeline, Stopwatch.GetElapsedTime(finalizeStarted).TotalMilliseconds, interrupted: false);
 
             _log.LogInformation(
                 "Recording finished: {Frames}/{ExpectedFrames} frame(s) over {Duration:0}ms; " +
@@ -471,9 +502,19 @@ public sealed partial class RegionRecorder : IDisposable
         }
         catch (Exception ex)
         {
-            _failure = ex;
-            _log.LogError(ex, "Recording loop failed");
+            _log.LogError(ex, "Recording loop failed after {Frames} frame(s)", writtenFrames);
+            (double RecordedMs, double PausedMs, int PauseCount) timeline = EndTimeline();
             TryFinalizeAfterFailure();
+            if (writtenFrames == 0)
+            {
+                _failure = ex;
+            }
+            else
+            {
+                // The recorded part cannot be recorded again. Hand it over even when finalising
+                // failed too: the library decodes the file before it publishes anything.
+                _result ??= CreateResult(timeline, finalizationMs: 0, interrupted: true);
+            }
         }
         finally
         {
@@ -492,6 +533,7 @@ public sealed partial class RegionRecorder : IDisposable
             finally
             {
                 _encoder = null;
+                KeepAwake(false);
                 lock (_pauseGate)
                 {
                     long endedAt = _time.GetTimestamp();
@@ -534,11 +576,39 @@ public sealed partial class RegionRecorder : IDisposable
         }
     }
 
+    private void KeepAwake(bool awake)
+    {
+        if (_keepingAwake == awake)
+        {
+            return;
+        }
+
+        _keepingAwake = awake;
+        RequestAwake(awake);
+    }
+
     private double ActiveElapsedMs()
     {
         lock (_pauseGate)
         {
             return _pauses.ActiveElapsedMs(RawElapsedMs(_time.GetTimestamp()));
+        }
+    }
+
+    /// <summary>
+    /// Freezes the recorded timeline at the first call. Stopping while paused closes the open span
+    /// here, so the recorded duration ends where the last recorded span ended.
+    /// </summary>
+    private (double RecordedMs, double PausedMs, int PauseCount) EndTimeline()
+    {
+        long endedAt = _time.GetTimestamp();
+        lock (_pauseGate)
+        {
+            double rawEnd = RawElapsedMs(endedAt);
+            _pauses.End(rawEnd);
+            Interlocked.CompareExchange(ref _recordingEnded, endedAt, 0);
+            _audio?.RequestStop(endedAt);
+            return (_pauses.ActiveElapsedMs(rawEnd), _pauses.PausedMs(rawEnd), _pauses.PauseCount);
         }
     }
 

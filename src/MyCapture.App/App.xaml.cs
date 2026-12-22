@@ -228,6 +228,7 @@ public partial class App : Application
                     ObserveIdleMemoryWindow(window);
                     ObserveEditorPrewarmWindow(window);
                     OfferDeferredUnexpectedExitNotice(window);
+                    OfferDeferredInterruptedRecordings(window);
                 }
             }));
 
@@ -263,7 +264,7 @@ public partial class App : Application
         else
         {
             _ = OfferLegacyImportAfterLaunchAsync(quietLaunch);
-            _ = OfferUnexpectedExitAfterLaunchAsync(quietLaunch);
+            _ = OfferInterruptedRecordingsAsync(quietLaunch, OfferUnexpectedExitAfterLaunchAsync(quietLaunch));
         }
     }
 
