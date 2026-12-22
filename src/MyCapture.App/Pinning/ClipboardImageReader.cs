@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -55,6 +56,9 @@ internal static class ClipboardImageReader
         ClipboardImageOutcome Outcome,
         PinContent? Content, uint ClipboardSequence = 0)
     {
+        /// <summary>The address the copied HTML names as its source, not yet validated (<see cref="PinCopySource"/>).</summary>
+        internal string HtmlSourceUrl { get; init; } = string.Empty;
+
         internal static PinReadAttempt Busy() =>
             new(ClipboardImageOutcome.Busy(), null);
 
@@ -93,6 +97,8 @@ internal static class ClipboardImageReader
         internal CaptureProvenance? Provenance { get; init; }
 
         internal Task<CaptureProvenance>? PendingProvenance { get; init; }
+
+        internal string? HtmlSourceUrl { get; init; }
 
         internal static CapturedAttempt Retry() =>
             new(
@@ -180,8 +186,37 @@ internal static class ClipboardImageReader
             sequence => StaThreadTask.RunAsync(
                 () => CaptureFallbackOnce(sequence),
                 "MyCapture clipboard fallback reader")).ConfigureAwait(false);
-        return result with { ClipboardSequence = captured.ClipboardSequence };
+        return result with
+        {
+            ClipboardSequence = captured.ClipboardSequence,
+            HtmlSourceUrl = captured.HtmlSourceUrl ?? string.Empty,
+        };
     }
+
+    /// <summary>
+    /// The workbook a copied cell range names in its <c>Link</c> format, or empty once the clipboard holds another copy.
+    /// Only for a copy of Excel's: Word marks its document with a bookmark when it is asked for this format.
+    /// </summary>
+    internal static Task<string> ReadLinkedWorkbookAsync(uint clipboardSequence) => StaThreadTask.RunAsync(() =>
+    {
+        try
+        {
+            if (GetClipboardSequenceNumber() != clipboardSequence || Clipboard.GetDataObject() is not { } data) return string.Empty;
+            string workbook = ReadLinkedWorkbook(data);
+            return GetClipboardSequenceNumber() == clipboardSequence ? workbook : string.Empty;
+        }
+        catch (ExternalException)
+        {
+            return string.Empty;
+        }
+    }, "MyCapture clipboard link reader");
+
+    // The format holds bytes in the code page of Windows.
+    internal static string ReadLinkedWorkbook(IDataObject data) =>
+        data.GetDataPresent("Link", autoConvert: false)
+        && TryMaterializePngPayload(data.GetData("Link", autoConvert: false)) is { } link
+            ? CopiedSource.ReadLinkedWorkbook(CodePagesEncodingProvider.Instance.GetEncoding(0)?.GetString(link))
+            : string.Empty;
 
     internal static async Task<PinReadAttempt> CompletePinAttemptAsync(
         CapturedAttempt captured,
@@ -380,6 +415,7 @@ internal static class ClipboardImageReader
             HasExplicitMarkdown = hasExplicitMarkdown,
             Provenance = provenance.Source,
             PendingProvenance = provenance.Pending,
+            HtmlSourceUrl = CopiedSource.ReadHtmlSourceUrl(html),
         };
     }
 

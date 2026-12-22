@@ -308,6 +308,7 @@ public partial class App : Application
         {
             // A spreadsheet picture opens as large as its cells looked in the sheet window.
             BeginSpreadsheetViewRead = PinManager.ReadSpreadsheetView,
+            CopySource = new PinCopySource(),
             GuardRecaptureAsync = () => GuardStillCaptureAsync(GlobalHotkeyCommand.CaptureRegion),
             CaptureOriginalArea = area => _services.GetRequiredService<ScreenCaptureEngine>().CaptureRegion(area, includeCursor: false),
         };
