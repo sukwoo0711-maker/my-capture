@@ -912,6 +912,9 @@
     <value>클립보드에 이미지, 텍스트 또는 표가 없습니다.</value>
     <comment>src\MyCapture.App\App.xaml.cs</comment>
   </data>
+  <data name="Pin_ImageFileFailed" xml:space="preserve">
+    <value>이미지 파일을 열 수 없습니다. 파일이 없거나, 손상되었거나, 너무 크거나, 지원하지 않는 형식입니다.</value>
+  </data>
   <data name="Text_528544494302" xml:space="preserve">
     <value>동영상 저장 중… 라이브러리 등록 준비 중</value>
     <comment>src\MyCapture.App\Recording\RecordingControlWindow.cs</comment>
@@ -1716,8 +1719,29 @@
   <data name="Pin_SelectTextStarted" xml:space="preserve">
     <value>글자 선택: 드래그해 고른 뒤 Ctrl+C를 누르십시오. Esc를 누르면 끝납니다.</value>
   </data>
+  <data name="Pin_SelectTextTableStarted" xml:space="preserve">
+    <value>글자 선택: 칸을 Ctrl+더블클릭하면 그 칸을 복사합니다. Shift+Space는 행, Ctrl+Space는 열을 선택합니다. Esc를 누르면 끝납니다.</value>
+  </data>
   <data name="Pin_SelectTextEnded" xml:space="preserve">
     <value>글자 선택 종료</value>
+  </data>
+  <data name="Pin_CopyCellDone" xml:space="preserve">
+    <value>‘{0}’ 복사됨</value>
+  </data>
+  <data name="Pin_CopyEmptyCellDone" xml:space="preserve">
+    <value>빈 칸 복사됨</value>
+  </data>
+  <data name="Pin_CopyRowDone" xml:space="preserve">
+    <value>‘{0}’ 행 복사됨</value>
+  </data>
+  <data name="Pin_CopyRowsDone" xml:space="preserve">
+    <value>행 {0}개 복사됨</value>
+  </data>
+  <data name="Pin_CopyColumnDone" xml:space="preserve">
+    <value>‘{0}’ 열 복사됨</value>
+  </data>
+  <data name="Pin_CopyColumnsDone" xml:space="preserve">
+    <value>열 {0}개 복사됨</value>
   </data>
   <data name="Pin_SelectTextTableLimit" xml:space="preserve">
     <value>처음 {0}개 행과 {1}개 열까지 표시합니다. 긴 셀은 줄여 표시하지만 복사하면 전체 값이 복사됩니다. Ctrl+A를 누른 뒤 Ctrl+C를 누르면 전체 원문을 그대로 복사합니다.</value>

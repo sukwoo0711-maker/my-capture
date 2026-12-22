@@ -100,6 +100,9 @@ internal static class ClipboardImageReader
 
         internal string? HtmlSourceUrl { get; init; }
 
+        /// <summary>The image file a copy in Explorer names, when it names one and holds nothing else to show.</summary>
+        internal string? ImageFile { get; init; }
+
         internal static CapturedAttempt Retry() =>
             new(
                 ClipboardImageOutcome.Busy(),
@@ -234,6 +237,12 @@ internal static class ClipboardImageReader
             return PinReadAttempt.Busy();
         }
 
+        if (captured.ImageFile is { } file)
+        {
+            BitmapSource picture = await PinImageFile.ReadAsync(file).ConfigureAwait(false);
+            return PinReadAttempt.Success(PinContent.FromImage(picture, provenance: CaptureProvenance.Create(documentPath: file)));
+        }
+
         if (captured.HasExplicitMarkdown && !captured.IsTabularText && HasSourceText(captured))
         {
             PinContent? markdown = await TryRenderTextAsync(captured, renderText, renderMarkdown).ConfigureAwait(false);
@@ -308,11 +317,26 @@ internal static class ClipboardImageReader
             : PinReadAttempt.NoContent();
     }
 
-    private static CapturedAttempt CaptureOnce()
+    private static CapturedAttempt CaptureOnce() => CaptureOneCopy(GetClipboardSequenceNumber, CaptureNow);
+
+    /// <summary>
+    /// Captures again when another copy arrives during the capture, which could give the text of one and the picture of
+    /// the other. Reading the clipboard never advances its version. An application that keeps writing ends the attempts.
+    /// </summary>
+    internal static CapturedAttempt CaptureOneCopy(Func<uint> readVersion, Func<uint, CapturedAttempt> capture)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            uint version = readVersion();
+            CapturedAttempt captured = capture(version);
+            if (attempt == 3 || readVersion() == version) return captured;
+        }
+    }
+
+    private static CapturedAttempt CaptureNow(uint clipboardSequence)
     {
         try
         {
-            uint clipboardSequence = GetClipboardSequenceNumber();
             IDataObject? data = Clipboard.GetDataObject();
             return data is null
                 ? CapturedAttempt.NoImage()
@@ -383,6 +407,8 @@ internal static class ClipboardImageReader
                 isTabularText,
                 clipboardSequence,
                 systemImageFallback);
+        if (originalText is null && pngBytes is null && result.FallbackImage is null && FindImageFile(data) is { } imageFile)
+            result = result with { ImageFile = imageFile, ClipboardSequence = clipboardSequence };
         string? html = TryGetClipboardString(data, DataFormats.Html, false);
         bool hasCodeHtml = ClipboardCodeRenderer.IsCodeHtml(html);
         // VS Code's code HTML names no language; the editor language it copies alongside does.
@@ -421,6 +447,21 @@ internal static class ClipboardImageReader
 
     private static BitmapSource? ReadSystemClipboardImage() =>
         Clipboard.ContainsImage() ? Clipboard.GetImage() : null;
+
+    // Several files do not say which one to look at.
+    private static string? FindImageFile(IDataObject data)
+    {
+        try
+        {
+            return data.GetDataPresent(DataFormats.FileDrop, autoConvert: false)
+                && data.GetData(DataFormats.FileDrop, autoConvert: false) is string[] { Length: 1 } files
+                && PinImageFile.IsSupported(files[0]) ? files[0] : null;
+        }
+        catch (Exception ex) when (IsRecoverableTextFormatException(ex))
+        {
+            return null;
+        }
+    }
 
     private static CapturedAttempt CaptureFallbackOnce(uint expectedClipboardSequence)
     {
@@ -802,7 +843,7 @@ internal static class ClipboardImageReader
         return flattened;
     }
 
-    private static bool CanCarryAlpha(PixelFormat format) =>
+    internal static bool CanCarryAlpha(PixelFormat format) =>
         format == PixelFormats.Bgra32
         || format == PixelFormats.Pbgra32
         || format == PixelFormats.Rgba64

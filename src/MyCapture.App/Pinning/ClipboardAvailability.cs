@@ -14,7 +14,7 @@ namespace MyCapture.App.Pinning;
 /// </remarks>
 internal static class ClipboardAvailability
 {
-    private const uint CfText = 1, CfBitmap = 2, CfDib = 8, CfUnicodeText = 13, CfDibV5 = 17;
+    private const uint CfText = 1, CfBitmap = 2, CfDib = 8, CfUnicodeText = 13, CfHDrop = 15, CfDibV5 = 17;
     private static readonly Lazy<uint> PngFormat = new(() => RegisterClipboardFormat("PNG"));
     private static readonly Lazy<uint> TokenFormat = new(() => RegisterClipboardFormat(ClipboardProvenance.Format));
     private static Func<bool>? _testOverride;
@@ -89,7 +89,7 @@ internal static class ClipboardAvailability
             throw new InvalidOperationException("The clipboard availability test override is already installed for this process.");
     }
 
-    /// <summary>True when the clipboard announces an image (PNG or bitmap) or text.</summary>
+    /// <summary>True when the clipboard announces an image (PNG or bitmap), text, or files, one of which may be an image.</summary>
     internal static bool HasPinnableContent() =>
         Volatile.Read(ref _testOverride)?.Invoke()
         ?? HasPinnableContent(IsClipboardFormatAvailable, static () => PngFormat.Value);
@@ -102,7 +102,7 @@ internal static class ClipboardAvailability
                 || hasFormat(CfDibV5) || hasFormat(CfDib)
                 || hasFormat(CfBitmap)) return true;
             uint png = getPngFormat();
-            return png != 0 && hasFormat(png);
+            return (png != 0 && hasFormat(png)) || hasFormat(CfHDrop);
         }
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
         {

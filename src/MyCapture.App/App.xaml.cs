@@ -86,7 +86,8 @@ public partial class App : Application
     private SettingsWindow? _settingsWindow;
     private IStartupRegistration? _startupService;
     private SettingsApplyService? _settingsApply;
-    private bool _pasteToScreenInFlight;
+    private PinPasteQueue? _pasteToScreen;
+    private bool _pasteToScreenInFlight => _pasteToScreen?.IsRunning == true;
     private bool _gitHubUploadInFlight;
     private GitHubIssueImageUploadService? _gitHubUpload;
 
@@ -330,6 +331,7 @@ public partial class App : Application
             // A spreadsheet picture opens as large as its cells looked in the sheet window.
             BeginSpreadsheetViewRead = PinManager.ReadSpreadsheetView,
             CopySource = new PinCopySource(),
+            ClipboardVersion = ClipboardWriter.GetVersion,
             GuardRecaptureAsync = () => GuardStillCaptureAsync(GlobalHotkeyCommand.CaptureRegion),
             CaptureOriginalArea = area => _services.GetRequiredService<ScreenCaptureEngine>().CaptureRegion(area, includeCursor: false),
         };
@@ -870,16 +872,17 @@ public partial class App : Application
     /// </summary>
     private async void HandlePasteToScreen()
     {
-        if (_storeInstallationPending || _preparingExit) return;
-        if (_pins is null || _pasteToScreenInFlight)
-        {
-            return;
-        }
+        if (_storeInstallationPending || _preparingExit || _pins is null) return;
+        await (_pasteToScreen ??= new PinPasteQueue(PasteToScreenAsync)).PressAsync();
+    }
 
-        _pasteToScreenInFlight = true;
+    private async Task PasteToScreenAsync(bool pressedWhileOpening)
+    {
+        // Exit can begin while the pin before this one opens.
+        if (_storeInstallationPending || _preparingExit || _pins is null) return;
         try
         {
-            PasteResult result = await _pins.PasteFromClipboardAsync();
+            PasteResult result = await _pins.PasteFromClipboardAsync(pressedWhileOpening: pressedWhileOpening);
             switch (result)
             {
                 case PasteResult.NoSupportedContent:
@@ -909,10 +912,6 @@ public partial class App : Application
                 MyCapture.App.Themes.ThemedDialog.RecoveryMessage(ex),
                 TrayBalloonKind.Error,
                 playSound: false);
-        }
-        finally
-        {
-            _pasteToScreenInFlight = false;
         }
     }
 

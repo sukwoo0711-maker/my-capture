@@ -242,6 +242,7 @@ public sealed class TrayMenuTests
     [InlineData(8)]
     [InlineData(2)]
     [InlineData(0xC123)]
+    [InlineData(15)] // Files copied in Explorer: one of them can be an image.
     [InlineData(0)]
     public void ClipboardCheckRecognizesAnnouncedFormatsAndEmptyClipboard(uint announcedFormat)
     {
@@ -253,10 +254,10 @@ public sealed class TrayMenuTests
             () => { registrations++; return pngFormat; });
 
         Assert.Equal(announcedFormat != 0, available);
-        uint[] formats = [13, 1, 17, 8, 2, pngFormat];
+        uint[] formats = [13, 1, 17, 8, 2, pngFormat, 15];
         int match = Array.IndexOf(formats, announcedFormat);
         Assert.Equal(match < 0 ? formats : formats[..(match + 1)], queried);
-        Assert.Equal(announcedFormat is 0 or pngFormat ? 1 : 0, registrations);
+        Assert.Equal(announcedFormat is 0 or 15 or pngFormat ? 1 : 0, registrations);
     }
 
     [Fact]
@@ -265,7 +266,7 @@ public sealed class TrayMenuTests
         var queried = new List<uint>();
         Assert.False(ClipboardAvailability.HasPinnableContent(
             format => { queried.Add(format); return false; }, static () => 0));
-        Assert.Equal(new uint[] { 13, 1, 17, 8, 2 }, queried);
+        Assert.Equal(new uint[] { 13, 1, 17, 8, 2, 15 }, queried);
     }
 
     [Theory]

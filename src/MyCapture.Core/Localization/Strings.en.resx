@@ -912,6 +912,9 @@ This cannot be undone.</value>
     <value>The clipboard does not contain an image, text, or a table.</value>
     <comment>src\MyCapture.App\App.xaml.cs</comment>
   </data>
+  <data name="Pin_ImageFileFailed" xml:space="preserve">
+    <value>The image file cannot be opened. It is missing, damaged, too large or in an unsupported format.</value>
+  </data>
   <data name="Text_528544494302" xml:space="preserve">
     <value>Saving video… Preparing library entry</value>
     <comment>src\MyCapture.App\Recording\RecordingControlWindow.cs</comment>
@@ -1716,8 +1719,29 @@ This cannot be undone.</value>
   <data name="Pin_SelectTextStarted" xml:space="preserve">
     <value>Select text: drag to choose, then press Ctrl+C. Press Esc to finish.</value>
   </data>
+  <data name="Pin_SelectTextTableStarted" xml:space="preserve">
+    <value>Select text: Ctrl+double-click a cell to copy it. Shift+Space selects rows, Ctrl+Space columns. Press Esc to finish.</value>
+  </data>
   <data name="Pin_SelectTextEnded" xml:space="preserve">
     <value>Text selection ended</value>
+  </data>
+  <data name="Pin_CopyCellDone" xml:space="preserve">
+    <value>‘{0}’ copied</value>
+  </data>
+  <data name="Pin_CopyEmptyCellDone" xml:space="preserve">
+    <value>Empty cell copied</value>
+  </data>
+  <data name="Pin_CopyRowDone" xml:space="preserve">
+    <value>Row ‘{0}’ copied</value>
+  </data>
+  <data name="Pin_CopyRowsDone" xml:space="preserve">
+    <value>{0} rows copied</value>
+  </data>
+  <data name="Pin_CopyColumnDone" xml:space="preserve">
+    <value>Column ‘{0}’ copied</value>
+  </data>
+  <data name="Pin_CopyColumnsDone" xml:space="preserve">
+    <value>{0} columns copied</value>
   </data>
   <data name="Pin_SelectTextTableLimit" xml:space="preserve">
     <value>Showing the first {0} rows and {1} columns. Long cells are shortened for display but copied in full. Press Ctrl+A, then Ctrl+C to copy the whole original text exactly.</value>

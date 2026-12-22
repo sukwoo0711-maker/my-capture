@@ -153,12 +153,13 @@ public static class SourceDocument
         string normalized = CaptureSourceText.NormalizeLocalPath(path);
         if (normalized.Length == 0) return null;
         if (SourceAppLaunch.CreateDocument(sourceAppPath, normalized, exists) is { } captured) return captured;
-        // Only known document formats use file associations. Scripts, executables, shortcuts,
+        // Only known document and picture formats use file associations. Scripts, executables, shortcuts,
         // and unknown extensions go to an explicit editor, never their default shell action.
         if (Path.GetExtension(normalized).ToLowerInvariant() is
             ".doc" or ".docx" or ".docm" or ".odt" or ".rtf"
             or ".xls" or ".xlsx" or ".xlsm" or ".xlsb" or ".ods" or ".csv"
-            or ".ppt" or ".pptx" or ".pptm" or ".odp" or ".pdf" or ".hwp" or ".hwpx")
+            or ".ppt" or ".pptx" or ".pptm" or ".odp" or ".pdf" or ".hwp" or ".hwpx"
+            or ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".webp" or ".tif" or ".tiff")
             return new ProcessStartInfo(normalized) { UseShellExecute = true, Verb = "open" };
 
         string editor = CaptureSourceText.NormalizeLocalPath(textEditorPath);

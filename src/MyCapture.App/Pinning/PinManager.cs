@@ -23,6 +23,9 @@ internal enum PasteResult
     Pinned,
     NoSupportedContent,
     ClipboardBusy,
+
+    /// <summary>The key was pressed again while this copy's pin was opening; there is nothing else to pin.</summary>
+    AlreadyPinned,
 }
 
 /// <summary>
@@ -380,12 +383,16 @@ internal sealed partial class PinManager
     /// <summary>
     /// Reads supported clipboard content and, if present, opens a new independent pin for it.
     /// </summary>
-    internal async Task<PasteResult> PasteFromClipboardAsync(Func<Task<ClipboardImageReader.PinReadAttempt>>? readClipboard = null)
+    /// <param name="pressedWhileOpening">The key was pressed while the last pin was opening (<see cref="PinPasteQueue"/>).</param>
+    internal async Task<PasteResult> PasteFromClipboardAsync(Func<Task<ClipboardImageReader.PinReadAttempt>>? readClipboard = null,
+        bool pressedWhileOpening = false)
     {
         long sheetViewStarted = Stopwatch.GetTimestamp();
         Task<SpreadsheetSelectionView?>? sheetView = StartSpreadsheetViewRead();
         ClipboardCopyOrigin? origin = CopySource?.FindOrigin();
-        ClipboardImageReader.PinReadAttempt read = await (readClipboard ?? ClipboardImageReader.ReadPinAsync)();
+        if (!await HasAnotherCopyAsync(sheetViewStarted) && pressedWhileOpening) return PasteResult.AlreadyPinned;
+        ClipboardImageReader.PinReadAttempt read =
+            await ReadLatestCopyAsync(readClipboard ?? ClipboardImageReader.ReadPinAsync, sheetViewStarted);
 
         switch (read.Outcome.Status)
         {
@@ -415,6 +422,7 @@ internal sealed partial class PinManager
     {
         PinContent content = CopySource?.Attach(read, origin) ?? read.Content!;
         PinWindow clipboardPin = OpenPin(content, activate: false, spreadsheetView: view);
+        _pasted = (read.ClipboardSequence, clipboardPin.PracticeId);
         PracticeSignals.Publish(new(PracticeEventKind.PinOpened, Guid.Empty, LogicalPinId: clipboardPin.LogicalPracticeId,
             WindowPinId: clipboardPin.PracticeId, ClipboardSequence: read.ClipboardSequence));
         return PasteResult.Pinned;

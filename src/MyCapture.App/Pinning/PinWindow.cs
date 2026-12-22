@@ -135,6 +135,8 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     private MenuItem? _clickThroughItem;
     private MenuItem? _selectTextItem;
     private PinTextSelectionView? _textSelection;
+    // What the text copy under way took, for its confirmation (RequestTextCopy).
+    private string? _copiedNotice;
     private RectD? _restorePhysicalBounds;
     private Stopwatch? _landingClock;
     private PinLandingDecoration? _landingDecoration;
@@ -824,9 +826,14 @@ internal sealed partial class PinWindow : Window, IPinAnchor
     /// For an image pin the text comes from OCR, and a failure there usually means no text was
     /// found, which retrying cannot fix; it is a warning rather than a message that stays.
     /// </remarks>
-    internal void ReportOriginalTextCopyResult(bool copied) => ShowFeedback(
-        copied ? UiText.Get("Text_5C9B3C62EC41") : UiText.Get("Text_BCC2F939B733"),
-        copied ? FeedbackKind.Confirmation : _originalText is null ? FeedbackKind.Warning : FeedbackKind.ActionRequired);
+    internal void ReportOriginalTextCopyResult(bool copied)
+    {
+        string? notice = _copiedNotice;
+        _copiedNotice = null;
+        ShowFeedback(
+            copied ? notice ?? UiText.Get("Text_5C9B3C62EC41") : UiText.Get("Text_BCC2F939B733"),
+            copied ? FeedbackKind.Confirmation : _originalText is null ? FeedbackKind.Warning : FeedbackKind.ActionRequired);
+    }
 
     /// <summary>
     /// Test hook: simulates a Ctrl+double-click. Image pins request OCR; rendered text/table
@@ -1480,7 +1487,8 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             // for a rendered text/table pin. Focusing a window that is not active would take the keys from the
             // window the text is copied for (OnWindowMessage).
             if (IsActive) Focus();
-            if (e.ClickCount >= 2) CopyPinText();
+            // A third quick press must not replace the cell the double-click before it copied (CopyCell).
+            if (e.ClickCount == 2) CopyPinText();
             e.Handled = true;
             return;
         }
@@ -1959,17 +1967,30 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         selection.Clip = clip;
         selection.SizeChanged += (_, args) => clip.Rect = ImageClipBounds(args.NewSize);
         selection.ContextMenu = ContextMenu;
+        selection.PressModifiers = PressModifiers;
+        selection.CellCopyRequested += CopyCell;
         selection.SetZoom(_state.Zoom * TranslationFitScale);
         _textSelection = selection;
         _chrome.Children.Insert(1, selection);
         if (_selectTextItem is not null) _selectTextItem.IsChecked = true;
         SelectionFocus.Enter(this, selection);
-        bool firstEntry = Interlocked.Exchange(ref _selectionHintShown, 1) == 0;
-        ShowFeedback(UiText.Get("Pin_SelectTextStarted"),
+        int hint = selection.TableGrid is null ? 1 : 2;
+        bool firstEntry = (Interlocked.Or(ref _selectionHintShown, hint) & hint) == 0;
+        ShowFeedback(UiText.Get(hint == 1 ? "Pin_SelectTextStarted" : "Pin_SelectTextTableStarted"),
             firstEntry ? FeedbackKind.Result : FeedbackKind.Confirmation);
     }
 
-    private void LeaveTextSelection(bool restoreFocus = true)
+    // Ctrl+double-click on a cell in text selection: that cell only, and back to the pin's picture. Outside text
+    // selection the same gesture keeps copying the pin's whole original text.
+    private void CopyCell()
+    {
+        if (_textSelection is not { SelectedOriginalText: { } cell } selection) return;
+        string? notice = selection.CopiedNotice;
+        LeaveTextSelection(announce: false);
+        RequestTextCopy(cell, notice);
+    }
+
+    private void LeaveTextSelection(bool restoreFocus = true, bool announce = true)
     {
         CancelSelectionRecognition();
         CancelPendingProgress();
@@ -1981,7 +2002,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         {
             SelectionFocus.Restore(this);
         }
-        ShowFeedback(UiText.Get("Pin_SelectTextEnded"), FeedbackKind.Confirmation);
+        if (announce) ShowFeedback(UiText.Get("Pin_SelectTextEnded"), FeedbackKind.Confirmation);
         if (IsMouseOver) ScheduleHoverBarShow();
     }
 
@@ -2261,14 +2282,12 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         InvalidateDelayedTextCopy();
         if (_textSelection?.SelectedOriginalText is { } selection)
         {
-            ShowFeedback(UiText.Get("Text_BDB7C68F7452"), FeedbackKind.Progress);
-            OriginalTextCopyRequested?.Invoke(this, selection);
+            RequestTextCopy(selection, _textSelection.CopiedNotice);
             return;
         }
         if (_textSelection?.ImageSelection is { } imageSelection)
         {
-            ShowFeedback(UiText.Get("Text_BDB7C68F7452"), FeedbackKind.Progress);
-            OriginalTextCopyRequested?.Invoke(this, imageSelection.Selection.AllText);
+            RequestTextCopy(imageSelection.Selection.AllText);
             return;
         }
         string? text = VisibleText;
@@ -2387,11 +2406,18 @@ internal sealed partial class PinWindow : Window, IPinAnchor
             return;
         }
 
+        RequestTextCopy(_originalText);
+    }
+
+    /// <param name="notice">What the copy took, for its confirmation; null for the text as a whole.</param>
+    private void RequestTextCopy(string text, string? notice = null)
+    {
         InvalidateDelayedTextCopy();
         // Start the copy on this command, without queueing it behind the first WPF frame.
         if (_native is not null) SwitchToWpf(PinSwitchReason.Command);
+        _copiedNotice = notice;
         ShowFeedback(UiText.Get("Text_BDB7C68F7452"), FeedbackKind.Progress);
-        OriginalTextCopyRequested?.Invoke(this, _originalText);
+        OriginalTextCopyRequested?.Invoke(this, text);
     }
 
     private void RequestSave(PinSaveMode mode)

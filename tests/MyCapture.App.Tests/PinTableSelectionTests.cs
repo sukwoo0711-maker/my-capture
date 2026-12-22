@@ -156,6 +156,50 @@ public sealed class PinTableSelectionTests
     }
 
     [Fact]
+    public void WholeRowsAndColumns_GoPastTheCellsShown()
+    {
+        const int rows = PinTableSelection.MaxRows + 3, columns = PinTableSelection.MaxColumns + 2;
+        string[] lines = Enumerable.Range(0, rows).Select(row =>
+            string.Join('\t', Enumerable.Range(0, columns).Select(column => $"{row}:{column}"))).ToArray();
+        string original = string.Join("\r\n", lines);
+        var table = new PinTableSelection(original);
+
+        table.Select(5, 3, 4, 2, wholeRows: true);
+        Assert.Equal(string.Join("\r\n", lines[4..6]), table.SelectedText);
+        Assert.Equal((PinTableSelection.CopiedKind.Rows, 2, string.Empty), table.Copied);
+
+        table.Select(4, 2, 4, 2, wholeColumns: true);
+        Assert.Equal(string.Join("\r\n", Enumerable.Range(0, rows).Select(row => $"{row}:2")), table.SelectedText);
+        Assert.Equal((PinTableSelection.CopiedKind.Columns, 1, "0:2"), table.Copied);
+
+        table.Select(4, 2, 4, 2, wholeRows: true, wholeColumns: true);
+        Assert.Same(original, table.SelectedText);
+        Assert.Null(table.Copied);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(PinTableSelection.MaxCellPreviewCharacters + 1)] // Read again from the source.
+    public void WholeRowsAndColumns_KeepQuotesLineBreaksAndMissingCells(int length)
+    {
+        string value = new('x', length);
+        var table = new PinTableSelection($"\tname\t\"a\tb\"\r\"line 1\nline 2\"\t{value}\t\"\"\nshort\r\n");
+        Assert.Equal(length > 1, table.IsTruncated);
+
+        table.Select(1, 1, 2, 1, wholeRows: true);
+        Assert.Equal($"\"line 1\nline 2\"\t{value}\t\r\nshort\t\t", table.SelectedText);
+        table.Select(1, 1, 1, 2, wholeColumns: true);
+        Assert.Equal($"name\t\"a\tb\"\r\n{value}\t\r\n\t", table.SelectedText);
+
+        table.Select(0, 0, 0, 0, wholeRows: true);
+        Assert.Equal("name", table.Copied?.Name); // Its first cell is empty.
+        table.Select(1, 0, 1, 0);
+        Assert.Equal((PinTableSelection.CopiedKind.Cell, 1, "line 1 line 2"), table.Copied);
+        table.Select(0, 0, 0, 1);
+        Assert.Null(table.Copied);
+    }
+
+    [Fact]
     public void HiddenQuotedColumn_DoesNotSplitTheFollowingVisibleRow()
     {
         string row = string.Join('\t', Enumerable.Repeat("visible", PinTableSelection.MaxColumns));
