@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using MyCapture.Core.Diagnostics;
 using MyCapture.Core.Primitives;
 using MyCapture.Core.Recording;
+using MyCapture.Platform.Interop;
 
 namespace MyCapture.Platform.Recording;
 
@@ -118,6 +119,7 @@ public sealed class RegionRecorder : IDisposable
     private Exception? _failure;
     private long _recordingStarted;
     private long _recordingEnded;
+    private bool _keepingAwake;
 
     public bool IsReady => Interlocked.Read(ref _recordingStarted) != 0 && IsRecording && !_stopRequested;
 
@@ -177,6 +179,15 @@ public sealed class RegionRecorder : IDisposable
     /// fallback to prove both paths keep the same contract.
     /// </summary>
     internal Func<RecordingFrameDelay> FrameDelayFactory { get; init; } = static () => RecordingFrameDelay.Create();
+
+    /// <summary>
+    /// Asks Windows to keep the PC and its displays on, or drops that request. Called only on the
+    /// capture thread, which the request belongs to.
+    /// </summary>
+    internal Action<bool> RequestAwake { get; init; } = static awake => _ = NativeMethods.SetThreadExecutionState(
+        awake
+            ? NativeMethods.ES_CONTINUOUS | NativeMethods.ES_SYSTEM_REQUIRED | NativeMethods.ES_DISPLAY_REQUIRED
+            : NativeMethods.ES_CONTINUOUS);
 
     /// <summary>
     /// Pauses capture: no frame is grabbed or encoded until <see cref="Resume"/>, and the
@@ -383,6 +394,8 @@ public sealed class RegionRecorder : IDisposable
             {
                 if (ParkWhilePaused(clock.EmittedFrames > 0))
                 {
+                    KeepAwake(false);
+
                     // Never grab while paused, not even on the way out: a frame taken now would
                     // show the paused period at the timestamp where the recorded span ended.
                     if (_stopRequested)
@@ -414,6 +427,9 @@ public sealed class RegionRecorder : IDisposable
                         }
                         initializationMs = Stopwatch.GetElapsedTime(initializationStarted).TotalMilliseconds;
                     }
+                    // Nobody has to touch the PC during a long recording, and a sleeping PC or a
+                    // switched-off display would end up in the clip.
+                    KeepAwake(true);
                     phaseStarted = Stopwatch.GetTimestamp();
                     _encoder!.WriteFrame(new EncoderFrame(
                         pixels,
@@ -493,6 +509,7 @@ public sealed class RegionRecorder : IDisposable
             finally
             {
                 _encoder = null;
+                KeepAwake(false);
                 lock (_pauseGate)
                 {
                     long endedAt = _time.GetTimestamp();
@@ -533,6 +550,17 @@ public sealed class RegionRecorder : IDisposable
 
             return park;
         }
+    }
+
+    private void KeepAwake(bool awake)
+    {
+        if (_keepingAwake == awake)
+        {
+            return;
+        }
+
+        _keepingAwake = awake;
+        RequestAwake(awake);
     }
 
     private double ActiveElapsedMs()
