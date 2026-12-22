@@ -242,6 +242,47 @@ internal sealed class NativePinPixelSource : IDisposable
         return result;
     }
 
+    /// <summary>
+    /// A small copy of an <see cref="IsExactOpaqueCopy"/> that fits <paramref name="maxWidth"/> by
+    /// <paramref name="maxHeight"/> pixels, for a list or menu. Each of its pixels averages samples spread over
+    /// the part of the picture it covers, at most 15 by 15, so a 4K picture costs a millisecond and no full copy.
+    /// The steps are odd, so that one-pixel stripes are not all sampled at the same one.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal unsafe BitmapSource CreatePreview(int maxWidth, int maxHeight)
+    {
+        double scale = Math.Min(1, Math.Min((double)maxWidth / Width, (double)maxHeight / Height));
+        int width = Math.Max(1, (int)Math.Round(Width * scale)), height = Math.Max(1, (int)Math.Round(Height * scale));
+        var pixels = new uint[width * height];
+        using (Lease lease = AcquireLease())
+        {
+            for (int y = 0; y < height; y++)
+            {
+                int top = (int)((long)y * Height / height), bottom = (int)((y + 1L) * Height / height);
+                int down = ((bottom - top) / 8) | 1;
+                for (int x = 0; x < width; x++)
+                {
+                    int left = (int)((long)x * Width / width), right = (int)((x + 1L) * Width / width);
+                    int across = ((right - left) / 8) | 1;
+                    uint blue = 0, green = 0, red = 0, count = 0;
+                    for (int row = top; row < bottom; row += down)
+                    {
+                        byte* line = (byte*)lease.Pointer + ((long)row * Stride);
+                        for (int column = left; column < right; column += across, count++)
+                        {
+                            blue += line[column * 4]; green += line[(column * 4) + 1]; red += line[(column * 4) + 2];
+                        }
+                    }
+                    uint half = count / 2;
+                    pixels[(y * width) + x] = 0xFF000000u | ((red + half) / count << 16) | ((green + half) / count << 8) | ((blue + half) / count);
+                }
+            }
+        }
+        BitmapSource preview = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, pixels, width * 4);
+        preview.Freeze();
+        return preview;
+    }
+
     internal Lease AcquireLease()
     {
         Allocation allocation = Volatile.Read(ref _allocation) ?? throw new ObjectDisposedException(nameof(NativePinPixelSource));

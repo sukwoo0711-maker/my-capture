@@ -135,7 +135,7 @@ internal static class TrayMenuLayout
             var children = openPins.Take(MaxOpenPinEntries)
                 .Select(pin => new ThemedShellPresenter.MenuEntry(OpenPinLabel(pin.PinnedContent), () => activatePin(pin),
                     Gesture: OpenPinStatus(pin),
-                    LiteralLabel: true, Thumbnail: pin.PinnedContent.Image,
+                    LiteralLabel: true, Thumbnail: pin.PinnedContent.Preview,
                     IsMuted: pin.State.IsHidden, ItemStatus: OpenPinStatus(pin)))
                 .ToList();
             // The rest cannot be told apart in a menu, so their row brings them all to the front instead.

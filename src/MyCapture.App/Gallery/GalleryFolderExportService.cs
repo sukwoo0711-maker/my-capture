@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using MyCapture.App.Threading;
 using MyCapture.Core.Queue;
 using MyCapture.Core.Settings;
 
@@ -219,9 +220,10 @@ internal sealed class GalleryFolderExportService
         }
     }
 
+    // Resizing draws with WPF, so one dedicated thread handles the whole batch.
     internal static Task ExportZipAsync(PreparedFolderExport prepared, string destination,
         IProgress<int>? progress = null, CancellationToken cancellationToken = default,
-        ImageExportOptions? options = null, bool replace = false) => Task.Run(() =>
+        ImageExportOptions? options = null, bool replace = false) => StaThreadTask.RunAsync(() =>
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (Path.GetFullPath(destination).Length > GalleryExportPathBudget.MaximumPathLength)
@@ -248,11 +250,12 @@ internal sealed class GalleryFolderExportService
             }
             cancellationToken.ThrowIfCancellationRequested();
         }, cancellationToken, replace);
-    }, cancellationToken);
+        return true;
+    }, "MyCapture library export");
 
     internal static Task<IReadOnlyList<string>> ExportDirectoryAsync(PreparedFolderExport prepared, string destination,
         IProgress<int>? progress = null, CancellationToken cancellationToken = default,
-        ImageExportOptions? options = null) => Task.Run<IReadOnlyList<string>>(() =>
+        ImageExportOptions? options = null) => StaThreadTask.RunAsync<IReadOnlyList<string>>(() =>
     {
         cancellationToken.ThrowIfCancellationRequested();
         using GalleryExportFiles.DirectoryLease destinationLease = GalleryExportFiles.DirectoryLease.Open(destination, create: false);
@@ -303,7 +306,7 @@ internal sealed class GalleryFolderExportService
             progress?.Report(++done);
         }
         return outputs;
-    }, cancellationToken);
+    }, "MyCapture library export");
 
     internal sealed class PreparedFolderExport : IDisposable
     {

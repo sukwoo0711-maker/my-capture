@@ -567,12 +567,13 @@ internal sealed class CaptureCommitService
     {
         try
         {
-            long bytes = await Task.Run(() =>
+            // A smaller copy is drawn with WPF, which the thread that drew it never gives back.
+            long bytes = await StaThreadTask.RunAsync(() =>
             {
                 byte[] bytes = ImageExportEncoder.EncodePngCopy(flattened, options, sourcePageUrl);
                 AtomicFile.WriteExportBytes(path, bytes);
                 return bytes.LongLength;
-            });
+            }, "MyCapture image export");
             _log.LogInformation("Saved {Bytes} bytes to {Path}", bytes, path);
             return true;
         }

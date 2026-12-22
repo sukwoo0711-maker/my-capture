@@ -73,6 +73,52 @@ public sealed class PinPictureOneCopyTests
         GC.KeepAlive(picture);
     });
 
+    [Fact]
+    public void TheMenuPreviewIsASmallCopyMadeOnceWithoutBuildingTheBitmap() => StaTestHost.Run(() =>
+    {
+        // One-pixel black and white stripes on the left half, one colour on the right.
+        const int width = 1600, height = 1000;
+        byte[] pixels = new byte[width * height * 4];
+        for (int index = 0; index < pixels.Length; index += 4)
+        {
+            int x = index / 4 % width;
+            bool stripes = x < width / 2;
+            pixels[index] = stripes ? (byte)(x % 2 * 255) : (byte)50;
+            pixels[index + 1] = stripes ? (byte)(x % 2 * 255) : (byte)100;
+            pixels[index + 2] = stripes ? (byte)(x % 2 * 255) : (byte)200;
+        }
+        BitmapSource original = BitmapSource.Create(width, height, 144, 144, PixelFormats.Bgr32, null, pixels, width * 4);
+        original.Freeze();
+        PinPicture picture = DroppedWithoutWindowShare(original);
+        long rebuilds = PinPicture.RebuildCount;
+
+        BitmapSource preview = picture.Preview;
+
+        Assert.Same(preview, picture.Preview);
+        Assert.Equal(rebuilds, PinPicture.RebuildCount);
+        Assert.Null(picture.Peek);
+        Assert.True(preview.IsFrozen);
+        Assert.Equal((90, 56), (preview.PixelWidth, preview.PixelHeight));
+        byte[] shown = OneCopyTestImages.Raw(preview);
+        int left = ((20 * 90) + 10) * 4, right = ((20 * 90) + 80) * 4;
+        Assert.All(shown[left..(left + 3)], value => Assert.InRange(value, 96, 160));
+        Assert.Equal([50, 100, 200], shown[right..(right + 3)]);
+
+        // A pin on its WPF window holds its bitmap again, and the menu then shows that one.
+        BitmapSource kept = picture.Keep();
+        Assert.Same(kept, picture.Preview);
+        picture.ReleaseSource();
+        Assert.Same(kept, picture.Preview);
+
+        // A picture smaller than the preview is not enlarged or averaged.
+        BitmapSource small = OneCopyTestImages.Opaque("Bgr24-decoded-png", 37, 23);
+        BitmapSource same = DroppedWithoutWindowShare(small).Preview;
+        Assert.Equal((37, 23), (same.PixelWidth, same.PixelHeight));
+        byte[] expected = OneCopyTestImages.Raw(small), actual = OneCopyTestImages.Raw(same);
+        for (int index = 0; index < 37 * 23; index++)
+            Assert.Equal(expected[(index * 3)..((index * 3) + 3)], actual[(index * 4)..((index * 4) + 3)]);
+    });
+
     public static TheoryData<string> NotOpaqueKinds => new()
     {
         "Bgra32-one-alpha-254-in-vector-part", "Bgra32-one-alpha-254-in-tail", "Pbgra32-one-alpha-254-in-vector-part",

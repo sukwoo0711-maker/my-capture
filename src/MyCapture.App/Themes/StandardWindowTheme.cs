@@ -29,20 +29,21 @@ internal static class StandardWindowTheme
 
     /// <summary>
     /// The text settings of <see cref="ResourceKey"/> for floating surfaces that keep their own
-    /// chrome (the pin bar, the recording bar): the UI font, its text formatting and shaping
-    /// (<see cref="ThemeFonts"/>) and pixel snapping. Their small Korean and Latin text then
-    /// renders as in the standard windows instead of in the default font.
+    /// chrome (the pin bar, the recording bar, the capture card): the UI font, its text formatting
+    /// and shaping (<see cref="ThemeFonts"/>) and pixel snapping. Their small Korean and Latin text
+    /// then renders as in the standard windows instead of in the default font.
     /// </summary>
-    /// <remarks>
-    /// The capture card does not take it yet: its preview keeps exact aspect at every display
-    /// scale without layout rounding, and its named commands are fitted to its current font.
-    /// </remarks>
-    internal static void ApplyFloatingText(Window window)
+    /// <param name="snapLayout">
+    /// False for the capture card: its preview keeps exact aspect at every display scale without
+    /// layout rounding.
+    /// </param>
+    internal static void ApplyFloatingText(Window window, bool snapLayout = true)
     {
         ArgumentNullException.ThrowIfNull(window);
         if (window.ReadLocalValue(Control.FontFamilyProperty) == DependencyProperty.UnsetValue)
             window.SetResourceReference(Control.FontFamilyProperty, "Font.Ui");
         ThemeFonts.ApplyText(window);
+        if (!snapLayout) return;
         window.UseLayoutRounding = true;
         window.SnapsToDevicePixels = true;
     }

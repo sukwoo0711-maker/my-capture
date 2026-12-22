@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -14,6 +15,8 @@ internal static class ImageExportRenderer
         if (width == image.PixelWidth && height == image.PixelHeight && options.Margin == 0
             && options.CornerRadius == 0 && options.Background == ImageExportBackground.Transparent && !options.Shadow)
             return image;
+        // WPF keeps drawing resources for every thread that has drawn. StaThreadTask releases its own.
+        Debug.Assert(!Thread.CurrentThread.IsThreadPoolThread, "Draw exports with StaThreadTask, not on the thread pool.");
         (int outputWidth, int outputHeight) = options.OutputSize(image.PixelWidth, image.PixelHeight);
         var visual = new DrawingVisual();
         using (DrawingContext drawing = visual.RenderOpen())
