@@ -173,9 +173,9 @@ internal sealed class VideoExportDialog : Window
         AutomationProperties.SetName(advanced, UiText.Get("MediaExport_Advanced"));
         _mp4.Children.Add(advanced);
 
-        foreach (GifExportQuality quality in GifSharePolicy.Presets)
+        foreach (GifExportQuality quality in GifExportQuality.LargerSizes(recording.Width, recording.Height).Concat(GifSharePolicy.Presets))
             _quality.Items.Add(new OptionItem(QualityText(quality), quality) { SelectionText = QualitySelectionText(quality) });
-        _quality.SelectedIndex = 0;
+        QualityIndex = 0;
         _quality.ToolTip = UiText.Get("MediaExport_GifLimits");
         foreach (double speed in GifSharePolicy.Speeds)
             _speed.Items.Add(new OptionItem(SpeedText(speed), speed));
@@ -543,7 +543,7 @@ internal sealed class VideoExportDialog : Window
         return new ComboBox { MinHeight = 36, ItemTemplate = new DataTemplate { VisualTree = text } };
     }
 
-    private static string QualityText(GifExportQuality quality) => UiText.Get(
+    private static string QualityText(GifExportQuality quality) => quality.LongEdge > AnimatedGifExporter.PresetLongEdge ? quality.Label : UiText.Get(
         quality == GifExportQuality.Standard ? "Text_A492D3026996"
         : quality == GifSharePolicy.SharpLowRate ? "GifPreview_PresetSharpLowRate"
         : quality == GifExportQuality.Compact ? "Text_21281475C002"
@@ -558,7 +558,7 @@ internal sealed class VideoExportDialog : Window
     /// </summary>
     private string RecommendationReasonKey(GifExportQuality recommended)
     {
-        bool fullSize = recommended.LongEdge >= AnimatedGifExporter.MaximumLongEdge;
+        bool fullSize = recommended.LongEdge >= Math.Max(SelectedQuality.LongEdge, AnimatedGifExporter.PresetLongEdge);
         bool fullRate = recommended.FramesPerSecond >= AnimatedGifExporter.FramesPerSecond;
         return (fullSize, fullRate) switch
         {
@@ -689,10 +689,11 @@ internal sealed class VideoExportDialog : Window
 
     internal GifRecommendation? Recommendation => _recommendation;
 
+    /// <summary>Index into <see cref="GifSharePolicy.Presets"/>; negative for a size above them.</summary>
     internal int QualityIndex
     {
-        get => _quality.SelectedIndex;
-        set => _quality.SelectedIndex = value;
+        get => _quality.SelectedIndex - (_quality.Items.Count - GifSharePolicy.Presets.Count);
+        set => _quality.SelectedIndex = value + (_quality.Items.Count - GifSharePolicy.Presets.Count);
     }
 
     internal int ShareTargetIndex
@@ -781,7 +782,8 @@ internal sealed class VideoExportDialog : Window
             UpdateGuidance();
 
             // Estimate-only start and end segments refine the size once the preview is visible.
-            foreach (GifSampleWindow segment in GifPreviewSampling.PlanRefinement(_document, window))
+            double centre = quality.LongEdge > AnimatedGifExporter.PresetLongEdge ? GifPreviewSampling.MinimumSourceMs : 0;
+            foreach (GifSampleWindow segment in GifPreviewSampling.PlanRefinement(_document, window, centre))
             {
                 VideoEditDocument segmentDocument = GifPreviewSampling.CreateSampleDocument(_document, segment);
                 GifSegmentSize segmentSize = await StaThreadTask.RunAsync(
@@ -1012,6 +1014,9 @@ internal sealed class VideoExportDialog : Window
                 GifSizeEstimate current = GifSharePolicy.EstimateFor(quality, span, _recording.Width, _recording.Height, _measurements);
                 if (shareTarget.Bytes is long target && current.HighBytes > target)
                     detail.Add(UiText.Format("GifPreview_AdviceCurrentOver", FormatRange(current), limit));
+                (int width, int height) = AnimatedGifExporter.FitWithin(_recording.Width, _recording.Height, quality.LongEdge);
+                if (shareTarget.MaximumCanvas is { } canvas && !shareTarget.Takes(width, height))
+                    detail.Add(UiText.Format("GifPreview_AdviceCurrentCanvas", canvas.Width, canvas.Height));
                 break;
         }
 
@@ -1060,7 +1065,7 @@ internal sealed class VideoExportDialog : Window
         GifShareTarget target = SelectedShareTarget;
         double rate = _measurements.Keys.Append(quality).Append(GifExportQuality.Standard)
             .Max(preset => GifExportQuality.EffectiveFrameRate(preset.FramesPerSecond, _recording.Fps, speed));
-        (int largestWidth, int largestHeight) = AnimatedGifExporter.FitWithin(_recording.Width, _recording.Height, AnimatedGifExporter.MaximumLongEdge);
+        (int largestWidth, int largestHeight) = AnimatedGifExporter.FitWithin(_recording.Width, _recording.Height, AnimatedGifExporter.PresetLongEdge);
         double most = MostGifBytes(GifPreviewSampling.EstimateFrameCount(span, rate, layers, speed), largestWidth, largestHeight);
         string largest = WidestSize(target.Bytes is long cap ? Math.Min(cap, most) : most);
         string range = UiText.Format("GifPreview_SizeRange", largest, largest);

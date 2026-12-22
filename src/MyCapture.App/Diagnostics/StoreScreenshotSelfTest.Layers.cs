@@ -624,16 +624,14 @@ internal static partial class StoreScreenshotSelfTest
             {
                 // Before Show(), the ScrollViewer has no visual descendants. Read the existing
                 // controls directly so their real selection events settle before sample generation.
-                ComboBox quality = ReadLayerVideoField<ComboBox>(dialog, "_quality")
-                    ?? throw new InvalidOperationException("The GIF quality control is missing.");
                 ComboBox speed = ReadLayerVideoField<ComboBox>(dialog, "_speed")
                     ?? throw new InvalidOperationException("The GIF speed control is missing.");
                 ComboBox target = ReadLayerVideoField<ComboBox>(dialog, "_shareTarget")
                     ?? throw new InvalidOperationException("The GIF target control is missing.");
-                quality.SelectedIndex = GifSharePolicy.Presets.ToList().FindIndex(preset => preset.LongEdge == 960 && preset.FramesPerSecond == 10);
+                dialog.QualityIndex = GifSharePolicy.Presets.ToList().FindIndex(preset => preset.LongEdge == 960 && preset.FramesPerSecond == 10);
                 speed.SelectedIndex = GifSharePolicy.Speeds.ToList().IndexOf(1d);
                 target.SelectedIndex = GifSharePolicy.Targets.ToList().FindIndex(item => item.LabelKey == "GifPreview_Target10" && item.Bytes == 10_000_000);
-                if (quality.SelectedIndex < 0 || speed.SelectedIndex < 0 || target.SelectedIndex < 0)
+                if (dialog.QualityIndex < 0 || speed.SelectedIndex < 0 || target.SelectedIndex < 0)
                     throw new InvalidOperationException("The Store GIF settings are absent from the product presets.");
 
                 OpenLayerWindow(dialog, 624, 1021, 200);

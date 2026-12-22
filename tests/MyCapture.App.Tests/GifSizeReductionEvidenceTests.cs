@@ -159,7 +159,7 @@ public sealed class GifSizeReductionEvidenceTests
             for (int index = 0; index < count; index++)
             {
                 DecodedVideoFrame source = reader.ReadFrameAt(schedule.SourceTimesMs[index]);
-                (int baseWidth, int baseHeight) = AnimatedGifExporter.FitWithin(source.Width, source.Height, AnimatedGifExporter.MaximumLongEdge);
+                (int baseWidth, int baseHeight) = AnimatedGifExporter.FitWithin(source.Width, source.Height, AnimatedGifExporter.PresetLongEdge);
                 byte[] reference = BgraFrameScaler.Downscale(source.Pixels, source.Width, source.Height, source.Stride, baseWidth, baseHeight);
                 if ((baseWidth, baseHeight) != (width, height))
                 {
