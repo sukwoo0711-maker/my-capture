@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using MyCapture.App.Diagnostics;
 using MyCapture.App.Gallery;
 using MyCapture.App.Settings;
@@ -223,6 +224,8 @@ public sealed partial class SettingsThemePreviewTests
     {
         using var language = UiText.UseLanguage("ko-KR");
         Application application = CreateLibraryApplication();
+        // The keys below start work that finishes later; it has to come back to this thread, as in the app.
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         try
         {
             VerifyDeleteUndoAndRestoreMenu();
@@ -248,11 +251,12 @@ public sealed partial class SettingsThemePreviewTests
             window.ConfirmDelete = (count, _) => { asked.Add(count); return true; };
             var status = (TextBlock)window.FindName("LibraryActionStatus");
 
-            // A delete reports on the status line with Undo; the view is rebuilt, no dialog stays up.
+            // A selection goes to the Recycle Bin without a question and reports on the status line with Undo;
+            // the view is rebuilt, no dialog stays up.
             Guid[] three = library.Queue.Records.Take(3).Select(record => record.Id).ToArray();
             PumpUiTask(window, async () => { await window.DeleteCapturesAsync(three); return true; });
             SettleLibrary(window);
-            Assert.Equal([3], asked);
+            Assert.Empty(asked);
             Assert.Equal(5, library.Queue.Count);
             Assert.Equal(5, library.ViewModel.VisibleCount);
             Assert.Empty(Application.Current.Windows.OfType<ThemedDialog>());
@@ -260,6 +264,11 @@ public sealed partial class SettingsThemePreviewTests
             Assert.Equal(UiText.Get("LibraryUndo_Action"), window.StatusActionLabelForTest);
             var action = (Button)window.FindName("LibraryStatusAction");
             Assert.Equal(UiText.Get("LibraryUndo_ActionName"), AutomationProperties.GetName(action));
+            Assert.Equal(32, action.ActualHeight);
+            // Undo stays until the next result.
+            window.AdvanceActionStatusForTest(TimeSpan.FromHours(1));
+            Assert.Null(window.ActionStatusRemainingForTest);
+            Assert.Equal(UiText.Get("LibraryUndo_Action"), window.StatusActionLabelForTest);
 
             // Undo brings the whole batch back.
             PumpUiTask(window, async () => { await window.InvokeStatusActionForTest(); return true; });
@@ -268,6 +277,7 @@ public sealed partial class SettingsThemePreviewTests
             Assert.Equal(8, library.ViewModel.VisibleCount);
             Assert.Equal("라이브러리에 3개 복원됨", KoreanWordWrap.Strip(status.Text));
             Assert.Empty(window.StatusActionLabelForTest);
+            Assert.NotNull(window.ActionStatusRemainingForTest); // Other results still leave by themselves.
 
             // Ctrl+Z undoes the session's last delete too.
             Guid[] two = library.Queue.Records.Take(2).Select(record => record.Id).ToArray();
@@ -310,6 +320,46 @@ public sealed partial class SettingsThemePreviewTests
             window.OpenFolderInShell = opened.Add;
             ((MenuItem)window.FindName("OpenLibraryFolderMenu")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Assert.Equal([Path.GetFullPath(library.Paths.CapturesRoot)], opened);
+
+            // Emptying the library still asks, and refusing leaves everything.
+            Assert.Empty(asked);
+            window.ConfirmDelete = (count, entireLibrary) => { asked.Add(entireLibrary ? count : -1); return false; };
+            PumpUiTask(window, async () =>
+            {
+                await window.DeleteCapturesAsync(library.Queue.Records.Select(record => record.Id), entireLibrary: true);
+                return true;
+            });
+            Assert.Equal([8], asked);
+            Assert.Equal(8, library.Queue.Count);
+
+            // Undo does not wait on the line of a library that was closed; Ctrl+Z still works after it opens again.
+            Guid kept = library.Queue.Records[0].Id;
+            PumpUiTask(window, async () => { await window.DeleteCapturesAsync([kept]); return true; });
+            Assert.Equal(UiText.Get("LibraryUndo_Action"), window.StatusActionLabelForTest);
+            window.Hide();
+            window.ShowGallery();
+            SettleLibrary(window);
+            Assert.Empty(status.Text);
+            PumpUiTask(window, () => { undoKey.Command.Execute(null); return Task.FromResult(true); });
+            PumpLibraryUntil(window, () => library.Queue.Count, count => count == 8, "Ctrl+Z after reopening");
+
+            // A key held down deletes once: nothing asks any more, so a repeat must not go on to the next card.
+            var rows = (ListBox)window.FindName("RowsList");
+            SettleLibrary(window);
+            FrameworkElement card = RealizedCard(rows, library.Queue.Records[0].Id);
+            var held = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(card)!, 0, Key.Delete)
+            {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent,
+            };
+            typeof(KeyEventArgs).GetMethod("SetRepeat", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(held, [true]);
+            Assert.True(held.IsRepeat);
+            card.RaiseEvent(held);
+            Assert.True(held.Handled);
+            SettleLibrary(window);
+            Assert.Equal(8, library.Queue.Count);
+            Assert.True(PressLibraryKey(card, Key.Delete).Handled);
+            PumpLibraryUntil(window, () => library.Queue.Count, count => count == 7, "one press deletes one card");
         }
         finally
         {

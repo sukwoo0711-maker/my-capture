@@ -189,7 +189,8 @@ internal sealed partial class GalleryWindow
                 break;
             case GalleryKeyCommand.Delete when KeyTargets(focused) is { Count: > 0 } delete:
                 e.Handled = true;
-                ConfirmDeleteMany(delete.Select(target => target.Id).ToArray(), false);
+                // Nothing asks before a delete, so a key held down must not go on to the next card.
+                if (!e.IsRepeat) ConfirmDeleteMany(delete.Select(target => target.Id).ToArray(), false);
                 break;
         }
     }

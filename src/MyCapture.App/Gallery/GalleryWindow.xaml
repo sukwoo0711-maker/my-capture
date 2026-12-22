@@ -2370,7 +2370,8 @@
         </Grid>
 
         <!-- Status line: the library summary and the last action's result, which fades out on its own. -->
-        <Grid x:Name="LibraryStatusBar" Grid.Row="3" MinHeight="26" Margin="4,6,2,0"
+        <!-- As tall as its buttons (32), so the list above and the text stay where they are when one comes or goes. -->
+        <Grid x:Name="LibraryStatusBar" Grid.Row="3" MinHeight="32" Margin="4,3,2,-3"
               SizeChanged="OnStatusBarSizeChanged"
               AutomationProperties.Name="{loc:Text LibraryUx_StatusName}">
             <!-- Widths: the summary takes at most 55% of the bar (see OnStatusBarSizeChanged) and the version or
@@ -2413,7 +2414,7 @@
             <DockPanel x:Name="LibraryNotice" Grid.Column="1" Margin="16,0,0,0" HorizontalAlignment="Right"
                        VerticalAlignment="Center" Visibility="Collapsed" LastChildFill="True">
                 <Button x:Name="LibraryNoticeAction" DockPanel.Dock="Right" Style="{StaticResource Button.GhostCompact}"
-                        Height="24" MinHeight="24" Padding="8,0" VerticalAlignment="Center" FontWeight="{DynamicResource FontWeight.ControlLabel}" Margin="8,0,0,0"
+                        Height="32" MinHeight="32" Padding="8,0" VerticalAlignment="Center" FontWeight="{DynamicResource FontWeight.ControlLabel}" Margin="8,0,0,0"
                         Click="OnNoticeActionClick" />
                 <TextBlock x:Name="LibraryNoticeText" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Right"
                            VerticalAlignment="Center" Foreground="{DynamicResource Text.Secondary}"
@@ -2429,17 +2430,15 @@
                         VerticalAlignment="Center">
                 <TextBlock Text="·" Margin="6,0,2,0" VerticalAlignment="Center" Foreground="{DynamicResource Text.Muted}"
                            FontSize="{StaticResource FontSize.Caption}" />
-                <!-- 24 DIP like the notice and update buttons: at the compact command height (36) Undo grew the
-                     bar by 10 DIP, which moved the list's bottom and the status text each time it came and went. -->
                 <Button x:Name="LibraryStatusAction" Style="{StaticResource Button.GhostCompact}"
-                        Height="24" MinHeight="24" Padding="8,0"
+                        Height="32" MinHeight="32" Padding="8,0"
                         VerticalAlignment="Center" FontWeight="{DynamicResource FontWeight.ControlLabel}" Click="OnStatusActionClick" />
             </StackPanel>
             <StackPanel Grid.Column="3" Orientation="Horizontal">
                 <Button x:Name="ArchiveCancelButton" Content="{loc:Text Library.Action.Cancel}"
-                        Style="{StaticResource Button.GhostCompact}" Height="24" MinHeight="24" Padding="8,0"
+                        Style="{StaticResource Button.GhostCompact}" Height="32" MinHeight="32" Padding="8,0"
                         Click="OnCancelArchiveClick" Visibility="Collapsed" Margin="8,0,0,0" />
-                <Button x:Name="ActivityButton" Style="{StaticResource Button.GhostCompact}" Height="24" MinHeight="24" Padding="8,0"
+                <Button x:Name="ActivityButton" Style="{StaticResource Button.GhostCompact}" Height="32" MinHeight="32" Padding="8,0"
                         Click="OnActivityClick"
                         Visibility="Collapsed" Margin="8,0,0,0" AutomationProperties.Name="{loc:Text Library.Activity.Title}" />
                 <Popup x:Name="ActivityPopup" PlacementTarget="{Binding ElementName=ActivityButton}" Placement="Top"
@@ -2459,11 +2458,11 @@
                  installed. Nothing floats over the cards. -->
             <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="UpdateAvailableButton" Margin="12,0,0,0" Visibility="Collapsed"
-                        Height="24" MinHeight="24" MaxWidth="188" Padding="8,0" Style="{StaticResource Button.GhostCompact}" FontSize="{StaticResource FontSize.Caption}"
+                        Height="32" MinHeight="32" MaxWidth="188" Padding="8,0" Style="{StaticResource Button.GhostCompact}" FontSize="{StaticResource FontSize.Caption}"
                         FontWeight="{DynamicResource FontWeight.ControlLabel}" VerticalAlignment="Center" Click="OnUpdateAvailableClick" />
                 <Button x:Name="UpdateDismissButton" Margin="4,0,0,0" Visibility="Collapsed"
                         Content="{loc:Text Dialog.Close}" AutomationProperties.Name="{loc:Text Dialog.Close}"
-                        Height="24" MinHeight="24" Padding="8,0" Style="{StaticResource Button.GhostCompact}"
+                        Height="32" MinHeight="32" Padding="8,0" Style="{StaticResource Button.GhostCompact}"
                         FontSize="{StaticResource FontSize.Caption}" VerticalAlignment="Center" Click="OnUpdateDismissClick" />
             </StackPanel>
         </Grid>
