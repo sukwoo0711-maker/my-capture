@@ -6,7 +6,7 @@ if (-not [IO.File]::Exists($setupTestExe)) { throw 'Build MyCapture.Setup Releas
 [Reflection.Assembly]::LoadFrom($setupTestExe) | Out-Null
 
 function Remove-TestItem([string]$Path) {
-    # Recycles only this test's own fixture under TEMP; unavailable recycling preserves it.
+    # Deletes only this test's own fixture under TEMP.
     $full = [IO.Path]::GetFullPath($Path)
     $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
     if (-not $full.StartsWith($temp + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "Test cleanup must remain under TEMP: $full" }

@@ -166,7 +166,7 @@ public sealed class Installer
             progress.Stage(SetupStage.StoppingApplication);
             AppProcesses.Stop(Path.Combine(installRoot, "MyCapture.exe"), update != null, false, Info);
             // install.ps1 preserves unmanifested files only for updater sessions. A direct
-            // reinstall replaces the whole root and then deletes the previous tree.
+            // reinstall replaces the whole root; files of the user's own in it are recycled below.
             if (update != null) PathSafety.PreserveUserFiles(installRoot, stage);
             // Recheck ancestors and ownership immediately before the transactional moves.
             PathSafety.InstallRoot(installRoot, manifest);
@@ -175,7 +175,7 @@ public sealed class Installer
             {
                 if (Directory.Exists(installRoot)) { Move(installRoot, backup); movedOld = true; Info("Existing installation moved to rollback backup: " + backup); }
                 if (options.TestFault == "AfterBackup") throw new SetupException(17, "Injected test fault after backup.");
-                Move(stage, installRoot); stage = null; committed = true;
+                Move(stage, installRoot); committed = true;
                 if (options.TestFault == "AfterCommit") throw new SetupException(17, "Injected test fault after commit.");
                 Payload.VerifyInventory(installRoot, manifest); Payload.Application(installRoot, manifest);
                 Info("Transactional payload commit verified at " + installRoot + ".");
@@ -193,7 +193,8 @@ public sealed class Installer
             progress.Stage(SetupStage.FinalizingInstallation);
             if (movedOld && Directory.Exists(backup))
             {
-                try { FileRemoval.DeleteDirectoryWithRetry(backup); movedOld = false; }
+                // An update has copied every file of the user's own into the new installation.
+                try { FileRemoval.DeleteDirectoryWithRetry(backup, recycle: update == null && PathSafety.MayHoldUserFiles(backup)); movedOld = false; }
                 catch { Warning("Installation succeeded, but the old rollback directory could not be removed: " + backup); }
             }
         }
@@ -311,7 +312,9 @@ public sealed class Installer
     {
         log.Write("WARN", "Rolling back the installation transaction.");
         progress.Stage(SetupStage.RollingBack);
-        if (committed && Directory.Exists(installRoot)) { FileRemoval.DeleteDirectoryWithRetry(installRoot!); committed = false; }
+        // The rejected files leave the root in one step and are deleted afterwards, as staging is:
+        // one of them in use must not leave a half-removed root in the way of the previous version.
+        if (committed && Directory.Exists(installRoot)) { Move(installRoot!, stage!); committed = false; }
         if (movedOld && Directory.Exists(backup)) { Move(backup!, installRoot!); movedOld = false; }
     }
 }

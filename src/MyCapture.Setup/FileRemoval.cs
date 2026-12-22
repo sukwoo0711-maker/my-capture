@@ -6,9 +6,14 @@ using System.Threading;
 
 namespace MyCapture.Setup;
 
-/// <summary>Recoverable recycling with the retry schedules of the PowerShell installer at 4769935.</summary>
+/// <summary>
+/// Removes installed files with the retry schedules of the PowerShell installer at 4769935. What the
+/// installer itself put there is deleted; a tree that may hold a user's file goes to the Recycle Bin.
+/// </summary>
 public static class FileRemoval
 {
+    /// <summary>Moves a directory to the Recycle Bin. Tests substitute a folder of their own.</summary>
+    internal static Action<string> Recycle { get; set; } = path => new global::MyCapture.Core.Storage.RecoverableFileRemoval().RecycleDirectory(path);
     public const string WorkerPrefix = ".MyCapture-uninstall-cleanup-";
     public static readonly string[] WorkerFiles = { "MyCaptureUninstall.exe", "MyCaptureUninstall.exe.config", "SETUP-HELP.txt", "cleanup.json" };
     public static bool IsWorkerName(string name) => Regex.IsMatch(name, @"\A\.MyCapture-uninstall-cleanup-[a-f0-9]{32}\z");
@@ -17,32 +22,35 @@ public static class FileRemoval
     // uninstall-cleanup.ps1 Remove-Target: thirty attempts, min(1000, 150 + 75 x attempt) ms.
     public static int UninstallRetryDelay(int attempt) => Math.Min(1000, 150 + attempt * 75);
 
-    /// <summary>Recycles an owned directory; read-only entries are cleared and links are never traversed.</summary>
-    public static void DeleteTree(string path)
+    /// <summary>Removes an owned directory; read-only entries are cleared and links are never traversed.</summary>
+    public static void DeleteTree(string path, bool recycle = false)
     {
         var root = new DirectoryInfo(path);
         if (!root.Exists) return;
         Prepare(root);
-        global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(root.FullName, recursive: true);
+        if (recycle) Recycle(root.FullName);
+        else global::MyCapture.Core.Storage.OwnedFileRemoval.DeleteDirectory(root.FullName, recursive: true);
     }
-    public static void DeleteDirectoryWithRetry(string path, Action<int>? sleep = null)
+    public static void DeleteDirectoryWithRetry(string path, Action<int>? sleep = null, bool recycle = false)
     {
         Exception? last = null;
         for (int attempt = 1; attempt <= 6; attempt++)
         {
-            if (!Directory.Exists(path)) return;
-            try { DeleteTree(path); return; }
+            try { DeleteTree(path, recycle); return; }
             catch (Exception e) { last = e; (sleep ?? Thread.Sleep)(InstallRetryDelay(attempt)); }
         }
         throw last!;
     }
-    /// <summary>Returns false when the directory remains after every attempt; each failure is reported.</summary>
-    public static bool RemoveTarget(string root, Action<string> warning, Action<int>? sleep = null)
+    /// <summary>
+    /// Returns false when the directory remains after every attempt; each failure is reported. A
+    /// directory to delete leaves its name first, in one step: a file in use then keeps the whole
+    /// installation, and with it the uninstaller that Apps and features starts for the next try.
+    /// </summary>
+    public static bool RemoveTarget(string root, Action<string> warning, Action<int>? sleep = null, bool recycle = false)
     {
         for (int attempt = 1; attempt <= 30; attempt++)
         {
-            if (!Directory.Exists(root)) return true;
-            try { DeleteTree(root); }
+            try { if (recycle) DeleteTree(root, recycle: true); else DeleteWhole(root, sleep); }
             catch (Exception e) { warning("Removal attempt " + attempt + " failed: " + e.Message); }
             if (!Directory.Exists(root)) return true;
             (sleep ?? Thread.Sleep)(UninstallRetryDelay(attempt));
@@ -88,9 +96,18 @@ public static class FileRemoval
             catch (Exception e) { info("Kept a cleanup worker folder that is in use or inaccessible: " + directory + " (" + e.Message + ")"); }
         }
     }
+    private static void DeleteWhole(string path, Action<int>? sleep)
+    {
+        var root = new DirectoryInfo(path);
+        if (!root.Exists) return;
+        string removed = Path.Combine(root.Parent!.FullName, ".MyCapture.removed." + Guid.NewGuid().ToString("N"));
+        root.MoveTo(removed);
+        try { DeleteDirectoryWithRetry(removed, sleep); }
+        catch (Exception e) { throw new IOException(e.Message + " The removed files remain at " + removed, e); }
+    }
     private static void Prepare(DirectoryInfo directory)
     {
-        // A link (including the root) is never traversed or changed; recycling moves only the link.
+        // A link (including the root) is never traversed or changed; only the link itself goes.
         if ((directory.Attributes & FileAttributes.ReparsePoint) != 0) return;
         if ((directory.Attributes & FileAttributes.ReadOnly) != 0) directory.Attributes &= ~FileAttributes.ReadOnly;
         foreach (var entry in directory.EnumerateFileSystemInfos())
