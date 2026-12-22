@@ -85,6 +85,52 @@ public sealed class ImageExportOptionsTests
     }
 
     [Fact]
+    public void WebpIsSavedAsAutomaticPlusAFlagThatOlderVersionsSkip()
+    {
+        var settings = new AppSettings();
+        settings.Export.LastImageExport = new() { Format = ImageExportFormat.Webp, LongEdge = 1280, IncludeSourceUrl = true };
+        settings.Export.FileNamePattern = "kept";
+
+        string json = JsonSerializer.Serialize(settings, JsonDefaults.Readable);
+
+        // What 6.6.0 declares: an unknown enum name would make it refuse the whole file.
+        SixSixSettings old = JsonSerializer.Deserialize<SixSixSettings>(json, JsonDefaults.Readable)!;
+        Assert.Equal(SixSixFormat.Automatic, old.Export!.LastImageExport!.Format);
+        Assert.Equal(1280, old.Export.LastImageExport.LongEdge);
+        Assert.Equal("kept", old.Export.FileNamePattern);
+        AppSettings restored = JsonSerializer.Deserialize<AppSettings>(json, JsonDefaults.Readable)!;
+        Assert.Equal(settings.Export.LastImageExport, restored.Export.LastImageExport);
+        Assert.Equal(ImageExportFormat.Webp, restored.Export.LastImageExport.Format);
+        Assert.Equal(ImageExportFormat.Webp, restored.DeepClone().Export.LastImageExport.Format);
+        Assert.Equal(ImageExportFormat.Webp, new SettingsDraft(restored).ToAppSettings().Export.LastImageExport.Format);
+    }
+
+    [Theory]
+    [InlineData(ImageExportFormat.Automatic)] [InlineData(ImageExportFormat.Png)] [InlineData(ImageExportFormat.Jpeg)]
+    public void LeavingWebpDropsItsFlag(ImageExportFormat format)
+    {
+        ImageExportOptions options = new ImageExportOptions { Format = ImageExportFormat.Webp } with { Format = format };
+
+        string json = JsonSerializer.Serialize(options, JsonDefaults.Readable);
+
+        Assert.Equal(format, options.Format);
+        Assert.DoesNotContain("webp", json, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(options, JsonSerializer.Deserialize<ImageExportOptions>(json, JsonDefaults.Readable));
+    }
+
+    [Theory]
+    [InlineData("{\"format\":\"webp\"}")]
+    [InlineData("{\"webp\":true,\"format\":\"automatic\"}")]
+    [InlineData("{\"format\":\"jpeg\",\"webp\":true}")]
+    public void TheFlagWinsInAnyOrder(string json) =>
+        Assert.Equal(ImageExportFormat.Webp, JsonSerializer.Deserialize<ImageExportOptions>(json, JsonDefaults.Readable)!.Format);
+
+    private enum SixSixFormat { Automatic, Png, Jpeg }
+    private sealed record SixSixOptions { public SixSixFormat Format { get; init; } public int LongEdge { get; init; } }
+    private sealed record SixSixExport { public SixSixOptions? LastImageExport { get; init; } public string? FileNamePattern { get; init; } }
+    private sealed record SixSixSettings { public SixSixExport? Export { get; init; } }
+
+    [Fact]
     public void InvalidPersistedValuesAreClamped()
     {
         const string json = "{\"export\":{\"lastImageExport\":{\"longEdge\":-3,\"margin\":999,\"cornerRadius\":-5,\"reductionPercent\":200,\"format\":123}}}";

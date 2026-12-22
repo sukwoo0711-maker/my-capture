@@ -37,6 +37,7 @@ internal sealed class OwnedImageExportStage : IImageExportStage
         {
             ".png" => ".png",
             ".jpg" => ".jpg",
+            ".webp" => ".webp",
             _ => throw new ArgumentException("Unsupported staged image extension.", nameof(result)),
         };
         CleanupRetained(DateTimeOffset.UtcNow);

@@ -3006,7 +3006,7 @@
   <data name="ExportReduction_Save" xml:space="preserve"><value>다른 이름으로 저장…</value></data>
   <data name="ExportReduction_Drag" xml:space="preserve"><value>폴더로 드래그</value></data>
   <data name="ExportReduction_Cancel" xml:space="preserve"><value>닫기</value></data>
-  <data name="ExportReduction_Description" xml:space="preserve"><value>기준 용량은 현재 편집한 이미지의 PNG 용량입니다. 자동 형식은 투명도를 유지하고, JPEG는 투명 영역을 흰색으로 저장합니다.</value></data>
+  <data name="ExportReduction_Description" xml:space="preserve"><value>기준 용량은 현재 편집한 이미지의 PNG 용량입니다. 자동 형식과 WebP는 투명도를 유지하고, JPEG는 투명 영역을 흰색으로 저장합니다.</value></data>
   <data name="ExportReduction_TargetLabel" xml:space="preserve"><value>파일 크기 감소 목표</value></data>
   <data name="ExportReduction_Original" xml:space="preserve"><value>원본 품질 · 줄이지 않음</value></data>
   <data name="ExportReduction_Target" xml:space="preserve"><value>목표: 원본 PNG보다 {0}% 작게</value></data>
@@ -5011,6 +5011,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="ExportOptions.Format.Automatic" xml:space="preserve"><value>자동 · PNG/JPEG</value></data>
   <data name="ExportOptions.Format.Png" xml:space="preserve"><value>PNG</value></data>
   <data name="ExportOptions.Format.Jpeg" xml:space="preserve"><value>JPEG</value></data>
+  <data name="ExportOptions.Format.Webp" xml:space="preserve"><value>WebP</value></data>
   <data name="ExportOptions.LongEdge" xml:space="preserve"><value>이미지 긴 변</value></data>
   <data name="ExportOptions.OriginalSize" xml:space="preserve"><value>원본 크기</value></data>
   <data name="ExportOptions.Pixels" xml:space="preserve"><value>{0}px</value></data>
@@ -5026,6 +5027,8 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="ExportOptions.Background.DarkGray" xml:space="preserve"><value>어두운 회색</value></data>
   <data name="ExportOptions.Background.Accent" xml:space="preserve"><value>강조색</value></data>
   <data name="ExportOptions.JpegFilter" xml:space="preserve"><value>JPEG 이미지 (*.jpg)|*.jpg</value></data>
+  <data name="ExportOptions.WebpFilter" xml:space="preserve"><value>WebP 이미지 (*.webp)|*.webp</value></data>
+  <data name="ExportOptions.WebpTooLarge" xml:space="preserve"><value>WebP는 한 변이 16,383px를 넘는 이미지를 저장할 수 없습니다. 이미지 긴 변을 줄이거나 PNG 또는 JPEG를 선택하십시오.</value></data>
   <data name="EditorText_Entering" xml:space="preserve"><value>텍스트 입력 중 · Ctrl+Enter 완료 · Enter 줄바꿈 · Esc 취소</value></data>
   <data name="EditorText_Editing" xml:space="preserve"><value>텍스트 수정 중 · Ctrl+Enter 완료 · Enter 줄바꿈 · Esc 취소</value></data>
   <data name="EditorText_Cancelled" xml:space="preserve"><value>텍스트 편집 취소됨</value></data>

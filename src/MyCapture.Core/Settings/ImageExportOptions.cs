@@ -1,13 +1,36 @@
+using System.Text.Json.Serialization;
+
 namespace MyCapture.Core.Settings;
 
-public enum ImageExportFormat { Automatic, Png, Jpeg }
+public enum ImageExportFormat { Automatic, Png, Jpeg, Webp }
 public enum ImageExportBackground { Transparent, White, LightGray, DarkGray, Accent }
 public enum ImageExportPreset { Original, Messenger, Document }
 
 /// <summary>Settings for an exported copy; never applied to library media.</summary>
 public sealed record ImageExportOptions
 {
-    public ImageExportFormat Format { get; init; }
+    private ImageExportFormat _format;
+    private bool _webp;
+
+    [JsonIgnore]
+    public ImageExportFormat Format
+    {
+        get => _webp ? ImageExportFormat.Webp : _format;
+        init => (_format, _webp) = value == ImageExportFormat.Webp ? (ImageExportFormat.Automatic, true) : (value, false);
+    }
+
+    // 6.6.0 and earlier reject the whole settings file over an enum name they do not know, so
+    // "format" never says "webp": they read the automatic format and ignore the separate flag.
+    [JsonInclude, JsonPropertyName("format")]
+    private ImageExportFormat StoredFormat
+    {
+        get => _format;
+        init { if (value == ImageExportFormat.Webp) _webp = true; else _format = value; }
+    }
+
+    [JsonInclude, JsonPropertyName("webp"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    private bool StoredWebp { get => _webp; init => _webp |= value; }
+
     public int LongEdge { get; init; }
     public int ReductionPercent { get; init; }
     public bool IncludeSourceUrl { get; init; }

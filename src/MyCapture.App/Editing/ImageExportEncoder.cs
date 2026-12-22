@@ -1,6 +1,8 @@
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using MyCapture.App.Themes;
 using MyCapture.Platform.Imaging;
 using MyCapture.Core.Settings;
 
@@ -9,13 +11,14 @@ namespace MyCapture.App.Editing;
 internal sealed record ImageExportResult(byte[] Bytes, string Extension, long OriginalBytes,
     int TargetReductionPercent, int? JpegQuality, bool PreservedTransparency)
 {
+    internal int? WebpQuality { get; init; }
     internal int PixelWidth { get; init; }
     internal int PixelHeight { get; init; }
     internal double ActualReductionPercent => 100.0 * (1.0 - (double)Bytes.LongLength / OriginalBytes);
     internal bool TargetReached => Bytes.LongLength <= OriginalBytes * (100 - TargetReductionPercent) / 100;
 }
 
-/// <summary>Encodes a styled copy; automatic reduction preserves alpha and explicit JPEG uses white.</summary>
+/// <summary>Encodes a styled copy; automatic reduction and WebP preserve alpha and explicit JPEG uses white.</summary>
 internal static class ImageExportEncoder
 {
     internal static byte[] EncodePngCopy(BitmapSource image, ImageExportOptions options, string? sourceUrl)
@@ -31,6 +34,13 @@ internal static class ImageExportEncoder
         options = options.Normalize();
         sourceUrl ??= PngSourceUrlMetadata.TryReadSourceUrl(originalPng);
         cancellationToken.ThrowIfCancellationRequested();
+        if (options.Format == ImageExportFormat.Webp)
+        {
+            // Refused rather than quietly saved as something else.
+            (int width, int height) = options.OutputSize(image.PixelWidth, image.PixelHeight);
+            if (Math.Max(width, height) > WebpImageCodec.MaxDimension)
+                throw UserFacingError.Mark(new NotSupportedException(UiText.Get("ExportOptions.WebpTooLarge")));
+        }
         BitmapSource rendered = ImageExportRenderer.Render(image, options, accent);
         byte[] png = ReferenceEquals(rendered, image) ? PngSourceUrlMetadata.StripSourceUrl(originalPng)
             : ImageCodec.EncodePng(rendered);
@@ -40,25 +50,14 @@ internal static class ImageExportEncoder
             result = new(png, ".png", originalPng.LongLength, options.ReductionPercent, null, false);
         else if (options.Format == ImageExportFormat.Jpeg)
         {
-            long target = originalPng.LongLength * (100 - options.ReductionPercent) / 100;
-            byte[] best = EncodeJpeg(rendered, 100, options.IncludeSourceUrl ? sourceUrl : null);
-            int bestQuality = 100;
-            if (options.ReductionPercent > 0 && best.LongLength > target)
-            {
-                int lower = 1, upper = 99;
-                while (lower <= upper)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    int quality = lower + (upper - lower) / 2;
-                    byte[] candidate = EncodeJpeg(rendered, quality, options.IncludeSourceUrl ? sourceUrl : null);
-                    if (candidate.LongLength <= target || (best.LongLength > target && candidate.Length < best.Length))
-                    { best = candidate; bestQuality = quality; }
-                    if (candidate.LongLength <= target) lower = quality + 1;
-                    else upper = quality - 1;
-                }
-            }
+            (byte[] best, int bestQuality) = SearchQuality(
+                quality => EncodeJpeg(rendered, quality, options.IncludeSourceUrl ? sourceUrl : null),
+                100, originalPng.LongLength, options.ReductionPercent, cancellationToken);
             result = new(best, ".jpg", originalPng.LongLength, options.ReductionPercent, bestQuality, false);
         }
+        else if (options.Format == ImageExportFormat.Webp)
+            result = EncodeWebp(rendered, originalPng.LongLength, options.ReductionPercent,
+                options.IncludeSourceUrl ? sourceUrl : null, cancellationToken);
         else
         {
             // Keep the existing automatic reduction/alpha-preservation policy.
@@ -67,6 +66,48 @@ internal static class ImageExportEncoder
         }
         cancellationToken.ThrowIfCancellationRequested();
         return result with { PixelWidth = rendered.PixelWidth, PixelHeight = rendered.PixelHeight };
+    }
+
+    /// <summary>
+    /// The top quality, or with a size target the highest quality that meets it, else the smallest
+    /// attempt. At most seven further attempts; only the best one is retained.
+    /// </summary>
+    internal static (byte[] Bytes, int Quality) SearchQuality(Func<int, byte[]> encode, int top, long originalBytes,
+        int reduction, CancellationToken cancellationToken)
+    {
+        long target = originalBytes * (100 - reduction) / 100;
+        byte[] best = encode(top);
+        int bestQuality = top;
+        if (reduction > 0 && best.LongLength > target)
+        {
+            int lower = 1, upper = top - 1;
+            while (lower <= upper)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int quality = lower + (upper - lower) / 2;
+                byte[] candidate = encode(quality);
+                if (candidate.LongLength <= target || (best.LongLength > target && candidate.Length < best.Length))
+                { best = candidate; bestQuality = quality; }
+                if (candidate.LongLength <= target) lower = quality + 1;
+                else upper = quality - 1;
+            }
+        }
+        return (best, bestQuality);
+    }
+
+    internal const int WebpDefaultQuality = 90;
+
+    // Not inlined: compiling the other formats' path must not bring SkiaSharp with it.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static ImageExportResult EncodeWebp(BitmapSource image, long originalBytes, int reduction, string? sourceUrl,
+        CancellationToken cancellationToken)
+    {
+        using WebpImageCodec pixels = WebpImageCodec.Load(image);
+        cancellationToken.ThrowIfCancellationRequested();
+        (byte[] best, int quality) = SearchQuality(
+            q => WebpSourceUrlMetadata.WithSourceUrl(pixels.Encode(q), sourceUrl, image.PixelWidth, image.PixelHeight),
+            WebpDefaultQuality, originalBytes, reduction, cancellationToken);
+        return new(best, ".webp", originalBytes, reduction, null, false) { WebpQuality = quality };
     }
 
     private static byte[] EncodeJpeg(BitmapSource image, int quality, string? sourceUrl)
