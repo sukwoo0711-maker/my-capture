@@ -84,8 +84,7 @@ public sealed partial class CaptureQueue
                 throw new IOException("The target library changed during migration.");
             if (_migrationPublicationBlocked) throw new IOException("Complete the previous migration first.");
             _migrationPublicationBlocked = true;
-            return _publicationTail = _publicationTail.ContinueWith(_ => publication(),
-                CancellationToken.None, TaskContinuationOptions.LongRunning, TaskScheduler.Default);
+            return EnqueueJob(publication);
         }
     }
 }
