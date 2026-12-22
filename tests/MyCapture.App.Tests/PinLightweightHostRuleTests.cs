@@ -16,7 +16,7 @@ public sealed class PinLightweightHostRuleTests
     private static readonly PinSettings Off = new();
 
     [Fact]
-    public void OnlyAPlainPictureWithTheSettingOnUsesTheNativeHost() => StaTestHost.Run(() =>
+    public void OnlyPassiveContentWithTheSettingOnUsesTheNativeHost() => StaTestHost.Run(() =>
     {
         BitmapSource image = PinNativeTestImages.Picture(40, 30);
         PinContent picture = PinContent.FromImage(image);
@@ -26,12 +26,20 @@ public sealed class PinLightweightHostRuleTests
         Assert.Equal(PinHostKind.Wpf, PinHostPolicy.Choose(picture, On, screenReader: true, collapsed: false));
         Assert.Equal(PinHostKind.Wpf, PinHostPolicy.Choose(picture, On, screenReader: false, collapsed: true));
 
-        PinContent[] wpfOnly =
+        PinContent[] passive =
         [
             PinContent.FromText(image, "text", isTable: false),
             PinContent.FromText(image, "a\tb", isTable: true),
-            PinContent.FromMarkdown(image, "# title"),
             PinContent.FromTablePicture(image, "a\tb"),
+        ];
+        foreach (PinContent content in passive)
+        {
+            Assert.Equal(PinHostKind.Native, PinHostPolicy.Choose(content, On, false, false));
+            Assert.Equal(PinHostKind.Wpf, PinHostPolicy.Choose(content, Off, false, false));
+        }
+        PinContent[] wpfOnly =
+        [
+            PinContent.FromMarkdown(image, "# title"),
             // A picture that keeps original text (a saved session of a recognized picture).
             PinContent.FromSession(image, PinContentKind.Image, "recognized", string.Empty, usesDeviceIndependentPixels: false),
             // A picture laid out in device-independent pixels.

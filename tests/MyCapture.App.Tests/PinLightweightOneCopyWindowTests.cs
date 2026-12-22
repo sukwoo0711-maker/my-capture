@@ -86,7 +86,7 @@ public sealed class PinLightweightOneCopyWindowTests
     });
 
     [Fact]
-    public void WithTheSettingOffAndForTextPinsNothingChanges() => Run(() =>
+    public void StandardPicturesKeepTheirBitmapAndLightweightTextKeepsOneSource() => Run(() =>
     {
         BitmapSource picture = OneCopyTestImages.Opaque("Pbgra32", 90, 60);
         var manager = Manager(new PinSettings());
@@ -101,8 +101,8 @@ public sealed class PinLightweightOneCopyWindowTests
 
             BitmapSource rendered = OneCopyTestImages.Opaque("Pbgra32", 60, 30);
             PinWindow text = light.PinRenderedText(rendered, "text", isTable: false);
-            Assert.False(text.IsNativeHosted);
-            Assert.False(text.IsPictureBitmapDropped);
+            Assert.True(text.IsNativeHosted);
+            Assert.True(text.IsPictureBitmapDropped);
         }
         finally { manager.CloseAllForExit(); light.CloseAllForExit(); }
     });

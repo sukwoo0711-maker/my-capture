@@ -198,6 +198,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     internal Action? UserZoomChanged { get; set; }
     /// <summary>A live zoom has settled into its full-quality picture.</summary>
     internal Action? Settled { get; set; }
+    internal Func<double, NativePinPixelSource?>? RefreshTextRaster { get; set; }
     internal Action<double>? UserOpacityChanged { get; set; }
     /// <summary>The window's rectangle or scale changed (move, zoom, resize, monitor scale).</summary>
     internal Action? BoundsChanged { get; set; }
@@ -259,7 +260,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     internal long DisplayBytes => _dib?.ByteLength ?? 0;
     internal RectD Bounds => new(_left, _top, PixelWidth, PixelHeight);
     /// <summary>The HWND's rectangle: the part of <see cref="Bounds"/> the pin holds (all of it on one screen).</summary>
-    internal RectD DisplayedBounds => new(_left + _view.Left, _top + _view.Top, _dib?.Width ?? 0, _dib?.Height ?? 0);
+    internal RectD DisplayedBounds => _dib is null ? default : new(_left + _view.Left, _top + _view.Top, _view.Width, _view.Height);
     internal bool IsDisplayClipped => _dib is not null && !_view.IsWhole;
     // Bare UpdateLayeredWindow plus DwmFlush on the measuring PC (3440x1440, 120 Hz), size changing
     // on every call: whole surface 25 ms at 4288x2412, 51 ms at 6248x3515, 84 ms at 10024x5639;
@@ -838,6 +839,16 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         BoundsChanged?.Invoke();
     }
 
+    // A restored window may have landed on a different monitor during HWND creation.
+    internal void ReplaceTextSource(NativePinPixelSource replacement)
+    {
+        InvalidateSettle();
+        Source?.Dispose();
+        Source = replacement;
+        Render(highQuality: false);
+        ForceSettle();
+    }
+
     internal void SetDpiScale(double scale)
     {
         VerifyOpen(); ValidateScale(scale);
@@ -931,14 +942,14 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     private void PlaceHidden(string operation)
     {
         if (!NativePinWindowInterop.SetWindowPos(Handle, IntPtr.Zero, _left + _view.Left, _top + _view.Top,
-            _dib!.Width, _dib.Height, NativePinWindowInterop.NoActivate | NativePinWindowInterop.NoZOrder))
+            _view.Width, _view.Height, NativePinWindowInterop.NoActivate | NativePinWindowInterop.NoZOrder))
             ThrowNative(operation);
     }
 
     internal byte[] CopyDisplayPixels()
     {
         VerifyOpen();
-        return _dib!.CopyPixels();
+        return _dib!.CopyPixels(_view.Width, _view.Height);
     }
 
     /// <summary>Flushes submitted composition work; this is not a physical scan-out timestamp.</summary>
@@ -1006,7 +1017,9 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         int width = DesiredWidth, height = DesiredHeight;
         NativePinRaster.View view = highQuality ? RestView(_left, _top, width, height) : LiveView(width, height);
         long allocating = Stopwatch.GetTimestamp();
-        if (_dib is null || _dib.Width != view.Width || _dib.Height != view.Height)
+        // During a wheel burst the DIB is capacity. Present and clip only the active view.
+        // The final high-quality section replaces it at the exact settled size.
+        if (_dib is null || _dib.Width < view.Width || _dib.Height < view.Height)
         {
             // The window manager retains the last submitted image while the sole display
             // DIB is replaced. No second persistent DIB is kept for interactive scaling.
@@ -1073,7 +1086,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         if (Handle == IntPtr.Zero || _dib is null || !IsVisible) return;
         long start = Stopwatch.GetTimestamp();
         var destination = new NativePinWindowInterop.Point(_left + _view.Left, _top + _view.Top);
-        var size = new NativePinWindowInterop.Size(_dib.Width, _dib.Height);
+        var size = new NativePinWindowInterop.Size(_view.Width, _view.Height);
         var source = new NativePinWindowInterop.Point(0, 0);
         var blend = new NativePinWindowInterop.Blend { ConstantAlpha = (byte)Math.Round(Math.Clamp(EffectiveOpacity, 0, 1) * 255), AlphaFormat = 1 };
         if (!NativePinWindowInterop.UpdateLayeredWindow(Handle, IntPtr.Zero, ref destination, ref size, _dib.Dc, ref source, 0, ref blend, 2))
@@ -1157,6 +1170,12 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
     {
         if (!_settleRequested || _settleWork is not null || IsClosed || IsExiting) return;
         _settleRequested = false;
+        // Only settled text needs a new source. The live frames always reuse the preceding one.
+        if (RefreshTextRaster?.Invoke(DpiScale) is { } replacement)
+        {
+            Source?.Dispose();
+            Source = replacement;
+        }
         var lease = Source!.AcquireLease();
         int width = DesiredWidth, height = DesiredHeight, generation = RequestedGeneration;
         // The settled picture holds what the screens around the pin can show (the whole surface when
@@ -1166,7 +1185,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         // its immutable numeric tables avoids creating WPF Dispatchers on pool threads.
         // When the live frame held another part, the settled outline is built here once per settle
         // (about 1 to 3 ms), never per notch.
-        var coverage = _edges is { } prepared && prepared.Area == view ? prepared.PreparedCoverage
+        var coverage = _edges is { } prepared && prepared.Area == view && Stride == view.Width * 4 ? prepared.PreparedCoverage
             : new NativePinRaster.Chrome(view, checked(view.Width * 4), DpiScale,
                 WindowsFeatureSupport.WindowCornerRadiusDip(Environment.OSVersion.Version.Build), 1);
         Color outline = _outlineColor;
@@ -1790,7 +1809,7 @@ internal sealed class NativePinWindow : IDisposable, INativeMotionTarget
         BeforeSettleRasterForTest = null;
         Action? closed = Closed;
         KeyHandler = null; PressHandler = null; ContextMenuRequested = null; CloseRequested = null;
-        ActiveChanged = null; GestureEnded = null; UserZoomChanged = null; Settled = null;
+        ActiveChanged = null; GestureEnded = null; UserZoomChanged = null; Settled = null; RefreshTextRaster = null;
         UserOpacityChanged = null; Closed = null; Failed = null;
         BoundsChanged = null; ShownChanged = null; HoverChanged = null; ZoomShown = null; OpacityShown = null;
         TryMoveGroup = null;

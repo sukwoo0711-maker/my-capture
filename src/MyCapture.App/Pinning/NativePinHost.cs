@@ -129,6 +129,7 @@ internal sealed class NativePinHost : IDisposable
         Window.GestureEnded = null;
         Window.UserZoomChanged = null;
         Window.Settled = null;
+        Window.RefreshTextRaster = null;
         Window.UserOpacityChanged = null;
         Window.BoundsChanged = null;
         Window.ShownChanged = null;

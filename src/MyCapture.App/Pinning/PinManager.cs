@@ -525,7 +525,7 @@ internal sealed partial class PinManager
             settings.ZoomStep);
 
         var pin = new PinWindow(content, state, placement.Left, placement.Top, _settings, dragInput: CreateDragInputForTest?.Invoke(), recognizeSelection: RecognizeSelection,
-            refreshTarget: refreshTarget);
+            refreshTarget: refreshTarget, monitorScale: scale, deferMenu: true);
         TryUseNativeHost(pin, content, settings, state,
             screenOrigin?.Left ?? placement.Left * scale, screenOrigin?.Top ?? placement.Top * scale, scale);
         if (screenOrigin is { } origin)
@@ -659,9 +659,23 @@ internal sealed partial class PinManager
 
         state.SetCollapsed(closed.IsCollapsed);
         if (closed.IsCollapsed && closed.CollapsedOpacity is { } opacity) state.SetOpacity(opacity);
-        (double leftDip, double topDip, RectD? physical, double scale) = ResolveRestorePosition(closed, state);
-        PinContent content = closed.Content.RenderedAt(scale);
-        var pin = new PinWindow(content, state, leftDip, topDip, _settings, dragInput: CreateDragInputForTest?.Invoke(), recognizeSelection: RecognizeSelection);
+        var (leftDip, topDip, physical, scale, adjusted) = ResolveRestorePosition(closed, state);
+        double rasterScale = PinWindow.ZoomRasterScale(scale, state.Zoom);
+        PinContent content = closed.Content;
+        // Older saved grids ended at the bottom margin. Upgrade only clipped previews once,
+        // including their natural size, before positioning the new window.
+        if (content.TextStyle == PinTextStyle.Grid && content.CanRerender
+            && ClipboardTextRenderer.NeedsTableFooter(content.OriginalText!, closed.ImageHeightDip))
+        {
+            BitmapSource image = ClipboardTextRenderer.Render(content.OriginalText!, true, rasterScale);
+            content = PinContent.FromText(image, content.OriginalText!, true, content.Provenance);
+            state.ReplaceImageSize(content.LayoutWidthDip, content.LayoutHeightDip);
+            (leftDip, topDip, physical, scale, adjusted) = ResolveRestorePosition(closed, state);
+        }
+        else content = content.RenderedAt(rasterScale);
+        var pin = new PinWindow(content, state, leftDip, topDip, _settings, dragInput: CreateDragInputForTest?.Invoke(),
+            recognizeSelection: RecognizeSelection, monitorScale: scale, deferMenu: true);
+        if (adjusted) pin.PreferredPlacement = closed.Placement;
         // A reopened or restored pin goes through the policy again (design 4.4).
         TryUseNativeHost(pin, content, _settings(), state,
             physical?.Left ?? leftDip * scale, physical?.Top ?? topDip * scale, scale);
@@ -710,7 +724,7 @@ internal sealed partial class PinManager
         }
     }
 
-    private (double LeftDip, double TopDip, RectD? Physical, double Scale) ResolveRestorePosition(
+    private (double LeftDip, double TopDip, RectD? Physical, double Scale, bool Adjusted) ResolveRestorePosition(
         ClosedPin closed,
         PinViewState state)
     {
@@ -738,7 +752,9 @@ internal sealed partial class PinManager
                 result.Left / displayScale,
                 result.Top / displayScale,
                 new RectD(result.Left, result.Top, result.Width, result.Height),
-                displayScale);
+                displayScale,
+                result.Adjusted || result.DisplayIndex >= 0 && !string.Equals(
+                    displays[result.DisplayIndex].DeviceName, placement.DeviceName, StringComparison.OrdinalIgnoreCase));
         }
 
         // The pin closed before it had a native window: reopen it centred on the cursor.
@@ -755,7 +771,7 @@ internal sealed partial class PinManager
             work.Top / scale,
             work.Width / scale,
             work.Height / scale);
-        return (left, top, null, scale);
+        return (left, top, null, scale, false);
     }
 
     internal Func<IPinDragInput>? CreateDragInputForTest { get; set; }
@@ -796,6 +812,8 @@ internal sealed partial class PinManager
         pin.NativeHostFailed += error => LogNativeFailureOnce(error, pin.PinnedContent);
         pin.NativeInteractionEnded += OnPinInteractionEnded;
         AttachTranslation(pin);
+        OpeningStepForProbe?.Invoke("AttachTranslation");
+        if (pin.ContextMenu is null) pin.BuildContextMenu();
 
         _pins.Add(pin);
         _openedOrders.Add(pin, ++_nextOpenedOrder);

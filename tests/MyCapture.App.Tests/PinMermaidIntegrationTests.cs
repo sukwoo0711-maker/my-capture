@@ -42,6 +42,26 @@ public sealed class PinMermaidIntegrationTests
     });
 
     [Fact]
+    public Task MultipleDiagramsReplaceTheDocumentOnce() => Run(async () =>
+    {
+        var renderer = new FakeRenderer();
+        PinManager manager = Manager(renderer);
+        try
+        {
+            PinWindow pin = await Open(manager, string.Join("\n", Enumerable.Repeat(Source, 3)));
+            await renderer.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            int changes = 0;
+            pin.ContentChanged += () => changes++;
+            renderer.Completion.SetResult(new MermaidRenderResult(Image(1), null));
+            await pin.MermaidWork;
+            Assert.Equal(3, renderer.Calls);
+            Assert.Equal(3, pin.PinnedContent.MermaidResults!.Count);
+            Assert.Equal(1, changes);
+        }
+        finally { manager.CloseAll(); }
+    });
+
+    [Fact]
     public Task MarkdownWithoutDiagramNeverInvokesBrowserRenderer() => Run(async () =>
     {
         var renderer = new FakeRenderer();

@@ -320,8 +320,9 @@ internal sealed record PinContent
     {
         if (!CanRerender) return this;
         ClipboardTextRenderer.ValidateScale(scale);
-        if (Math.Abs(RasterDpiX - (96 * scale)) < 0.000001
-            && Math.Abs(RasterDpiY - (96 * scale)) < 0.000001)
+        // PNG stores whole pixels per metre. Rounding alone can shift either axis by .0127 DPI.
+        double dpi = 96 * ClipboardTextRenderer.BoundedScale(LayoutWidthDip, LayoutHeightDip, scale);
+        if (Math.Abs(RasterDpiX - dpi) < .02 && Math.Abs(RasterDpiY - dpi) < .02)
         {
             return this;
         }
