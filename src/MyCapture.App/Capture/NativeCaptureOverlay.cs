@@ -59,13 +59,15 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 IntPtr.Zero, IntPtr.Zero, NativeSelectorInterop.GetModuleHandle(null), IntPtr.Zero);
             if (Handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
             Owners[Handle] = this;
+            // The selector takes keys, never text. With an input method attached, a letter pressed in Hangul
+            // mode would start a composition instead of reaching the window.
+            ShortcutInput.DetachInputMethod(Handle);
             _frameStroke = NativeSelectorFrame.ColorRef(_palette["CaptureGuide.SelectionBorder"], Colors.White);
             _frameKeyline = NativeSelectorFrame.ColorRef(_palette["CaptureGuide.CrosshairShadow"], Colors.Black);
             _borderPen = NativeSelectorInterop.CreatePen(0, 2, _frameStroke);
             if (_borderPen == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
             int disabled = 1;
             _ = NativeSelectorInterop.DwmSetWindowAttribute(Handle, 3, ref disabled, sizeof(int));
-            ShortcutInput.DetachInputMethod(Handle);
             SelectorTimeline.Mark?.Invoke("native-window-ready");
         }
         catch { Close(); throw; }
