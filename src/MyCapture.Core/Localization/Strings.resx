@@ -3200,6 +3200,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="GitHub.Failed" xml:space="preserve"><value>이미지 주소를 가져오지 못했습니다. GitHub에 로그인하고 설정한 이슈의 댓글·설명 입력란을 표시한 뒤, 이미지를 복사하고 다시 시도하십시오. 업로드 중에는 해당 탭과 클립보드를 유지하십시오.</value></data>
   <data name="GitHub.FailedKey" xml:space="preserve"><value>이미지 주소를 가져오지 못했습니다. GitHub에 로그인하고 설정한 이슈의 댓글·설명 입력란을 표시한 뒤, 이미지를 복사하고 {0} 키를 누르십시오. 업로드 중에는 해당 탭과 클립보드를 유지하십시오.</value></data>
   <data name="GitHub.InvalidUrl" xml:space="preserve"><value>설정에 올바른 GitHub 이슈 URL이 필요합니다.</value></data>
+  <data name="GitHub.TooLarge" xml:space="preserve"><value>이미지가 GitHub 첨부 한도인 10 MB를 넘어 업로드하지 않았습니다. 이미지를 줄인 뒤 다시 시도하십시오.</value></data>
   <data name="GitHub.Busy" xml:space="preserve"><value>이미 GitHub 업로드가 진행 중입니다.</value></data>
   <data name="Video.MarkIn" xml:space="preserve"><value>시작</value></data>
   <data name="Video.MarkOut" xml:space="preserve"><value>끝</value></data>
@@ -3261,8 +3262,8 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Settings_ImportFailed" xml:space="preserve"><value>설정 파일을 읽을 수 없습니다.</value></data>
   <data name="Settings_ExportDone" xml:space="preserve"><value>설정 내보내기 완료</value></data>
   <data name="GitHub_TokenMode" xml:space="preserve"><value>토큰으로 업로드(실험)</value></data>
-  <data name="GitHub_TokenLabel" xml:space="preserve"><value>개인 액세스 토큰(repo 권한)</value></data>
-  <data name="GitHub_TokenHint" xml:space="preserve"><value>토큰 사용 시 브라우저를 열지 않고 이미지를 업로드합니다. 토큰은 이 PC에만 저장됩니다.</value></data>
+  <data name="GitHub_TokenLabel" xml:space="preserve"><value>개인 액세스 토큰(classic, repo 권한)</value></data>
+  <data name="GitHub_TokenHint" xml:space="preserve"><value>classic 토큰(repo 권한)을 저장하면 브라우저를 열지 않고 업로드합니다. github.com에서 쓰기 권한이 있는 저장소와 10 MB 이하 이미지만 지원합니다. 토큰은 이 PC에만 저장됩니다.</value></data>
   <data name="Recording_SizePreset" xml:space="preserve"><value>녹화 크기</value></data>
   <data name="Recording_SizeDragged" xml:space="preserve"><value>드래그한 크기</value></data>
   <data name="Recording_SizeFixed" xml:space="preserve"><value>고정 크기</value></data>
@@ -3299,6 +3300,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Ocr_ExportDone" xml:space="preserve"><value>텍스트 저장됨:</value></data>
   <data name="Ocr_ExportNone" xml:space="preserve"><value>내보낼 인식 텍스트가 없습니다.</value></data>
   <data name="GitHub.TokenFailed" xml:space="preserve"><value>토큰 업로드 실패 — 브라우저 방식으로 전환합니다.</value></data>
+  <data name="GitHub.TokenNoAccess" xml:space="preserve"><value>토큰으로 이 저장소에 쓸 수 없음 — 브라우저 방식으로 전환합니다.</value></data>
   <data name="Recording_PresetWidth" xml:space="preserve"><value>고정 크기 가로(픽셀)</value></data>
   <data name="Recording_PresetHeight" xml:space="preserve"><value>고정 크기 세로(픽셀)</value></data>
   <data name="Recording_CursorHighlight" xml:space="preserve"><value>녹화 화면에 커서 강조 표시 (클릭 중에는 빨간색)</value></data>

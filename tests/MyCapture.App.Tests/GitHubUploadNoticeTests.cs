@@ -132,6 +132,50 @@ public sealed class GitHubUploadNoticeTests : KoreanCaptionTest
         Assert.Contains("첨부 URL을 클립보드에 복사했습니다.", fixture.Texts());
     });
 
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, "토큰으로 이 저장소에 쓸 수 없음 — 브라우저 방식으로 전환합니다.")]
+    [InlineData(HttpStatusCode.Unauthorized, "토큰 업로드 실패 — 브라우저 방식으로 전환합니다.")]
+    public void ATokenThatDoesNotWorkSaysWhyTheBrowserOpens(HttpStatusCode answer, string message) => StaTestHost.Run(() =>
+    {
+        using var fixture = new Fixture(token: "fixture");
+        fixture.Http.Status = answer;
+        fixture.Http.Release();
+        Task upload = fixture.Upload();
+        fixture.Shell.PumpUntil(() => fixture.Opened > 0);
+        Assert.Contains(message, fixture.Texts());
+        Assert.Equal(1, fixture.Http.Requests);
+        fixture.Attachment.SetResult(Url);
+        fixture.Shell.Wait(upload);
+        Assert.Equal([Url], fixture.Copied);
+    });
+
+    [Fact]
+    public void AnEnterpriseIssueUsesTheBrowserWithoutCallingItAFailure() => StaTestHost.Run(() =>
+    {
+        using var fixture = new Fixture(token: "fixture");
+        fixture.Shell.Settings.GitHub.IssueUrl = "https://github.example.org/acme/photos/issues/7";
+        Task upload = fixture.Upload();
+        fixture.Shell.PumpUntil(() => fixture.Opened > 0);
+        Assert.Contains("GitHub 이슈를 열고 이미지를 붙이는 중…", fixture.Texts());
+        Assert.Equal(0, fixture.Http.Requests);
+        fixture.Attachment.SetResult("https://github.example.org/user-attachments/assets/" + Asset);
+        fixture.Shell.Wait(upload);
+        Assert.Equal(["https://github.example.org/user-attachments/assets/" + Asset], fixture.Copied);
+    });
+
+    [Fact]
+    public void AnImageOverTheLimitSaysSoInsteadOfOpeningTheBrowser() => StaTestHost.Run(() =>
+    {
+        using var fixture = new Fixture(token: "fixture");
+        fixture.Http.Status = HttpStatusCode.RequestEntityTooLarge;
+        fixture.Http.Release();
+        fixture.Shell.Wait(fixture.Upload());
+        Assert.Contains("이미지가 GitHub 첨부 한도인 10 MB를 넘어 업로드하지 않았습니다. 이미지를 줄인 뒤 다시 시도하십시오.", fixture.Texts());
+        Assert.Equal(FeedbackKind.Warning, fixture.Presenter.NotificationForTest.Kind);
+        Assert.Equal(0, fixture.Opened);
+        Assert.Empty(fixture.Copied);
+    });
+
     private static IEnumerable<T> Descendants<T>(DependencyObject root)
     {
         foreach (object child in LogicalTreeHelper.GetChildren(root))
@@ -201,20 +245,14 @@ public sealed class GitHubUploadNoticeTests : KoreanCaptionTest
         private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         internal int Requests { get; private set; }
+        internal HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
         internal void Release() => _released.SetResult();
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests++;
             await _released.Task.WaitAsync(cancellationToken);
-            return new(HttpStatusCode.OK)
-            {
-                Content = JsonContent.Create(new
-                {
-                    upload_url = "https://uploads.github.com/signed", asset_id = Asset,
-                    id = 1234, permissions = new { push = true }, url = Url,
-                }),
-            };
+            return new(Status) { Content = JsonContent.Create(new { id = 1234, permissions = new { push = true }, url = Url }) };
         }
     }
 }

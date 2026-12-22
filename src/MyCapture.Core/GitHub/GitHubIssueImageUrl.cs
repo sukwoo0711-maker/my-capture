@@ -102,12 +102,23 @@ public static class GitHubIssueImageUrl
         return true;
     }
 
+    /// <summary>
+    /// Extracts an attachment URL only when it is a plain address on <paramref name="host"/>, the issue's
+    /// own site: no user name, port, query or fragment that could lead somewhere else.
+    /// </summary>
+    public static bool TryExtractAttachmentUrl(string? text, string host, out string url) =>
+        TryExtractAttachmentUrl(text, out url)
+        && Uri.TryCreate(url, UriKind.Absolute, out Uri? attachment) && attachment.UserInfo.Length == 0
+        && attachment.IsDefaultPort && attachment.IdnHost == host
+        && attachment.Query.Length == 0 && attachment.Fragment.Length == 0
+        && attachment.AbsolutePath.StartsWith("/user-attachments/assets/", StringComparison.OrdinalIgnoreCase);
+
     public static IEnumerable<string> ExtractAttachmentUrls(string? text) =>
         string.IsNullOrWhiteSpace(text) ? [] : AttachmentUrl.Matches(text).Select(match => match.Value);
 
     /// <summary>
-    /// Parses a numbered issue URL on any host (github.com or a GitHub Enterprise Server).
-    /// Fails for <c>issues/new</c>, which cannot host an upload target.
+    /// Parses an issue URL on any host (github.com or a GitHub Enterprise Server). An upload belongs
+    /// to the repository, so <c>issues/new</c> names a target too, with issue number 0.
     /// </summary>
     public static bool TryParseTarget(string? issueUrl, out GitHubIssueTarget target)
     {
@@ -118,13 +129,9 @@ public static class GitHubIssueImageUrl
             return false;
         }
 
+        // A normalized URL is /{owner}/{repo}/issues/{n|new}; "new" leaves the number at 0.
         string[] segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length != 4
-            || !int.TryParse(segments[3], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int number)
-            || number <= 0)
-        {
-            return false;
-        }
+        _ = int.TryParse(segments[3], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int number);
 
         target = new GitHubIssueTarget(
             uri.Host,
@@ -136,7 +143,7 @@ public static class GitHubIssueImageUrl
 }
 
 /// <summary>
-/// Host-scoped parts of a validated numbered issue plus the API roots derived from the
+/// Host-scoped parts of a validated issue URL plus the API roots derived from the
 /// host: github.com talks to api.github.com, any other host is an enterprise server whose
 /// REST API lives under <c>/api/v3</c>. Attachment URLs are served by the site host itself,
 /// not by the API host.

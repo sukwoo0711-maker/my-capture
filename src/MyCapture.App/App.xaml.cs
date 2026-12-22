@@ -790,10 +790,14 @@ public partial class App : Application
         try
         {
             GitHubIssueImageUploadResult result = await _gitHubUpload.UploadClipboardImageAsync(cancellation.Token,
-                openingBrowser: fallback =>
+                openingBrowser: reason =>
                 {
-                    ShowCommandResult("MyCapture", UiText.Get(fallback ? "GitHub.TokenFailed" : "GitHub.Opening"),
-                        fallback ? TrayBalloonKind.Warning : TrayBalloonKind.Information);
+                    ShowCommandResult("MyCapture", UiText.Get(reason switch
+                    {
+                        GitHubBrowserUpload.TokenFailed => "GitHub.TokenFailed",
+                        GitHubBrowserUpload.TokenWithoutAccess => "GitHub.TokenNoAccess",
+                        _ => "GitHub.Opening",
+                    }), reason == GitHubBrowserUpload.Configured ? TrayBalloonKind.Information : TrayBalloonKind.Warning);
                     // The browser shows the rest of the upload.
                     progress?.Dispose();
                 });
@@ -805,6 +809,7 @@ public partial class App : Application
                 GitHubIssueImageUploadStatus.Failed when result.Url is { } link => link,
                 GitHubIssueImageUploadStatus.NeedImage => GitHubRetryText("GitHub.NeedImage", "GitHub.NeedImageKey"),
                 GitHubIssueImageUploadStatus.InvalidUrl => UiText.Get("GitHub.InvalidUrl"),
+                GitHubIssueImageUploadStatus.TooLarge => UiText.Get("GitHub.TooLarge"),
                 GitHubIssueImageUploadStatus.Busy => UiText.Get("GitHub.Busy"),
                 _ => GitHubRetryText("GitHub.Failed", "GitHub.FailedKey"),
             };

@@ -1,6 +1,6 @@
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
+using System.Text.Json;
 using System.Windows.Media.Imaging;
 using Microsoft.Extensions.Logging;
 using MyCapture.Core.GitHub;
@@ -12,26 +12,39 @@ namespace MyCapture.App.GitHub;
 internal sealed record GitHubTokenUploadResult(bool Success, string? Url = null, string? Error = null);
 
 /// <summary>
-/// Uploads a PNG to the configured GitHub issue through the REST API using a user-supplied
+/// Uploads a PNG as an attachment of the configured github.com repository using a user-supplied
 /// personal access token. This bypasses the browser automation entirely: no window opens,
 /// no focus is taken, and no clipboard round-trip is needed.
 /// </summary>
 /// <remarks>
-/// The token is stored by the user in the settings file on their own machine and sent only
-/// to the API host derived from the configured issue URL (api.github.com, or the enterprise
-/// server's <c>/api/v3</c>). Scopes: the token needs <c>repo</c> (private issues) or
-/// <c>public_repo</c> (public issues). Note that the user-attachments upload API is
-/// currently served by github.com only; when an enterprise server refuses it the caller
-/// falls back to the browser flow.
+/// The requests are the ones GitHub CLI 2.99 makes for <c>gh issue comment --attach</c>: the
+/// repository's numeric id and the token's write access from api.github.com, then the bytes to
+/// uploads.github.com. The token is stored by the user in the settings file on their own machine
+/// and is sent only to those two hosts. GitHub takes a classic token with the <c>repo</c> scope
+/// (<c>public_repo</c> is enough for a public repository) and images up to 10 MB. An enterprise
+/// server has no such upload, so its issues use the browser flow.
 /// </remarks>
 internal sealed class GitHubTokenUploadService
 {
+    /// <summary>The token cannot write to the repository, or cannot see it.</summary>
+    internal const string NoWriteAccess = "no-write-access";
+
+    /// <summary>The PNG is over GitHub's limit for an image, which the browser flow has as well.</summary>
+    internal const string TooLarge = "too-large";
+
+    /// <summary>An answer led somewhere this upload does not go.</summary>
+    internal const string UnsafeDestination = "unsafe-destination";
+
+    internal const int MaximumImageBytes = 10 * 1024 * 1024;
+
+    private const string UploadAddress = "https://uploads.github.com/user-attachments/assets";
+
     private readonly Func<AppSettings> _settings;
     private readonly ILogger _log;
     private readonly HttpClient _client;
     private static readonly HttpClient SharedClient = new(new SocketsHttpHandler
     {
-        // Never forward a bearer credential or replay a signed PNG POST on redirect.
+        // Never forward a credential or replay a PNG POST on redirect.
         AllowAutoRedirect = false,
         UseCookies = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
@@ -44,24 +57,34 @@ internal sealed class GitHubTokenUploadService
         _client = client ?? SharedClient;
     }
 
-    internal static bool AcceptsUploadTarget(GitHubIssueTarget target, Uri uri)
-    {
-        if (!uri.IsAbsoluteUri || uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort ||
-            uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 || uri.OriginalString.Contains('\\')) return false;
-        if (string.Equals(uri.IdnHost, new Uri(target.AssetUrlBase).IdnHost, StringComparison.OrdinalIgnoreCase)) return true;
-        // Private deployments use their configured server. Never trust a generic S3 bucket,
-        // arbitrary sibling domains, or a suffix match on a shared hosting domain.
-        return target.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
-            && uri.IdnHost is "uploads.github.com" or "github-cloud.s3.amazonaws.com"
-                or "github-production-user-asset-6210df.s3.amazonaws.com"
-                or "github-production-user-asset-6210df.s3.us-east-1.amazonaws.com";
-    }
+    /// <summary>Whether a token can upload to the issue's repository at all: only github.com takes one.</summary>
+    internal static bool Supports(string issueUrl) =>
+        GitHubIssueImageUrl.TryParseTarget(issueUrl, out GitHubIssueTarget target) && IsGitHub(target);
 
-    private Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    private static bool IsGitHub(GitHubIssueTarget target) => target.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase);
+
+    private async Task<HttpResponseMessage> SendAsync(
+        HttpMethod method, Uri address, string token, HttpContent? content, CancellationToken cancellationToken)
     {
+        using var request = new HttpRequestMessage(method, address) { Content = content };
         request.Headers.UserAgent.ParseAdd("MyCapture");
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-        return _client.SendAsync(request, cancellationToken);
+        request.Headers.Authorization = new AuthenticationHeaderValue("token", token);
+        return await _client.SendAsync(request, cancellationToken);
+    }
+
+    private async Task<HttpResponseMessage> GetRepositoryAsync(GitHubIssueTarget target, string token, CancellationToken cancellationToken)
+    {
+        var address = new Uri($"{target.ApiBase}/repos/{Uri.EscapeDataString(target.Owner)}/{Uri.EscapeDataString(target.Repo)}");
+        HttpResponseMessage response = await SendAsync(HttpMethod.Get, address, token, null, cancellationToken);
+        // A renamed repository answers with its new address on the same host. The token follows it
+        // there once, and never to another host.
+        if ((int)response.StatusCode is not (301 or 302 or 307 or 308) || response.Headers.Location is not { } location
+            || !Uri.TryCreate(address, location, out Uri? moved) || moved.Scheme != Uri.UriSchemeHttps
+            || !moved.IsDefaultPort || moved.UserInfo.Length != 0 || moved.IdnHost != address.IdnHost)
+            return response;
+        response.Dispose();
+        return await SendAsync(HttpMethod.Get, moved, token, null, cancellationToken);
     }
 
     internal async Task<GitHubTokenUploadResult> UploadAsync(
@@ -82,6 +105,11 @@ internal sealed class GitHubTokenUploadService
             return new GitHubTokenUploadResult(false, Error: "invalid-url");
         }
 
+        if (!IsGitHub(target))
+        {
+            return new GitHubTokenUploadResult(false, Error: "unsupported-host");
+        }
+
         string token = settings.GitHub.Token.Trim();
         byte[] png = image.IsFrozen
             ? await Task.Run(() => ImageCodec.EncodePng(image, sourcePageUrl), cancellationToken)
@@ -91,71 +119,69 @@ internal sealed class GitHubTokenUploadService
             return new GitHubTokenUploadResult(false, Error: "encode-failed");
         }
 
+        if (png.Length > MaximumImageBytes)
+        {
+            return new GitHubTokenUploadResult(false, Error: TooLarge);
+        }
+
         try
         {
+            // 1) An upload names its repository by number, and only a token that can write there may
+            //    attach files. Asking first keeps the image here when it would be refused.
+            using HttpResponseMessage found = await GetRepositoryAsync(target, token, cancellationToken);
+            if (!found.IsSuccessStatusCode)
+            {
+                _log.LogWarning("GitHub repository lookup failed {Status}", found.StatusCode);
+                return Refused("repository", found);
+            }
 
-            // 1) Request a user-attachments upload policy (GitHub Images API). The token is
-            //    set per request: the signed upload URL in step 2 lives on a different host
-            //    and must not carry the Authorization header.
+            using JsonDocument repository = JsonDocument.Parse(await found.Content.ReadAsStringAsync(cancellationToken));
+            if (repository.RootElement.TryGetProperty("permissions", out JsonElement permissions)
+                && permissions.TryGetProperty("push", out JsonElement push) && push.ValueKind == JsonValueKind.False)
+            {
+                _log.LogWarning("The GitHub token cannot write to the configured repository");
+                return new GitHubTokenUploadResult(false, Error: NoWriteAccess);
+            }
+
+            long repositoryId = repository.RootElement.GetProperty("id").GetInt64();
+
+            // 2) Send the bytes once. GitHub cannot delete an accepted attachment, so a failure is
+            //    reported instead of being retried.
             string fileName = $"mycapture-{DateTime.Now:yyyyMMdd-HHmmss}.png";
-            using var policyRequest = new HttpRequestMessage(HttpMethod.Post, $"{target.ApiBase}/upload/policies")
+            var upload = new Uri($"{UploadAddress}?name={fileName}&content_type=image%2Fpng&repository_id={repositoryId}");
+            var bytes = new ByteArrayContent(png);
+            bytes.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            using HttpResponseMessage uploaded = await SendAsync(HttpMethod.Post, upload, token, bytes, cancellationToken);
+            if (!uploaded.IsSuccessStatusCode)
             {
-                Content = JsonContent.Create(new
-                {
-                    name = fileName,
-                    size = png.Length,
-                    content_type = "image/png",
-                }),
-            };
-            policyRequest.Headers.Authorization = new AuthenticationHeaderValue(
-                "Bearer", token);
-            using HttpResponseMessage policyResponse = await SendAsync(policyRequest, cancellationToken);
-            if (!policyResponse.IsSuccessStatusCode)
-            {
-                _log.LogWarning("GitHub upload policy failed {Status}", policyResponse.StatusCode);
-                if ((int)policyResponse.StatusCode is >= 300 and < 400)
-                    return new(false, Error: "unsafe-destination");
-                return new GitHubTokenUploadResult(false, Error: $"policy-{(int)policyResponse.StatusCode}");
+                _log.LogWarning("GitHub upload failed {Status}", uploaded.StatusCode);
+                return Refused("upload", uploaded);
             }
 
-            using System.Text.Json.JsonDocument policy = System.Text.Json.JsonDocument.Parse(
-                await policyResponse.Content.ReadAsStringAsync(cancellationToken));
-            string uploadUrl = policy.RootElement.GetProperty("upload_url").GetString() ?? string.Empty;
-            string assetId = policy.RootElement.GetProperty("asset_id").GetString() ?? string.Empty;
-            if (!Uri.TryCreate(uploadUrl, UriKind.Absolute, out var destination) || !AcceptsUploadTarget(target, destination))
-                return new(false, Error: "unsafe-destination");
-            if (!Guid.TryParseExact(assetId, "D", out var asset))
-            {
-                return new GitHubTokenUploadResult(false, Error: "policy-missing-fields");
-            }
+            using JsonDocument asset = JsonDocument.Parse(await uploaded.Content.ReadAsStringAsync(cancellationToken));
+            if (!GitHubIssueImageUrl.TryExtractAttachmentUrl(
+                    asset.RootElement.GetProperty("url").GetString(), target.Host, out string url))
+                return new GitHubTokenUploadResult(false, Error: UnsafeDestination);
 
-            // 2) Upload the bytes to the signed URL. No Authorization header here: the
-            //    URL is pre-signed, and client default headers are not merged (the token
-            //    was set on the policy request only).
-            using var uploadRequest = new HttpRequestMessage(HttpMethod.Post, destination)
-            {
-                Content = new ByteArrayContent(png),
-            };
-            uploadRequest.Content.Headers.Add("Content-Type", "image/png");
-            using HttpResponseMessage uploadResponse = await SendAsync(uploadRequest, cancellationToken);
-            if (!uploadResponse.IsSuccessStatusCode)
-            {
-                _log.LogWarning("GitHub upload failed {Status}", uploadResponse.StatusCode);
-                if ((int)uploadResponse.StatusCode is >= 300 and < 400)
-                    return new(false, Error: "unsafe-destination");
-                return new GitHubTokenUploadResult(false, Error: $"upload-{(int)uploadResponse.StatusCode}");
-            }
-
-            string url = $"{target.AssetUrlBase}{asset:D}";
             _log.LogInformation("Uploaded GitHub attachment");
             return new GitHubTokenUploadResult(true, Url: url);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Signed URLs and response bodies can contain credentials.
+            // Response bodies can name private repositories.
             _log.LogWarning("Token upload failed ({Type})", ex.GetType().Name);
             return new GitHubTokenUploadResult(false, Error: "upload-failed");
         }
     }
+
+    private static GitHubTokenUploadResult Refused(string step, HttpResponseMessage response) =>
+        new(false, Error: (int)response.StatusCode switch
+        {
+            >= 300 and < 400 => UnsafeDestination,
+            // GitHub answers "not found" for a repository the token may not see or write to.
+            404 => NoWriteAccess,
+            413 => TooLarge,
+            var status => $"{step}-{status}",
+        });
 }
