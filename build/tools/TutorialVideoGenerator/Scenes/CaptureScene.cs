@@ -609,7 +609,7 @@ internal sealed class CaptureScene : TutorialScene
             _editor = new AnnotationEditorWindow(new FrozenFrame(image, pixels, null, 0), pixels, image,
                 sourceWindowTitle: L("릴리스 메모 - 메모장", "Release notes - Notepad"));
             _editorHost = new OffscreenWindow(_editor, 940, 448);
-            _editor.Editor.ShowCaptureReceipt(copiedToClipboard: true);
+            _editor.Editor.ShowCaptureReceipt(CaptureCopyResult.Copied);
             Stage.Pump(40);
         }
 
