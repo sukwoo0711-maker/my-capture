@@ -1,4 +1,4 @@
-using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using MyCapture.Core.Storage;
 
@@ -79,17 +79,24 @@ public sealed partial class CaptureQueue
         foreach (CaptureRecord record in loose) AssignToFolder(record, folder);
     }
 
-    /// <summary>Copies the index before the next save forgets the captures this start did not find.</summary>
+    /// <summary>
+    /// Copies the index before the next save forgets the captures this start did not find. The copy has no
+    /// recognised text: it is outside what <see cref="DeleteStoredTextAsync"/> clears, and a capture that
+    /// returns brings its text in its own metadata.
+    /// </summary>
     private void KeepIndexOfMissingCaptures(string text, int missing)
     {
+        if (!TryParseIndex(text, out CaptureIndexFile? copy)) return;
+        foreach (CaptureRecord record in copy!.Records)
+            (record.OcrText, record.OcrLanguage, record.OcrQuality, record.OcrContentRevision) = default(OcrState);
         _log.LogWarning("Dropped {Count} capture(s) whose files are missing; the index that listed them is kept for {Days} days",
             missing, (int)DroppedIndexLifetime.TotalDays);
-        try { AtomicFile.WriteExportBytes(DroppedIndexFile, Encoding.UTF8.GetBytes(text)); }
+        try { AtomicFile.WriteExportBytes(DroppedIndexFile, JsonSerializer.SerializeToUtf8Bytes(copy, SerializerOptions)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         { _log.LogWarning(ex, "Could not keep the index of the missing captures"); }
     }
 
-    // The copy also holds the text of captures the user deletes later, so it does not stay for good.
+    // The copy still names captures the user deletes later, so it does not stay for good.
     private void RemoveExpiredIndexCopy()
     {
         try

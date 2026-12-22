@@ -179,6 +179,30 @@ public sealed class LibraryFolderChangeTests
     }
 
     [Fact]
+    public void TheIndexThatListedMissingCaptures_IsKeptWithoutRecognisedText()
+    {
+        using var workspace = new TempWorkspace();
+        CaptureQueue queue = Start(workspace.Paths);
+        CaptureRecord lost = Capture(queue, 2), kept = Capture(queue, 1);
+        lost.Title = "회의 표";
+        lost.OcrText = kept.OcrText = "금액 12,000원";
+        lost.OcrContentRevision = kept.OcrContentRevision = 0;
+        queue.Save();
+        Assert.Contains("12,000", File.ReadAllText(workspace.Paths.IndexFile), StringComparison.Ordinal);
+        TestRecycleBin.DeleteDirectory(queue.GetDirectory(lost), recursive: true);
+
+        CaptureQueue reloaded = Start(workspace.Paths);
+
+        Assert.Equal("금액 12,000원", Assert.Single(reloaded.Records).OcrText);
+        string text = File.ReadAllText(DroppedIndex(workspace.Paths));
+        Assert.DoesNotContain("12,000", text, StringComparison.Ordinal);
+        List<CaptureRecord> copy = JsonSerializer.Deserialize<EarlierIndex>(text, JsonDefaults.Compact)!.Records;
+        Assert.Equal([kept.Id, lost.Id], copy.Select(record => record.Id));
+        Assert.Equal("회의 표", copy[1].Title);
+        Assert.All(copy, record => Assert.Null(record.OcrContentRevision));
+    }
+
+    [Fact]
     public void AMetadataFileThatIsInUse_IsTriedAgainOnTheNextStart()
     {
         using var workspace = new TempWorkspace();
