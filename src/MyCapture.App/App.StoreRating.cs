@@ -4,7 +4,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using MyCapture.App.Capture;
 using MyCapture.App.Editing;
-using MyCapture.App.Settings;
 using MyCapture.App.Store;
 using MyCapture.Core.Platform;
 using MyCapture.Core.Settings;
@@ -155,7 +154,7 @@ public partial class App
     }
 
     /// <summary>Anything on screen that a Store dialog must not interrupt, the capture card and a capture still being saved included.</summary>
-    private bool IsStoreRatingDeferred() => _quickAccess is not null || _overlay?.IsActive == true || IsStoreRatingDeferredOnCard();
+    private bool IsStoreRatingDeferred() => IsBusy(HeldBackBy.StoreRating) || IsEditorOrHelpOnScreen();
 
     /// <summary>
     /// As <see cref="IsStoreRatingDeferred"/>, without what belongs to the card's own capture: the card, which may
@@ -163,14 +162,10 @@ public partial class App
     /// while the overlay coordinator is active). A selector or an editor still counts, as do a recording, a
     /// countdown, a scrolling capture and an update being installed.
     /// </summary>
-    private bool IsStoreRatingDeferredOnCard() =>
-        _storeInstallationPending || _preparingExit
-        || _overlay?.IsSelecting == true || _overlay?.CurrentEditor is not null
-        || _recorder?.IsActive == true || _overlay?.IsCountingDown == true
-        || _scrollCancellation is not null || _preparingAdvancedCapture
-        || _pasteToScreenInFlight || HotkeyRecorder.Active is not null
-        || Windows.OfType<Window>().Any(window => window.IsVisible
-            && window is AnnotationEditorWindow or MyCapture.App.Recording.VideoEditorWindow or ShortcutHelpWindow);
+    private bool IsStoreRatingDeferredOnCard() => IsBusy(HeldBackBy.CardStoreRating) || IsEditorOrHelpOnScreen();
+
+    private bool IsEditorOrHelpOnScreen() => Windows.OfType<Window>().Any(window => window.IsVisible
+        && window is AnnotationEditorWindow or MyCapture.App.Recording.VideoEditorWindow or ShortcutHelpWindow);
 
     /// <summary>
     /// A line for the startup shortcut-failure notice when a failed shortcut uses Print Screen

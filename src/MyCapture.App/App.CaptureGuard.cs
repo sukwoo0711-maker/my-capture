@@ -22,14 +22,15 @@ public partial class App
     /// <summary>What stands in the way of a capture command right now. Reads state only.</summary>
     private CaptureGuardState ReadCaptureGuardState()
     {
+        AppActivity now = ReadActivity(HeldBackBy.CaptureCommand);
         var state = new CaptureGuardState
         {
-            AppUpdating = _storeInstallationPending,
-            AppExiting = _preparingExit,
-            CaptureStarting = _preparingAdvancedCapture,
-            Countdown = _overlay?.IsCountingDown == true,
-            ScrollingCapture = _scrollCancellation is not null,
-            RecordingActive = _recorder?.HasRecordingSession == true,
+            AppUpdating = now.HasFlag(AppActivity.HeldForInstallation),
+            AppExiting = now.HasFlag(AppActivity.PreparingExit),
+            CaptureStarting = now.HasFlag(AppActivity.TakingFrame),
+            Countdown = now.HasFlag(AppActivity.Countdown),
+            ScrollingCapture = now.HasFlag(AppActivity.ScrollingCapture),
+            RecordingActive = now.HasFlag(AppActivity.RecordingSession),
             RecordingCanCaptureStill = _recorder?.CanCaptureStill == true,
         };
         return CaptureEditorRegistry.WithEditors(_overlay?.WithSession(state) ?? state);

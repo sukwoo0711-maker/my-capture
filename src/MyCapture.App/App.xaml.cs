@@ -48,6 +48,7 @@ public partial class App : Application
     private ResidentReadySignal? _residentReady;
     private ExitRequestSignal? _exitRequest;
     private LaunchStatusPresentation? _launchStatus;
+    private UnhandledErrorDialogs? _errorDialogs;
     private LaunchTimingLog? _launchTiming;
     private RegisteredWaitHandle? _activationWait;
     private ServiceProvider? _services;
@@ -1293,8 +1294,7 @@ public partial class App : Application
     {
         await _initialEditRecoveryTask;
         await _initialLibraryRecoveryTask;
-        if (_overlay?.IsSelecting == true || _overlay?.IsCountingDown == true || _scrollCancellation is not null
-            || _preparingAdvancedCapture || _pasteToScreenInFlight || _gitHubUploadInFlight) return false;
+        if (IsBusy(HeldBackBy.Exit)) return false;
         // Regions picked for one combined picture exist only in its window until they are saved.
         if (Windows.OfType<ImageCombineDialog>().FirstOrDefault(dialog => dialog.IsModeless) is { } combining)
         {
@@ -2902,8 +2902,8 @@ public partial class App : Application
 
         // A capture tool that dies mid-annotation loses the user's work. Failing soft
         // keeps the tray alive so the queue and any remaining windows survive.
-        _tray?.SetState(TrayIconState.Error);
-        ThemedDialog.ShowUnhandled(e.Exception);
+        if (_tray?.State != TrayIconState.Error) _tray?.SetState(TrayIconState.Error);
+        if (!HasLostRendering(e.Exception)) (_errorDialogs ??= new UnhandledErrorDialogs()).Report(e.Exception);
 
         e.Handled = true;
     }
@@ -3061,6 +3061,7 @@ public partial class App : Application
             _singleInstanceMutex.Dispose();
         }
 
+        if (_startAgainAfterExit) StartAgain();
         base.OnExit(e);
     }
 }

@@ -298,9 +298,7 @@ public partial class App
             new Action(RetryWelcomeResidentAnnouncement));
     }
 
-    private bool IsWelcomeCaptureInProgress => _preparingAdvancedCapture || _overlay?.IsSelecting == true
-        || _overlay?.IsCountingDown == true || _scrollCancellation is not null || !_capturePersistenceTask.IsCompleted
-        || _recorder?.IsActive == true;
+    private bool IsWelcomeCaptureInProgress => IsBusy(HeldBackBy.WelcomeNotice);
 
     /// <summary>Also retried after hotkey registration, even when the capture chord itself is unchanged.</summary>
     private void RetryWelcomeResidentAnnouncement()
