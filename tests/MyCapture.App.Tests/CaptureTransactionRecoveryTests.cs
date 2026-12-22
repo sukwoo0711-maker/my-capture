@@ -1103,7 +1103,9 @@ public sealed class CaptureTransactionRecoveryTests
         string directory = queue.GetDirectory(record);
         string marker = Path.Combine(directory, CaptureFileNames.OriginalPending);
         File.WriteAllText(marker, JsonSerializer.Serialize(record));
-        File.WriteAllBytes(Path.Combine(directory, CaptureFileNames.Rendered), [0x01, 0x02, 0x03]);
+        string damaged = Path.Combine(directory, CaptureFileNames.Rendered);
+        TestRecycleBin.DeleteFile(damaged); // Until now it was the same file as original.png.
+        File.WriteAllBytes(damaged, [0x01, 0x02, 0x03]);
         File.WriteAllText(Path.Combine(directory, CaptureFileNames.Layers), "broken layers");
         queue.Save();
 

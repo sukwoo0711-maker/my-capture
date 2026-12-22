@@ -35,7 +35,7 @@ internal static class DirectoryIdentity
         || new DriveInfo(directory).DriveType == DriveType.Network;
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct FileInformation
+    internal struct FileInformation
     {
         public uint FileAttributes;
         public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
@@ -50,10 +50,10 @@ internal static class DirectoryIdentity
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern SafeFileHandle CreateFileW(string fileName, uint desiredAccess, uint shareMode,
+    internal static extern SafeFileHandle CreateFileW(string fileName, uint desiredAccess, uint shareMode,
         nint securityAttributes, uint creationDisposition, uint flagsAndAttributes, nint templateFile);
 
     [DllImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
+    internal static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
 }

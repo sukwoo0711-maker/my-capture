@@ -244,8 +244,8 @@ public sealed class CapturePngTests(ITestOutputHelper output)
         fixture.Persistence.BeforeRecordMetadataCommit = _ =>
         {
             Assert.Equal(expected, fixture.Read(record, CaptureFileNames.Thumbnail));
-            string[] files = [CaptureFileNames.Original, CaptureFileNames.Rendered,
-                CaptureFileNames.Layers, CaptureFileNames.Thumbnail];
+            // rendered.png is original.png under a second name.
+            string[] files = [CaptureFileNames.Original, CaptureFileNames.Layers, CaptureFileNames.Thumbnail];
             Assert.Equal(files.Sum(name => new FileInfo(fixture.Queue.GetFilePath(record, name)).Length), record.TotalBytes);
         };
         fixture.Persistence.PersistPendingOriginalAsync(record, image, png: png).GetAwaiter().GetResult();

@@ -122,7 +122,9 @@ public sealed class AsyncCapturePublicationTests
         Assert.NotNull(reloaded.Find(existing.Id));
         CaptureRecord repaired = Assert.IsType<CaptureRecord>(reloaded.Find(record.Id));
         Assert.Equal(record.SourcePageUrl, repaired.SourcePageUrl);
-        string[] artifacts = [CaptureFileNames.Original, CaptureFileNames.Rendered, CaptureFileNames.Layers, CaptureFileNames.Thumbnail];
+        // rendered.png is original.png under a second name, before and after the recovery.
+        Assert.True(SharedFile.IsSame(original, reloaded.GetFilePath(repaired, CaptureFileNames.Rendered)));
+        string[] artifacts = [CaptureFileNames.Original, CaptureFileNames.Layers, CaptureFileNames.Thumbnail];
         Assert.Equal(artifacts.Sum(name => new FileInfo(reloaded.GetFilePath(repaired, name)).Length), repaired.TotalBytes);
         Assert.Equal(JsonSerializer.SerializeToUtf8Bytes(repaired, JsonDefaults.Readable), File.ReadAllBytes(meta));
     });
