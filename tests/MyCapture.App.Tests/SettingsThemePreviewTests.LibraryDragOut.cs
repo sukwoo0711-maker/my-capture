@@ -101,6 +101,55 @@ public sealed partial class SettingsThemePreviewTests
             }
         });
 
+    [Fact]
+    public Task LibraryDrags_FilesReadInPassing_GoWhenNothingIsDropped() =>
+        VerifyDraggedFiles(nameof(LibraryDrags_FilesReadInPassing_GoWhenNothingIsDropped), DragDropEffects.None, kept: false);
+
+    [Fact]
+    public Task LibraryDrags_FilesOfADrop_StayForTheTargetToRead() =>
+        VerifyDraggedFiles(nameof(LibraryDrags_FilesOfADrop_StayForTheTargetToRead), DragDropEffects.Copy, kept: true);
+
+    // The target reads the files as soon as the pointer enters it, as browsers do; only the result tells
+    // whether they were dropped there.
+    private static Task VerifyDraggedFiles(string name, DragDropEffects taken, bool kept) => RunIsolated(name, () =>
+    {
+        var application = CreateLibraryMotionApplication();
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        ThemeService.Apply(AppTheme.GlassLight);
+        EvidenceLibrary library = CreateEvidenceLibrary(2, "mc-library-drag-result-");
+        GalleryWindow window = library.Window;
+        try
+        {
+            // One capture has a title and one has none; they are staged differently.
+            Assert.Equal([true, false], library.Records.Select(record => record.Title.Length > 0));
+            foreach (CaptureRecord record in library.Records)
+                File.Copy(library.Queue.GetFilePath(record, CaptureFileNames.Original),
+                    library.Queue.GetFilePath(record, CaptureFileNames.Rendered));
+            window.Show();
+            SettleLibrary(window);
+            window.DragPointerForTest = () => new Point(-50, 40);
+            foreach (CaptureRecord record in library.Records)
+            {
+                string file = string.Empty;
+                window.DragLoopForTest = data =>
+                {
+                    file = Assert.Single(Assert.IsType<string[]>(data.GetData(DataFormats.FileDrop)));
+                    Assert.True(File.Exists(file));
+                    return taken;
+                };
+                library.ViewModel.Select(record.Id);
+                window.DragSelectedCaptures();
+                PumpLibraryUntil(window, () => library.Queue.Remove(record.Id), "the dragged capture is released");
+                Assert.Equal(kept, File.Exists(file));
+            }
+        }
+        finally
+        {
+            window.CloseForExit();
+            application.Shutdown();
+        }
+    });
+
     // The system creates these for every step of a drag, so they have no public constructor.
     private static void RaiseDragPointerMove(GalleryWindow window)
     {

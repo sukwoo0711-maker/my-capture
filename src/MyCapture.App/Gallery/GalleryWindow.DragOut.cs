@@ -74,8 +74,10 @@ internal sealed partial class GalleryWindow
             DataObject data = GalleryDragExportService.DeferFiles(offered, drag);
             DragDropEffects taken = DragLoopForTest is { } loop
                 ? loop(data) : DragDrop.DoDragDrop(this, data, DragDropEffects.Copy);
-            // Some targets take the drop first and ask for the files afterwards.
+            // The result decides: some targets take the drop first and ask for the files afterwards, others
+            // read them without a drop.
             if (taken != DragDropEffects.None && !_droppedInLibrary) drag.MarkPublished();
+            else drag.MarkUnused();
         }
         finally
         {

@@ -108,6 +108,27 @@ public sealed class GalleryDragDeliveryTests
         Assert.True(queue.Remove(second.Id));
     });
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Decision")]
+    public void FilesReadInPassing_GoWhenNothingIsDropped(string? title) => WithLibrary((queue, staging) =>
+    {
+        CaptureRecord record = Add(queue, title);
+        var service = new GalleryDragExportService(queue, staging);
+        GalleryDragExportService.PreparedDrag drag = service.BeginBatch([record]);
+        DataObject data = Offer(drag);
+        Assert.True(File.Exists(Assert.Single(ReadDropFiles(data)))); // A browser asks as soon as the pointer enters it.
+
+        drag.MarkUnused(); // Then the user presses Esc.
+        drag.CloseAsync().GetAwaiter().GetResult();
+
+        Assert.Empty(Directory.EnumerateFileSystemEntries(staging));
+        Assert.ThrowsAny<Exception>(() => ReadDropFiles(data)); // A late request gets nothing, not the path of a removed file.
+        Assert.Empty(Directory.EnumerateFileSystemEntries(staging));
+        Assert.Null(drag.Failure);
+        Assert.True(queue.Remove(record.Id));
+    });
+
     [Fact]
     public void ATargetThatTakesTheDropFirst_GetsTheFilesAfterwards() => WithLibrary((queue, staging) =>
     {
