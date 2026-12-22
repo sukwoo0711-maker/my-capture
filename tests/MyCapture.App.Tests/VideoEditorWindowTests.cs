@@ -315,30 +315,26 @@ public sealed class VideoEditorWindowTests : KoreanCaptionTest
             Button export = Descendants(layout).OfType<Button>().Single(button =>
                 System.Windows.Automation.AutomationProperties.GetName(button) == "내보내기 · MP4 / GIF");
             Assert.True(export.IsVisible && export.IsEnabled);
-            Exception? exportFailure = null;
-            editor.Dispatcher.BeginInvoke(new Action(() =>
-            {
-                VideoExportDialog? dialog = editor.OwnedWindows.OfType<VideoExportDialog>().SingleOrDefault();
-                try
-                {
-                    Assert.NotNull(dialog);
-                    System.Windows.Controls.Primitives.ToggleButton gif = Descendants(dialog)
-                        .OfType<System.Windows.Controls.Primitives.ToggleButton>()
-                        .Single(toggle => System.Windows.Automation.AutomationProperties.GetName(toggle) == "GIF");
-                    Assert.True(gif.IsChecked == true && dialog.IsGif, "GIF shortcut must preselect the GIF format");
-                    Button export = Descendants(dialog).OfType<Button>().Single(button =>
-                        System.Windows.Automation.AutomationProperties.GetName(button) == "내보내기");
-                    Assert.True(export.IsEnabled && !dialog.IsExporting && !dialog.IsProgressVisible,
-                        "GIF shortcut must open the form ready to export without starting an encode");
-                    typeof(VideoEditorWindow).GetMethod("ExportGif", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(editor, null);
-                    Assert.Single(editor.OwnedWindows.OfType<VideoExportDialog>());
-                }
-                catch (Exception error) { exportFailure = error; }
-                finally { dialog?.Close(); }
-            }));
             typeof(VideoEditorWindow).GetMethod("ExportGif", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(editor, null);
-            Assert.Null(exportFailure);
+            VideoExportDialog dialog = Assert.Single(editor.OwnedWindows.OfType<VideoExportDialog>());
+            // The dialog does not hold the call that opened it, so its first layout runs here.
+            PumpFor(TimeSpan.FromMilliseconds(25));
+            System.Windows.Controls.Primitives.ToggleButton gif = Descendants(dialog)
+                .OfType<System.Windows.Controls.Primitives.ToggleButton>()
+                .Single(toggle => System.Windows.Automation.AutomationProperties.GetName(toggle) == "GIF");
+            Assert.True(gif.IsChecked == true && dialog.IsGif, "GIF shortcut must preselect the GIF format");
+            Button exportGif = Descendants(dialog).OfType<Button>().Single(button =>
+                System.Windows.Automation.AutomationProperties.GetName(button) == "내보내기");
+            Assert.True(exportGif.IsEnabled && !dialog.IsExporting && !dialog.IsProgressVisible,
+                "GIF shortcut must open the form ready to export without starting an encode");
+            typeof(VideoEditorWindow).GetMethod("ExportGif", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(editor, null);
+            Assert.Single(editor.OwnedWindows.OfType<VideoExportDialog>());
+            bool editorClosed = false;
+            editor.Closed += (_, _) => editorClosed = true;
             editor.Close();
+            DateTime closeDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            while (!editorClosed && DateTime.UtcNow < closeDeadline) PumpFor(TimeSpan.FromMilliseconds(25));
+            Assert.True(editorClosed, "the editor closes once its export dialog has");
         }
         finally
         {
