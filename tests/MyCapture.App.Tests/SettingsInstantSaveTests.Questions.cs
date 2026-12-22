@@ -29,6 +29,7 @@ public sealed partial class SettingsInstantSaveTests
                 {
                     ("library-removal", SettingsWindow.CreateLibraryRemovalQuestion(
                         SettingsUxText.LibraryRemovalQuestion(next, removal, fewerItems: true, shorterRetention: true)), apply, UiText.Get("Dialog.Cancel")),
+                    ("stored-text", SettingsWindow.CreateStoredTextQuestion(1234), delete, keep),
                 })
                 {
                     var content = (FrameworkElement)dialog.Content;

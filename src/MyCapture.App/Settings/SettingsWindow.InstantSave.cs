@@ -194,6 +194,7 @@ internal sealed partial class SettingsWindow
         if (AskBeforeRemoval(next.Queue, mayAsk) != RemovalAnswer.Save)
             return SavePending(includeText: false, revalidateCandidateErrors: false, mayAsk: false);
 
+        bool storedText = _currentSettings().Ocr.CacheResults;
         _saving = true;
         try
         {
@@ -236,9 +237,12 @@ internal sealed partial class SettingsWindow
                 });
             _ = ShowLibraryNoticeAsync(result.LibraryNotice);
             RefreshErrorSummary();
-            return !_draft.HasErrors;
         }
         finally { _saving = false; }
+        bool storesText = _currentSettings().Ocr.CacheResults;
+        if (storedText && !storesText) OnStoredTextTurnedOff();
+        else if (storesText) RefreshStoredText();
+        return !_draft.HasErrors;
     }
 
     /// <summary>The library index is written after the settings; only a failure replaces the line above.</summary>

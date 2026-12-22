@@ -1171,7 +1171,24 @@
                         <CheckBox Style="{StaticResource Settings.CheckBox}"
                         Content="{loc:Text Text_695F77F44D69}"
                         AutomationProperties.Name="{loc:Text Text_695F77F44D69}"
+                        AutomationProperties.HelpText="{loc:Text Settings_StoredTextHint}"
                         IsChecked="{Binding CacheResults}" />
+
+                        <TextBlock Style="{StaticResource Settings.Description}"
+                        Text="{loc:Text Settings_StoredTextHint}" />
+
+                        <settings:SettingsField x:Name="StoredTextField" Header="{loc:Text Settings_StoredText}" Visibility="Collapsed">
+                            <DockPanel LastChildFill="True">
+                                <Button x:Name="StoredTextDelete" DockPanel.Dock="Right" Style="{StaticResource Button.Secondary}"
+                                        Margin="12,0,0,0" MinWidth="120"
+                                        Content="{loc:Text Settings_StoredTextDelete}"
+                                        AutomationProperties.Name="{loc:Text Settings_StoredTextDelete}"
+                                        Click="OnDeleteStoredText" />
+                                <TextBlock x:Name="StoredTextStatus" VerticalAlignment="Center" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource Text.Primary}"
+                                           AutomationProperties.Name="{loc:Text Settings_StoredText}" />
+                            </DockPanel>
+                        </settings:SettingsField>
 
                         <TextBlock Style="{StaticResource Settings.GroupHeading}" Text="{loc:Text SettingsUx_TranslationHeading}" />
 

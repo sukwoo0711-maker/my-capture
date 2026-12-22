@@ -53,6 +53,8 @@ internal sealed partial class SettingsWindow : Window
         MonitorWindowPlacement.KeepOnPointerMonitor(this, marginDip: 0);
         InitializeAbout();
         InitializeTranslationModel();
+        ConfirmDeleteStoredText = AskToDeleteStoredText;
+        InitializeStoredText();
         InitializeUpdates();
         InitializeStoreRating();
         InitializePrintScreenGuide();

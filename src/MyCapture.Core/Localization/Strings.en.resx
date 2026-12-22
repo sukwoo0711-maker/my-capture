@@ -1202,6 +1202,15 @@ This cannot be undone.</value>
     <value>Save recognized text with captures</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
+  <data name="Settings_StoredTextHint" xml:space="preserve"><value>When this is off, the text in captures isn't saved, so the library can't find them by their text.</value></data>
+  <data name="Settings_StoredText" xml:space="preserve"><value>Saved text</value></data>
+  <data name="Settings_StoredTextCount" xml:space="preserve"><value>{0:N0} {0:plural:capture|captures}</value></data>
+  <data name="Settings_StoredTextDelete" xml:space="preserve"><value>Delete text</value></data>
+  <data name="Settings_StoredTextDeleteConfirm" xml:space="preserve"><value>Delete the text saved with {0:N0} {0:plural:capture|captures}? The library will no longer find {0:plural:it|them} by text.</value></data>
+  <data name="Settings_StoredTextKeep" xml:space="preserve"><value>Keep</value></data>
+  <data name="Settings_StoredTextDeleting" xml:space="preserve"><value>Deleting</value></data>
+  <data name="Settings_StoredTextDeleted" xml:space="preserve"><value>Saved text deleted</value></data>
+  <data name="Settings_StoredTextDeleteFailed" xml:space="preserve"><value>Couldn't delete the text of some captures.</value></data>
   <data name="Text_69D1C5307298" xml:space="preserve">
     <value>Zoom out</value>
     <comment>src\MyCapture.App\Recording\VideoEditorWindow.cs</comment>

@@ -1202,6 +1202,15 @@
     <value>인식 결과를 캡처에 저장</value>
     <comment>src\MyCapture.App\Settings\SettingsWindow.xaml</comment>
   </data>
+  <data name="Settings_StoredTextHint" xml:space="preserve"><value>끄면 캡처의 글자를 저장하지 않으므로 라이브러리에서 글자로 찾을 수 없습니다.</value></data>
+  <data name="Settings_StoredText" xml:space="preserve"><value>저장된 글자</value></data>
+  <data name="Settings_StoredTextCount" xml:space="preserve"><value>캡처 {0:N0}개</value></data>
+  <data name="Settings_StoredTextDelete" xml:space="preserve"><value>글자 삭제</value></data>
+  <data name="Settings_StoredTextDeleteConfirm" xml:space="preserve"><value>캡처 {0:N0}개에 저장된 글자를 삭제하시겠습니까? 삭제하면 이 캡처를 글자로 찾을 수 없습니다.</value></data>
+  <data name="Settings_StoredTextKeep" xml:space="preserve"><value>유지</value></data>
+  <data name="Settings_StoredTextDeleting" xml:space="preserve"><value>삭제하는 중</value></data>
+  <data name="Settings_StoredTextDeleted" xml:space="preserve"><value>저장된 글자 삭제됨</value></data>
+  <data name="Settings_StoredTextDeleteFailed" xml:space="preserve"><value>일부 캡처의 글자를 삭제하지 못했습니다.</value></data>
   <data name="Text_69D1C5307298" xml:space="preserve">
     <value>축소</value>
     <comment>src\MyCapture.App\Recording\VideoEditorWindow.cs</comment>

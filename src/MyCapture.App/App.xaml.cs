@@ -1959,6 +1959,8 @@ public partial class App : Application
         {
             return;
         }
+        // Text is not kept with captures: turning that on again asks for a new pass.
+        if (!_automaticIndexer.StoresText) return;
         _indexingRunning = true;
         CancelIdleMemoryReclamation();
         try
@@ -2229,6 +2231,8 @@ public partial class App : Application
         TextTranslationService translation = _services.GetRequiredService<TextTranslationService>();
         window.DeleteTranslationModel = translation.DeleteModelAsync;
         window.TranslationModelBytes = () => _services.GetRequiredService<TranslationModelStore>().InstalledBytes;
+
+        ConfigureStoredText(window);
 
         // Keep the tray state in sync after an apply (a hotkey collision flips it to Error).
         window.Applied += (_, _) => RestoreTrayAfterCapture();
