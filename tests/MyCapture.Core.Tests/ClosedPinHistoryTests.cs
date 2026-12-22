@@ -41,6 +41,82 @@ public sealed class ClosedPinHistoryTests
         Assert.Equal(0, history.Count);
     }
 
+    [Fact]
+    public void WhatOneCommandClosed_CountsAsOneClosingAndIsHandedOutAtOnce()
+    {
+        var history = NewHistory(limit: 2);
+        history.Push(new Entry("oldest"), 10);
+        history.Push(new Entry("before"), 10);
+        PushTogether(history, 10, "bottom", "middle", "upper", "top");
+
+        // Two closings are kept, however many entries the newer one left.
+        Assert.Equal(5, history.Count);
+        IReadOnlyList<Entry> newest = history.PeekNewest();
+        Assert.Equal(["bottom", "middle", "upper", "top"], newest.Select(entry => entry.Name));
+        Assert.Equal(5, history.Count);
+
+        Assert.All(newest, entry => Assert.True(history.Remove(entry)));
+        Assert.Equal(["before"], history.PeekNewest().Select(entry => entry.Name));
+        Assert.Equal(10, history.RetainedBytes);
+    }
+
+    [Fact]
+    public void TwoCommandsInARowStayTwoClosings_AndTheOlderOneLeavesWhole()
+    {
+        int limit = 2;
+        var history = new ClosedPinHistory<Entry>(() => limit);
+        PushTogether(history, 10, "a", "b", "c");
+        PushTogether(history, 10, "d", "e");
+        Assert.Equal(["d", "e"], history.PeekNewest().Select(entry => entry.Name));
+        Assert.Equal(5, history.Count);
+
+        history.Push(new Entry("f"), 10);
+        Assert.Equal(3, history.Count);
+        Assert.Equal(["f", "e", "d"], PopAll(history));
+
+        PushTogether(history, 10, "g", "h");
+        limit = 0;
+        Assert.Empty(history.PeekNewest());
+        Assert.Equal(0, history.RetainedBytes);
+        Assert.False(history.Push(new Entry("i"), 10, new ClosedTogether(1)));
+    }
+
+    [Fact]
+    public void PixelsStillToBeCompressedDoNotPushOutWhatClosedWithThem()
+    {
+        var history = NewHistory(maxBytes: 100);
+        Entry[] entries = PushTogether(history, 90, "a", "b", "c", "d");
+        Assert.Equal(4, history.Count);
+        Assert.InRange(history.RetainedBytes, 0, 100);
+
+        Assert.All(entries, entry => Assert.True(history.UpdateRetainedBytes(entry, 5)));
+        Assert.Equal(20, history.RetainedBytes);
+        Assert.Equal(entries, history.PeekNewest());
+
+        // Closed one by one, the same pixels keep only the last one.
+        foreach (Entry entry in entries) history.Remove(entry);
+        Assert.All(entries, entry => Assert.True(history.Push(entry, 90)));
+        Assert.Equal([entries[^1]], history.PeekNewest());
+    }
+
+    [Fact]
+    public void TheByteBudgetHoldsForWhatClosedTogetherOnceTheSizesAreKnown()
+    {
+        var history = NewHistory(maxBytes: 100);
+        Entry[] entries = PushTogether(history, 90, "a", "b", "c", "d");
+        foreach (Entry entry in entries.Reverse()) history.UpdateRetainedBytes(entry, 40);
+        Assert.InRange(history.RetainedBytes, 1, 100);
+        Assert.Equal(["c", "d"], history.PeekNewest().Select(entry => entry.Name));
+    }
+
+    private static Entry[] PushTogether(ClosedPinHistory<Entry> history, long bytes, params string[] names)
+    {
+        var together = new ClosedTogether(names.Length);
+        Entry[] entries = names.Select(name => new Entry(name)).ToArray();
+        Assert.All(entries, entry => Assert.True(history.Push(entry, bytes, together)));
+        return entries;
+    }
+
     private sealed record Entry(string Name);
 
     private static ClosedPinHistory<Entry> NewHistory(int limit = 20, long maxBytes = ClosedPinMemory.DefaultMaxRetainedBytes) =>

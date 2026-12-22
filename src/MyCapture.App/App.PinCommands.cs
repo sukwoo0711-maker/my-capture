@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Input;
 using MyCapture.App.Capture;
 using MyCapture.App.Editing;
+using MyCapture.Core.Settings;
 using MyCapture.Platform.Shell;
 
 namespace MyCapture.App;
@@ -31,6 +32,21 @@ public partial class App
         () => _overlay?.IsSelecting == true || _recorder?.IsSelecting == true
             || Windows.OfType<CaptureOverlayWindow>().Any(window => window.IsVisible),
         () => _overlay?.ConfirmSelectionAsPin(), ForegroundPreviewPin, HandlePasteToScreen);
+
+    // "Close all" sits right under "Close", so its answer says how to take it back.
+    private void NotifyAllPinsClosed(int count)
+    {
+        // A key another program holds, or one that is off for now, would not bring the pins back.
+        Hotkey? key = _hotkeys?.RegisteredCommands.Contains(GlobalHotkeyCommand.RestoreClosedPin) == true
+            ? _hotkeys.GetAssigned(GlobalHotkeyCommand.RestoreClosedPin) : null;
+        (string title, string message) = AllPinsClosedNotice(count, key, _settings?.Pin.ClosedWindowRestoreLimit > 0);
+        _shellPresenter?.ShowNotification(title, message, TrayBalloonKind.Information, answersCommand: true);
+    }
+
+    internal static (string Title, string Message) AllPinsClosedNotice(int count, Hotkey? key, bool remembered) =>
+        (UiText.Format("PinRestore_AllClosedTitle", count), remembered
+            ? UiText.Format("PinRestore_AllClosedMessage", key is { IsAssigned: true } ? key.ToString() : UiText.Get("PinRestore_FromTray"))
+            : UiText.Get("PinRestore_DisabledMessage"));
 
     private void NotifyPinFailed()
     {

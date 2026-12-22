@@ -3788,7 +3788,7 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="RecordingStatus_Saved" xml:space="preserve"><value>Saved</value></data>
   <data name="RecordingPause_State" xml:space="preserve"><value>Paused</value></data>
   <data name="PinRestore_Command" xml:space="preserve"><value>Reopen closed pin</value></data>
-  <data name="PinRestore_CommandHelp" xml:space="preserve"><value>Reopens the most recently closed pin at its last position, zoom, and opacity.</value></data>
+  <data name="PinRestore_CommandHelp" xml:space="preserve"><value>Reopens the most recently closed pin at its last position, zoom, and opacity. Pins closed with ‘Close all’ reopen together.</value></data>
   <data name="PinRestore_HotkeyName" xml:space="preserve"><value>Reopen closed pin shortcut</value></data>
   <data name="PinRestore_LimitLabel" xml:space="preserve"><value>Closed pin history</value></data>
   <data name="PinRestore_LimitDescription" xml:space="preserve"><value>Number of closed pins remembered so they can be reopened. 0–100 (0 turns it off). Cleared when the app exits; never saved to disk.</value></data>
@@ -3796,6 +3796,9 @@ Delete {1} {1:plural:subfolder|subfolders}, {2} {2:plural:image|images}, and {3}
   <data name="PinRestore_NothingMessage" xml:space="preserve"><value>There is no closed pin to reopen.</value></data>
   <data name="PinRestore_DisabledMessage" xml:space="preserve"><value>Closed pin history is off. Set the history count to 1 or more under Pins in Settings.</value></data>
   <data name="PinRestore_FailedTitle" xml:space="preserve"><value>Could not reopen the closed pin</value></data>
+  <data name="PinRestore_AllClosedTitle" xml:space="preserve"><value>{0} {0:plural:pin|pins} closed</value></data>
+  <data name="PinRestore_AllClosedMessage" xml:space="preserve"><value>Reopen: {0}</value></data>
+  <data name="PinRestore_FromTray" xml:space="preserve"><value>Tray menu &gt; Reopen closed pin</value></data>
   <data name="StoreRating_Button" xml:space="preserve"><value>Rate in Microsoft Store</value></data>
   <data name="StoreRating_ButtonHelp" xml:space="preserve"><value>Opens the MyCapture review page in the Microsoft Store app.</value></data>
   <data name="StoreRating_OpenFailed" xml:space="preserve"><value>Could not open Microsoft Store. Check that the Microsoft Store app is installed.</value></data>
