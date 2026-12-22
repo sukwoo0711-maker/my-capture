@@ -3311,7 +3311,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Library.Organize.Failed" xml:space="preserve"><value>저장하지 못했습니다. 디스크 공간과 폴더 권한을 확인하고 다시 시도하십시오. 입력 내용은 유지됩니다.</value></data>
   <data name="Library.Action.Cancel" xml:space="preserve"><value>취소</value></data>
   <data name="Library.Action.Save" xml:space="preserve"><value>저장</value></data>
-  <data name="Library.Archive.Title" xml:space="preserve"><value>선택한 캡처를 새 ZIP으로 내보내기</value></data>
+  <data name="Library.Archive.Title" xml:space="preserve"><value>선택한 캡처를 ZIP으로 내보내기</value></data>
   <data name="Library.Archive.Action" xml:space="preserve"><value>ZIP 내보내기</value></data>
   <data name="Library.Archive.Hint" xml:space="preserve"><value>편집한 PNG·현재 MP4와 폴더 구조를 포함하며, 파일명에는 캡처 제목이 사용됩니다. PNG의 출처 주소는 '출처 주소 포함' 선택 시 포함됩니다. 별도 원본 이미지·인식 텍스트·태그·설정 파일은 제외합니다. 이미지에 보이는 내용은 유지됩니다.</value></data>
   <data name="Library.Archive.Preparing" xml:space="preserve"><value>선택한 캡처의 안전한 복사본을 준비하고 있습니다…</value></data>

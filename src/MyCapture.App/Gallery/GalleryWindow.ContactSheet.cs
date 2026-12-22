@@ -41,7 +41,8 @@ internal sealed partial class GalleryWindow
                 _queue.GetFilePath(record, CaptureFileNames.Thumbnail))).ToArray();
             var dialog = new GalleryContactSheetDialog(items, selected.Length - images.Length,
                 () => images.Select((record, index) => _queue.Find(record.Id) == record
-                    && record.ContentRevision == revisions[index]).All(current => current), _queue.Activities, _log) { Owner = this };
+                    && record.ContentRevision == revisions[index]).All(current => current), _queue.Activities, _log)
+                { Owner = this, SourceActions = SourceActions };
             dialog.ShowDialog();
             await dialog.PendingPreview;
         }

@@ -221,7 +221,7 @@ internal sealed class GalleryFolderExportService
 
     internal static Task ExportZipAsync(PreparedFolderExport prepared, string destination,
         IProgress<int>? progress = null, CancellationToken cancellationToken = default,
-        ImageExportOptions? options = null) => Task.Run(() =>
+        ImageExportOptions? options = null, bool replace = false) => Task.Run(() =>
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (Path.GetFullPath(destination).Length > GalleryExportPathBudget.MaximumPathLength)
@@ -247,7 +247,7 @@ internal sealed class GalleryFolderExportService
                 progress?.Report(++done);
             }
             cancellationToken.ThrowIfCancellationRequested();
-        }, cancellationToken);
+        }, cancellationToken, replace);
     }, cancellationToken);
 
     internal static Task<IReadOnlyList<string>> ExportDirectoryAsync(PreparedFolderExport prepared, string destination,

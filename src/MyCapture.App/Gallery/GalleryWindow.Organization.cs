@@ -32,50 +32,26 @@ internal sealed partial class GalleryWindow
     {
         if (_archiveCancellation is not null) return;
         CaptureRecord[] records = _viewModel.SelectedTiles.Select(tile => tile.Record).ToArray();
-        if (records.Length == 0) return;
+        if (records.Length == 0 || PlanExport(exporter => exporter.BuildCapturePlan(records, tree: true)) is not { } plan) return;
         var options = MyCapture.App.Editing.ImageExportOptionsPanel.ShowCopyOptions(this, _commitService.LastExportOptions);
         if (options is null) return;
+        if (ChooseArchive("Library.Archive.Title", $"MyCapture-{DateTime.Now:yyyyMMdd-HHmmss}.zip") is not { } archive) return;
+        await ExportAsync(plan, archive.Path, options, zip: true, archive.Replace);
+    }
+
+    /// <summary>
+    /// Asks where a ZIP goes. As in every other save, Windows asks before a file that is already there is chosen;
+    /// only that file may be replaced.
+    /// </summary>
+    private (string Path, bool Replace)? ChooseArchive(string titleKey, string fileName)
+    {
         var dialog = new SaveFileDialog
         {
-            Title = UiText.Get("Library.Archive.Title"), Filter = "ZIP (*.zip)|*.zip",
-            DefaultExt = ".zip", AddExtension = true, CheckPathExists = true, OverwritePrompt = false,
-            FileName = $"MyCapture-{DateTime.Now:yyyyMMdd-HHmmss}.zip"
+            Title = UiText.Get(titleKey), Filter = "ZIP (*.zip)|*.zip",
+            DefaultExt = ".zip", AddExtension = true, CheckPathExists = true, OverwritePrompt = true,
+            FileName = fileName,
         };
-        if (dialog.ShowDialog(this) != true) return;
-        using var cancellation = new CancellationTokenSource();
-        _archiveCancellation = cancellation;
-        using var activity = _queue.Activities.Start(LibraryActivityKind.ZipExport, cancellation.Cancel);
-        FitSelectionCommands();
-        ArchiveCancelButton.Visibility = Visibility.Collapsed;
-        ShowActionStatus(string.Empty);
-        try
-        {
-            var exporter = new GalleryFolderExportService(_queue);
-            using var prepared = await exporter.PrepareAsync(exporter.BuildCapturePlan(records, tree: true), cancellation.Token);
-            var progress = new Progress<int>(done =>
-            {
-                // Ignore dispatcher callbacks queued by a completed or cancelled export.
-                if (ReferenceEquals(_archiveCancellation, cancellation))
-                    activity.Report(done, records.Length);
-            });
-            await GalleryFolderExportService.ExportZipAsync(prepared, dialog.FileName, progress, cancellation.Token, options);
-            _commitService.RememberExportOptions(options);
-            KoreanWordWrap.Show(LibraryActionStatus, UiText.Format("Library.Archive.Done", records.Length));
-        }
-        catch (OperationCanceledException)
-        {
-            KoreanWordWrap.Show(LibraryActionStatus, UiText.Get("Library.Archive.Cancelled"));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
-        {
-            KoreanWordWrap.Show(LibraryActionStatus, UiText.Get("Library.Archive.Failed"));
-        }
-        finally
-        {
-            _archiveCancellation = null;
-            FitSelectionCommands();
-            ArchiveCancelButton.Visibility = Visibility.Collapsed;
-        }
+        return dialog.ShowDialog(this) == true ? (dialog.FileName, File.Exists(dialog.FileName)) : null;
     }
 
     private void OnCancelArchiveClick(object sender, RoutedEventArgs e) => _archiveCancellation?.Cancel();

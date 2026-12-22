@@ -8,7 +8,9 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
+using MyCapture.Core.Capture;
 using MyCapture.Core.Queue;
+using MyCapture.Core.Settings;
 
 namespace MyCapture.App.Gallery;
 
@@ -504,36 +506,49 @@ internal sealed partial class GalleryWindow
     private async Task ExportFolderScopeAsync(CaptureFolderScope scope, bool zip)
     {
         if (_archiveCancellation is not null) return;
-        var exporter = new GalleryFolderExportService(_queue);
-        GalleryFolderExportPlan plan;
-        try { plan = exporter.BuildPlan(scope); }
-        catch (InvalidOperationException ex)
-        {
-            _log.LogWarning(ex, "The selected folder export scope is no longer available");
-            _viewModel.Refresh();
-            KoreanWordWrap.Show(LibraryActionStatus, ExportFailureMessage(ex));
-            return;
-        }
-        if (plan.RootNames.Count == 0 || plan.Entries.Any(entry => !EnsureRecordReady(entry.Record.Id))) return;
+        if (PlanExport(exporter => exporter.BuildPlan(scope)) is not { } plan) return;
         var options = MyCapture.App.Editing.ImageExportOptionsPanel.ShowCopyOptions(this, _commitService.LastExportOptions);
         if (options is null) return;
-        string destination;
         if (zip)
         {
             string name = scope.FolderId is { } id ? _queue.FindFolder(id)!.Name
                 : scope.Date?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) ?? "MyCapture";
-            var dialog = new SaveFileDialog { Title = UiText.Get("Folder410.ZipExport"), Filter = "ZIP (*.zip)|*.zip",
-                DefaultExt = ".zip", AddExtension = true, CheckPathExists = true, OverwritePrompt = false,
-                FileName = CaptureFolderNaming.SafeStem(name) + ".zip" };
-            if (dialog.ShowDialog(this) != true) return;
-            destination = dialog.FileName;
+            if (ChooseArchive("Folder410.ZipExport", CaptureFolderNaming.SafeStem(name) + ".zip") is not { } archive) return;
+            await ExportAsync(plan, archive.Path, options, zip: true, archive.Replace);
         }
         else
         {
             var dialog = new OpenFolderDialog { Title = UiText.Get("Folder410.ExportDestination"), Multiselect = false };
             if (dialog.ShowDialog(this) != true) return;
-            destination = dialog.FolderName;
+            await ExportAsync(plan, dialog.FolderName, options, zip: false);
         }
+    }
+
+    /// <summary>What an export will hold; null when there is nothing to export yet or the captures are gone.</summary>
+    private GalleryFolderExportPlan? PlanExport(Func<GalleryFolderExportService, GalleryFolderExportPlan> build)
+    {
+        try
+        {
+            GalleryFolderExportPlan plan = build(new GalleryFolderExportService(_queue));
+            return plan.RootNames.Count == 0 || plan.Entries.Any(entry => !EnsureRecordReady(entry.Record.Id)) ? null : plan;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _log.LogWarning(ex, "The selected export scope is no longer available");
+            _viewModel.Refresh();
+            KoreanWordWrap.Show(LibraryActionStatus, ExportFailureMessage(ex));
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Writes the captures to a ZIP or a folder and reports the outcome in one way for both: the count and the
+    /// file name with a button that shows the place, or the reason it failed.
+    /// </summary>
+    internal async Task ExportAsync(GalleryFolderExportPlan plan, string destination, ImageExportOptions options, bool zip,
+        bool replace = false)
+    {
+        var exporter = new GalleryFolderExportService(_queue);
         using var cancellation = new CancellationTokenSource();
         _archiveCancellation = cancellation;
         using var activity = _queue.Activities.Start(zip ? LibraryActivityKind.ZipExport : LibraryActivityKind.FolderExport, cancellation.Cancel);
@@ -541,23 +556,24 @@ internal sealed partial class GalleryWindow
         ShowActionStatus(string.Empty);
         try
         {
-            if (zip) destination = UniqueArchivePath(destination);
             using var prepared = await exporter.PrepareAsync(plan, cancellation.Token);
             var progress = new Progress<int>(done =>
             {
+                // Ignore dispatcher callbacks queued by a completed or cancelled export.
                 if (ReferenceEquals(_archiveCancellation, cancellation))
                     activity.Report(done, plan.Entries.Count);
             });
-            if (zip) await GalleryFolderExportService.ExportZipAsync(prepared, destination, progress, cancellation.Token, options);
+            if (zip) await GalleryFolderExportService.ExportZipAsync(prepared, destination, progress, cancellation.Token, options, replace);
             else await GalleryFolderExportService.ExportDirectoryAsync(prepared, destination, progress, cancellation.Token, options);
             _commitService.RememberExportOptions(options);
-            KoreanWordWrap.Show(LibraryActionStatus, UiText.Format("Folder410.ExportDone", plan.Entries.Count)
-                + (zip ? " · " + Path.GetFileName(destination) : string.Empty));
+            ShowActionStatus(UiText.Format("Folder410.ExportDone", plan.Entries.Count)
+                + (zip ? " · " + Path.GetFileName(destination) : string.Empty),
+                UiText.Get("Dialog.OpenSaveLocation"), null, () => ShowSavedAsync(destination));
         }
         catch (OperationCanceledException) { KoreanWordWrap.Show(LibraryActionStatus, UiText.Get("Library.Archive.Cancelled")); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
-            _log.LogWarning(ex, "Could not export a virtual folder tree");
+            _log.LogWarning(ex, "Could not export captures");
             KoreanWordWrap.Show(LibraryActionStatus, ExportFailureMessage(ex));
         }
         finally
@@ -567,20 +583,9 @@ internal sealed partial class GalleryWindow
         }
     }
 
-    internal static string UniqueArchivePath(string requested)
-    {
-        string parent = Path.GetDirectoryName(Path.GetFullPath(requested))!;
-        string stem = Path.GetFileNameWithoutExtension(requested);
-        if (!string.Equals(Path.GetExtension(requested), ".zip", StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Choose a ZIP filename.");
-        string candidate = GalleryExportFiles.Child(parent, Path.GetFileName(requested));
-        for (int suffix = 2; File.Exists(candidate) || Directory.Exists(candidate); suffix++)
-        {
-            if (suffix > 10_000) throw new IOException("No available archive name.");
-            candidate = GalleryExportFiles.Child(parent, stem + "~" + suffix.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".zip");
-        }
-        return candidate;
-    }
+    /// <summary>A saved file is selected in its folder; a folder opens itself.</summary>
+    private async Task ShowSavedAsync(string path) => SetSourceActionStatus(
+        await SourceActions.OpenLocationAsync(CaptureProvenance.Create(documentPath: path), allowMissingParent: true));
 
     private static string ExportFailureMessage(Exception ex)
     {
