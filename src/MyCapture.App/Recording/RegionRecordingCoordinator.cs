@@ -699,9 +699,21 @@ internal sealed class RegionRecordingCoordinator
     {
         _log.LogInformation("Recording cancelled before or during capture");
         _openLatency = null;
-        _writeSession?.Dispose();
-        _writeSession = null;
+        AbandonWriteSession(sender as RecordingControlWindow);
         _completionInProgress = false;
+    }
+
+    /// <summary>
+    /// Removes the pending files of a recording that will not be made. The recorder may have opened
+    /// the video file ahead of the start; it lets go of it in the background.
+    /// </summary>
+    private void AbandonWriteSession(RecordingControlWindow? controls)
+    {
+        if (_writeSession is not { } session) return;
+        _writeSession = null;
+        Task released = controls?.PreparationReleased ?? Task.CompletedTask;
+        if (released.IsCompleted) session.Dispose();
+        else _ = released.ContinueWith(_ => session.Dispose(), TaskScheduler.Default);
     }
 
     private void OnControlsFailed(object? sender, RecordingFailedEventArgs e)
@@ -753,7 +765,7 @@ internal sealed class RegionRecordingCoordinator
             }
             else
             {
-                _writeSession.Dispose();
+                AbandonWriteSession(controls);
             }
 
             _writeSession = null;

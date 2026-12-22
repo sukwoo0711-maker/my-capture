@@ -76,6 +76,9 @@ internal sealed class RecordingControlWindow : Window
     // Loaded priority runs after layout/render; this covers the following DWM presentation.
     private static readonly TimeSpan ResumePresentationDelay = TimeSpan.FromMilliseconds(50);
 
+    // How long the region stays where it is before its recording is opened ahead of the start.
+    private static readonly TimeSpan PreparationQuiet = TimeSpan.FromMilliseconds(300);
+
     // Diagonal stripe period (DIPs) of the paused outline, a non-colour cue that remains
     // distinguishable in the high-contrast theme where accent and warning share one colour.
     private const double PausedStripePeriod = 12.0;
@@ -131,6 +134,8 @@ internal sealed class RecordingControlWindow : Window
     private bool _watermarkLocked;
 
     private RegionRecorder? _recorder;
+    private RegionRecorder? _preparedRecorder;
+    private DispatcherTimer? _preparationTimer;
     private DispatcherTimer? _elapsedTimer;
     private bool _readyAnnounced;
     private DispatcherTimer? _countdownTimer;
@@ -258,6 +263,12 @@ internal sealed class RecordingControlWindow : Window
     /// MP4 for startup recovery, which decodes it before it reaches the library.
     /// </summary>
     internal bool FinalizedOnClose { get; private set; }
+
+    /// <summary>
+    /// Completes once a recording that was opened ahead of the start, and is no longer wanted, has
+    /// let go of the output file.
+    /// </summary>
+    internal Task PreparationReleased { get; private set; } = Task.CompletedTask;
 
     /// <summary>External stop request (e.g. pressing Ctrl+Shift+X again).</summary>
     /// <remarks>Works the same while paused: the paused span is simply not part of the clip.</remarks>
@@ -794,6 +805,67 @@ internal sealed class RecordingControlWindow : Window
     {
         ApplyPhysicalLayout(positionHwnd: true);
         if (CanEditWatermark) RefreshWatermark();
+        SchedulePreparation(TimeSpan.Zero);
+    }
+
+    /// <summary>
+    /// Opens the capture session and the encoder on the recorder's own thread while the user looks at
+    /// the region. That takes about half a second, which the start then does not have to wait for.
+    /// </summary>
+    private void SchedulePreparation(TimeSpan quiet)
+    {
+        _preparationTimer?.Stop();
+        var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = quiet };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            PrepareRecording();
+        };
+        _preparationTimer = timer;
+        timer.Start();
+    }
+
+    private async void PrepareRecording()
+    {
+        // The one prepared before writes to the same file.
+        await PreparationReleased;
+        if (_windowClosed || _watermarkLocked || _previewRecording || _recorder is not null || _preparedRecorder is not null)
+        {
+            return;
+        }
+
+        RegionRecorder? recorder = null;
+        try
+        {
+            recorder = _recorderFactory();
+            recorder.Prepare(_screenRegion, _outputPathFactory(), _settings);
+            _preparedRecorder = recorder;
+        }
+        catch (Exception ex)
+        {
+            // The start tries again and reports what is wrong.
+            _log.LogWarning(ex, "Could not open the recording ahead of time");
+            recorder?.Dispose();
+        }
+    }
+
+    /// <summary>Closes what was opened ahead of the start, away from the UI thread.</summary>
+    private void ReleasePreparation()
+    {
+        _preparationTimer?.Stop();
+        if (_preparedRecorder is { } recorder)
+        {
+            _preparedRecorder = null;
+            PreparationReleased = Task.Run(recorder.Dispose);
+        }
+    }
+
+    private void OnRegionMoved()
+    {
+        ReleasePreparation();
+        SchedulePreparation(PreparationQuiet);
+        ShowReadyPrimary();
+        ApplyPhysicalLayout(positionHwnd: true);
     }
 
     private void OnDpiChanged(object? sender, DpiChangedEventArgs e)
@@ -954,8 +1026,7 @@ internal sealed class RecordingControlWindow : Window
                     _screenRegion.Height)
                 .ClampTo(MonitorEnumerator.GetVirtualDesktopBounds())
                 .ToPixelBounds();
-            ShowReadyPrimary();
-            ApplyPhysicalLayout(positionHwnd: true);
+            OnRegionMoved();
         }
         catch (InvalidOperationException ex)
         {
@@ -1061,6 +1132,13 @@ internal sealed class RecordingControlWindow : Window
             await Task.Delay(ResumePresentationDelay);
             if (_windowClosed) return;
         }
+        _preparationTimer?.Stop();
+        if (_preparedRecorder is null)
+        {
+            // The region was moved just now: what was opened for the old one still has the file.
+            await PreparationReleased;
+            if (_windowClosed) return;
+        }
         try
         {
             ApplyPhysicalLayout(positionHwnd: true);
@@ -1068,7 +1146,8 @@ internal sealed class RecordingControlWindow : Window
                 throw new InvalidOperationException(UiText.Get("Text_D1F0DAEAA780"));
             // Windows 10 shows tooltips unexcluded before recording; none may stay into the video.
             CaptureWindowExclusion.CloseUnexcludedToolTip(this);
-            _recorder = _recorderFactory();
+            _recorder = _preparedRecorder ?? _recorderFactory();
+            _preparedRecorder = null;
             string output = _outputPathFactory();
             _recorder.Start(_screenRegion, output, _settings);
         }
@@ -1105,7 +1184,8 @@ internal sealed class RecordingControlWindow : Window
 
         _elapsedTimer = new DispatcherTimer(DispatcherPriority.Normal)
         {
-            Interval = TimeSpan.FromMilliseconds(250),
+            // Until the first frame, which usually is there at once; then UpdateTimer slows it down.
+            Interval = TimeSpan.FromMilliseconds(30),
         };
         _elapsedTimer.Tick += (_, _) => UpdateTimer();
         _elapsedTimer.Start();
@@ -1121,6 +1201,7 @@ internal sealed class RecordingControlWindow : Window
         if (!_readyAnnounced && _recorder?.IsReady == true)
         {
             _readyAnnounced = true;
+            if (_elapsedTimer is not null) _elapsedTimer.Interval = TimeSpan.FromMilliseconds(250);
             if (!_paused)
             {
                 _statusText.Text = UiText.Get("Text_38B12BA58C48");
@@ -1508,6 +1589,7 @@ internal sealed class RecordingControlWindow : Window
 
         CloseWallClock();
         CloseWatermark();
+        ReleasePreparation();
         Cancelled?.Invoke(this, EventArgs.Empty);
         Close();
     }
@@ -1578,8 +1660,7 @@ internal sealed class RecordingControlWindow : Window
                 _screenRegion.Height)
             .ClampTo(virtualPixels)
             .ToPixelBounds();
-        ShowReadyPrimary();
-        ApplyPhysicalLayout(positionHwnd: true);
+        OnRegionMoved();
     }
 
     private void SetRegionClickThrough(bool enabled)
@@ -1721,6 +1802,7 @@ internal sealed class RecordingControlWindow : Window
         _dpiLayoutOperation?.Abort();
         _countdownTimer?.Stop();
         _elapsedTimer?.Stop();
+        ReleasePreparation();
         _savedHold?.Stop();
         _savedHold = null;
         // A direct close while Saved is leaving (app exit) ends the exit; its close is then moot.

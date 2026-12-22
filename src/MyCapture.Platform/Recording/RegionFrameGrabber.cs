@@ -36,7 +36,9 @@ namespace MyCapture.Platform.Recording;
 /// back to GDI for the rest of the recording without changing the frame contract. The WGC
 /// session (D3D device, capture item, frame pool) opens on a worker thread from
 /// <see cref="Open"/>, so its 70-300 ms setup overlaps encoder initialisation instead of
-/// delaying the first recorded frame. Still captures never come through here and stay on GDI.
+/// delaying the first recorded frame. Opened ahead of a recording, it delivers no frames, and
+/// Windows 10 draws no capture border, until the first <see cref="GrabInto"/>. Still captures never
+/// come through here and stay on GDI.
 /// </para>
 /// </remarks>
 public sealed class RegionFrameGrabber : IDisposable
@@ -131,7 +133,8 @@ public sealed class RegionFrameGrabber : IDisposable
     /// Fixes the capture region and frame size. Width/height are forced even and
     /// clamped to the region.
     /// </summary>
-    public void Open(RectD screenRegion)
+    /// <param name="startNow">False when the first frame may be long in coming: nothing is captured until then.</param>
+    public void Open(RectD screenRegion, bool startNow = true)
     {
         if (_syntheticFrame is not null)
         {
@@ -164,7 +167,7 @@ public sealed class RegionFrameGrabber : IDisposable
         {
             RectD region = _region;
             bool includeCursor = _includeCursor;
-            _wgcOpening = Task.Run(() => WgcRegionCaptureSession.Create(region, includeCursor));
+            _wgcOpening = Task.Run(() => WgcRegionCaptureSession.Create(region, includeCursor, start: startNow));
         }
     }
 
@@ -272,10 +275,19 @@ public sealed class RegionFrameGrabber : IDisposable
                     throw new TimeoutException("Windows.Graphics.Capture did not open in time.");
                 }
 
-                _wgc = opening.Result;
+                WgcRegionCaptureSession session = opening.Result;
+                if (!session.Start())
+                {
+                    // Opened ahead of time, and the display has changed since.
+                    session.Dispose();
+                    session = WgcRegionCaptureSession.Create(_region, _includeCursor);
+                }
+
+                _wgc = session;
                 ActiveBackend = RecordingCaptureBackend.WindowsGraphicsCapture;
             }
-            catch (Exception ex) when (ex is AggregateException or TimeoutException)
+            catch (Exception ex) when (ex is AggregateException or TimeoutException or COMException
+                or NotSupportedException or InvalidOperationException)
             {
                 Exception cause = ex is AggregateException aggregate ? aggregate.GetBaseException() : ex;
                 FallBackToGdi($"WGC unavailable: {cause.GetType().Name}: {cause.Message}", cause);
