@@ -260,7 +260,7 @@ public sealed class ClipboardMarkdownRendererTests
         {
             var shortNote = ClipboardMarkdownRenderer.Render("# Release\nReady");
             var checklist = ClipboardMarkdownRenderer.Render("# Release\n- [x] Build\n- [ ] Payment\n> Review before release.\n```ts\nconst timeoutMs = 5000;\n```\n| Item | State |\n| --- | --- |\n| Search | Done |\n| Payment | Review |");
-            Assert.Equal(640, shortNote.PixelWidth);
+            Assert.Equal(240, shortNote.PixelWidth);
             Assert.InRange(shortNote.PixelHeight, 80, 180);
             Assert.InRange(checklist.PixelHeight, shortNote.PixelHeight + 100, 600);
             Assert.True(shortNote.IsFrozen);

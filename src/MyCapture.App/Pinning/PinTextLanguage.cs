@@ -1,3 +1,5 @@
+using MyCapture.Core.Pin;
+
 namespace MyCapture.App.Pinning;
 
 internal enum PinTextLanguage { None, English, Korean, Mixed, Japanese, Chinese, Other }
@@ -42,15 +44,17 @@ internal static class PinTextLanguageDecision
     /// human text tells why: already the target language (Mixed text without a translatable run counts as
     /// that), an unsupported script, or nothing translatable (no letters, only code, identifiers or numbers).
     /// </summary>
+    /// <param name="formatted">The text with its formatting, which says what of it is code.</param>
     internal static PinTranslationAvailability Decide(string text, bool targetIsKorean, out PinTranslationDirection direction,
-        bool isMarkdown = false, bool isGrid = false)
+        bool isMarkdown = false, bool isGrid = false, PinRichDocument? formatted = null)
     {
         direction = targetIsKorean ? PinTranslationDirection.EnglishToKorean : PinTranslationDirection.KoreanToEnglish;
         if (string.IsNullOrWhiteSpace(text)) return PinTranslationAvailability.NothingToTranslate;
 
-        PinTextFormat format = PinTranslationPlanner.Classify(text, isMarkdown, isGrid);
-        bool translatable = format == PinTextFormat.Table
-            ? PinTranslationPlanner.HasTranslatableCell(text, direction)
+        PinRichTextMap? map = formatted is null ? null : PinRichTextMap.Of(formatted, text);
+        PinTextFormat format = map is not null ? PinTextFormat.Prose : PinTranslationPlanner.Classify(text, isMarkdown, isGrid);
+        bool translatable = map is not null ? PinTranslationPlanner.CreateFormatted(text, map, direction).HasTranslatable
+            : format == PinTextFormat.Table ? PinTranslationPlanner.HasTranslatableCell(text, direction)
             : PinTranslationPlanner.Create(text, format, direction).HasTranslatable;
         if (translatable) return PinTranslationAvailability.Translatable;
 

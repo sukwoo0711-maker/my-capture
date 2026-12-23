@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Windows;
 using MyCapture.App.Threading;
 using MyCapture.Core.Pin;
 using MyCapture.Ocr;
@@ -66,7 +67,7 @@ internal sealed partial class PinTranslationService(ITextTranslator translator,
         string? text = SourceText(content);
         if (string.IsNullOrWhiteSpace(text)) return new(PinTranslationAvailability.NothingToTranslate, fallback);
         PinTranslationAvailability availability = PinTextLanguageDecision.Decide(text, targetIsKorean,
-            out PinTranslationDirection direction, content.IsMarkdown, IsGrid(content));
+            out PinTranslationDirection direction, content.IsMarkdown, IsGrid(content), content.RichDocument);
         return new(availability, direction);
     }
 
@@ -84,9 +85,12 @@ internal sealed partial class PinTranslationService(ITextTranslator translator,
         cancellationToken.ThrowIfCancellationRequested();
         if (content.Kind == PinContentKind.Image || string.IsNullOrWhiteSpace(SourceText(content))) return null;
         string text = SourceText(content)!;
-        PinTextFormat format = PinTranslationPlanner.Classify(text, content.IsMarkdown, IsGrid(content));
-        PinTranslationPlan plan = PinTranslationPlanner.Create(text, format, Direction);
-        return plan.HasTranslatable ? await TranslatePlanAsync(plan, content, cancellationToken).ConfigureAwait(false) : null;
+        PinRichTextMap? formatted = content.RichDocument is { } document ? PinRichTextMap.Of(document, text) : null;
+        PinTranslationPlan plan = formatted is not null ? PinTranslationPlanner.CreateFormatted(text, formatted, Direction)
+            : PinTranslationPlanner.Create(text, PinTranslationPlanner.Classify(text, content.IsMarkdown, IsGrid(content)), Direction);
+        // The translation takes the source's place in the pin, whose frame does not change.
+        var frame = new Size(content.LayoutWidthDip, content.LayoutHeightDip);
+        return plan.HasTranslatable ? await TranslatePlanAsync(plan, content, cancellationToken, frame, formatted).ConfigureAwait(false) : null;
     }
 
     /// <summary>Translates the text recognized from a picture pin into a document that replaces the picture.</summary>
@@ -116,7 +120,10 @@ internal sealed partial class PinTranslationService(ITextTranslator translator,
         return await TranslatePlanAsync(plan, template, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<PinTranslationResult?> TranslatePlanAsync(PinTranslationPlan plan, PinContent content, CancellationToken cancellationToken)
+    /// <param name="frame">The room the translation gets, or null when the pin takes the size of the translation.</param>
+    /// <param name="formatted">Where the plan's text is in the content's formatted text.</param>
+    private async Task<PinTranslationResult?> TranslatePlanAsync(PinTranslationPlan plan, PinContent content, CancellationToken cancellationToken,
+        Size? frame = null, PinRichTextMap? formatted = null)
     {
         // A piece is translated sentence by sentence, so one sentence that fails the value checks (a date
         // the model rewrote, a dropped number) stays in the source language while its neighbours translate.
@@ -233,7 +240,7 @@ internal sealed partial class PinTranslationService(ITextTranslator translator,
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        PinContent rendered = await RenderAsync(content, plan, accepted, output, cancellationToken).ConfigureAwait(false);
+        PinContent rendered = await RenderAsync(content, plan, accepted, output, frame, formatted, cancellationToken).ConfigureAwait(false);
         return new PinTranslationResult(rendered with { PendingProvenance = content.PendingProvenance }, needsReview)
         {
             KeptOriginal = accepted.All(static piece => piece is null),
@@ -261,22 +268,50 @@ internal sealed partial class PinTranslationService(ITextTranslator translator,
     }
 
     private static async Task<PinContent> RenderAsync(PinContent content, PinTranslationPlan plan, string?[] accepted,
-        string output, CancellationToken cancellationToken)
+        string output, Size? frame, PinRichTextMap? formatted, CancellationToken cancellationToken)
     {
         PinCodeDocument? code = content.CodeDocument is { } source && plan.Original == source.DisplayText
             ? TranslatedCode(source, plan, accepted, output) : null;
+        PinRichDocument? document = formatted?.Replace(Replacements(plan, accepted));
         return await StaThreadTask.RunAsync(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
+            double? width;
             if (content.IsMarkdown)
-                return PinContent.FromMarkdown(ClipboardMarkdownRenderer.Render(output, 1, null), output, content.Provenance);
+            {
+                width = frame is { } room ? ClipboardMarkdownRenderer.PageWidthFor(output, room) : null;
+                return PinContent.FromMarkdown(ClipboardMarkdownRenderer.Render(output, 1, null, width), output, content.Provenance)
+                    with { PageWidth = width };
+            }
             if (code is not null)
                 return PinContent.FromCode(ClipboardCodeRenderer.Render(code), output, code, content.Provenance);
             if (plan.Format == PinTextFormat.Table || IsGrid(content))
-                return PinContent.FromText(ClipboardTextRenderer.Render(output, true), output, true, content.Provenance);
-            return PinContent.FromText(ClipboardTextRenderer.RenderTranslation(output), output, false, content.Provenance)
-                with { BorderlessText = true };
+                return PinContent.FromText(ClipboardTextRenderer.Render(output, true, 1, content.TableLook), output, true, content.Provenance)
+                    with { TableLook = content.TableLook };
+            if (document?.MatchesOriginalText(output) == true)
+            {
+                width = frame is { } room ? ClipboardRichTextRenderer.PageWidthFor(document, room) : null;
+                return PinContent.FromRichText(ClipboardRichTextRenderer.Render(document, 1, width), output, document, content.Provenance)
+                    with { PageWidth = width };
+            }
+            width = frame is { } place ? ClipboardTextRenderer.PageWidthFor(output, place) : null;
+            return PinContent.FromText(ClipboardTextRenderer.RenderTranslation(output, 1, width), output, false, content.Provenance)
+                with { BorderlessText = true, PageWidth = width };
         }, "MyCapture translated pin render").ConfigureAwait(false);
+    }
+
+    /// <summary>The accepted translations with the source text each one takes the place of.</summary>
+    private static List<PinTextReplacement> Replacements(PinTranslationPlan plan, string?[] accepted)
+    {
+        var replacements = new List<PinTextReplacement>();
+        int start = 0, index = 0;
+        foreach (PlanPiece piece in plan.Pieces)
+        {
+            if (piece.Translate && accepted[index++] is { } translation && !string.IsNullOrWhiteSpace(translation))
+                replacements.Add(new(start, piece.Raw.Length, piece.Emit(translation)));
+            start += piece.Raw.Length;
+        }
+        return replacements;
     }
 
     /// <summary>Rebuilds a colored code document around the translated comments, keeping every other color run.</summary>

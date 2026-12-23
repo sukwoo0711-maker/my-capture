@@ -1,12 +1,15 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MyCapture.App.Pinning;
 using MyCapture.App.Themes;
+using MyCapture.Core.Localization;
 using MyCapture.Core.Pin;
 using MyCapture.Core.Settings;
 using Xunit;
@@ -15,6 +18,35 @@ namespace MyCapture.App.Tests;
 
 public sealed class PinFeedbackLifecycleTests
 {
+    [Theory]
+    [InlineData("ko-KR")]
+    [InlineData("en-US")]
+    public void AFailureOfThreeLinesIsWholeInATextPinOfOneLine(string language) => StaTestHost.Run(() =>
+    {
+        using IDisposable culture = UiText.UseLanguage(language);
+        PinContent content = PinContent.FromText(ClipboardTextRenderer.Render("짧은 글", false), "짧은 글", isTable: false);
+        Assert.Equal((240, 64), (content.LayoutWidthDip, content.LayoutHeightDip));
+        var pin = new PinWindow(content, new PinViewState(content.LayoutWidthDip, content.LayoutHeightDip, 1, 1, 0.1),
+            -11900, -11900, () => new PinSettings()) { ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            pin.Show();
+            pin.SetTranslationFailed(UiText.Get("Pin_TranslationErrorNetwork"));
+            pin.UpdateLayout();
+            var message = Assert.IsType<Border>(pin.FeedbackSurfaceForTest);
+            TextBlock text = ((DockPanel)message.Child).Children.OfType<TextBlock>().Single();
+            Assert.InRange(text.ActualHeight, pin.MeasureFeedbackText("가").Height * 2.5, pin.MeasureFeedbackText("가").Height * 3.5);
+            Assert.Null(LayoutInformation.GetLayoutClip(text));
+            Assert.Null(LayoutInformation.GetLayoutClip(message));
+
+            // A shorter message has the usual margin again.
+            pin.ReportTranslationNote(UiText.Get("Pin_TranslationCancelled"));
+            pin.UpdateLayout();
+            Assert.Equal(8, message.Margin.Bottom);
+        }
+        finally { pin.Close(); }
+    });
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

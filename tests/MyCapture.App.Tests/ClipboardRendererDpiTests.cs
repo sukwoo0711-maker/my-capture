@@ -57,6 +57,30 @@ public sealed class ClipboardRendererDpiTests
         }, "clipboard render DPI test");
     }
 
+    /// <summary>Nothing that lies under a pin shows through the edges of its letters.</summary>
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    public async Task SmoothText_IsOpaqueToTheEdgesOfItsLetters(double scale)
+    {
+        await StaThreadTask.RunAsync(() =>
+        {
+            foreach (BitmapSource image in new[]
+            {
+                ClipboardTextRenderer.Render(PlainText, false, scale),
+                ClipboardTextRenderer.RenderTranslation(PlainText, scale),
+                ClipboardTextRenderer.Render(TableText, true, scale),
+                ClipboardMarkdownRenderer.Render("# " + PlainText, scale),
+            })
+            {
+                byte[] pixels = CopyPixels(image);
+                Assert.DoesNotContain(Enumerable.Range(0, pixels.Length / 4), index => pixels[(index * 4) + 3] < 255);
+            }
+            return true;
+        }, "clipboard text opacity test");
+    }
+
     [Fact]
     public async Task LegacyOverloads_EqualExplicitScaleOnePixelForPixel()
     {
@@ -196,15 +220,15 @@ public sealed class ClipboardRendererDpiTests
                 ("markdown", "Korean", ClipboardMarkdownRenderer.Render("## 점검\n배포 전에 이름을 확인합니다.", scale), 0xFFFFFFFF),
             ];
             // Pictures that grow a little at a time, so at a fractional scale every kind includes some
-            // whose pixel size rounds up past their DIP size. Code pictures have a 240 by 80 DIP minimum,
+            // whose pixel size rounds up past their DIP size. Text and code pictures have a minimum size,
             // so their samples are longer than that; Markdown pages have a fixed width, so they grow down.
             string[] blocks = ["\n\nA paragraph.", "\n- item", "\n## Heading", "\n> quote", "\n1. first", "\n\nAnother paragraph.", "\n---", "\n- last"];
             for (int extra = 1; extra <= blocks.Length; extra++)
             {
                 string tail = "abcdefgh"[..extra];
-                pictures.Add(("plain", $"sample {tail}", ClipboardTextRenderer.Render("sample " + tail, false, scale), 0xFFFCFCFD));
+                pictures.Add(("plain", $"sample {tail}", ClipboardTextRenderer.Render("a sample wider than the minimum " + tail, false, scale), 0xFFFCFCFD));
                 pictures.Add(("table", $"table {tail}", ClipboardTextRenderer.Render("column\tvalue " + tail, true, scale), 0xFFFCFCFD));
-                pictures.Add(("translation", $"translation {tail}", ClipboardTextRenderer.RenderTranslation("sample " + tail, scale), 0xFFFFFFFF));
+                pictures.Add(("translation", $"translation {tail}", ClipboardTextRenderer.RenderTranslation("a sample wider than the minimum " + tail, scale), 0xFFFFFFFF));
                 string codeText = "var total = items.Sum(item => item.Price); // " + tail + string.Concat(Enumerable.Repeat("\nreturn total;", extra));
                 pictures.Add(("code", $"code {tail}", ClipboardCodeRenderer.Render(Code(codeText), scale), 0xFF123456));
                 pictures.Add(("markdown", $"markdown {extra}", ClipboardMarkdownRenderer.Render("# Title" + string.Concat(blocks[..extra]), scale), 0xFFFFFFFF));

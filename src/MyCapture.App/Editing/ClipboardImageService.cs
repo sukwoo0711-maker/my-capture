@@ -8,6 +8,7 @@ using System.Windows.Media.Imaging;
 using MyCapture.App.Threading;
 using MyCapture.App.Pinning;
 using MyCapture.Core.Capture;
+using MyCapture.Core.Pin;
 using MyCapture.Platform.Imaging;
 
 namespace MyCapture.App.Editing;
@@ -95,16 +96,18 @@ internal static class ClipboardImageService
     internal static Task<bool> CopyImageWithTextAsync(BitmapSource bitmap, string? sourceUrl, string? originalText) =>
         CopyImageWithTextAsync(bitmap, sourceUrl, originalText, writeData: null);
 
+    /// <param name="formatted">The look of <paramref name="originalText"/>, copied as HTML for programs that take formatted text.</param>
     internal static async Task<bool> CopyImageWithTextAsync(BitmapSource bitmap, string? sourceUrl, string? originalText, Action<IDataObject>? writeData,
         CaptureProvenance? provenance = null, Task<CaptureProvenance>? pendingProvenance = null,
-        Func<BitmapSource, string?, byte[]>? encodePng = null, PngCache? pngCache = null, Action<uint>? copied = null)
+        Func<BitmapSource, string?, byte[]>? encodePng = null, PngCache? pngCache = null, Action<uint>? copied = null,
+        PinRichDocument? formatted = null)
     {
         ArgumentNullException.ThrowIfNull(bitmap);
 
         long request = Interlocked.Increment(ref _nextWrite);
         BitmapSource frozen = Freeze(bitmap);
         return await RunCopySerializedAsync(() => CopyFrozenAsync(frozen, sourceUrl, originalText, writeData,
-            provenance, pendingProvenance, encodePng, pngCache, writeData is null ? Written : copied)).ConfigureAwait(false);
+            provenance, pendingProvenance, encodePng, pngCache, writeData is null ? Written : copied, formatted: formatted)).ConfigureAwait(false);
 
         void Written(uint version)
         {
@@ -168,7 +171,7 @@ internal static class ClipboardImageService
     private static async Task<bool> CopyFrozenAsync(BitmapSource frozen, string? sourceUrl, string? originalText, Action<IDataObject>? writeData,
         CaptureProvenance? provenance, Task<CaptureProvenance>? pendingProvenance,
         Func<BitmapSource, string?, byte[]>? encodePng, PngCache? pngCache, Action<uint>? copied, uint? expectedVersion = null,
-        Action? keptNewer = null)
+        Action? keptNewer = null, PinRichDocument? formatted = null)
     {
         byte[] pngBytes;
         try
@@ -191,7 +194,7 @@ internal static class ClipboardImageService
             // can synchronously sleep, so run the single operation on an isolated STA instead
             // of stacking another retry loop on the UI dispatcher.
             return await StaThreadTask.RunAsync(
-                () => TrySetOnce(frozen, pngBytes, originalText, writeData, provenance, pendingProvenance, copied, expectedVersion, pngCache, keptNewer),
+                () => TrySetOnce(frozen, pngBytes, originalText, writeData, provenance, pendingProvenance, copied, expectedVersion, pngCache, keptNewer, formatted),
                 "MyCapture clipboard writer").ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is COMException or ExternalException)
@@ -222,7 +225,7 @@ internal static class ClipboardImageService
 
     private static bool TrySetOnce(BitmapSource frozen, byte[] pngBytes, string? originalText, Action<IDataObject>? writeData,
         CaptureProvenance? provenance, Task<CaptureProvenance>? pendingProvenance, Action<uint>? copied, uint? expectedVersion, PngCache? pngCache,
-        Action? keptNewer)
+        Action? keptNewer, PinRichDocument? formatted)
     {
         try
         {
@@ -238,6 +241,7 @@ internal static class ClipboardImageService
             if (dib is not null) data.SetData(DataFormats.Dib, dib, autoConvert: false);
             else data.SetImage(pngCache?.CompatibleImage(frozen) ?? LegacyBitmap(frozen));
             if (originalText is not null) data.SetText(originalText, TextDataFormat.UnicodeText);
+            if (formatted is not null) data.SetData(DataFormats.Html, PinHtmlWriter.WriteClipboard(formatted));
             // Only an opaque process-local reference travels with the clipboard. File exports
             // and PNG metadata retain their existing privacy rules.
             string? sourceToken = copied is not null || provenance is { HasSource: true } || pendingProvenance is not null

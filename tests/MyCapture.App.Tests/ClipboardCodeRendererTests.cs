@@ -32,6 +32,32 @@ public sealed class ClipboardCodeRendererTests
         Assert.Contains(Enumerable.Range(0, pixels.Length / 4), i => pixels[(i * 4) + 2] > 200 && pixels[(i * 4) + 1] < 40);
     }
 
+    [Theory]
+    // VS Code, Visual Studio, a notebook and a page's code block.
+    [InlineData("<div style=\"color: #cccccc;background-color: #1f1f1f;font-family: Consolas, 'Courier New', monospace;white-space: pre;\"><div><span style=\"color: #569cd6;\">var</span> x = 1;</div></div>")]
+    [InlineData("<pre style=\"font-family:Cascadia Mono;font-size:13px;color:black;background:white;\"><span style=\"color:blue;\">var</span> x = 1;</pre>")]
+    [InlineData("<div style=\"font-family: Menlo, monospace; white-space: pre-wrap;\">var x = 1;</div>")]
+    [InlineData("<pre><code>var x = 1;</code></pre>")]
+    [InlineData("<code>var x = 1;</code>")]
+    public void TheHtmlOfAnEditor_IsCode(string html)
+    {
+        Assert.True(ClipboardCodeRenderer.IsCodeHtml(html));
+        Assert.Equal("var x = 1;", ClipboardCodeRenderer.TryParse("var x = 1;", html)!.DisplayText);
+    }
+
+    [Theory]
+    // A chat message, a post and a cell keep their line breaks and are not code.
+    [InlineData("<span style=\"font-family: Lato, sans-serif; white-space: pre-wrap;\">내일 회의는 2시입니다.</span>", "내일 회의는 2시입니다.")]
+    [InlineData("<div style=\"white-space: pre-line\">내일 회의는 2시입니다.</div>", "내일 회의는 2시입니다.")]
+    // A sentence that names a command, with and without a paragraph of its own.
+    [InlineData("<p>먼저 <code>npm install</code>을 실행합니다.</p>", "먼저 npm install을 실행합니다.")]
+    [InlineData("<span>먼저 <code>npm install</code>을 실행합니다.</span>", "먼저 npm install을 실행합니다.")]
+    [InlineData("<div>먼저 <span style=\"font-family: Consolas, monospace; white-space: pre-wrap;\">npm install</span>을 실행합니다.</div>", "먼저 npm install을 실행합니다.")]
+    // An answer with a code block in it.
+    [InlineData("<p>이렇게 고칩니다.</p><pre><code>var x = 1;</code></pre>", "이렇게 고칩니다.\n\nvar x = 1;")]
+    [InlineData("<ul><li><code>var x = 1;</code></li></ul>", "var x = 1;")]
+    public void TextWithCodeInIt_IsNotCode(string html, string text) => Assert.Null(ClipboardCodeRenderer.TryParse(text, html));
+
     // Six lines, so the picture's height is lines x line height + padding and not the 80 DIP minimum.
     // The first line is long enough that the picture is wider than its 240 DIP minimum.
     private const string Snippet = "#define MAX_LEN 256 /* maximum length of one specification row in the sheet */\n"

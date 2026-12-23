@@ -199,8 +199,7 @@ internal sealed partial class PinWindow
             using (DrawingContext drawing = visual.RenderOpen())
             {
                 drawing.PushClip(new RectangleGeometry(viewport));
-                if (_showingMarkdownSource || _showingTranslation && _content.Kind != PinContentKind.Image)
-                    drawing.DrawRectangle(Brushes.White, null, viewport);
+                if (FramePaper is { } paper) drawing.DrawRectangle(paper, null, viewport);
                 drawing.DrawImage(source, new Rect(viewport.X, viewport.Y, drawWidth * scale, drawHeight * scale));
                 drawing.Pop();
             }

@@ -175,7 +175,31 @@ internal sealed record PinContent
     // Translation fills the existing pin frame, whose chrome already supplies its border.
     internal bool BorderlessText { get; init; }
 
+    /// <summary>The page width a translation's lines were made for, to fit its source's frame; null for the text's own.</summary>
+    internal double? PageWidth { get; init; }
+
+    /// <summary>The paper of a text, for the part of its pin's frame the picture does not cover.</summary>
+    internal Brush Paper => PinRichDocument.TryColor(CodeDocument?.Background ?? RichDocument?.Background ?? TableLook?.Background) is { } own
+        ? PinDocumentStyle.Frozen(own) : TextStyle == PinTextStyle.Grid ? ClipboardTextRenderer.CardBackground : Brushes.White;
+
     internal IReadOnlyDictionary<int, MermaidRenderResult>? MermaidResults { get; init; }
+
+    /// <summary>
+    /// The look the source gave <see cref="OriginalText"/>, read from the HTML of the same copy. A version that
+    /// does not know it shows the pin as plain text, which is what <see cref="TextStyle"/> says.
+    /// </summary>
+    internal PinRichDocument? RichDocument { get; init; }
+
+    /// <summary>The headings, colours and alignment the source gave the cells of a table pin.</summary>
+    internal PinTableLook? TableLook { get; init; }
+
+    /// <summary>
+    /// How this version places the characters of a pin's text. A picture saved by a version with other fonts or line
+    /// breaks belongs to another size, so its pin is drawn again before it opens (<see cref="WithCurrentLayout"/>).
+    /// </summary>
+    internal const int CurrentTextLayout = 1;
+
+    internal int TextLayout { get; init; } = CurrentTextLayout;
 
     /// <summary>The same content once its source lookup has resolved: no lookup is pending any more.</summary>
     internal PinContent WithProvenance(CaptureProvenance provenance) =>
@@ -183,7 +207,11 @@ internal sealed record PinContent
             TextStyle, CodeDocument, LayoutWidthDip, LayoutHeightDip, provenance)
         {
             BorderlessText = BorderlessText,
+            PageWidth = PageWidth,
             MermaidResults = MermaidResults,
+            RichDocument = RichDocument,
+            TableLook = TableLook,
+            TextLayout = TextLayout,
             EncodedPng = EncodedPng,
             CaptureLink = CaptureLink,
             CopiedFrom = CopiedFrom,
@@ -204,6 +232,9 @@ internal sealed record PinContent
     internal PinTextStyle? TextStyle { get; }
 
     internal bool IsMarkdown => TextStyle == PinTextStyle.Markdown;
+
+    /// <summary>Paragraphs with looks of their own, which the text selection shows as a document.</summary>
+    internal bool IsDocument => IsMarkdown || RichDocument is not null;
 
     internal PinCodeDocument? CodeDocument { get; }
 
@@ -242,6 +273,8 @@ internal sealed record PinContent
         + ClosedPinMemory.EstimateTextBytes(Provenance.Tooltip)
         + ClosedPinMemory.EstimateTextBytes(Provenance.SearchQuery)
         + MermaidPixelBytes
+        + (RichDocument?.EstimatedBytes ?? 0)
+        + (TableLook?.EstimatedBytes ?? 0)
         + (CodeDocument is null ? 0
             : ClosedPinMemory.EstimateTextBytes(CodeDocument.DisplayText)
                 + ClosedPinMemory.EstimateTextBytes(CodeDocument.Background)
@@ -318,33 +351,71 @@ internal sealed record PinContent
             usesDeviceIndependentPixels: true, textStyle: PinTextStyle.Markdown, provenance: provenance);
     }
 
+    /// <param name="document">Describes <paramref name="originalText"/>; see <see cref="PinHtmlReader"/>.</param>
+    internal static PinContent FromRichText(BitmapSource image, string originalText, PinRichDocument document, CaptureProvenance? provenance = null)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        return FromText(image, originalText, isTable: false, provenance) with { RichDocument = document };
+    }
+
+    // PNG stores whole pixels per metre: a picture read from one can have .0254 DPI less than it was drawn with.
+    private const double SavedDpiTolerance = .026;
+
     /// <summary>Re-rasterises only locally authored text, retaining no reference to the old bitmap.</summary>
     internal PinContent RenderedAt(double scale)
     {
         if (!CanRerender) return this;
         ClipboardTextRenderer.ValidateScale(scale);
-        // PNG stores whole pixels per metre. Rounding alone can shift either axis by .0127 DPI.
         double dpi = 96 * ClipboardTextRenderer.BoundedScale(LayoutWidthDip, LayoutHeightDip, scale);
-        if (Math.Abs(RasterDpiX - dpi) < .02 && Math.Abs(RasterDpiY - dpi) < .02)
+        if (Math.Abs(RasterDpiX - dpi) < SavedDpiTolerance && Math.Abs(RasterDpiY - dpi) < SavedDpiTolerance)
         {
             return this;
         }
 
-        BitmapSource image = TextStyle switch
-        {
-            PinTextStyle.Code => ClipboardCodeRenderer.Render(CodeDocument!, scale),
-            PinTextStyle.Markdown => ClipboardMarkdownRenderer.Render(OriginalText!, scale, MermaidResults),
-            PinTextStyle.PlainText when BorderlessText => ClipboardTextRenderer.RenderTranslation(OriginalText!, scale),
-            _ => ClipboardTextRenderer.Render(OriginalText!, TextStyle == PinTextStyle.Grid, scale),
-        };
-        return new(image, Kind, OriginalText, SourcePageUrl, UsesDeviceIndependentPixels,
-            TextStyle, CodeDocument, LayoutWidthDip, LayoutHeightDip, Provenance)
+        BitmapSource image = Draw(scale);
+        // The window has the size of the first picture. Text with other lines than that one had, as in a pin of an
+        // earlier version or while its diagrams are being drawn, would be cut off or leave a gap in it.
+        double tolerance = 1 + (96 / image.DpiX);
+        if (Math.Abs(image.Width - LayoutWidthDip) > tolerance || Math.Abs(image.Height - LayoutHeightDip) > tolerance) return this;
+        return Drawn(image, LayoutWidthDip, LayoutHeightDip);
+    }
+
+    /// <summary>
+    /// Whether an earlier version placed this text. The font and lines of code are its editor's in every version, and
+    /// a page with diagrams is drawn again with them after it opens.
+    /// </summary>
+    internal bool HasEarlierLayout => CanRerender && TextLayout != CurrentTextLayout && TextStyle != PinTextStyle.Code
+        && !(IsMarkdown && ClipboardMarkdownRenderer.ExtractMermaidBlocks(OriginalText!).Count > 0);
+
+    /// <summary>A pin of an earlier version as this version pins the same text, at the density of the saved picture.</summary>
+    internal PinContent WithCurrentLayout()
+    {
+        if (!HasEarlierLayout) return this;
+        // The DPI of a monitor is a whole number.
+        double dpi = Math.Round(RasterDpiX);
+        return Drawn(Draw(1), null, null).RenderedAt((Math.Abs(dpi - RasterDpiX) < SavedDpiTolerance ? dpi : RasterDpiX) / 96);
+    }
+
+    private BitmapSource Draw(double scale) => TextStyle switch
+    {
+        PinTextStyle.Code => ClipboardCodeRenderer.Render(CodeDocument!, scale),
+        PinTextStyle.Markdown => ClipboardMarkdownRenderer.Render(OriginalText!, scale, MermaidResults, PageWidth),
+        PinTextStyle.PlainText when BorderlessText => ClipboardTextRenderer.RenderTranslation(OriginalText!, scale, PageWidth),
+        PinTextStyle.PlainText when RichDocument is { } document => ClipboardRichTextRenderer.Render(document, scale, PageWidth),
+        _ => ClipboardTextRenderer.Render(OriginalText!, TextStyle == PinTextStyle.Grid, scale, TableLook),
+    };
+
+    private PinContent Drawn(BitmapSource image, double? layoutWidthDip, double? layoutHeightDip) =>
+        new(image, Kind, OriginalText, SourcePageUrl, UsesDeviceIndependentPixels,
+            TextStyle, CodeDocument, layoutWidthDip, layoutHeightDip, Provenance)
         {
             PendingProvenance = PendingProvenance,
             BorderlessText = BorderlessText,
+            PageWidth = PageWidth,
             MermaidResults = MermaidResults,
+            RichDocument = RichDocument,
+            TableLook = TableLook,
         };
-    }
 
     internal PinContent WithMermaidResults(IReadOnlyDictionary<int, MermaidRenderResult> results, double scale)
     {

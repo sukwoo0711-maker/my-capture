@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Automation.Peers;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.TextFormatting;
 using MyCapture.App.Pinning;
 using MyCapture.App.Themes;
 using MyCapture.Core.Themes;
@@ -112,12 +113,9 @@ public sealed partial class PinTextSelectionViewTests
         var view = new PinTextSelectionView(content);
         LayoutTable(view, new Size(content.LayoutWidthDip, content.LayoutHeightDip));
         PinTableCell cell = Assert.Single(Descendants<PinTableCell>(view));
-        FormattedText text = ClipboardTextRenderer.CreateTableCellText(original, view.TableGrid!.Columns[0].ActualWidth);
-        Assert.Equal(TextTrimming.CharacterEllipsis, text.Trimming);
-        Assert.Equal(1, text.MaxLineCount);
-        var untrimmed = new FormattedText(original, System.Globalization.CultureInfo.GetCultureInfo("ko-KR"), FlowDirection.LeftToRight,
-            ClipboardTextRenderer.TextTypeface, 14, Brushes.Black, 1);
-        Assert.True(untrimmed.Width > text.MaxTextWidth);
+        using TextFormatter formatter = TextFormatter.Create(ThemeFonts.Formatting);
+        Assert.True(new PinTableCellText(formatter, original, view.TableGrid!.Columns[0].ActualWidth,
+            TextAlignment.Left, FontWeights.Normal, Brushes.Black).IsTrimmed);
         Assert.Equal(original, FrameworkElementAutomationPeer.CreatePeerForElement(cell)!.GetName());
         view.SelectCells(0, 0, 0, 0);
         Assert.Equal(original, view.SelectedOriginalText);
@@ -235,25 +233,18 @@ public sealed partial class PinTextSelectionViewTests
             {
                 int x0 = (int)Math.Ceiling((left + 2) * scale), x1 = (int)Math.Floor((left + widths[column] - 2) * scale);
                 int y0 = (int)Math.Ceiling((16 + row * 34 + 2) * scale), y1 = (int)Math.Floor((16 + (row + 1) * 34 - 2) * scale);
-                Point? Start(BitmapSource image)
+                byte[] Pixels(BitmapSource image)
                 {
-                    int xMin = int.MaxValue, yMin = int.MaxValue;
                     byte[] pixels = new byte[(x1 - x0) * (y1 - y0) * 4];
                     image.CopyPixels(new Int32Rect(x0, y0, x1 - x0, y1 - y0), pixels, (x1 - x0) * 4, 0);
-                    for (int y = y0; y < y1; y++)
-                    for (int x = x0; x < x1; x++)
-                    {
-                        int i = ((y - y0) * (x1 - x0) + x - x0) * 4;
-                        if (pixels[i] >= 110 || pixels[i + 1] >= 110 || pixels[i + 2] >= 110) continue;
-                        xMin = Math.Min(xMin, x); yMin = Math.Min(yMin, y);
-                    }
-                    return xMin == int.MaxValue ? null : new Point(xMin, yMin);
+                    return pixels;
                 }
-                Point? expected = Start(picture), observed = Start(actual);
-                Assert.True(expected.HasValue == observed.HasValue, $"{name}: cell {row},{column} missing/unexpected text; expected {expected}, actual {observed}");
-                if (expected is { } a && observed is { } b)
-                    Assert.True(Math.Abs(a.X - b.X) <= 1 && Math.Abs(a.Y - b.Y) <= 1,
-                        $"{name}: cell {row},{column} first ink mismatch: expected {a}, actual {b}");
+                byte[] expected = Pixels(picture), observed = Pixels(actual);
+                bool text = column < preview.Rows[row].Count && preview.Rows[row][column].Length > 0;
+                Assert.True(expected.Any(static level => level < 110) == text, $"{name}: cell {row},{column} missing/unexpected text");
+                // Both draw the same glyphs at the same place; only the rounding of a blended pixel can differ.
+                int apart = expected.Zip(observed, static (a, b) => Math.Abs(a - b)).Max();
+                Assert.True(apart <= 3, $"{name}: cell {row},{column} differs by {apart} levels");
             }
             left += widths[column];
         }
@@ -297,8 +288,7 @@ public sealed partial class PinTextSelectionViewTests
         expected.CopyPixels(before, width * 4, 0);
         actual.CopyPixels(after, width * 4, 0);
         int tolerance = scale == Math.Floor(scale) ? 0 : 1;
-        // Compare all flat background and line pixels, in both directions. Glyph rasterisation
-        // can differ between WPF visuals; its per-cell origin is checked separately below.
+        // Compare all flat background and line pixels, in both directions. AssertCellInk compares the text.
         bool Structural(byte[] pixels, int i) =>
             (pixels[i], pixels[i + 1], pixels[i + 2]) is (219, 213, 209) or (175, 163, 156) or
                 (255, 255, 255) or (252, 250, 248) or (253, 252, 252);

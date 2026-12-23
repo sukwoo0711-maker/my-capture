@@ -100,6 +100,9 @@ internal static class ClipboardImageReader
 
         internal string? HtmlSourceUrl { get; init; }
 
+        /// <summary>The HTML of the copy, read as a document only when nothing else shows the copy better.</summary>
+        internal string? Html { get; init; }
+
         /// <summary>The image file a copy in Explorer names, when it names one and holds nothing else to show.</summary>
         internal string? ImageFile { get; init; }
 
@@ -226,7 +229,8 @@ internal static class ClipboardImageReader
         Func<byte[], BitmapSource?> decodePng,
         Func<string, bool, Task<BitmapSource>> renderText,
         Func<uint, Task<CapturedAttempt>> captureSameGenerationFallback,
-        Func<string, Task<BitmapSource>>? renderMarkdown = null)
+        Func<string, Task<BitmapSource>>? renderMarkdown = null,
+        Func<PinRichDocument, Task<BitmapSource>>? renderRichText = null)
     {
         ArgumentNullException.ThrowIfNull(decodePng);
         ArgumentNullException.ThrowIfNull(renderText);
@@ -258,12 +262,25 @@ internal static class ClipboardImageReader
             return PinReadAttempt.Success(code with { PendingProvenance = captured.PendingProvenance });
         }
 
+        var document = new Lazy<PinRichDocument?>(() => ReadDocument(captured));
+
+        // A pin with formatting publishes its picture for other applications. Pinned again, it is the same text.
+        if (PinHtmlReader.IsPin(captured.Html) && document.Value is not null
+            && await TryRenderRichTextAsync(captured, document.Value, renderRichText).ConfigureAwait(false) is { } again)
+        {
+            return PinReadAttempt.Success(again with { PendingProvenance = captured.PendingProvenance });
+        }
+
         // A Markdown pin publishes its exact source alongside its bitmap. Prefer that source
         // when pinning it again, while retaining Excel pictures and editor-specific styling.
         if (!captured.IsTabularText && !captured.HasCodeHtml && HasSourceText(captured)
             && ClipboardMarkdownRenderer.IsMarkdown(captured.OriginalText!))
         {
-            PinContent? markdown = await TryRenderTextAsync(captured, renderText, renderMarkdown).ConfigureAwait(false);
+            // Text that its source shows with bold words or colours is not source text, even with dashes before its lines.
+            // Word, Outlook and Firefox also write the markers of their lists into the plain text.
+            PinContent? markdown = document.Value is { HasFormatting: true, HasFormattedParts: true } shown
+                ? await TryRenderRichTextAsync(captured, shown, renderRichText).ConfigureAwait(false) : null;
+            markdown ??= await TryRenderTextAsync(captured, renderText, renderMarkdown).ConfigureAwait(false);
             if (markdown is not null)
                 return PinReadAttempt.Success(markdown with { PendingProvenance = captured.PendingProvenance });
         }
@@ -305,7 +322,9 @@ internal static class ClipboardImageReader
 
         if (HasSourceText(captured))
         {
-            PinContent? text = await TryRenderTextAsync(captured, renderText, renderMarkdown).ConfigureAwait(false);
+            PinContent? text = document.Value is { } formatted
+                ? await TryRenderDocumentAsync(captured, formatted, renderText, renderMarkdown, renderRichText).ConfigureAwait(false)
+                : await TryRenderTextAsync(captured, renderText, renderMarkdown).ConfigureAwait(false);
             if (text is not null)
             {
                 return PinReadAttempt.Success(text with { PendingProvenance = captured.PendingProvenance });
@@ -315,6 +334,21 @@ internal static class ClipboardImageReader
         return image.Outcome.Status == ClipboardImageStatus.Busy
             ? PinReadAttempt.Busy()
             : PinReadAttempt.NoContent();
+    }
+
+    /// <summary>The copy as its HTML formats it; null when the HTML says nothing more than the plain text.</summary>
+    private static PinRichDocument? ReadDocument(CapturedAttempt captured)
+    {
+        if (!HasSourceText(captured)) return null;
+        try
+        {
+            return PinHtmlReader.Read(captured.Html, captured.OriginalText!, FontCatalog.IsInstalled);
+        }
+        catch (Exception ex) when (IsRecoverableTextFormatException(ex) || ex is IndexOutOfRangeException or ArithmeticException)
+        {
+            // Any application may have written the HTML. The plain text of the same copy is still there to show.
+            return null;
+        }
     }
 
     private static CapturedAttempt CaptureOnce() => CaptureOneCopy(GetClipboardSequenceNumber, CaptureNow);
@@ -442,6 +476,7 @@ internal static class ClipboardImageReader
             Provenance = provenance.Source,
             PendingProvenance = provenance.Pending,
             HtmlSourceUrl = CopiedSource.ReadHtmlSourceUrl(html),
+            Html = html,
         };
     }
 
@@ -584,6 +619,70 @@ internal static class ClipboardImageReader
         {
             // A malformed rich clipboard representation must not hide a valid bitmap from the
             // same logical item. The caller falls through to image decoding or NoContent.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Shows a copy as its HTML does: a table alone as a grid with its headings and colours, formatted text as it was
+    /// formatted, and text without any formatting as plain text.
+    /// </summary>
+    private static async Task<PinContent?> TryRenderDocumentAsync(
+        CapturedAttempt captured,
+        PinRichDocument document,
+        Func<string, bool, Task<BitmapSource>> renderText,
+        Func<string, Task<BitmapSource>>? renderMarkdown,
+        Func<PinRichDocument, Task<BitmapSource>>? renderRichText)
+    {
+        string text = captured.OriginalText!;
+        if (!document.HasTable && captured.IsTabularText)
+        {
+            // The table of a mail or a code view only places its lines, and the tabs of Word's lists follow their markers.
+            captured = captured with
+            {
+                IsTabularText = IsTabularClipboardText(text) && document.Blocks.All(static block => block.Marker == PinRichMarker.None),
+            };
+        }
+        if (document.OnlyTable is not null && captured.IsTabularText)
+        {
+            ClipboardTextRenderer.TablePreview cells = ClipboardTextRenderer.ParseTablePreview(text);
+            if (PinTableLook.Of(document, cells.Rows, cells.Continued) is { } look)
+            {
+                PinContent? grid = look.IsEmpty ? null : await TryRenderAsync(
+                    () => ClipboardTextRenderer.Render(text, true, 1, look),
+                    image => PinContent.FromText(image, text, isTable: true, captured.Provenance) with { TableLook = look }).ConfigureAwait(false);
+                return grid ?? await TryRenderTextAsync(captured, renderText, renderMarkdown).ConfigureAwait(false);
+            }
+        }
+        // A grid of tabs has its columns only as a table.
+        return (document.HasFormatting && (document.HasTable || !captured.IsTabularText)
+                ? await TryRenderRichTextAsync(captured, document, renderRichText).ConfigureAwait(false) : null)
+            ?? await TryRenderTextAsync(captured, renderText, renderMarkdown).ConfigureAwait(false);
+    }
+
+    private static Task<PinContent?> TryRenderRichTextAsync(
+        CapturedAttempt captured,
+        PinRichDocument document,
+        Func<PinRichDocument, Task<BitmapSource>>? render)
+    {
+        PinContent Create(BitmapSource image) => PinContent.FromRichText(image, captured.OriginalText!, document, captured.Provenance);
+        return render is null
+            ? TryRenderAsync(() => ClipboardRichTextRenderer.Render(document, 1), Create)
+            : TryRenderAsync(render(document), Create);
+    }
+
+    private static Task<PinContent?> TryRenderAsync(Func<BitmapSource> render, Func<BitmapSource, PinContent> create) =>
+        TryRenderAsync(StaThreadTask.RunAsync(render, "MyCapture clipboard document renderer"), create);
+
+    private static async Task<PinContent?> TryRenderAsync(Task<BitmapSource> rendering, Func<BitmapSource, PinContent> create)
+    {
+        try
+        {
+            return create(await rendering.ConfigureAwait(false));
+        }
+        catch (Exception ex) when (IsRecoverableTextFormatException(ex))
+        {
+            // The plain text of the same copy is still there to show.
             return null;
         }
     }

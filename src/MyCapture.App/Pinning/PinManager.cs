@@ -98,7 +98,7 @@ internal sealed partial class PinManager
             saveService,
             static (request, pin) => ClipboardImageService.CopyImageWithTextAsync(
                 request.Image, request.SourcePageUrl, request.OriginalText, writeData: null, pin?.Provenance,
-                pngCache: pin?.ClipboardCache, copied: pin?.OnClipboardCopy),
+                pngCache: pin?.ClipboardCache, copied: pin?.OnClipboardCopy, formatted: request.Formatted),
             ClipboardImageService.CopyTextAsync,
             log)
     {

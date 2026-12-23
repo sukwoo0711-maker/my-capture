@@ -55,8 +55,18 @@ internal sealed partial class PinWindow
         ? _showingTranslationDocument && _translationDocument is not null ? _translationDocument.Value : _translationResult
         : TranslationSourceContent;
 
-    private double TranslationFitScale => !_showingTranslation && !_showingMarkdownSource ? 1 : Math.Min(1,
-        Math.Min(_state.ImageWidthDip / DisplayContent.LayoutWidthDip, _state.ImageHeightDip / DisplayContent.LayoutHeightDip));
+    private double TranslationFitScale => !_showingTranslation && !_showingMarkdownSource ? 1 : FitScale(DisplayContent);
+
+    /// <summary>How much smaller than its source's a translation or the Markdown source is shown, to fit the frame.</summary>
+    private double FitScale(PinContent view) => Math.Min(1,
+        Math.Min(_state.ImageWidthDip / view.LayoutWidthDip, _state.ImageHeightDip / view.LayoutHeightDip));
+
+    /// <summary>The shown text drawn for the size it is shown in, so its letters are not scaled as a picture.</summary>
+    private PinContent RenderedToFit(PinContent view, double rasterScale) => view.RenderedAt(rasterScale * FitScale(view));
+
+    /// <summary>What shows beside a text that is smaller than the pin's frame.</summary>
+    private Brush? FramePaper => _showingMarkdownSource ? ClipboardTextRenderer.CardBackground
+        : _showingTranslation && _content.Kind != PinContentKind.Image ? _content.Paper : null;
 
     internal static string TranslationModelConsentText(long bytes, bool toKorean = true) =>
         UiText.Format("Pin_TranslationConsent", Math.Ceiling(bytes / 1_000_000d),
@@ -179,9 +189,10 @@ internal sealed partial class PinWindow
             }
             else FitFrameToDisplayedContent(false);
         }
-        _content = _content.RenderedAt(ZoomRasterScale(_mermaidMonitorScale, _state.Zoom));
+        double rasterScale = ZoomRasterScale(_mermaidMonitorScale, _state.Zoom);
+        _content = translated ? RenderedToFit(_content, rasterScale) : _content.RenderedAt(rasterScale);
         ShowDisplayAt(_imageElement.RenderSize, VisualTreeHelper.GetDpi(this));
-        _chrome.Background = translated && _content.Kind != PinContentKind.Image ? Brushes.White : null;
+        _chrome.Background = FramePaper;
         UpdateImageRasterLayout();
         RefreshTranslationActions();
         OnTranslationDisplayChangedForReveal(revealBefore, translated);
@@ -333,11 +344,11 @@ internal sealed partial class PinWindow
         {
             _markdownSourceContent ??= PinContent.FromText(
                 ClipboardTextRenderer.Render(_originalText!, false), _originalText!, false, _content.Provenance);
-            _markdownSourceContent = _markdownSourceContent.RenderedAt(ZoomRasterScale(_mermaidMonitorScale, _state.Zoom));
+            _markdownSourceContent = RenderedToFit(_markdownSourceContent, ZoomRasterScale(_mermaidMonitorScale, _state.Zoom));
         }
         _showingMarkdownSource = source;
         _imageElement.Source = DisplayContent.Display;
-        _chrome.Background = _showingTranslation || source ? Brushes.White : null;
+        _chrome.Background = FramePaper;
         UpdateImageRasterLayout();
         if (_state.IsCollapsed) ShowThumbnail(VisualTreeHelper.GetDpi(this));
         BuildContextMenu();

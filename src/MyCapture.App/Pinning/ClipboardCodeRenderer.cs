@@ -25,8 +25,50 @@ internal static class ClipboardCodeRenderer
         && !html.Contains("<table", StringComparison.OrdinalIgnoreCase)
         && (html.Contains("<pre", StringComparison.OrdinalIgnoreCase)
             || html.Contains("<code", StringComparison.OrdinalIgnoreCase)
-            || html.Contains("white-space: pre", StringComparison.OrdinalIgnoreCase)
-            || html.Contains("white-space:pre", StringComparison.OrdinalIgnoreCase));
+            || KeepsColumns(html)
+            || (html.Contains("monospace", StringComparison.OrdinalIgnoreCase)
+                && (html.Contains("white-space: pre", StringComparison.OrdinalIgnoreCase)
+                    || html.Contains("white-space:pre", StringComparison.OrdinalIgnoreCase))))
+        // An editor writes lines. Paragraphs, lists and headings are a page or an answer with code in it.
+        && !ParagraphTags.Any(tag => HasTag(html, tag));
+
+    private static readonly string[] ParagraphTags = ["p", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6"];
+
+    /// <summary>
+    /// Whether the style shows text as typed, in lines that do not wrap. <c>pre-wrap</c> and <c>pre-line</c> also keep
+    /// the line breaks of chat messages and posts, which are not code.
+    /// </summary>
+    private static bool KeepsColumns(string css)
+    {
+        for (int at = 0; (at = css.IndexOf("white-space:", at, StringComparison.OrdinalIgnoreCase)) >= 0;)
+        {
+            at += "white-space:".Length;
+            ReadOnlySpan<char> value = css.AsSpan(at).TrimStart();
+            if (value.StartsWith("pre", StringComparison.OrdinalIgnoreCase)
+                && (value.Length == 3 || value[3] != '-' && !char.IsAsciiLetter(value[3]))) return true;
+        }
+        return false;
+    }
+
+    private static bool HasTag(string html, string name)
+    {
+        for (int at = 0; (at = html.IndexOf("<" + name, at, StringComparison.OrdinalIgnoreCase)) >= 0;)
+        {
+            at += name.Length + 1;
+            if (at < html.Length && (html[at] is '>' or '/' || char.IsWhiteSpace(html[at]))) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Whether the element shows its text as code. The names of attributes may be in capitals.</summary>
+    private static bool IsCodeElement(XElement element, string tag)
+    {
+        if (tag is "pre" or "code") return true;
+        string? style = element.Attributes().FirstOrDefault(static attribute =>
+            attribute.Name.LocalName.Equals("style", StringComparison.OrdinalIgnoreCase))?.Value;
+        return style is not null && (KeepsColumns(style)
+            || (ReadDeclaration(style, "font-family") is { } families && PinHtmlReader.IsMonospace(families)));
+    }
 
     internal static BitmapSource? TryRender(string originalText, string? html) =>
         TryRender(originalText, html, 1);
@@ -68,8 +110,8 @@ internal static class ClipboardCodeRenderer
             double? fontSize = null, lineHeight = null;
             string? fontFamily = null;
             bool metricsRead = false;
-            int visitedNodes = 0;
-            void Visit(XNode node, string? inherited, int depth = 0)
+            int visitedNodes = 0, shown = 0, code = 0;
+            void Visit(XNode node, string? inherited, bool isCode, int depth = 0)
             {
                 if (depth > 64 || ++visitedNodes > 4096)
                 {
@@ -80,6 +122,9 @@ internal static class ClipboardCodeRenderer
                     string decoded = value.Value.Replace('\u00a0', ' ').Replace("\t", "    ", StringComparison.Ordinal);
                     colors.Add(new PinCodeRun(text.Length, decoded.Length, inherited ?? foreground));
                     text.Append(decoded);
+                    int characters = decoded.Count(static character => !char.IsWhiteSpace(character));
+                    shown += characters;
+                    if (isCode) code += characters;
                     return;
                 }
                 if (node is not XElement element) return;
@@ -96,16 +141,19 @@ internal static class ClipboardCodeRenderer
                         ? "#202020" : "#DCDCDC";
                 }
                 string? color = ReadColor(style, "color", background) ?? inherited;
+                isCode = isCode || IsCodeElement(element, tag);
                 // The editor's block names its font once, on the outermost element that sets one.
                 if (!metricsRead && tag is ("div" or "pre" or "code") && ReadDeclaration(style, "font-size") is not null)
                 {
                     metricsRead = true;
                     (fontSize, lineHeight, fontFamily) = ReadMetrics(style);
                 }
-                foreach (XNode child in element.Nodes()) Visit(child, color, depth + 1);
+                foreach (XNode child in element.Nodes()) Visit(child, color, isCode, depth + 1);
                 if (tag == "div" && text.Length > 0 && text[^1] != '\n') text.Append('\n');
             }
-            Visit(root, null);
+            Visit(root, null, isCode: false);
+            // A sentence that names a command is not code.
+            if (code * 10 < shown * 9) return null;
             string preview = text.ToString().TrimEnd('\r', '\n');
             // Markup must describe the Unicode payload. Hidden/script text cannot replace it.
             static string Compact(string value) => string.Concat(value.Where(static c => !char.IsWhiteSpace(c)));

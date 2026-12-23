@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
@@ -6,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.TextFormatting;
 using System.Windows.Threading;
 using MyCapture.App.Pinning;
 using MyCapture.App.Themes;
@@ -60,23 +60,26 @@ public sealed partial class PinTextSelectionViewTests
     [Fact]
     public void CellLineBreaksShowAsSpacesWithAnEllipsisAndCopyKeepsThem() => StaTestHost.Run(() =>
     {
+        using TextFormatter formatter = TextFormatter.Create(ThemeFonts.Formatting);
+        PinTableCellText Shown(string value, double width = ClipboardTextRenderer.MaximumColumnWidth) =>
+            new(formatter, value, width, TextAlignment.Left, FontWeights.Normal, Brushes.Black);
         foreach ((string value, string shown) in new[]
         {
             ("첫 줄\n둘째 줄", "첫 줄 둘째 줄"), ("\n둘째", " 둘째"), ("첫 줄\r\n둘째 줄", "첫 줄 둘째 줄"),
             ("a\rb\u2028c\u2029d\u0085e\u000Bf\u000Cg", "a b c d e f g"),
         })
         {
-            FormattedText text = ClipboardTextRenderer.CreateTableCellText(value, ClipboardTextRenderer.MaximumColumnWidth);
+            PinTableCellText text = Shown(value);
             Assert.Equal(shown, text.Text);
-            Assert.Equal(1, text.MaxLineCount);
+            Assert.False(text.IsTrimmed);
         }
 
         // A value that does not fit ends with an ellipsis: the trimmed line is as wide as a prefix
         // of the shown text followed by "…". Without the spaces it showed "첫 줄" alone.
-        FormattedText narrow = ClipboardTextRenderer.CreateTableCellText("첫 줄\n둘째 줄", ClipboardTextRenderer.MinimumColumnWidth);
-        Assert.True(Untrimmed("첫 줄 둘째 줄").Width > narrow.MaxTextWidth);
+        PinTableCellText narrow = Shown("첫 줄\n둘째 줄", ClipboardTextRenderer.MinimumColumnWidth);
+        Assert.True(narrow.IsTrimmed);
         Assert.Contains(Enumerable.Range(0, "첫 줄 둘째 줄".Length + 1),
-            length => Math.Abs(Untrimmed(string.Concat("첫 줄 둘째 줄".AsSpan(0, length), "…")).Width - narrow.Width) < 0.01);
+            length => Math.Abs(Shown(string.Concat("첫 줄 둘째 줄".AsSpan(0, length), "…")).Width - narrow.Width) < 0.01);
 
         const string original = "\"첫 줄\n둘째 줄\"\t\"\n둘째\"\r\nA\tB";
         PinContent content = PinContent.FromText(ClipboardTextRenderer.Render(original, true), original, true);
@@ -95,9 +98,6 @@ public sealed partial class PinTextSelectionViewTests
         Assert.Equal("\n둘째", view.SelectedOriginalText);
         view.SelectCells(0, 0, 0, 1);
         Assert.Equal("\"첫 줄\n둘째 줄\"\t\"\n둘째\"", view.SelectedOriginalText);
-
-        static FormattedText Untrimmed(string text) => new(text, CultureInfo.GetCultureInfo("ko-KR"), FlowDirection.LeftToRight,
-            ClipboardTextRenderer.TextTypeface, ClipboardTextRenderer.TableFontSize, Brushes.Black, 1);
     });
 
     private static bool HasInk(BitmapSource image, Int32Rect area)

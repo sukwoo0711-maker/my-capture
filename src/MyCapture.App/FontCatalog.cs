@@ -59,6 +59,11 @@ internal static class FontCatalog
             .Select(font => new FontChoice(font.Source, DisplayName(font, culture)))
             .OrderBy(font => font.Label, StringComparer.Create(culture, ignoreCase: true)).ToArray())).Value;
 
+    /// <summary>Whether Windows has the family, by any of its names. Asking for one font does not read the others.</summary>
+    internal static bool IsInstalled(string name) =>
+        // A name nobody has gives the names of the font drawn in its place.
+        new FontFamily(name).FamilyNames.Values.Contains(name, StringComparer.OrdinalIgnoreCase);
+
     private static string DisplayName(FontFamily family, CultureInfo culture)
     {
         for (CultureInfo candidate = culture; candidate.Name.Length > 0; candidate = candidate.Parent)

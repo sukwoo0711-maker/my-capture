@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Pinning;
+using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
 using MyCapture.Core.Pin;
 using Xunit;
@@ -44,21 +45,24 @@ public sealed partial class PinTextSelectionViewTests
     });
 
     [Theory]
-    [InlineData("plain", "Segoe UI")]
-    [InlineData("one\rtwo", "Consolas")]
-    [InlineData("one\ntwo", "Consolas")]
-    [InlineData("one\ttwo", "Consolas")]
-    public void PlainViewMatchesRendererTypographyAndScalesPadding(string original, string font) => StaTestHost.Run(() =>
+    [InlineData("plain", true)]
+    [InlineData("one\rtwo", true)]
+    [InlineData("one\ntwo", true)]
+    [InlineData("one\ttwo", false)]
+    [InlineData("int one = 1;", false)]
+    public void PlainViewMatchesRendererTypographyAndScalesPadding(string original, bool prose) => StaTestHost.Run(() =>
     {
         using var culture = UiText.UseLanguage("en-US");
         var view = TextView(original);
         TextBox textBox = Assert.IsType<TextBox>(view.TextBox);
-        Assert.Equal(font, textBox.FontFamily.Source);
+        Assert.Equal(prose ? ThemeFonts.Ui.Source : "Consolas", textBox.FontFamily.Source);
+        // Pretendard's glyphs sit lower in the line, so its picture has less padding above them.
+        (double top, double bottom) = prose ? (19, 21) : (20, 20);
         Assert.Equal(16, textBox.FontSize);
         Assert.Equal(24, TextBlock.GetLineHeight(textBox));
-        // The TextBox's own inset completes the picture's 24 DIP padding.
-        const double inset = TextBoxLayout.ContentInsetDip;
-        Assert.Equal(new Thickness(24 - inset, 20, 24 - inset, 20), textBox.Padding);
+        // The TextBox's own inset completes the picture's 24 DIP padding; the empty sides leave room for a rounded size.
+        const double inset = TextBoxLayout.ContentInsetDip, slack = PinTextSelectionView.ScrollSlackDip;
+        Assert.Equal(new Thickness(24 - inset, top, 24 - inset - slack, bottom - slack), textBox.Padding);
         Assert.Equal(LineStackingStrategy.BlockLineHeight, TextBlock.GetLineStackingStrategy(textBox));
         Assert.True(textBox.IsReadOnly);
         Assert.Equal(ScrollBarVisibility.Auto, textBox.VerticalScrollBarVisibility);
@@ -67,7 +71,7 @@ public sealed partial class PinTextSelectionViewTests
         view.SetZoom(2);
         Assert.Equal(32, textBox.FontSize);
         Assert.Equal(48, TextBlock.GetLineHeight(textBox));
-        Assert.Equal(new Thickness(48 - inset, 40, 48 - inset, 40), textBox.Padding);
+        Assert.Equal(new Thickness(48 - inset, 2 * top, 48 - inset - slack, (2 * bottom) - slack), textBox.Padding);
     });
 
     /// <summary>
@@ -134,8 +138,8 @@ public sealed partial class PinTextSelectionViewTests
         Assert.Equal("Consolas", textBox.FontFamily.Source);
         Assert.Equal(15 * zoom, textBox.FontSize);
         Assert.Equal(23 * zoom, TextBlock.GetLineHeight(textBox));
-        const double inset = TextBoxLayout.ContentInsetDip;
-        Assert.Equal(new Thickness(24 * zoom - inset, 20 * zoom, 24 * zoom - inset, 20 * zoom), textBox.Padding);
+        const double inset = TextBoxLayout.ContentInsetDip, slack = PinTextSelectionView.ScrollSlackDip;
+        Assert.Equal(new Thickness(24 * zoom - inset, 20 * zoom, 24 * zoom - inset - slack, 20 * zoom - slack), textBox.Padding);
         Assert.Equal(Color.FromRgb(0x1E, 0x1E, 0x1E), Assert.IsType<SolidColorBrush>(view.Background).Color);
         Assert.Same(view.Background, textBox.Background);
         view.SelectAll();

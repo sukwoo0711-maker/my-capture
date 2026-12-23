@@ -1,0 +1,364 @@
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Media;
+using List = System.Windows.Documents.List;
+
+namespace MyCapture.App.Pinning;
+
+/// <summary>
+/// Works out the page width, the table columns and the lines of a document pin from glyph advances, before
+/// WPF lays the document out. The picture and the selectable view over it (F2) are fitted the same way,
+/// so nothing moves when selection starts.
+/// </summary>
+/// <remarks>
+/// WPF's text formatter breaks a line between any two Hangul syllables. A paragraph with Korean in it gets
+/// its line breaks here instead, at the places <see cref="PlainTextLayout"/> breaks a plain text.
+/// </remarks>
+internal static class PinDocumentLayout
+{
+    internal const double MaxPageWidth = 640;
+    internal const double SidePadding = 24;
+    private const double MinPageWidth = 240;
+    private const double MaxContentWidth = MaxPageWidth - (2 * SidePadding);
+    // Below the picture nothing has to match, and a very long text must not hold the window.
+    private const int MaxFittedCharacters = 65_536;
+
+    /// <summary>The width that fits the document's longest line, up to the reading width.</summary>
+    internal static double PageWidth(FlowDocument document) =>
+        Math.Max(MinPageWidth, Math.Ceiling(Math.Min(MaxContentWidth, Roomy(NaturalWidth(document.Blocks))) + (2 * SidePadding)));
+
+    /// <summary>
+    /// The page width at which a text is shown largest in the frame of another one: a translation takes the place of its
+    /// source, and the pin shows it smaller when it needs more room. A wider page has fewer lines, so it needs less of that.
+    /// </summary>
+    /// <param name="heightAt">The height of the text's picture at a page width.</param>
+    internal static double WidthFor(Size frame, Func<double, double> heightAt)
+    {
+        double tooLarge = Math.Min(1, frame.Width / MinPageWidth), height = heightAt(frame.Width / tooLarge);
+        if (height * tooLarge <= frame.Height) return frame.Width / tooLarge;
+        double fits = frame.Height / height;
+        for (int step = 0; step < 4; step++)
+        {
+            double scale = (fits + tooLarge) / 2;
+            if (heightAt(frame.Width / scale) * scale <= frame.Height) fits = scale;
+            else tooLarge = scale;
+        }
+        return Math.Ceiling(frame.Width / fits);
+    }
+
+    /// <summary>Gives the document's tables their columns and its Korean paragraphs their lines at <paramref name="pageWidth"/>.</summary>
+    internal static void Fit(FlowDocument document, double pageWidth)
+    {
+        int left = MaxFittedCharacters;
+        Fit(document.Blocks, pageWidth - (2 * SidePadding), ref left);
+    }
+
+    private static void Fit(BlockCollection blocks, double width, ref int left)
+    {
+        foreach (Block block in blocks.Cast<Block>().ToArray())
+        {
+            if (left <= 0) return;
+            double inside = width - Sides(block);
+            switch (block)
+            {
+                case Paragraph { Tag: not string } paragraph:
+                    left -= KeepWordsWhole(paragraph, inside);
+                    break;
+                case Section section:
+                    Fit(section.Blocks, inside, ref left);
+                    break;
+                case List list:
+                    foreach (ListItem item in list.ListItems.Cast<ListItem>().ToArray()) Fit(item.Blocks, inside, ref left);
+                    break;
+                case Table table:
+                    FitTable(table, inside, ref left);
+                    break;
+            }
+        }
+    }
+
+    private static double Sides(Block block) => Sides(block.Margin) + Sides(block.Padding) + Sides(block.BorderThickness);
+
+    private static double Sides(Thickness sides) =>
+        (double.IsNaN(sides.Left) ? 0 : sides.Left) + (double.IsNaN(sides.Right) ? 0 : sides.Right);
+
+    // The advances leave out kerning, so a line is given a little more room than they add up to.
+    private static double Roomy(double width) => (width * 1.004) + 1;
+
+    private static double NaturalWidth(BlockCollection blocks)
+    {
+        double widest = 0;
+        foreach (Block block in blocks)
+        {
+            double inside = block switch
+            {
+                Paragraph paragraph => new ParagraphText(paragraph).Width(),
+                Section section => NaturalWidth(section.Blocks),
+                List list => list.ListItems.Max(static item => NaturalWidth(item.Blocks)),
+                Table table => Columns(table).Sum(static column => column.Natural),
+                BlockUIContainer { Child: Image image } => image.Width,
+                _ => 0,
+            };
+            widest = Math.Max(widest, inside + Sides(block));
+            if (widest > MaxContentWidth) break;
+        }
+        return widest;
+    }
+
+    /// <summary>The width of the marker that is the first run of a list item.</summary>
+    internal static double MarkerWidth(Paragraph item) => new ParagraphText(item).MarkerWidth();
+
+    /// <summary>Breaks the lines of a paragraph with Korean at its spaces; returns its length.</summary>
+    private static int KeepWordsWhole(Paragraph paragraph, double width)
+    {
+        var text = new ParagraphText(paragraph);
+        if (!text.Text.Any(PlainTextLayout.IsHangul) || Roomy(text.Width()) <= width) return text.Text.Length;
+        var lines = new List<PlainTextLayout.Line>();
+        PlainTextLayout.Break(lines, text.Text, 0, text.Text.Length, (width - 1) / 1.004, int.MaxValue, text);
+        for (int index = lines.Count - 2; index >= 0; index--) text.BreakLine(lines[index].End, lines[index].Next);
+        return text.Text.Length;
+    }
+
+    /// <summary>
+    /// The text of a selection as the document has it: without the line breaks that only end a line here,
+    /// and with the spaces they hide.
+    /// </summary>
+    internal static string TextOf(TextRange selection)
+    {
+        var text = new StringBuilder();
+        TextPointer from = selection.Start;
+        for (TextPointer? at = from; at is not null && at.CompareTo(selection.End) < 0; at = at.GetNextContextPosition(LogicalDirection.Forward))
+        {
+            if (at.GetPointerContext(LogicalDirection.Forward) != TextPointerContext.ElementStart
+                || at.GetAdjacentElement(LogicalDirection.Forward) is not LineBreak { Tag: string hidden } wrap) continue;
+            text.Append(new TextRange(from, at).Text).Append(hidden);
+            from = wrap.ElementEnd;
+        }
+        return text.Append(new TextRange(from, selection.End).Text).ToString();
+    }
+
+    private readonly record struct Column(double Natural, double Minimum);
+
+    private static Column[] Columns(Table table)
+    {
+        var columns = new Column[table.Columns.Count];
+        List<(int Start, int Span, Column Needs)> spanning = [];
+        foreach ((TableCell cell, int start) in Cells(table))
+        {
+            double sides = Sides(cell.Padding) + Sides(cell.BorderThickness), natural = 0, minimum = 0;
+            foreach (Paragraph paragraph in cell.Blocks.OfType<Paragraph>())
+            {
+                var text = new ParagraphText(paragraph);
+                natural = Math.Max(natural, text.Width());
+                minimum = Math.Max(minimum, text.LongestWord());
+            }
+            var needs = new Column(Math.Ceiling(Roomy(natural) + sides), Math.Ceiling(Roomy(minimum) + sides));
+            if (cell.ColumnSpan > 1) spanning.Add((start, Math.Min(cell.ColumnSpan, columns.Length - start), needs));
+            else columns[start] = new(Math.Max(columns[start].Natural, needs.Natural), Math.Max(columns[start].Minimum, needs.Minimum));
+        }
+        foreach ((int start, int span, Column needs) in spanning)
+        {
+            double natural = 0, minimum = 0;
+            for (int column = start; column < start + span; column++) (natural, minimum) = (natural + columns[column].Natural, minimum + columns[column].Minimum);
+            for (int column = start; column < start + span; column++)
+                columns[column] = new(columns[column].Natural + (Math.Max(0, needs.Natural - natural) / span),
+                    columns[column].Minimum + (Math.Max(0, needs.Minimum - minimum) / span));
+        }
+        return columns;
+    }
+
+    /// <summary>The table's cells with the column each one starts in, past the cells that reach down from the rows above.</summary>
+    private static IEnumerable<(TableCell Cell, int Column)> Cells(Table table)
+    {
+        var covered = new int[table.Columns.Count];
+        foreach (TableRowGroup group in table.RowGroups)
+        foreach (TableRow row in group.Rows)
+        {
+            int column = 0;
+            foreach (TableCell cell in row.Cells)
+            {
+                while (column < covered.Length && covered[column] > 0) covered[column++]--;
+                if (column >= covered.Length) break;
+                yield return (cell, column);
+                for (int end = Math.Min(covered.Length, column + cell.ColumnSpan); column < end; column++) covered[column] = cell.RowSpan - 1;
+            }
+            for (; column < covered.Length; column++) if (covered[column] > 0) covered[column]--;
+        }
+    }
+
+    private static void FitTable(Table table, double width, ref int left)
+    {
+        double[] widths = ShareWidth(Columns(table), width);
+        for (int column = 0; column < widths.Length; column++) table.Columns[column].Width = new GridLength(widths[column]);
+        foreach ((TableCell cell, int start) in Cells(table).ToArray())
+        {
+            double inside = -Sides(cell.Padding) - Sides(cell.BorderThickness);
+            for (int column = start; column < Math.Min(widths.Length, start + cell.ColumnSpan); column++) inside += widths[column];
+            Fit(cell.Blocks, inside, ref left);
+        }
+    }
+
+    /// <summary>
+    /// The column widths of a table <paramref name="width"/> wide at most. A column that is narrower than an
+    /// even share keeps its text on one line; the others divide what is left by the length of their text.
+    /// </summary>
+    private static double[] ShareWidth(Column[] columns, double width)
+    {
+        double[] widths = columns.Select(static column => column.Natural).ToArray();
+        if (widths.Sum() <= width) return widths;
+        double minimum = columns.Sum(static column => column.Minimum);
+        if (minimum >= width) return columns.Select(column => Math.Floor(column.Minimum * width / minimum)).ToArray();
+        var open = Enumerable.Range(0, columns.Length).ToList();
+        double left = width;
+        // The narrow columns first, then the ones whose longest word needs more than their part.
+        while (open.FindIndex(index => columns[index].Natural <= left / open.Count) is >= 0 and var narrow) Settle(narrow, columns[open[narrow]].Natural);
+        while (true)
+        {
+            double natural = open.Sum(index => columns[index].Natural);
+            foreach (int index in open) widths[index] = Math.Floor(columns[index].Natural * left / natural);
+            int cramped = open.FindIndex(index => widths[index] < columns[index].Minimum);
+            if (cramped < 0) return widths;
+            Settle(cramped, columns[open[cramped]].Minimum);
+        }
+
+        void Settle(int position, double value)
+        {
+            widths[open[position]] = value;
+            left -= value;
+            open.RemoveAt(position);
+        }
+    }
+
+    /// <summary>The text of a paragraph, with the run and the font of each of its characters.</summary>
+    private sealed class ParagraphText : ITextAdvances
+    {
+        private readonly record struct Piece(Run? Run, int Start, TextAdvances Font, double Size, bool EvenDigits);
+
+        private readonly List<Piece> _pieces = [];
+        private readonly double _tab;
+        // The marker of a list item hangs before its text and takes nothing from the lines.
+        private readonly int _hanging;
+        private int _current;
+
+        internal string Text { get; }
+
+        internal ParagraphText(Paragraph paragraph)
+        {
+            // WPF's own tab stops.
+            _tab = 4 * paragraph.FontSize;
+            var text = new StringBuilder();
+            Add(paragraph.Inlines, text);
+            Text = text.ToString();
+            if (paragraph.TextIndent < 0) _hanging = MarkerLength;
+        }
+
+        private int MarkerLength => _pieces[0].Run!.Text.Length;
+
+        internal double MarkerWidth()
+        {
+            double width = 0;
+            for (int index = 0; index < MarkerLength;)
+            {
+                width += At(Text, index, out int length);
+                index += length;
+            }
+            return width;
+        }
+
+        private void Add(InlineCollection inlines, StringBuilder text)
+        {
+            foreach (Inline inline in inlines)
+            {
+                switch (inline)
+                {
+                    case Run run:
+                        _pieces.Add(new Piece(run, text.Length, TextAdvances.For(run.FontFamily, run.FontWeight, run.FontStyle), run.FontSize,
+                            Typography.GetNumeralAlignment(run) == FontNumeralAlignment.Tabular));
+                        text.Append(run.Text);
+                        break;
+                    case Span span:
+                        Add(span.Inlines, text);
+                        break;
+                    case LineBreak:
+                        _pieces.Add(new Piece(null, text.Length, TextAdvances.Prose, 0, false));
+                        text.Append('\n');
+                        break;
+                }
+            }
+        }
+
+        private int PieceAt(int index)
+        {
+            while (_pieces[_current].Start > index) _current--;
+            while (_current + 1 < _pieces.Count && _pieces[_current + 1].Start <= index) _current++;
+            return _current;
+        }
+
+        public double At(string text, int index, out int length)
+        {
+            Piece piece = _pieces[PieceAt(index)];
+            if (index < _hanging)
+            {
+                length = 1;
+                return 0;
+            }
+            if (piece.EvenDigits && char.IsAsciiDigit(text[index]))
+            {
+                length = 1;
+                return piece.Font.WidestDigit * piece.Size;
+            }
+            return piece.Font.At(text, index, out length) * piece.Size;
+        }
+
+        /// <summary>The width of the longest line, without any wrapping.</summary>
+        internal double Width() => Widest(words: false);
+
+        /// <summary>The width of the longest part that has no place to break.</summary>
+        internal double LongestWord() => Widest(words: true);
+
+        private double Widest(bool words)
+        {
+            double widest = 0, line = 0;
+            for (int index = 0; index < Text.Length;)
+            {
+                char character = Text[index];
+                if (ClipboardTextRenderer.LineBreaks.Contains(character) || (words && index > 0 && PlainTextLayout.CanBreak(Text, index))) line = 0;
+                double advance = At(Text, index, out int length);
+                if (character == '\t') line = (Math.Floor(line / _tab) + 1) * _tab;
+                else if (!ClipboardTextRenderer.LineBreaks.Contains(character)) line += advance;
+                if (!words || !PlainTextLayout.IsSpace(character)) widest = Math.Max(widest, line);
+                index += length;
+            }
+            return widest;
+        }
+
+        /// <summary>Ends a line at <paramref name="end"/> and starts the next one at <paramref name="next"/>, unless the text does so itself.</summary>
+        internal void BreakLine(int end, int next)
+        {
+            string hidden = Text[end..next];
+            if (hidden.AsSpan().IndexOfAny(ClipboardTextRenderer.LineBreaks) >= 0) return;
+            int first = PieceAt(Math.Max(0, end - 1));
+            if (_pieces[first].Run is not { } run) return;
+            // The spaces between the lines may continue in the runs after this one.
+            for (int index = first + 1; index < _pieces.Count && _pieces[index].Start < next; index++)
+                if (_pieces[index].Run is { } other) other.Text = other.Text[Math.Min(other.Text.Length, next - _pieces[index].Start)..];
+            string value = run.Text;
+            int at = end - _pieces[first].Start, rest = Math.Min(value.Length, next - _pieces[first].Start);
+            run.Text = value[..at];
+            var wrap = new LineBreak { Tag = hidden };
+            run.SiblingInlines.InsertAfter(run, wrap);
+            if (rest < value.Length) run.SiblingInlines.InsertAfter(wrap, Copy(run, value[rest..]));
+        }
+
+        private static Run Copy(Run run, string text)
+        {
+            var copy = new Run(text);
+            LocalValueEnumerator values = run.GetLocalValueEnumerator();
+            while (values.MoveNext())
+                if (values.Current.Property != Run.TextProperty && !values.Current.Property.ReadOnly) copy.SetValue(values.Current.Property, values.Current.Value);
+            return copy;
+        }
+    }
+}
