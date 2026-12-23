@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
@@ -188,6 +189,19 @@ public sealed class PlainTextLayoutTests
             Assert.Equal(index * 24, bounds.Top, 0.5);
             Assert.Equal(24, bounds.Height, 0.5);
         }
+    });
+
+    /// <summary>The selectable text breaks all of a copy on the window's thread, and a copy can be one endless line.</summary>
+    [Fact]
+    public void AnEndlessLineIsBrokenAtOnce() => StaTestHost.Run(() =>
+    {
+        string hyphens = string.Concat(Enumerable.Repeat("a-", 200_000)), data = "[" + string.Concat(Enumerable.Repeat("0.25,", 80_000)) + "0]";
+        long start = Stopwatch.GetTimestamp();
+        List<PlainTextLayout.Line> prose = PlainTextLayout.ProseLines(hyphens), fixedWidth = PlainTextLayout.FixedWidthLines(data);
+        TimeSpan elapsed = Stopwatch.GetElapsedTime(start);
+        AssertCoversTheText(hyphens, prose);
+        AssertCoversTheText(data, fixedWidth);
+        Assert.True(elapsed < TimeSpan.FromSeconds(10), $"Breaking {prose.Count} and {fixedWidth.Count} lines took {elapsed.TotalSeconds:0.0} s.");
     });
 
     private static string[] Lines(string text) => [.. PlainTextLayout.ProseLines(text).Select(line => text[line.Start..line.End])];

@@ -156,6 +156,7 @@ public sealed class PinRichDocumentTests
     [InlineData("""{"blocks":[{"runs":[{"text":"글","link":"file:///C:/a.exe"}]}],"background":"#FFFFFF","foreground":"#000000","fontSizeDip":16}""")]
     [InlineData("""{"blocks":[{"runs":[null]}],"background":"#FFFFFF","foreground":"#000000","fontSizeDip":16}""")]
     [InlineData("""{"blocks":[{"kind":4,"runs":[]}],"background":"#FFFFFF","foreground":"#000000","fontSizeDip":16}""")]
+    [InlineData("""{"blocks":[{"runs":[{"text":"글"}]},{"kind":4,"runs":[],"table":{"rows":[{"cells":[]}]}}],"background":"#FFFFFF","foreground":"#000000","fontSizeDip":16}""")]
     public void UnreadableSavedDocument_IsNone(string json) => Assert.Null(JsonSerializer.Deserialize<PinRichDocument>(json));
 
     [Fact]

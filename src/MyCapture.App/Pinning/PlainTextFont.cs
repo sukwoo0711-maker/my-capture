@@ -133,7 +133,10 @@ internal static class PlainTextFont
         if (last == ';')
         {
             if (shaped || Declarations.Contains(word) || (latin && word.Length > 0 && rest.IndexOfAny(".:_") >= 0 && WordCount(line) <= 3)) return Evidence.Code;
-            Evidence start = InspectStatement(line[..^1].TrimEnd(), latin, first, line.Length > 1 ? line[^2] : first);
+            ReadOnlySpan<char> statement = line.TrimEnd("; ");
+            // An empty statement.
+            if (statement.IsEmpty) return Evidence.Hint;
+            Evidence start = InspectStatement(statement, latin, first, statement[^1]);
             // A clause of a contract ends with a semicolon too.
             return start != Evidence.None ? start : latin && WordCount(line) <= 4 ? Evidence.Hint : Evidence.None;
         }

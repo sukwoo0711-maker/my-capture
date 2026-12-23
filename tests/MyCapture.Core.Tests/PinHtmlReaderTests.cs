@@ -229,6 +229,10 @@ public sealed class PinHtmlReaderTests
         Assert.Null(Read(deep, text));
         string wide = "<table><tr>" + string.Concat(Enumerable.Repeat("<td>가</td>", PinRichDocument.MaxTableColumns + 1)) + "</tr></table>";
         Assert.Null(Read(wide, string.Join('\t', Enumerable.Repeat("가", PinRichDocument.MaxTableColumns + 1))));
+        // An empty cell takes a place in the pin too.
+        string Sheet(int rows) => "<p>" + text + "</p><table><tr><td>나</td></tr>" + string.Concat(Enumerable.Repeat("<tr><td><td><td><td><td></tr>", rows)) + "</table>";
+        Assert.NotNull(Read(Sheet(800), text + "\r\n나"));
+        Assert.Null(Read(Sheet(900), text + "\r\n나"));
     }
 
     [Fact]

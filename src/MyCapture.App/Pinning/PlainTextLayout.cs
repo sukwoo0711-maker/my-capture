@@ -39,6 +39,7 @@ internal static class PlainTextLayout
     private static readonly double[] ReadingWidths = [680, 860, MaxLineWidth];
     // No glyph run this long fits a line; the bound only stops a text of zero-width characters.
     private const int MaxLineCharacters = 1_024;
+    private const int MaxWordLength = 64;
 
     private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("ko-KR");
     private static readonly ITextAdvances ProseAdvances = new SizedAdvances(TextAdvances.Prose, FontSizeDip);
@@ -161,9 +162,11 @@ internal static class PlainTextLayout
     /// <summary>Whether the run of characters around <paramref name="index"/> is only letters and hyphens.</summary>
     private static bool IsWord(string text, int index)
     {
-        for (int at = index - 1; at >= 0 && !IsSpace(text[at]) && !ClipboardTextRenderer.LineBreaks.Contains(text[at]); at--)
+        // Every hyphen of a run without spaces asks, so a very long run is not read to its ends.
+        int first = Math.Max(0, index - MaxWordLength), end = Math.Min(text.Length, index + MaxWordLength);
+        for (int at = index - 1; at >= first && !IsSpace(text[at]) && !ClipboardTextRenderer.LineBreaks.Contains(text[at]); at--)
             if (!char.IsLetter(text[at]) && text[at] is not ('-' or '\u2010' or '\'' or '\u2019' or '(' or '"' or '\u201C')) return false;
-        for (int at = index; at < text.Length && !IsSpace(text[at]) && !ClipboardTextRenderer.LineBreaks.Contains(text[at]); at++)
+        for (int at = index; at < end && !IsSpace(text[at]) && !ClipboardTextRenderer.LineBreaks.Contains(text[at]); at++)
             if (!char.IsLetter(text[at]) && text[at] is not ('-' or '\u2010' or '\'' or '\u2019' or ')' or '"' or '\u201D' or ',' or '.' or '!' or '?' or ':' or ';')) return false;
         return true;
     }
@@ -204,22 +207,22 @@ internal static class PlainTextLayout
         {
             int end = HardLineEnd(text, start, text.Length, out int next);
             if (!MayWrap(text.AsSpan(start, end - start))) lines.Add(new Line(start, end, next));
-            else if (lines.Count >= MaxPictureLines)
-            {
-                // Below the picture nothing has to match, and a long log must not hold the window.
-                Break(lines, text, start, end, MaxLineWidth, int.MaxValue, FixedWidthAdvances);
-                lines[^1] = lines[^1] with { Next = next };
-            }
             else
             {
-                while (start < end)
+                while (start < end && lines.Count < MaxPictureLines)
                 {
                     using TextLine line = source.Format(formatter, start, end, MaxLineWidth, TextWrapping.WrapWithOverflow, LineHeightDip);
                     int wrap = Math.Min(end, start + Math.Max(1, line.Length));
                     int visible = wrap;
                     while (wrap < end && visible > start && IsSpace(text[visible - 1])) visible--;
-                    lines.Add(new Line(start, visible, start = wrap == end ? next : wrap));
-                    if (start == next) break;
+                    lines.Add(new Line(start, visible, wrap == end ? next : wrap));
+                    start = wrap;
+                }
+                // Below the picture nothing has to match, and a long log must not hold the window.
+                if (start < end)
+                {
+                    Break(lines, text, start, end, MaxLineWidth, int.MaxValue, FixedWidthAdvances);
+                    lines[^1] = lines[^1] with { Next = next };
                 }
             }
             start = next;

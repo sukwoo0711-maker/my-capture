@@ -172,4 +172,19 @@ public sealed class PlainTextFontTests
     [MemberData(nameof(FixedWidth))]
     public void CodeAndAlignedTextKeepAFixedWidthFont(string name, string text) =>
         Assert.True(PlainTextFont.NeedsFixedWidth(text), $"{name} loses its shape in a proportional font.");
+
+    /// <summary>A copy can hold any signs in any order.</summary>
+    [Fact]
+    public void AnyRunOfSignsIsJudged()
+    {
+        const string signs = " ;:.,-_=+*/\\|&^%$#@~`'\"()[]{}<>?!0aZ가";
+        var random = new Random(71);
+        for (int round = 0; round < 50_000; round++)
+            PlainTextFont.NeedsFixedWidth(string.Concat(Enumerable.Range(0, random.Next(1, 12)).Select(_ => signs[random.Next(signs.Length)])));
+        foreach (char sign in signs)
+        {
+            PlainTextFont.NeedsFixedWidth(new string(sign, 20_000));
+            PlainTextFont.NeedsFixedWidth("a" + new string(sign, 20_000) + "a");
+        }
+    }
 }

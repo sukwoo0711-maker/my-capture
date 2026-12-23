@@ -266,7 +266,7 @@ public sealed record PinRichDocument(IReadOnlyList<PinRichBlock> Blocks)
             || !(FontSizeDip >= MinFontSizeDip && FontSizeDip <= MaxFontSizeDip)
             || FontFamily is not null && (FontFamily.Contains(',') || !PinCodeDocument.IsFontFamilyList(FontFamily)))
             return false;
-        int runs = 0, characters = 0;
+        int runs = 0, characters = 0, cells = 0;
         foreach (PinRichBlock block in Blocks)
         {
             if (block is null || !Enum.IsDefined(block.Kind) || !Enum.IsDefined(block.Marker) || !Enum.IsDefined(block.Alignment)
@@ -280,16 +280,20 @@ public sealed record PinRichDocument(IReadOnlyList<PinRichBlock> Blocks)
                 || block.Kind is PinRichBlockKind.Rule or PinRichBlockKind.Table && block.Runs is not { Count: 0 }
                 || !AreValid(block.Runs, ref runs, ref characters)) return false;
             if (block.Table is null) continue;
-            if (block.Table.Rows is not { Count: > 0 }) return false;
+            if (block.Table.Rows is not { Count: > 0 and <= MaxBlockCount }) return false;
+            int others = cells;
             foreach (PinRichRow row in block.Table.Rows)
             {
                 if (row?.Cells is null || row.Cells.Count > MaxTableColumns) return false;
+                // A sheet can have far more empty cells than text, and each one takes a place too.
+                if ((cells += row.Cells.Count) > MaxRunCount) return false;
                 foreach (PinRichCell cell in row.Cells)
                     if (cell is null || cell.Alignment is { } alignment && !Enum.IsDefined(alignment)
                         || cell.Background is not null && TryColor(cell.Background) is null
                         || cell.ColumnSpan is < 1 or > MaxTableColumns || cell.RowSpan is < 1 or > MaxBlockCount
                         || !AreValid(cell.Runs, ref runs, ref characters)) return false;
             }
+            if (cells == others) return false;
         }
         return characters > 0;
     }
