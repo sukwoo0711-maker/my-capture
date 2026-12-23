@@ -2762,10 +2762,19 @@ internal sealed partial class PinWindow : Window, IPinAnchor
 
         _feedbackShowsTranslation = kind == FeedbackKind.Progress && text == _translationProgressLine;
         SyncTranslationStrip();
+        if (oneLine is null) FitFeedbackMargin();
         // Every message restarts the countdown, so the latest text gets its full display time.
         _feedbackCountdown.Start(FeedbackTiming.DisplayTime(kind, overContent: true));
         SyncFeedbackSurface();
         if (announce && IsShown) AnnounceFeedback(_feedbackText, text, kind, "MyCapture.Pin.Feedback");
+    }
+
+    // Three lines of a failure are a little higher than a text pin of one line leaves above the usual margin.
+    private void FitFeedbackMargin()
+    {
+        _feedback.Measure(new Size(_state.WidthDip, double.PositiveInfinity));
+        double missing = _feedback.DesiredSize.Height - _state.HeightDip;
+        if (missing > 0) _feedback.Margin = FeedbackMargin with { Bottom = Math.Max(0, FeedbackMargin.Bottom - missing) };
     }
 
     private void OnFeedbackExpired()
