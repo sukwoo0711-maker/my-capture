@@ -5,6 +5,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MyCapture.App.Editing;
 using MyCapture.Core.Primitives;
+using MyCapture.Core.Settings;
 
 namespace MyCapture.TutorialGenerator;
 
@@ -242,7 +243,7 @@ internal static class Stage
         if (EditorCursorPolicy.IsCustom(kind))
         {
             int size = (int)Math.Round(32 * zoom * Scale);
-            EditorCursorImage image = EditorCursors.Render(kind, size, nextStep, ColorRgba.FromRgb(0xEF, 0x44, 0x44), EditorCursorStyle.White,
+            EditorCursorImage image = EditorCursors.Render(kind, size, nextStep, new AnnotationDefaults().StrokeColor, EditorCursorStyle.White,
                 EditorCursors.IsBrush(kind) ? editor.BrushCursorOffset(size, Scale) : 0);
             DrawCursorBitmap(dc, image.Bitmap, new PointD(image.HotSpotX / Scale, image.HotSpotY / Scale), point);
             return;
