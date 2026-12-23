@@ -305,7 +305,8 @@ internal sealed partial class AnnotationRenderer
         {
             if (!cache.ShadowBuilt)
             {
-                Rect ink = outline.Bounds;
+                // The runs know their extents; the outline would have to be measured glyph by glyph.
+                Rect ink = (cache.Glyphs ??= RecordGlyphs(cache.Formatted!, cache.Origin)).Bounds;
                 if (!ink.IsEmpty) ink.Offset(-cache.Origin.X, -cache.Origin.Y);
                 cache.Shadow = CaptionShadow.Of(cache.Formatted!, ink, unit, text.Foreground.A);
                 cache.ShadowBuilt = true;
