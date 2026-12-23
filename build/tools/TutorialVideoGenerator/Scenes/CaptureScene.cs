@@ -907,10 +907,10 @@ internal sealed class CaptureScene : TutorialScene
             },
             _ => s switch
             {
-                "recording" or "pause-move" => (L($"녹화 중 {ButtonText(false, "recording")} 선택", $"Click {ButtonText(false, "recording")} while recording"), ""),
+                "recording" or "pause-move" => (L($"{ButtonText(false, "recording")} 선택", $"Click {ButtonText(false, "recording")}"), ""),
                 "pause" or "paused" => (L($"{Ui("RecordingPause_State")} · 이 구간은 동영상에 포함되지 않음",
                     $"{Ui("RecordingPause_State")} · this time is not in the video"), ""),
-                "resume-move" or "resume" => (L($"{ButtonText(false, "paused")} 선택으로 녹화 이어가기",
+                "resume-move" or "resume" => (L($"{ButtonText(false, "paused")} 선택으로 이어서 녹화",
                     $"Click {ButtonText(false, "paused")} to continue recording"), ""),
                 _ => (L("같은 영역 녹화가 이어짐", "Recording continues in the same area"), ""),
             },
