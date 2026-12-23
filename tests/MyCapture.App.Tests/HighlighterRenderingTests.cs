@@ -291,6 +291,33 @@ public sealed class HighlighterRenderingTests
     });
 
     [Fact]
+    public void StrokesThatMoveTogetherKeepTheirInkedPages() => StaTestHost.Run(() =>
+    {
+        // Far more of the page than is kept for strokes to come: selecting everything and dragging it
+        // must not ink all of it again at every step.
+        const int wide = 2048, high = 1536;
+        BitmapSource page = Bitmap(wide, high, static (_, _) => 240);
+        AnnotationDocument document = AnnotationDocument.CreateFor(wide, high);
+        for (int y = 40; y < high; y += 128) document.Add(Stroke(Yellow, 24, new PointD(20, y), new PointD(wide - 30, y)));
+        var renderer = new AnnotationRenderer(new AnnotationImageStore());
+
+        HashSet<ImageSource> before = InkedPages();
+        Assert.Equal(8 * 12, before.Count);
+        foreach (AnnotationItem stroke in document.Items) stroke.Translate(1, 1);
+        Assert.Equal(before, InkedPages());
+
+        HashSet<ImageSource> InkedPages()
+        {
+            var drawing = new DrawingGroup();
+            using (DrawingContext dc = drawing.Open()) renderer.Render(dc, document, 1, blurSource: page);
+            return [.. All(drawing).OfType<GeometryDrawing>().Select(stroke => ((ImageBrush)stroke.Pen.Brush).ImageSource)];
+        }
+
+        static IEnumerable<Drawing> All(DrawingGroup group) =>
+            group.Children.SelectMany(child => child is DrawingGroup inner ? All(inner) : [child]);
+    });
+
+    [Fact]
     public void OnAVideoOverlayAndWithoutThePageAStrokeIsPlainTranslucentInk() => StaTestHost.Run(() =>
     {
         BitmapSource page = Page(flipped: false);

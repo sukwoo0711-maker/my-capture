@@ -233,7 +233,14 @@ internal sealed partial class AnnotationRenderer
             internal StreamGeometry? Path { get; set; }
         }
 
-        private readonly Dictionary<(int Column, int Row), Part> _parts = [];
+        private Dictionary<(int Column, int Row), Part> _parts = [];
+
+        /// <summary>
+        /// The parts from before the stroke moved, while it is being followed. It stays on most of its
+        /// blocks, and among many strokes that move together the page may have let go of them since.
+        /// </summary>
+        private Dictionary<(int Column, int Row), Part> _before = [];
+
         private HighlighterPage? _page;
         private ColorRgba _ink;
         private double _thickness;
@@ -272,6 +279,7 @@ internal sealed partial class AnnotationRenderer
             {
                 _changed.Union(Extents);
                 Extents = Rect.Empty;
+                if (ReferenceEquals(_page, page) && _ink == ink) (_parts, _before) = (_before, _parts);
                 _parts.Clear();
                 (_page, _ink, _thickness, _count) = (page, ink, thickness, 0);
             }
@@ -283,6 +291,7 @@ internal sealed partial class AnnotationRenderer
                 if (part.Stale) Trace(part, points);
             }
 
+            _before.Clear();
             if (_points.Length < points.Length) Array.Resize(ref _points, Math.Max(points.Length, _points.Length * 2));
             points[_count..].CopyTo(_points.AsSpan(_count));
             _count = points.Length;
@@ -314,7 +323,7 @@ internal sealed partial class AnnotationRenderer
                 {
                     if (!Crosses(from, to, column * HighlighterPage.BlockWidth, row * HighlighterPage.BlockHeight, reach)) continue;
                     ref Part? part = ref CollectionsMarshal.GetValueRefOrAddDefault(_parts, (column, row), out _);
-                    part ??= new Part(_page.BlockAt(column, row, _ink));
+                    part ??= new Part(_before.TryGetValue((column, row), out Part? old) ? old.Block : _page.BlockAt(column, row, _ink));
                     part.Stale = true;
                     if (part.Runs.Count > 0 && part.Runs[^1].Last == first) part.Runs[^1] = (part.Runs[^1].First, last);
                     else part.Runs.Add((first, last));
