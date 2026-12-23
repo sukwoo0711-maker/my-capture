@@ -28,11 +28,11 @@ internal static class CaptionShadow
     internal const int LengthLimit = 400;
 
     /// <summary>
-    /// The longest caption whose shadow follows it while it is typed. Every keystroke builds the shadow
-    /// anew, which takes about 2 ms at this length (27 px, 2026-12-24); a longer one gets it when the text
-    /// is committed.
+    /// The longest caption whose shadow follows it while it is typed, or while its lines are broken anew
+    /// under the pointer. Every step builds the shadow anew, which takes about 2 ms at this length (27 px,
+    /// 2026-12-24); a longer one gets it when the text is committed or let go.
     /// </summary>
-    internal const int TypedLengthLimit = 120;
+    internal const int LiveLengthLimit = 120;
 
     /// <summary>The opacity of the shadow where it is darkest.</summary>
     private const double Opacity = 0.2;

@@ -92,6 +92,10 @@ internal sealed partial class AnnotationRenderer
     /// How far the live box has scrolled <paramref name="liveText"/> when it is taller than the
     /// canvas; its plate and outline then show only in the band the box shows, moved with its glyphs.
     /// </param>
+    /// <param name="movingSelection">
+    /// Whether the selection is following the pointer, so that its captions may show the glyphs and the
+    /// shadow of an earlier step, moved and scaled, until they are let go.
+    /// </param>
     /// <param name="overlay">
     /// Whether the result will lie over other pictures than <paramref name="blurSource"/>, as on a video,
     /// so that a highlighter stroke stays plain ink instead of showing this page.
@@ -591,8 +595,6 @@ internal sealed partial class AnnotationRenderer
             cache.Glyphs = null;
             cache.Outline = null;
             cache.Ink = null;
-            cache.Shadow = null;
-            cache.ShadowBuilt = false;
         }
 
         FormattedText formatted = cache.Formatted;
@@ -643,7 +645,7 @@ internal sealed partial class AnnotationRenderer
 
         if (text.HasCurrentLook)
         {
-            if (MarkInk.HasRing(text)) DrawTextRing(dc, text, cache, cache.Outline ??= Frozen(OutlineOf(cache, formatted, cache.Origin)), typed: !glyphs);
+            if (MarkInk.HasRing(text)) DrawTextRing(dc, text, cache, cache.Outline ??= Frozen(OutlineOf(cache, formatted, cache.Origin)), typed: !glyphs, movingSelection);
         }
         else if (text.HasOutline)
         {
@@ -926,9 +928,7 @@ internal sealed partial class AnnotationRenderer
         internal DrawingGroup? Glyphs;
         internal Geometry? Outline;
 
-        /// <summary>The caption's shadow and its place in the layout, once built; see <see cref="CaptionShadow"/>.</summary>
-        internal (BitmapSource Picture, Rect Place)? Shadow;
-        internal bool ShadowBuilt;
+        internal readonly ShadowCache Shadow = new();
 
         /// <summary>The glyphs' extents in the layout, which centre a step number of the current look.</summary>
         internal Rect? Ink;

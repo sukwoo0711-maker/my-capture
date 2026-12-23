@@ -348,6 +348,65 @@ public sealed class MarkLookTests
         }
     });
 
+    [Fact]
+    public void ACaptionKeepsItsShadowUntilItsGlyphsStandOtherwise() => StaTestHost.Run(() =>
+    {
+        AnnotationDocument document = AnnotationDocument.CreateFor(640, 400);
+        TextAnnotation caption = Caption("크기를 바꾸면\n따라오는 그림자", Red, new RectD(60, 60, 300, 80), 24);
+        caption.AutoSize = false;
+        document.Add(caption);
+        var renderer = new AnnotationRenderer(new AnnotationImageStore());
+        ImageDrawing[] Shadows(bool dragged)
+        {
+            var recorded = new DrawingGroup();
+            using (DrawingContext dc = recorded.Open()) renderer.Render(dc, document, 1, movingSelection: dragged);
+            return [.. recorded.Children.OfType<ImageDrawing>()];
+        }
+
+        (ImageSource Picture, Rect Place) Shadow(bool dragged = false)
+        {
+            ImageDrawing shadow = Assert.Single(Shadows(dragged));
+            return (shadow.ImageSource, shadow.Rect);
+        }
+
+        (ImageSource first, Rect place) = Shadow();
+
+        // In another colour, elsewhere, and in a wider box that leaves its lines alone.
+        caption.Foreground = Blue;
+        caption.Translate(12.5, -7.25);
+        caption.Rect = caption.Rect with { Width = 340 };
+        (ImageSource kept, Rect moved) = Shadow();
+        Assert.Same(first, kept);
+        Assert.Equal(place.X + 12.5, moved.X, 6);
+        Assert.Equal(place.Y - 7.25, moved.Y, 6);
+        Assert.Equal(place.Size, moved.Size);
+
+        // Under the pointer it grows with the caption, and off it the caption gets the one for its size.
+        caption.FontSize = 36;
+        caption.Rect = caption.Rect with { Width = 340 * 1.5, Height = 120 };
+        (kept, moved) = Shadow(dragged: true);
+        Assert.Same(first, kept);
+        Assert.Equal(place.Width * 1.5, moved.Width, 6);
+        Assert.NotSame(first, Shadow().Picture);
+        Assert.True(Draw(document, 640, 400, 1, renderer).AsSpan().SequenceEqual(Draw(document, 640, 400, 1)));
+
+        // Lines broken elsewhere, and a size too far off, get a new one at once.
+        first = Shadow().Picture;
+        caption.Rect = caption.Rect with { Width = 120 };
+        Assert.NotSame(first, kept = Shadow(dragged: true).Picture);
+        caption.FontSize = 12;
+        caption.Rect = caption.Rect with { Width = 40 };
+        Assert.NotSame(kept, Shadow(dragged: true).Picture);
+
+        // A paragraph gets its new one when it is let go.
+        caption.Text = new string('가', CaptionShadow.LiveLengthLimit + 1);
+        caption.Rect = caption.Rect with { Width = 300 };
+        _ = Shadow();
+        caption.Rect = caption.Rect with { Width = 200 };
+        Assert.Empty(Shadows(dragged: true));
+        _ = Shadow();
+    });
+
     [Theory]
     [InlineData(0.75)]
     [InlineData(1.0)]

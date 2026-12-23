@@ -163,7 +163,9 @@ internal sealed class AnnotationEditorController
     internal AnnotationItem? ActiveDraft => _gesture is Gesture.Create or Gesture.PenDraw ? _draftItem : null;
     internal bool IsDrawingStroke => _gesture == Gesture.PenDraw;
     internal bool IsResizingShape => _gesture == Gesture.Resize && _selected is ShapeAnnotation or PolylineAnnotation;
-    internal bool IsMovingSelection => _gesture == Gesture.Move;
+
+    /// <summary>Whether the selection follows the pointer, as it is or changing size.</summary>
+    internal bool IsMovingSelection => _gesture is Gesture.Move or Gesture.Resize;
 
     /// <summary>The annotations the gesture under way changes as the pointer moves. An eraser changes the document instead.</summary>
     internal ReadOnlySpan<AnnotationItem> GestureItems => _gesture switch

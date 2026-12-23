@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using MyCapture.Core.Annotations;
 using MyCapture.Core.Primitives;
 
@@ -298,29 +299,58 @@ internal sealed partial class AnnotationRenderer
 
     /// <summary>A caption's shadow and ring, under its glyphs, along the outline cached for them.</summary>
     /// <param name="typed">Whether the caption is being typed, and laid out anew at every keystroke.</param>
-    private void DrawTextRing(DrawingContext dc, TextAnnotation text, TextCache cache, Geometry outline, bool typed)
+    /// <param name="moving">Whether the caption may be following the pointer, and laid out anew at every step.</param>
+    private void DrawTextRing(DrawingContext dc, TextAnnotation text, TextCache cache, Geometry outline, bool typed, bool moving)
     {
-        double unit = text.FontSize * MarkInk.TextUnit;
-        if (cache.Key.Text.Length <= (typed ? CaptionShadow.TypedLengthLimit : CaptionShadow.LengthLimit))
+        if (cache.Key.Text.Length <= (typed ? CaptionShadow.LiveLengthLimit : CaptionShadow.LengthLimit)
+            && cache.Shadow.Of(text, cache.Formatted!, cache.Glyphs ??= RecordGlyphs(cache.Formatted!, cache.Origin), cache.Origin, moving) is { } shadow)
         {
-            if (!cache.ShadowBuilt)
-            {
-                // The runs know their extents; the outline would have to be measured glyph by glyph.
-                Rect ink = (cache.Glyphs ??= RecordGlyphs(cache.Formatted!, cache.Origin)).Bounds;
-                if (!ink.IsEmpty) ink.Offset(-cache.Origin.X, -cache.Origin.Y);
-                cache.Shadow = CaptionShadow.Of(cache.Formatted!, ink, unit, text.Foreground.A);
-                cache.ShadowBuilt = true;
-            }
-
-            if (cache.Shadow is { } shadow)
-            {
-                Rect place = shadow.Place;
-                place.Offset(cache.Origin.X, cache.Origin.Y + (MarkShadow.Drop * unit));
-                dc.DrawImage(shadow.Picture, place);
-            }
+            Rect place = shadow.Place;
+            place.Offset(cache.Origin.X, cache.Origin.Y + (MarkShadow.Drop * text.FontSize * MarkInk.TextUnit));
+            dc.DrawImage(shadow.Picture, place);
         }
 
         dc.DrawGeometry(null, OutlinePen(MarkInk.RingOf(text.Foreground), text.FontSize * MarkInk.TextRing), outline);
+    }
+
+    /// <summary>
+    /// A caption's shadow (see <see cref="CaptionShadow"/>), kept for as long as its glyphs stand together
+    /// the same way: wherever the caption is, in any colour, in a box of any width that leaves its lines alone.
+    /// </summary>
+    private sealed class ShadowCache
+    {
+        private DrawingGroup? _glyphs;
+        private Point _origin;
+        private double _size;
+        private byte _alpha;
+        private (BitmapSource Picture, Rect Place)? _shadow;
+
+        /// <summary>The shadow, and where it lies in the caption's layout.</summary>
+        /// <param name="glyphs">The caption's glyphs, recorded at <paramref name="origin"/>.</param>
+        /// <param name="moving">
+        /// Whether the caption may be changing size under the pointer. Meanwhile the shadow it had is
+        /// scaled with it, up to twice or half its size: at every step a new size would cost several
+        /// times what the caption itself does.
+        /// </param>
+        internal (BitmapSource Picture, Rect Place)? Of(TextAnnotation text, FormattedText formatted, DrawingGroup glyphs, Point origin, bool moving)
+        {
+            double scale = text.FontSize / _size;
+            if (_glyphs is null || _alpha != text.Foreground.A || !(scale == 1 || (moving && scale is > 0.5 and < 2))
+                || !GlyphOutlines.AreAlike(_glyphs, _origin, glyphs, origin, scale))
+            {
+                if (moving && _glyphs is not null && text.Text.Length > CaptionShadow.LiveLengthLimit) return null;
+                // The runs know their extents; the outline would have to be measured glyph by glyph.
+                Rect ink = glyphs.Bounds;
+                if (!ink.IsEmpty) ink.Offset(-origin.X, -origin.Y);
+                (_size, _alpha, scale) = (text.FontSize, text.Foreground.A, 1);
+                _shadow = CaptionShadow.Of(formatted, ink, _size * MarkInk.TextUnit, _alpha);
+            }
+
+            if (scale == 1) (_glyphs, _origin) = (glyphs, origin);
+            if (_shadow is not { } shadow) return null;
+            shadow.Place.Scale(scale, scale);
+            return shadow;
+        }
     }
 
     private sealed class ArrowCache : ItemCache
