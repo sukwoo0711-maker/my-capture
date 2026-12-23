@@ -38,7 +38,7 @@ namespace MyCapture.App.Editing;
 /// the same integer kernel. Extremely large previews may sample those blurred pixels.
 /// </para>
 /// </remarks>
-internal sealed class AnnotationRenderer
+internal sealed partial class AnnotationRenderer
 {
     // Distinct pens and brushes in one document; a bound, not a working-set size.
     private const int ResourceCacheLimit = 256;
@@ -92,6 +92,19 @@ internal sealed class AnnotationRenderer
     /// How far the live box has scrolled <paramref name="liveText"/> when it is taller than the
     /// canvas; its plate and outline then show only in the band the box shows, moved with its glyphs.
     /// </param>
+    /// <param name="overlay">
+    /// Whether the result will lie over other pictures than <paramref name="blurSource"/>, as on a video,
+    /// so that a highlighter stroke stays plain ink instead of showing this page.
+    /// </param>
+    /// <param name="zoom">
+    /// How many pixels of the target one pixel of the document takes. The document's corner must lie on a
+    /// whole pixel.
+    /// </param>
+    /// <param name="layerOf">
+    /// Opens a drawing of its own for the item at a place in the paint order, for
+    /// <see cref="RenderAgain"/> to draw it anew. It is called from the lowest item up, and
+    /// <paramref name="dc"/> then receives nothing.
+    /// </param>
     internal void Render(
         DrawingContext dc,
         AnnotationDocument document,
@@ -101,7 +114,10 @@ internal sealed class AnnotationRenderer
         TextAnnotation? liveText = null,
         LiveCaptionScroll? liveScroll = null,
         bool movingSelection = false,
-        bool highQualityImages = false)
+        bool highQualityImages = false,
+        bool overlay = false,
+        double zoom = 1,
+        Func<int, DrawingContext>? layerOf = null)
     {
         ArgumentNullException.ThrowIfNull(dc);
         ArgumentNullException.ThrowIfNull(document);
@@ -113,9 +129,11 @@ internal sealed class AnnotationRenderer
         }
 
         _pass++;
+        _zoom = zoom;
+        FindHighlights(document, overlay ? null : blurSource);
         try
         {
-            RenderItems(dc, document, pixelsPerDip, suppress, blurSource, liveText, liveScroll, movingSelection, highQualityImages);
+            RenderItems(dc, document, pixelsPerDip, suppress, blurSource, liveText, liveScroll, movingSelection, highQualityImages, layerOf);
         }
         finally
         {
@@ -137,72 +155,93 @@ internal sealed class AnnotationRenderer
         TextAnnotation? liveText,
         LiveCaptionScroll? liveScroll,
         bool movingSelection,
-        bool highQualityImages)
+        bool highQualityImages,
+        Func<int, DrawingContext>? layerOf)
     {
-        foreach (AnnotationItem documentItem in document.Items)
+        _noteCovers = layerOf is not null;
+        // Every other item lies above a highlighter's ink.
+        foreach ((int at, _) in _highlights) Draw(at);
+        for (int at = 0; at < document.Items.Count; at++)
         {
-            AnnotationItem item = documentItem;
+            if (!IsOnPage(document.Items[at])) Draw(at);
+        }
+
+        _noteCovers = false;
+
+        void Draw(int at)
+        {
+            AnnotationItem item = document.Items[at];
             bool glyphs = true;
-            if (ReferenceEquals(documentItem, suppress))
+            if (ReferenceEquals(item, suppress))
             {
                 if (liveText is null)
                 {
-                    continue;
+                    return;
                 }
 
                 item = liveText;
                 glyphs = false;
             }
 
-            double previousOpacity = item.Opacity;
-            bool needsLayer = previousOpacity < 1.0;
-            if (needsLayer)
-            {
-                dc.PushOpacity(previousOpacity);
-            }
-
-            switch (item)
-            {
-                case RectangleAnnotation rect:
-                    DrawRectangle(dc, rect);
-                    break;
-                case EllipseAnnotation ellipse:
-                    DrawEllipse(dc, ellipse);
-                    break;
-                case PolylineAnnotation polyline:
-                    DrawPolyline(dc, polyline);
-                    break;
-                case PenAnnotation pen:
-                    DrawPen(dc, pen);
-                    break;
-                case TextAnnotation text:
-                    DrawText(dc, text, pixelsPerDip, glyphs, glyphs ? null : liveScroll, movingSelection);
-                    break;
-                case ImageAnnotation image:
-                    DrawImage(dc, image, blurSource, highQualityImages);
-                    break;
-                case BlurAnnotation blur:
-                    DrawBlur(dc, blur, blurSource);
-                    break;
-            }
-
-            if (needsLayer)
-            {
-                dc.Pop();
-            }
+            DrawingContext to = layerOf?.Invoke(at) ?? dc;
+            _at = at;
+            DrawItem(to, item, pixelsPerDip, blurSource, glyphs, glyphs ? null : liveScroll, movingSelection, highQualityImages);
+            if (layerOf is not null) to.Close();
         }
     }
 
-    // Newly drawn ink and shapes use the same geometry and brushes as the final pass.
-    internal void RenderDraft(DrawingContext dc, AnnotationItem draft)
+    /// <summary>
+    /// Draws the item at a place in the paint order as the last <see cref="Render"/> with layers would now
+    /// draw it. No item may have been added, removed or reordered since.
+    /// </summary>
+    internal void RenderAgain(DrawingContext dc, AnnotationItem item, int at, double pixelsPerDip, BitmapSource? blurSource, bool movingSelection)
     {
-        switch (draft)
+        _at = at;
+        DrawItem(dc, item, pixelsPerDip, blurSource, glyphs: true, liveScroll: null, movingSelection, highQualityImages: false);
+    }
+
+    private void DrawItem(DrawingContext dc, AnnotationItem item, double pixelsPerDip, BitmapSource? blurSource, bool glyphs,
+        LiveCaptionScroll? liveScroll, bool movingSelection, bool highQualityImages)
+    {
+        bool needsLayer = item.Opacity < 1.0;
+        if (needsLayer)
         {
-            case RectangleAnnotation rect: DrawRectangle(dc, rect); break;
-            case EllipseAnnotation ellipse: DrawEllipse(dc, ellipse); break;
-            case PolylineAnnotation line: DrawPolyline(dc, line); break;
-            case PenAnnotation pen: DrawPen(dc, pen); break;
-            default: throw new ArgumentException("Unsupported draft", nameof(draft));
+            dc.PushOpacity(item.Opacity);
+        }
+
+        switch (item)
+        {
+            case RectangleAnnotation rect:
+                DrawRectangle(dc, rect);
+                break;
+            case EllipseAnnotation ellipse:
+                DrawEllipse(dc, ellipse);
+                break;
+            case PolylineAnnotation polyline:
+                DrawPolyline(dc, polyline);
+                break;
+            case PenAnnotation pen when IsOnPage(pen):
+                OnPage(pen).Draw(dc, _zoom, default);
+                break;
+            case PenAnnotation pen:
+                DrawPen(dc, pen);
+                break;
+            case TextAnnotation text:
+                DrawText(dc, text, pixelsPerDip, glyphs, liveScroll, movingSelection);
+                break;
+            case ImageAnnotation image:
+                DrawImage(dc, image, blurSource, highQualityImages);
+                InkImage(dc, image);
+                break;
+            case BlurAnnotation blur:
+                DrawBlur(dc, blur, blurSource);
+                InkBlur(dc, blur, blurSource);
+                break;
+        }
+
+        if (needsLayer)
+        {
+            dc.Pop();
         }
     }
 
@@ -232,9 +271,13 @@ internal sealed class AnnotationRenderer
     /// <summary>As <see cref="WpfConversions.ToBrushOrNull"/>: no brush for a fully transparent colour.</summary>
     private SolidColorBrush? BrushOrNull(ColorRgba color) => color.A == 0 ? null : BrushOf(color);
 
-    private Pen StrokePen(ColorRgba color, double thickness, AnnotationStrokeStyle style = AnnotationStrokeStyle.Solid)
+    /// <param name="spread">
+    /// How much wider than a stroke of <paramref name="thickness"/> the pen is, for its shadow. The
+    /// dashes keep the stroke's rhythm and grow by the spread at both ends, as they grow at their sides.
+    /// </param>
+    private Pen StrokePen(ColorRgba color, double thickness, AnnotationStrokeStyle style = AnnotationStrokeStyle.Solid, double spread = 0)
     {
-        var key = new StrokeKey(color, thickness, style);
+        var key = new StrokeKey(color, thickness, style, spread);
         if (!_strokePens.TryGetValue(key, out Pen? pen))
         {
             if (_strokePens.Count >= ResourceCacheLimit)
@@ -242,7 +285,7 @@ internal sealed class AnnotationRenderer
                 _strokePens.Clear();
             }
 
-            pen = new Pen(BrushOf(color), Math.Max(0.01, thickness))
+            pen = new Pen(BrushOf(color), Math.Max(0.01, thickness + spread))
             {
                 StartLineCap = PenLineCap.Round,
                 EndLineCap = PenLineCap.Round,
@@ -250,8 +293,8 @@ internal sealed class AnnotationRenderer
                 DashCap = style == AnnotationStrokeStyle.Dotted ? PenLineCap.Round : PenLineCap.Flat,
                 DashStyle = style switch
                 {
-                    AnnotationStrokeStyle.Dashed or AnnotationStrokeStyle.ThickDashed => DashStyles.Dash,
-                    AnnotationStrokeStyle.Dotted => DashStyles.Dot,
+                    AnnotationStrokeStyle.Dashed or AnnotationStrokeStyle.ThickDashed => Spread(DashStyles.Dash, thickness, spread, roundCaps: false),
+                    AnnotationStrokeStyle.Dotted => Spread(DashStyles.Dot, thickness, spread, roundCaps: true),
                     _ => DashStyles.Solid,
                 },
             };
@@ -287,14 +330,18 @@ internal sealed class AnnotationRenderer
         Brush? fill = BrushOrNull(rect.Fill);
         Pen? pen = rect.StrokeThickness > 0 ? StrokePen(rect.Stroke, rect.EffectiveStrokeThickness, rect.StrokeStyle) : null;
         Rect bounds = ToRect(rect.Rect);
-        if (rect.CornerRadius > 0)
+        double corner = rect.PaintedCornerRadius;
+        if (HasOutlineShadow(rect)) DrawOutlineShadow(dc, rect, bounds, corner);
+        if (corner > 0)
         {
-            dc.DrawRoundedRectangle(fill, pen, bounds, rect.CornerRadius, rect.CornerRadius);
+            dc.DrawRoundedRectangle(fill, pen, bounds, corner, corner);
         }
         else
         {
             dc.DrawRectangle(fill, pen, bounds);
         }
+
+        if (rect.HasFill) InkShape(dc, rect, bounds, corner);
     }
 
     private void DrawEllipse(DrawingContext dc, EllipseAnnotation ellipse)
@@ -302,7 +349,10 @@ internal sealed class AnnotationRenderer
         Brush? fill = BrushOrNull(ellipse.Fill);
         Pen? pen = ellipse.StrokeThickness > 0 ? StrokePen(ellipse.Stroke, ellipse.EffectiveStrokeThickness, ellipse.StrokeStyle) : null;
         Rect b = ToRect(ellipse.Rect);
-        dc.DrawEllipse(fill, pen, new Point(b.Left + (b.Width / 2), b.Top + (b.Height / 2)), b.Width / 2, b.Height / 2);
+        var center = new Point(b.Left + (b.Width / 2), b.Top + (b.Height / 2));
+        if (HasOutlineShadow(ellipse)) DrawOutlineShadow(dc, ellipse, b, 0);
+        dc.DrawEllipse(fill, pen, center, b.Width / 2, b.Height / 2);
+        if (ellipse.HasFill) InkShape(dc, ellipse, b, 0);
     }
 
     private void DrawPolyline(DrawingContext dc, PolylineAnnotation polyline)
@@ -311,6 +361,17 @@ internal sealed class AnnotationRenderer
         if (points.Count < 2)
         {
             return;
+        }
+
+        if (polyline.HasCurrentLook)
+        {
+            if (polyline.IsArrow)
+            {
+                DrawArrow(dc, polyline);
+                return;
+            }
+
+            DrawLineShadow(dc, polyline);
         }
 
         Pen pen = StrokePen(polyline.Stroke, polyline.StrokeThickness);
@@ -378,6 +439,17 @@ internal sealed class AnnotationRenderer
     {
         IReadOnlyList<PointD> points = polyline.Points;
         if (points.Count < 2) yield break;
+        if (polyline.HasCurrentLook)
+        {
+            // The ring is part of what a head shows, so it stays in front of the selection's too.
+            ArrowShape shape = ArrowShape.Of(polyline);
+            if (shape.Heads.Count == 0) yield break;
+            Geometry heads = Closed(shape.Heads);
+            var edge = new Pen(Brushes.Black, shape.Soft + (2.6 * StrokeUnit(polyline.StrokeThickness))) { LineJoin = PenLineJoin.Round };
+            yield return Geometry.Combine(heads, heads.GetWidenedPathGeometry(edge), GeometryCombineMode.Union, null);
+            yield break;
+        }
+
         double headLength = polyline.StrokeThickness * polyline.HeadSizeFactor;
         if (polyline.HeadAtEnd && BuildArrowHead(new ArrowHeadKey(points[^2], points[^1], headLength), stroked: true) is { } end) yield return end;
         if (polyline.HeadAtStart && BuildArrowHead(new ArrowHeadKey(points[1], points[0], headLength), stroked: true) is { } start) yield return start;
@@ -437,8 +509,12 @@ internal sealed class AnnotationRenderer
             return;
         }
 
-        ColorRgba color = PenInk(pen.Stroke, pen.IsHighlighter && !pen.UseStrokeAlpha);
+        DrawStroke(dc, pen, PenInk(pen.Stroke, pen.IsHighlighter && !pen.UseStrokeAlpha));
+    }
 
+    private void DrawStroke(DrawingContext dc, PenAnnotation pen, ColorRgba color)
+    {
+        PenPointCollection points = pen.Points;
         if (points.Count == 1)
         {
             double r = Math.Max(0.5, pen.StrokeThickness / 2);
@@ -514,6 +590,9 @@ internal sealed class AnnotationRenderer
             cache.Formatted = TextAnnotationLayout.Format(key);
             cache.Glyphs = null;
             cache.Outline = null;
+            cache.Ink = null;
+            cache.Shadow = null;
+            cache.ShadowBuilt = false;
         }
 
         FormattedText formatted = cache.Formatted;
@@ -533,14 +612,21 @@ internal sealed class AnnotationRenderer
         }
 
         Brush? plate = BrushOrNull(text.Background);
-        if (plate is not null)
+        if (text.HasCurrentLook)
         {
-            dc.DrawRectangle(plate, null, text.IsStepNumber ? box : TextAnnotationLayout.PlateBounds(box, formatted));
+            if (text.IsStepNumber) DrawStepDisc(dc, text, box, scroll);
+            else if (plate is not null) DrawPlate(dc, text, formatted, scroll);
+        }
+        else if (plate is not null)
+        {
+            Rect under = text.IsStepNumber ? box : TextAnnotationLayout.PlateBounds(box, formatted);
+            dc.DrawRectangle(plate, null, under);
+            InkPlate(dc, text, under, 0, text.Background, scroll);
         }
 
-        var origin = text.IsStepNumber
-            ? new Point(box.Left + Math.Max(0, (box.Width - formatted.Width) / 2), box.Top + Math.Max(0, (box.Height - formatted.Height) / 2))
-            : new Point(box.Left, box.Top);
+        var origin = !text.IsStepNumber ? new Point(box.Left, box.Top)
+            : text.HasCurrentLook ? cache.CentredIn(box)
+            : new Point(box.Left + Math.Max(0, (box.Width - formatted.Width) / 2), box.Top + Math.Max(0, (box.Height - formatted.Height) / 2));
         // Record a layout at its first position. While moving a selection, translate
         // those frozen glyph runs and outlines as a unit. The plate, scroll clip and
         // rotation centre above already use the new bounds.
@@ -555,7 +641,11 @@ internal sealed class AnnotationRenderer
         }
         if (movedLayout) dc.PushTransform(cache.OffsetTo(origin));
 
-        if (text.HasOutline)
+        if (text.HasCurrentLook)
+        {
+            if (MarkInk.HasRing(text)) DrawTextRing(dc, text, cache, cache.Outline ??= Frozen(OutlineOf(cache, formatted, cache.Origin)), typed: !glyphs);
+        }
+        else if (text.HasOutline)
         {
             cache.Outline ??= Frozen(OutlineOf(cache, formatted, cache.Origin));
             bool consistent = text.OutlineStyle == TextOutlineStyle.Consistent;
@@ -767,10 +857,13 @@ internal sealed class AnnotationRenderer
 
     /// <summary>
     /// The colour <paramref name="text"/>'s glyph outline is drawn in when it has one: black or
-    /// white against its fill. A caption being typed outlines its caret in it too.
+    /// white against its fill. A caption being typed outlines its caret in it too, and in the current
+    /// look also where the caption has a plate instead of a ring.
     /// </summary>
     internal static ColorRgba OutlineColor(TextAnnotation text) =>
-        Contrasting(text.Foreground, text.OutlineStyle == TextOutlineStyle.Consistent);
+        !text.HasCurrentLook ? Contrasting(text.Foreground, text.OutlineStyle == TextOutlineStyle.Consistent)
+        : text.Background.A > 0 ? Contrasting(MarkInk.GlyphInk(text), consistent: false)
+        : MarkInk.RingOf(text.Foreground);
 
     /// <summary>
     /// A near-black or near-white outline that contrasts with the fill colour.
@@ -785,7 +878,7 @@ internal sealed class AnnotationRenderer
             : new ColorRgba(c.A, 255, 255, 255);
     }
 
-    private readonly record struct StrokeKey(ColorRgba Color, double Thickness, AnnotationStrokeStyle Style);
+    private readonly record struct StrokeKey(ColorRgba Color, double Thickness, AnnotationStrokeStyle Style, double Spread);
 
     private readonly record struct ArrowHeadKey(PointD From, PointD To, double HeadLength);
 
@@ -833,6 +926,20 @@ internal sealed class AnnotationRenderer
         internal DrawingGroup? Glyphs;
         internal Geometry? Outline;
 
+        /// <summary>The caption's shadow and its place in the layout, once built; see <see cref="CaptionShadow"/>.</summary>
+        internal (BitmapSource Picture, Rect Place)? Shadow;
+        internal bool ShadowBuilt;
+
+        /// <summary>The glyphs' extents in the layout, which centre a step number of the current look.</summary>
+        internal Rect? Ink;
+
+        internal Point CentredIn(Rect box)
+        {
+            Rect ink = Ink ??= Formatted!.BuildGeometry(default).Bounds;
+            return ink.IsEmpty ? box.TopLeft
+                : new Point(box.Left + (box.Width / 2) - ink.Left - (ink.Width / 2), box.Top + (box.Height / 2) - ink.Top - (ink.Height / 2));
+        }
+
         private TranslateTransform? _offset;
         internal TranslateTransform OffsetTo(Point target)
         {
@@ -847,16 +954,10 @@ internal sealed class AnnotationRenderer
         internal Dictionary<GlyphOutlines.Key, Geometry>? OutlineGlyphs;
     }
 
-    private sealed class InkCache : ItemCache
+    private class InkCache : ItemCache
     {
         internal long PointsVersion;
         internal StreamGeometry? Geometry;
-    }
-
-    private sealed class ArrowCache : ItemCache
-    {
-        internal ArrowHead Start;
-        internal ArrowHead End;
     }
 
     private sealed class ImageCache : ItemCache
@@ -865,6 +966,39 @@ internal sealed class AnnotationRenderer
 
         private BitmapSource? _overlay;
         private (BitmapSource Picture, BitmapSource? Page, Rect Box, double Degrees)? _overlayKey;
+
+        private HighlighterPage? _inked;
+        private readonly Dictionary<PenAnnotation, HighlightTrail> _trails = new(ReferenceEqualityComparer.Instance);
+        private PointD[] _strokeInPicture = [];
+
+        /// <summary>The picture itself as a page for highlighter strokes over it.</summary>
+        internal HighlighterPage PageOf(BitmapSource picture) =>
+            _inked is { } page && ReferenceEquals(page.Source, picture) ? page : _inked = new HighlighterPage(picture, inkGaps: false);
+
+        /// <summary>
+        /// A highlighter stroke's trail over the picture, in the picture's own pixels.
+        /// </summary>
+        /// <param name="origin">Where the picture's first pixel lies on the page.</param>
+        /// <param name="scale">How large a pixel of the picture is on the page.</param>
+        internal HighlightTrail TrailOf(PenAnnotation stroke, BitmapSource picture, ColorRgba ink, Point origin, double scale, int pass)
+        {
+            if (!_trails.TryGetValue(stroke, out HighlightTrail? trail)) _trails.Add(stroke, trail = new HighlightTrail());
+            trail.Pass = pass;
+            ReadOnlySpan<PointD> points = stroke.Points.AsSpan();
+            if (_strokeInPicture.Length < points.Length) _strokeInPicture = new PointD[points.Length];
+            for (int i = 0; i < points.Length; i++)
+                _strokeInPicture[i] = new PointD((points[i].X - origin.X) / scale, (points[i].Y - origin.Y) / scale);
+            trail.Follow(_strokeInPicture.AsSpan(0, points.Length), stroke.StrokeThickness / scale, ink, PageOf(picture));
+            return trail;
+        }
+
+        internal void DropTrailsBefore(int pass)
+        {
+            foreach ((PenAnnotation stroke, HighlightTrail trail) in _trails)
+            {
+                if (trail.Pass != pass) _trails.Remove(stroke);
+            }
+        }
 
         /// <summary>The watermark overlay for this place, rebuilt only when an input changes.</summary>
         internal BitmapSource Overlay(BitmapSource picture, Rect box, double degrees, BitmapSource? page)

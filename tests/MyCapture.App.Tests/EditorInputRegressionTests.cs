@@ -219,11 +219,12 @@ public sealed class EditorInputRegressionTests
     });
 
     [Theory]
-    [InlineData(51)]
-    [InlineData(110)]
-    [InlineData(179)]
-    [InlineData(255)]
-    public void HighlighterUsesChosenAlphaIncludingFullOpacity(int alpha) => StaTestHost.Run(() =>
+    // Black ink on white paper leaves what its strength lets through: 65 % of it at opacity 110, all of it at 255.
+    [InlineData(51, 178)]
+    [InlineData(110, 89)]
+    [InlineData(179, 47)]
+    [InlineData(255, 0)]
+    public void HighlighterUsesChosenAlphaIncludingFullOpacity(int alpha, int paper) => StaTestHost.Run(() =>
     {
         var previous = AnnotationEditorPreferences.Read;
         try
@@ -233,7 +234,7 @@ public sealed class EditorInputRegressionTests
             host.Window.ConfirmClose = () => EditorCloseChoice.DontSave;
             var controller = Controller(host.Editor);
             controller.Tool = EditorTool.Highlighter;
-            controller.StrokeColor = ColorRgba.Black;
+            controller.HighlighterColor = ColorRgba.Black;
             controller.PointerDown(new PointD(20, 20));
             controller.PointerUp(new PointD(150, 20));
             var pen = Assert.IsType<PenAnnotation>(Assert.Single(controller.Document.Items));
@@ -243,7 +244,7 @@ public sealed class EditorInputRegressionTests
                 new AnnotationRenderer(new AnnotationImageStore()));
             byte[] pixel = new byte[4];
             bitmap.CopyPixels(new Int32Rect(80, 20, 1, 1), pixel, 4, 0);
-            Assert.Equal(255 - alpha, (int)pixel[0]);
+            Assert.Equal(paper, (int)pixel[0]);
             Assert.Equal(110, (int)AnnotationRenderer.PenInk(ColorRgba.Black, true).A);
         }
         finally { AnnotationEditorPreferences.Read = previous; }

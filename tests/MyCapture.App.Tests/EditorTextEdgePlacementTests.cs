@@ -80,7 +80,8 @@ public sealed class EditorTextEdgePlacementTests
                 if (!Inside(caption.Rect, image)) failures.Add($"{name}: committed box {caption.Rect} leaves the image");
                 if (at.X >= width - 8)
                 {
-                    double minimumWidth = Math.Min(10 * caption.FontSize, width - TextAnnotationLayout.OutlineMargin(caption));
+                    // The ring reaches a ninth of the font size past the box on both sides.
+                    double minimumWidth = Math.Min(10 * caption.FontSize, width - (2 * caption.FontSize / 9));
                     if (caption.Rect.Width < minimumWidth - 0.01)
                         failures.Add($"{name}: caption width {caption.Rect.Width} is below the readable minimum {minimumWidth}");
                     if (width < 10 * caption.FontSize && Math.Abs(caption.Rect.Width - minimumWidth) > 0.01)
@@ -185,7 +186,10 @@ public sealed class EditorTextEdgePlacementTests
         return (int)Math.Round(TextAnnotationLayout.Format(caption, 1.0).Height / line);
     }
 
-    /// <summary>The caption's ink drawn on a canvas larger than the image, so nothing clips it.</summary>
+    /// <summary>
+    /// The caption's glyphs and ring drawn on a canvas larger than the image, so nothing clips them.
+    /// The faint shadow past the white ring may end at the image's edge, where nothing sets it off.
+    /// </summary>
     private static RectD? Unclipped(TextAnnotation caption)
     {
         const int Margin = 400;
@@ -201,6 +205,8 @@ public sealed class EditorTextEdgePlacementTests
         for (int i = 0; i < before.Length; i += 4)
         {
             if (before[i] == after[i] && before[i + 1] == after[i + 1] && before[i + 2] == after[i + 2]) continue;
+            // The shadow darkens every channel alike, by at most a fifth.
+            if (after[i] == after[i + 1] && after[i] == after[i + 2] && after[i] < before[i] && after[i] > before[i] * 0.75) continue;
             int x = (i / 4) % width, y = (i / 4) / width;
             left = Math.Min(left, x); top = Math.Min(top, y); right = Math.Max(right, x); bottom = Math.Max(bottom, y);
         }

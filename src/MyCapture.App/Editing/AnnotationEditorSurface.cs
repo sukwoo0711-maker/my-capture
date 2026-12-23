@@ -164,10 +164,19 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     /// <summary>How many times the pointer preview layer alone was drawn, for tests.</summary>
     internal int PreviewPasses { get; private set; }
 
+    /// <summary>
+    /// The document while a gesture is under way: every annotation in a drawing of its own, and the
+    /// selection marks above them. Each move then draws anew only what it changes, and the composition
+    /// thread passes over the annotations that lie elsewhere. When they share one drawing it fills the
+    /// outlines of all of them again for every frame.
+    /// </summary>
     private readonly DrawingVisual _draftLayer = new();
-    private AnnotationItem? _paintedDraft;
-    private RectangleGeometry? _draftClip;
-    private MatrixTransform? _draftTransform;
+    private readonly DrawingVisual _chromeLayer = new();
+    private Layers? _layers;
+
+    /// <summary>The drawing of each annotation, and what they were painted from.</summary>
+    private sealed record Layers(AnnotationItem[] Items, DrawingVisual[] Drawings, (double Scale, Point Origin) Layout, double PixelsPerDip);
+
     internal int DocumentPasses { get; private set; }
 
     protected override int VisualChildrenCount => 2;
@@ -382,16 +391,52 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
 
     private void PaintGesture()
     {
-        // Only an appended draft can be repainted above the unchanged document. A blur
-        // needs a complete cache pass so previously covered pixels remain protected.
-        if (IsArrangeValid && _controller.ActiveDraft is { } draft && draft is not BlurAnnotation
-            && ReferenceEquals(_paintedDraft, draft) && ReferenceEquals(_controller.Document.Items.LastOrDefault(), draft))
+        if (_layers is { } layers && IsArrangeValid && PaintsLayers && FrameLayout == layers.Layout
+            && _controller.Document.Items.SequenceEqual(layers.Items))
         {
             RenderPasses++;
-            PaintDraft(draft);
+            foreach (AnnotationItem item in _controller.GestureItems)
+            {
+                if (Array.IndexOf(layers.Items, item) is not (>= 0 and var at)) continue;
+                foreach (int cover in _renderer.CoversChangedBy(item)) PaintAgain(layers, cover);
+                PaintAgain(layers, at);
+            }
+
+            PaintChromeLayer();
             RedrawPointerPreview();
         }
         else InvalidateVisual();
+    }
+
+    /// <summary>
+    /// Whether what a gesture changes is painted apart from the rest. A moving blur needs a complete
+    /// cache pass so previously covered pixels remain protected.
+    /// </summary>
+    private bool PaintsLayers
+    {
+        get
+        {
+            bool marks = MosaicGestureRegion is not null || PendingCrop is not null;
+            if (!(marks || _controller.HasPointerGesture) || _controller.EditingText is not null) return false;
+            foreach (AnnotationItem item in _controller.GestureItems)
+            {
+                if (item is BlurAnnotation) return false;
+            }
+
+            return true;
+        }
+    }
+
+    private void PaintAgain(Layers layers, int at)
+    {
+        using DrawingContext dc = layers.Drawings[at].RenderOpen();
+        _renderer.RenderAgain(dc, layers.Items[at], at, layers.PixelsPerDip, _frame.Bitmap, _controller.IsMovingSelection);
+    }
+
+    private void PaintChromeLayer()
+    {
+        using DrawingContext dc = _chromeLayer.RenderOpen();
+        DrawChrome(dc);
     }
 
     private void ResetGesturePaint()
@@ -587,6 +632,8 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     /// <summary>Sample the visible document, including privacy layers but not editor handles or pointer feedback.</summary>
     internal ColorRgba SampleCanvasPixel(int x, int y)
     {
+        // The renderer notes what its last pass laid where, which the layers rely on.
+        _layers = null;
         // Render just one source pixel at its native resolution. Compositing the same
         // layers as the live canvas also keeps a pending blur's opaque cover in place.
         var visual = new DrawingVisual();
@@ -629,64 +676,58 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         double scale = DipPerPixel;
         Point origin = FrameOrigin;
 
-        var clip = new RectangleGeometry(CropRectDip);
+        var clip = new RectangleGeometry(new Rect(0, 0, _cropRegion.Width, _cropRegion.Height));
         clip.Freeze();
-        var translate = new TranslateTransform(
+        var place = new MatrixTransform(scale, 0, 0, scale,
             origin.X + (_cropRegion.Left * scale),
             origin.Y + (_cropRegion.Top * scale));
-        translate.Freeze();
-        var scaleToDip = new ScaleTransform(scale, scale);
-        scaleToDip.Freeze();
-        dc.PushClip(clip);
-        dc.PushTransform(translate);
-        dc.PushTransform(scaleToDip);
+        place.Freeze();
 
-        var draft = _controller.ActiveDraft;
-        if (draft is BlurAnnotation || draft is not null && !ReferenceEquals(_controller.Document.Items.LastOrDefault(), draft))
-            draft = null;
-        AnnotationItem? suppress = _controller.EditingText ?? draft;
-        // The editor's frame always starts at the selection origin, so the frame bitmap is the
-        // base capture in annotation pixel space that blur layers sample. A caption being typed
-        // keeps its committed plate and outline under the live box, which draws its glyphs.
-        _renderer.Render(dc, _controller.Document, pixelsPerDip, suppress, _frame.Bitmap,
-            _controller.LiveTextForPaint(), _controller.LiveTextScroll, _controller.IsMovingSelection);
-        if (draft is null) SourceWindowTitleRenderer.Draw(dc, SourceWindowTitle, _cropRegion.Width, _cropRegion.Height);
-
-        dc.Pop();
-        dc.Pop();
-        dc.Pop();
-
-        if (draft is not null)
+        _draftLayer.Children.Clear();
+        _layers = null;
+        if (PaintsLayers)
         {
-            _draftClip = clip;
-            _draftTransform = new MatrixTransform(scale, 0, 0, scale, translate.X, translate.Y);
-            _draftTransform.Freeze();
-            PaintDraft(draft);
+            var items = new DrawingVisual { Transform = place, Clip = clip };
+            _draftLayer.Children.Add(items);
+            _layers = new Layers([.. _controller.Document.Items], new DrawingVisual[_controller.Document.Items.Count], FrameLayout, pixelsPerDip);
+            Render(dc, at => Open(items, _layers.Drawings[at] = new DrawingVisual()));
+            using (DrawingContext title = Open(items, new DrawingVisual())) DrawTitle(title);
+            using (DrawingContext edge = Open(_draftLayer, new DrawingVisual())) DrawCropEdge(edge);
+            PaintChromeLayer();
+            _draftLayer.Children.Add(_chromeLayer);
         }
         else
         {
-            if (_paintedDraft is not null) _draftLayer.RenderOpen().Close();
-            _draftClip = null;
-            _draftTransform = null;
-            PaintAdorners(dc);
+            dc.PushTransform(place);
+            dc.PushClip(clip);
+            Render(dc, null);
+            DrawTitle(dc);
+            dc.Pop();
+            dc.Pop();
+            DrawCropEdge(dc);
+            DrawChrome(dc);
         }
-        _paintedDraft = draft;
+
         RedrawPointerPreview();
+
+        // The editor's frame always starts at the selection origin, so the frame bitmap is the
+        // base capture in annotation pixel space that blur layers sample. A caption being typed
+        // keeps its committed plate and outline under the live box, which draws its glyphs.
+        void Render(DrawingContext to, Func<int, DrawingContext>? layerOf) =>
+            _renderer.Render(to, _controller.Document, pixelsPerDip, _controller.EditingText, _frame.Bitmap,
+                _controller.LiveTextForPaint(), _controller.LiveTextScroll, _controller.IsMovingSelection, zoom: DeviceZoom, layerOf: layerOf);
+
+        void DrawTitle(DrawingContext to) =>
+            SourceWindowTitleRenderer.Draw(to, SourceWindowTitle, _cropRegion.Width, _cropRegion.Height);
+
+        static DrawingContext Open(DrawingVisual parent, DrawingVisual layer)
+        {
+            parent.Children.Add(layer);
+            return layer.RenderOpen();
+        }
     }
 
-    private void PaintDraft(AnnotationItem draft)
-    {
-        using var dc = _draftLayer.RenderOpen();
-        dc.PushClip(_draftClip);
-        dc.PushTransform(_draftTransform);
-        _renderer.RenderDraft(dc, draft);
-        SourceWindowTitleRenderer.Draw(dc, SourceWindowTitle, _cropRegion.Width, _cropRegion.Height);
-        dc.Pop();
-        dc.Pop();
-        PaintAdorners(dc);
-    }
-
-    private void PaintAdorners(DrawingContext dc)
+    private void DrawCropEdge(DrawingContext dc)
     {
         // Opposing neutral edges remain visible on both light and dark image content.
         Rect shadowBounds = CropRectDip;
@@ -695,7 +736,10 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         edgeBounds.Inflate(1, 1);
         dc.DrawRectangle(null, _edgeShadowPen, shadowBounds);
         dc.DrawRectangle(null, _cropEdgePen, edgeBounds);
+    }
 
+    private void DrawChrome(DrawingContext dc)
+    {
         if (PendingCrop is { } pending) DrawPendingCrop(dc, pending);
         else DrawSelectionAdorner(dc);
         foreach (RectD region in PendingMosaicRegions) DrawMosaicDraft(dc, region);
@@ -715,6 +759,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
             if (!_controller.IsDrawingStroke)
             {
                 ColorRgba ink = _controller.BrushInk;
+                if (_controller.Tool == EditorTool.Highlighter) ink = _renderer.HighlighterTip(ink, _pointerPreviewPoint!.Value, _frame.Bitmap);
                 dc.DrawEllipse(ink.ToBrush(), null, center, radius, radius);
             }
 
@@ -731,8 +776,10 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
             && _controller.StepNumberPreviewBounds(point) is { } badge)
         {
             Rect bounds = ToSurfaceRect(badge);
-            dc.DrawRectangle(null, StepPreviewShadow, bounds);
-            dc.DrawRectangle(null, StepPreviewEdge, bounds);
+            // Where the badge will lie, in the shape it will have.
+            double corner = _controller.NextStepLook == AnnotationLook.Classic ? 0 : bounds.Width / 2;
+            dc.DrawRoundedRectangle(null, StepPreviewShadow, bounds, corner, corner);
+            dc.DrawRoundedRectangle(null, StepPreviewEdge, bounds, corner, corner);
         }
 
         if (_eraserTarget is { } target && PendingCrop is null && _controller.Tool == EditorTool.Eraser

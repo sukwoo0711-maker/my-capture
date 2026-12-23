@@ -91,6 +91,54 @@ public sealed class VideoFrameRangeRegressionTests
         }
     });
 
+    [Fact]
+    public void AHighlighterStrokeOnATurnedFrameHasNoSeams() => StaTestHost.Run(() =>
+    {
+        string root = OwnedTestDirectory.Create("mc-range-highlighter-");
+        VideoEditorWindow? editor = null;
+        try
+        {
+            const int width = 640, height = 360;
+            string source = RangePatternClip.Encode(Path.Combine(root, "source.mp4"), width, height, fullRange: false);
+            editor = NewEditor(new RecordingResult(source, 1000, 30, 30, width, height), root);
+            // The frame turned upright, which the layer shows scaled down: an even page, and a stroke across
+            // all the pieces its page is coloured in.
+            const int across = height, down = width;
+            BitmapSource page = BitmapSource.Create(across, down, 96, 96, PixelFormats.Bgr32, null, Enumerable.Repeat((byte)0x60, across * down * 4).ToArray(), across * 4);
+            page.Freeze();
+            AnnotationDocument document = AnnotationDocument.CreateFor(across, down);
+            document.Add(new PenAnnotation
+            {
+                IsHighlighter = true, Look = AnnotationLook.Current, StrokeThickness = 60,
+                Stroke = ColorRgba.FromRgb(0xFF, 0xE0, 0x1B).WithAlpha(110), Points = [new PointD(30, 250), new PointD(330, 250)],
+            });
+            var region = new RectD(0, 0, across, down);
+            var committed = new AnnotationEditingResult(new FrozenFrame(page, region, null, 0), region, page, document,
+                EditorCommitAction.Done, new Dictionary<string, BitmapSource>(), new Dictionary<string, string>(), rotationTurns: 1);
+
+            typeof(VideoEditorWindow).GetMethod("AddFrameEditLayer", Private)!.Invoke(editor, [committed, Time]);
+
+            BitmapSource png = SaveReadPng(root, Assert.Single(Document(editor).FrameEditLayers));
+            byte[] pixels = Pixels(png);
+            double scale = (double)height / down;
+            int left = (int)((width - (across * scale)) / 2);
+            int first = left + (int)(40 * scale), last = left + (int)(320 * scale), y = (int)(230 * scale);
+            for (; y < (int)(270 * scale); y++)
+            for (int x = first; x <= last; x++)
+            {
+                int at = ((y * width) + x) * 4, start = ((y * width) + first) * 4;
+                for (int channel = 0; channel < 3; channel++)
+                    Assert.True(Math.Abs(pixels[at + channel] - pixels[start + channel]) <= 1,
+                        $"({x},{y}) is {pixels[at + channel]} instead of {pixels[start + channel]}.");
+            }
+        }
+        finally
+        {
+            editor?.Close();
+            OwnedTestDirectory.Delete(root);
+        }
+    });
+
     [Theory]
     [InlineData(320, 180)]
     [InlineData(1280, 720)]

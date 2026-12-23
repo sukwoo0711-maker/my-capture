@@ -62,8 +62,8 @@ public sealed class EditorLiveCaptionLookTests(ITestOutputHelper output) : Korea
             Color expected = committed[x, y];
             compared++;
             if (live.HasNear(x, y, expected, 40)) matched++;
-            if (IsOutline(expected)) committedOutline++;
-            if (IsOutline(live[x, y])) liveOutline++;
+            if (IsRing(expected)) committedOutline++;
+            if (IsRing(live[x, y])) liveOutline++;
             if (committed.IsAround(x, y, ImageColor, 2))
             {
                 picture++;
@@ -93,7 +93,9 @@ public sealed class EditorLiveCaptionLookTests(ITestOutputHelper output) : Korea
         Field<TextBox>(host.Editor, "_activeTextBox").Text = "주석 배경";
         Invoke(host.Editor, "CommitActiveText");
         var caption = Assert.IsType<TextAnnotation>(Assert.Single(controller.Document.Items));
-        caption.Background = ColorRgba.FromRgb(plate.R, plate.G, plate.B);
+        // The plate takes the caption's colour, whatever plate colour is stored.
+        caption.Foreground = ColorRgba.FromRgb(plate.R, plate.G, plate.B);
+        caption.Background = ColorRgba.Black;
         controller.SetSelected(null);
         Field<AnnotationEditorSurface>(host.Editor, "_surface").InvalidateVisual();
         host.Window.UpdateLayout();
@@ -119,23 +121,25 @@ public sealed class EditorLiveCaptionLookTests(ITestOutputHelper output) : Korea
         }
         Assert.True(plated > 200, $"The plate must show between the glyphs ({plated} pixels).");
 
-        // Beside the plate, inside the box's frame, the clear box shows the picture as the
-        // committed caption does.
-        Rect plateRect = view.InRoot(caption.Rect);
+        // Beside the text the clear box shows the plate, and beside the plate, inside the box's frame,
+        // the picture, both as the committed caption does.
+        Rect textRect = view.InRoot(caption.Rect), plateRect = view.InRoot(caption.PlateBox);
         Rect inner = box.TransformToAncestor(view.Root).TransformBounds(new Rect(box.RenderSize));
         inner.Inflate(-box.BorderThickness.Left, -box.BorderThickness.Top);
-        Assert.True(plateRect.Left - inner.Left >= 2 && inner.Right - plateRect.Right >= 2,
+        Assert.True(plateRect.Left - inner.Left >= 2 - 1e-6 && inner.Right - plateRect.Right >= 2 - 1e-6,
             $"The fixture must leave room beside the plate {plateRect} inside the box {inner}.");
         double middle = plateRect.Top + plateRect.Height / 2;
-        foreach (Point probe in new[]
+        foreach ((double x, Color color) in new[]
         {
-            new Point((inner.Left + plateRect.Left) / 2, middle),
-            new Point((plateRect.Right + inner.Right) / 2, middle),
+            ((plateRect.Left + textRect.Left) / 2, plate),
+            ((textRect.Right + plateRect.Right) / 2, plate),
+            ((inner.Left + plateRect.Left) / 2, ImageColor),
+            ((plateRect.Right + inner.Right) / 2, ImageColor),
         })
         {
-            int px = (int)Math.Floor(probe.X * scale), py = (int)Math.Floor(probe.Y * scale);
-            Assert.True(Close(live[px, py], ImageColor, 3), $"{probe}: {live[px, py]} inside the box, the picture is {ImageColor}.");
-            Assert.True(Close(committed[px, py], ImageColor, 3), $"{probe}: {committed[px, py]} after commit.");
+            int px = (int)Math.Floor(x * scale), py = (int)Math.Floor(middle * scale);
+            Assert.True(Close(live[px, py], color, 3), $"{x}: {live[px, py]} while typing, expected {color}.");
+            Assert.True(Close(committed[px, py], color, 3), $"{x}: {committed[px, py]} after commit.");
         }
     });
 
@@ -186,16 +190,20 @@ public sealed class EditorLiveCaptionLookTests(ITestOutputHelper output) : Korea
         Int32Rect area = DeviceRect(surface, Assert.IsType<TextAnnotation>(controller.LiveTextForPaint()).Rect, 1);
 
         // The surface alone: the plate and outline drawn for the open caption, without its glyphs.
-        Assert.True(Count(RenderSurface(host, surface), area, IsOutline) > 40);
+        Assert.True(Count(RenderSurface(host, surface), area, IsRing) > 40);
 
         // The property bar commits the caption before a toggle applies. The same changes applied
         // to the open caption (as a swatch does under a simulated pointer) show on the next paint.
         Invoke(host.Editor, "ApplyTextOutline", false);
-        Assert.Equal(0, Count(RenderSurface(host, surface), area, IsOutline));
+        Assert.Equal(0, Count(RenderSurface(host, surface), area, IsRing));
         controller.ApplyTextBackground(true);
-        Assert.True(Count(RenderSurface(host, surface), area, color => Close(color, Colors.Black, 2)) > area.Width * area.Height * 0.8);
+        Assert.True(Count(RenderSurface(host, surface), area, color => Close(color, Color.FromRgb(0xEF, 0x44, 0x44), 2)) > area.Width * area.Height * 0.8,
+            "The plate takes the caption's colour.");
         controller.ApplyTextBackground(false);
         Invoke(host.Editor, "ApplyTextOutline", true);
+        controller.ApplyStrokeColor(ColorRgba.White);
+        Assert.True(Count(RenderSurface(host, surface), area, color => Close(color, Color.FromRgb(0x2A, 0x2F, 0x3A), 2)) > 40,
+            "A white caption's ring turns dark at once.");
         controller.ApplyStrokeColor(ColorRgba.FromRgb(20, 20, 20));
         Assert.True(Count(RenderSurface(host, surface), area, color => color.R > 235 && color.G > 235 && color.B > 235) > 40,
             "A dark caption's outline turns light at once.");
@@ -289,7 +297,7 @@ public sealed class EditorLiveCaptionLookTests(ITestOutputHelper output) : Korea
             Color expected = committed[x, y + shift];
             compared++;
             if (shown.HasNear(x, y, expected, 40)) matched++;
-            if (IsOutline(expected)) outline++;
+            if (IsRing(expected)) outline++;
         }
 
         output.WriteLine($"{scale * 100}%: rows {top}-{bottom} compared={compared} matched={matched} outline={outline}");
@@ -389,7 +397,7 @@ public sealed class EditorLiveCaptionLookTests(ITestOutputHelper output) : Korea
 
         // The outline under the composing syllable is drawn from the same text.
         Int32Rect under = DeviceRect(surface, new RectD(cell.X, cell.Y, cell.Width, cell.Height), scale);
-        Assert.True(Count(RenderSurface(host, surface, scale), under, IsOutline) > 10, "The live outline must reach the syllable being composed.");
+        Assert.True(Count(RenderSurface(host, surface, scale), under, IsRing) > 10, "The live outline must reach the syllable being composed.");
     });
 
     private static void UseDisplayScale(EditorWindowHost host, double scale)
@@ -404,6 +412,9 @@ public sealed class EditorLiveCaptionLookTests(ITestOutputHelper output) : Korea
     }
 
     private static bool IsOutline(Color color) => color.R < 50 && color.G < 50 && color.B < 50;
+
+    /// <summary>The white ring of a caption, on the grey pictures used here.</summary>
+    private static bool IsRing(Color color) => color.R > 248 && color.G > 248 && color.B > 248;
 
     private static bool Close(Color a, Color b, int tolerance) =>
         Math.Abs(a.R - b.R) <= tolerance && Math.Abs(a.G - b.G) <= tolerance && Math.Abs(a.B - b.B) <= tolerance;

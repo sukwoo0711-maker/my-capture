@@ -299,7 +299,7 @@ public sealed class EditorToolPointerTests : KoreanCaptionTest
     {
         (AnnotationEditorSurface surface, AnnotationEditorController controller) = GreySurface();
         controller.Tool = EditorTool.Highlighter;
-        controller.StrokeColor = Red;
+        controller.HighlighterColor = Red;
         controller.HighlighterThickness = 24;
         var point = new PointD(150, 110);
         surface.UpdatePointerPreview(point);
@@ -307,14 +307,17 @@ public sealed class EditorToolPointerTests : KoreanCaptionTest
         Point centre = surface.ToSurfacePoint(point);
         int cx = (int)Math.Floor(centre.X), cy = (int)Math.Floor(centre.Y);
 
-        // A translucent head: the capture shows through at alpha 110 of 255, not at the picked colour.
-        (byte r, byte g, byte b) = Blend(0x80, 230, 48, 60, 110);
-        AssertPixel(preview, cx, cy, b, g, r, 2);
+        // A translucent head: at alpha 110 the capture shows through the picked colour. Mid-grey is
+        // darkened as a light page is by 61 % and lightened as a dark one is by the rest.
+        AssertPixel(preview, cx, cy, 94, 90, 142, 2);
         Assert.NotEqual(60, Pixel(preview, cx, cy).B);
 
         // The same colour as a stroke drawn there afterwards.
         surface.UpdatePointerPreview(null);
-        var stroke = new PenAnnotation { IsHighlighter = true, Stroke = Red, StrokeThickness = 24, Points = [new PointD(150, 110)] };
+        var stroke = new PenAnnotation
+        {
+            IsHighlighter = true, Stroke = Red, StrokeThickness = 24, Points = [new PointD(150, 110)], Look = AnnotationLook.Current,
+        };
         controller.Document.Add(stroke);
         byte[] drawn = RenderSurface(surface);
         AssertPixel(drawn, cx, cy, Pixel(preview, cx, cy).B, Pixel(preview, cx, cy).G, Pixel(preview, cx, cy).R, 1);
@@ -325,14 +328,14 @@ public sealed class EditorToolPointerTests : KoreanCaptionTest
     {
         (AnnotationEditorSurface surface, AnnotationEditorController controller) = GreySurface();
         controller.Tool = EditorTool.Highlighter;
-        controller.StrokeColor = Red;
+        controller.HighlighterColor = Red;
         controller.HighlighterThickness = 24;
         var point = new PointD(150, 110);
         surface.UpdatePointerPreview(point);
         Point centre = surface.ToSurfacePoint(point);
         int cx = (int)Math.Floor(centre.X), cy = (int)Math.Floor(centre.Y);
         byte[] bare = RenderSurface(surface);
-        (byte r, byte g, byte b) = Blend(0x80, 230, 48, 60, 110);
+        (byte r, byte g, byte b) = (142, 90, 94);
         Assert.False(controller.IsDrawingStroke);
         AssertPixel(bare, cx, cy, b, g, r, 2);
 
@@ -900,7 +903,7 @@ public sealed class EditorToolPointerTests : KoreanCaptionTest
         double dpi = VisualTreeHelper.GetDpi(editor).DpiScaleX;
         int size = EditorCursors.PixelSize(Field<int>(editor, "_cursorBaseSize"), dpi);
         int offset = EditorCursors.BrushOffset(size, ExpectedFootprintDiameter(editor) * dpi / 2);
-        return EditorCursors.Get(kind, size, 0, Controller(editor).StrokeColor, highContrast: false,
+        return EditorCursors.Get(kind, size, 0, Controller(editor).ToolColor, highContrast: false,
             Field<EditorCursorStyle>(editor, "_cursorStyle"), offset);
     }
 
@@ -952,13 +955,6 @@ public sealed class EditorToolPointerTests : KoreanCaptionTest
         (byte b, byte g, byte r) = Pixel(pixels, x, y);
         Assert.True(Math.Abs(b - blue) <= tolerance && Math.Abs(g - green) <= tolerance && Math.Abs(r - red) <= tolerance,
             $"({x},{y}) is R{r} G{g} B{b}; expected R{red} G{green} B{blue} within {tolerance}.");
-    }
-
-    /// <summary>A colour at <paramref name="alpha"/> over an opaque grey, as the renderer composites it.</summary>
-    private static (byte R, byte G, byte B) Blend(byte grey, byte r, byte g, byte b, byte alpha)
-    {
-        byte Mix(byte over) => (byte)Math.Round((grey * (255 - alpha) + over * alpha) / 255.0);
-        return (Mix(r), Mix(g), Mix(b));
     }
 
     private sealed class PreferencesScope : IDisposable
