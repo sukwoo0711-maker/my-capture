@@ -166,6 +166,22 @@ public sealed class ClipboardRichTextRendererTests
     });
 
     [Fact]
+    public void AShortLineOnAColourOfItsOwnIsTheTitleOfTheCodeBelowIt() => StaTestHost.Run(() =>
+    {
+        const string code = "<pre style=\"background-color: #202127\"><code>const a = 1;</code></pre>";
+        Assert.Equal(0, Gap("<div style=\"background-color: #161618\">js</div>" + code));
+        Assert.True(Gap("<div style=\"background-color: #161618\">" + string.Concat(Enumerable.Repeat("설정을 바꾸기 전에 지금 값을 적어 둡니다. ", 3)) + "</div>" + code) > 10);
+        Assert.True(Gap("<div>js</div>" + code) > 0);
+
+        static double Gap(string html)
+        {
+            Block[] blocks = [.. ClipboardRichTextRenderer.CreateDocument(Read("<p>예:</p>" + html)).Blocks];
+            Assert.Equal(3, blocks.Length);
+            return blocks[1].Margin.Bottom + blocks[2].Margin.Top;
+        }
+    });
+
+    [Fact]
     public void ALongTextIsShortenedInItsPictureOnly() => StaTestHost.Run(() =>
     {
         string line = string.Concat(Enumerable.Repeat("the quick brown fox jumps over ", 5))[..128];

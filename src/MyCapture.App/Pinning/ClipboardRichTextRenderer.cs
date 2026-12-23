@@ -16,6 +16,7 @@ namespace MyCapture.App.Pinning;
 internal static class ClipboardRichTextRenderer
 {
     private const int MaxPreviewCharacters = 16_384;
+    private const int MaxTitleCharacters = 60;
 
     /// <param name="pageWidth">The width of the page, or null for the one that fits the text.</param>
     /// <remarks>Call on an STA thread. The returned bitmap can be used across threads.</remarks>
@@ -110,6 +111,7 @@ internal static class ClipboardRichTextRenderer
         private List<Block> Blocks(int start, int end, int quote, int depth, string? fill)
         {
             var blocks = new List<Block>();
+            bool isTitled = false;
             while (start < end)
             {
                 PinRichBlock block = _blocks[start];
@@ -122,18 +124,33 @@ internal static class ClipboardRichTextRenderer
                 else if (Fill(block) is { } background && background != fill)
                 {
                     while (next < end && Fill(_blocks[next]) == background && _blocks[next].Quote >= quote && _blocks[next].Indent >= block.Indent) next++;
-                    blocks.Add(style.Panel(Brush(background), Blocks(start, next, quote, depth, background)));
+                    List<Block> inside = Blocks(start, next, quote, depth, background);
+                    isTitled = next == start + 1 && next < end && IsCodeTitle(block, _blocks[next]);
+                    blocks.Add(isTitled ? style.CodeTitle(Brush(background), inside) : style.Panel(Brush(background), inside));
+                    start = next;
+                    continue;
                 }
                 else if (block.Indent > depth)
                 {
                     while (next < end && _blocks[next].Indent > depth && _blocks[next].Quote >= quote) next++;
                     AddLists(blocks, start, next, quote, depth + 1, fill);
                 }
-                else blocks.Add(Leaf(block));
+                else
+                {
+                    Block leaf = Leaf(block);
+                    if (isTitled) leaf.Margin = leaf.Margin with { Top = 0 };
+                    blocks.Add(leaf);
+                }
+                isTitled = false;
                 start = next;
             }
             return blocks;
         }
+
+        /// <summary>Whether a short line on a colour of its own is the title bar of the code right below it, as the name of the language.</summary>
+        private static bool IsCodeTitle(PinRichBlock block, PinRichBlock next) => next.Kind == PinRichBlockKind.Code
+            && block is { Kind: PinRichBlockKind.Paragraph, Marker: PinRichMarker.None } && (block.Quote, block.Indent) == (next.Quote, next.Indent)
+            && block.Runs.Sum(static run => run.Text.Length) <= MaxTitleCharacters && !block.Runs.Any(static run => run.Text.Contains('\n'));
 
         // A code block draws its background itself.
         private static string? Fill(PinRichBlock block) => block.Kind == PinRichBlockKind.Code ? null : block.Background;

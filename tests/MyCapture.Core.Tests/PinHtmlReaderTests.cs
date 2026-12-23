@@ -75,7 +75,7 @@ public sealed class PinHtmlReaderTests
 
     [Fact]
     public void Slack_KeepsLinesOfOneMessageTogetherAndGivesItsItemsTheirMarkers() => AssertSample(PinHtmlSamples.SlackMessage, "#F8F8F8", "#1D1C1D", 15, null, """
-        {b|결제 서버} 배포 끝났습니다 :tada:\n재시작은 {m#C01343/#EFEFEFx0.8|systemctl restart pay} 로 해 주세요. {s|로그는 오늘 안에 정리합니다.\n}확인한 것
+        {b|결제 서버} 배포 끝났습니다 {#6F6E6Fx0.85|:tada:}\n재시작은 {m#C01343/#EFEFEFx0.8|systemctl restart pay} 로 해 주세요. {s|로그는 오늘 안에 정리합니다.\n}확인한 것
         * 카드 승인 12건
         * 부분 취소 2건
         """);
@@ -270,7 +270,30 @@ public sealed class PinHtmlReaderTests
         const string html = "<p>축하합니다<img src='https://example.com/party.png' alt='🎉'> 내일 뵙겠습니다</p><p><img src='https://example.com/a.png' alt='회의실 사진'></p><p>끝</p>";
         Assert.Equal("축하합니다🎉 내일 뵙겠습니다\n{#5F5F5Fx0.85|회의실 사진}\n끝", Describe(html, "축하합니다🎉 내일 뵙겠습니다\n\n회의실 사진\n\n끝"));
         Assert.Equal("축하합니다 내일 뵙겠습니다\n끝", Describe(html, "축하합니다 내일 뵙겠습니다\n\n끝"));
+        // An icon beside a link, and the words of a drawing.
+        Assert.Equal("table:\n | {#5F5F5Fx0.85|붙여넣기 아이콘} {u@|고급 붙여넣기} | 켜짐 |", Describe(
+            "<table><tr><td><a href='https://example.com/paste'><img alt='붙여넣기 아이콘'></a> <a href='https://example.com/paste'>고급 붙여넣기</a></td><td>켜짐</td></tr></table>",
+            "붙여넣기 아이콘 고급 붙여넣기\t켜짐").Replace("85@|", "85|", StringComparison.Ordinal));
+        const string drawing = "<p>흐름 <svg><title>주문</title><text>시작</text></svg></p>";
+        Assert.Equal("흐름 {#5F5F5Fx0.85|시작}", Describe(drawing, "흐름 시작"));
+        Assert.Equal("흐름", Describe(drawing, "흐름").TrimEnd());
     }
+
+    [Theory]
+    [InlineData("<details><summary>자세히</summary><p>숨은 글</p></details><p>끝</p>", "자세히\n끝", "자세히\n끝")]
+    [InlineData("<details><summary>자세히</summary><p>숨은 글</p></details><p>끝</p>", "자세히\n숨은 글\n끝", "자세히\n숨은 글\n끝")]
+    [InlineData("<details open><summary>자세히</summary><p>보이는 글</p></details><p>끝</p>", "자세히\n보이는 글\n끝", "자세히\n보이는 글\n끝")]
+    [InlineData("<details><summary>바깥</summary><details open><summary>안쪽</summary>글</details></details><p>끝</p>", "바깥\n끝", "바깥\n끝")]
+    [InlineData("<details><summary>표</summary><table><tr><td>가</td><td>나</td></tr></table><hr></details><p>끝</p>", "표\n끝", "표\n끝")]
+    public void ClosedSections_ShowWhatThePlainTextHas(string html, string text, string expected) => Assert.Equal(expected, Describe(html, text));
+
+    [Theory]
+    [InlineData("<span>Member</span><span>Author</span>", "Member\nAuthor", "Member Author")]
+    [InlineData("<span>Member</span><span>Author</span>", "MemberAuthor", "MemberAuthor")]
+    [InlineData("<a href='https://example.com/1'>하나</a><a href='https://example.com/2'>둘</a>", "하나 둘", "{u@|하나} {u@|둘}")]
+    [InlineData("<p>예:</p><pre><code><span style='display:block'>a = 1;</span><span style='display:block'>b = 2;</span></code></pre>", "예:\n\na = 1;\nb = 2;", "예:\ncode: a = 1;\\nb = 2;")]
+    [InlineData("<p>예:</p><pre><code><span>a</span><span> = 1;\n</span><span>b = 2;</span></code></pre>", "예:\n\na = 1;\nb = 2;", "예:\ncode: a = 1;\\nb = 2;")]
+    public void PartsThatOnlyAStylePlaces_StandApartAsInThePlainText(string html, string text, string expected) => Assert.Equal(expected, Describe(html, text));
 
     [Theory]
     [InlineData("<ul><li>하나<li>둘</ul>", "하나\n둘", "* 하나\n* 둘")]
@@ -293,7 +316,13 @@ public sealed class PinHtmlReaderTests
     [InlineData("<b>굵게</b><i>기울임</i><u>밑줄</u><s>취소</s>", "굵게기울임밑줄취소", "{b|굵게}{i|기울임}{u|밑줄}{s|취소}")]
     [InlineData("<b style='font-weight:normal'>보통</b> <span style='font-weight:700'>굵게</span>", "보통 굵게", "보통 {b|굵게}")]
     [InlineData("<u>밑줄 <span style='text-decoration:none'>그대로</span></u>", "밑줄 그대로", "{u|밑줄 그대로}")]
+    // A browser copies the word as it was typed. Another application can copy the word that is shown.
+    [InlineData("<span style='text-transform:uppercase'>note</span> 글", "note 글", "note 글")]
     [InlineData("<span style='text-transform:uppercase'>note</span> 글", "NOTE 글", "NOTE 글")]
+    [InlineData("<p style='color:#C00000'>글 <a href='https://example.com' style='color:inherit'>링크</a></p>", "글 링크", "글 {u#C00000@|링크}")]
+    [InlineData("<b>굵은 <a href='https://example.com' style='font-weight:inherit;font-size:inherit'>링크</a></b> 글", "굵은 링크 글", "{b|굵은 }{bu@|링크} 글")]
+    [InlineData("<br class=\"Apple-interchange-newline\"><p>앞</p><p>뒤</p>", "앞\n\n뒤", "앞\n뒤")]
+    [InlineData("<p>정의</p><table><tr><td><pre>int x;</pre></td><td>(1)</td></tr></table>", "정의\nint x;\t(1)", "정의\ntable:\n | {m|int x;} | (1) |")]
     [InlineData("<p>앞<br><br>뒤</p>", "앞\n\n뒤", "앞\\n\\n뒤")]
     [InlineData("<div>한 줄</div><div>다음 줄</div>", "한 줄\n다음 줄", "한 줄\\n다음 줄")]
     [InlineData("<div style='margin-bottom:12px'>문단</div><div>다음 문단</div>", "문단\n다음 문단", "문단\n다음 문단")]
@@ -322,6 +351,22 @@ public sealed class PinHtmlReaderTests
         }
 
         static ThemeColor Color(string value) => PinRichDocument.TryColor(value)!.Value;
+    }
+
+    [Fact]
+    public void PaleColors_StayWhereTheSourceShowedThem()
+    {
+        // These greys have 2.8:1 and 1.9:1 on white.
+        PinRichDocument pale = Read("<p style='background:#fff;color:#999'>연한 글입니다</p>", "연한 글입니다")!;
+        Assert.Equal(("#999999", null), (pale.Foreground, pale.AllRuns().Single().Color));
+        Assert.Equal("보통 글이 이어집니다 {#BBBBBB|연한 글}", Describe("<p style='background:#fff'>보통 글이 이어집니다 <span style='color:#bbb'>연한 글</span></p>", "보통 글이 이어집니다 연한 글"));
+        // Without a colour behind it the text may have stood on a dark picture.
+        Assert.Equal("보통 글이 이어집니다 연한 글", Describe("<p>보통 글이 이어집니다 <span style='color:#bbb'>연한 글</span></p>", "보통 글이 이어집니다 연한 글"));
+        Assert.Equal("보통 글이 이어집니다 {u#42B883@|링크}", Describe("<p>보통 글이 이어집니다 <a href='https://example.com' style='color:#42b883'>링크</a></p>", "보통 글이 이어집니다 링크"));
+        Assert.Equal("보통 글이 이어집니다\ncode: x = 1", Describe("<p>보통 글이 이어집니다</p><pre><code><span style='color:#abb2bf'>x</span> = 1</code></pre>", "보통 글이 이어집니다\n\nx = 1"));
+        // A link the page's own style sheet had made white on its green.
+        Assert.Equal("보통 글이 이어집니다\n(#5A8147) {u#FFFFFF@|안정}{#FFFFFF| 단계}", Describe(
+            "<p style='background:#fff'>보통 글이 이어집니다</p><p style='background:#5a8147;color:#fff'><a href='https://example.com' style='color:#3e7a38'>안정</a> 단계</p>", "보통 글이 이어집니다\n\n안정 단계"));
     }
 
     [Theory]

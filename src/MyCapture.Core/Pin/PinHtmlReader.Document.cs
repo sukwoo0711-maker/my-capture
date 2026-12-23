@@ -64,11 +64,63 @@ public sealed partial class PinHtmlReader
         }
         AddBlocks(_root);
         var dropped = new HashSet<int>();
-        if (!PinRichText.Align(plainText, pieces, dropped)) return false;
-        if (dropped.Count == 0) return true;
-        foreach (int index in dropped) runs[index]!.IsDropped = true;
-        RemoveDropped(_root);
+        var starts = new int[pieces.Count];
+        if (!PinRichText.Align(plainText, pieces, dropped, starts)) return false;
+        for (int index = 0; index < runs.Count; index++) if (runs[index] is { } run) run.Start = starts[index];
+        if (dropped.Count > 0)
+        {
+            foreach (int index in dropped) runs[index]!.IsDropped = true;
+            RemoveDropped(_root);
+        }
+        SeparateParts(_root, plainText);
         return true;
+    }
+
+    /// <summary>
+    /// Keeps apart what the page laid out side by side, such as two labels, or one above the other, such as the lines of
+    /// code. Only its style says so, and the plain text.
+    /// </summary>
+    private static void SeparateParts(List<SourceBlock> blocks, string plainText)
+    {
+        foreach (SourceBlock block in blocks)
+        {
+            if (block.Table is not null)
+                foreach (List<SourceCell> row in block.Table.Rows)
+                    foreach (SourceCell cell in row) SeparateParts(cell.Blocks, plainText);
+            // The white space the markup has before the text to come. The first text needs none.
+            bool hasSpace = true, hasBreak = true;
+            foreach (SourceRun run in block.Runs)
+            {
+                ReadOnlySpan<char> text = run.Text;
+                int start = CountIgnored(text), end = text.Length;
+                hasSpace |= HasSpace(text[..start]);
+                hasBreak |= text[..start].Contains('\n');
+                if (start == end) continue;
+                if (run.Start >= 0)
+                {
+                    ReadOnlySpan<char> between = plainText.AsSpan(run.Start);
+                    between = between[..CountIgnored(between)];
+                    if (block.Kind == PinRichBlockKind.Code && !hasBreak && between.ContainsAny('\r', '\n')) run.Separator = '\n';
+                    else if (!hasSpace && HasSpace(between)) run.Separator = ' ';
+                }
+                while (PinRichText.IsIgnored(text[end - 1])) end--;
+                hasSpace = HasSpace(text[end..]);
+                hasBreak = text[end..].Contains('\n');
+            }
+        }
+
+        static int CountIgnored(ReadOnlySpan<char> text)
+        {
+            int count = 0;
+            while (count < text.Length && PinRichText.IsIgnored(text[count])) count++;
+            return count;
+        }
+
+        static bool HasSpace(ReadOnlySpan<char> text)
+        {
+            foreach (char character in text) if (char.IsWhiteSpace(character)) return true;
+            return false;
+        }
     }
 
     private static void RemoveDropped(List<SourceBlock> blocks)
@@ -128,7 +180,7 @@ public sealed partial class PinHtmlReader
             : White;
         ThemeColor usual = ThemeContrast.Ratio(White, background) > ThemeContrast.Ratio(Black, background)
             ? Named(PinRichDocument.DarkForeground) : Named(PinRichDocument.LightForeground);
-        ThemeColor foreground = ink.A > 0 && ThemeContrast.Ratio(ink, background) >= ReadableContrast ? ink : usual;
+        ThemeColor foreground = ink.A > 0 && ThemeContrast.Ratio(ink, background) >= LeastContrast(paper.A > 0, PinRichBlockKind.Paragraph) ? ink : usual;
         return new Page(background, foreground, size, ChooseFamily(family, isFontInstalled));
     }
 
@@ -214,7 +266,7 @@ public sealed partial class PinHtmlReader
                 open = source;
             }
             (blank, gap) = (0, false);
-            AddRuns(runs, source, page, isHeader: false);
+            AddRuns(runs, source, page);
         }
         Finish();
         return blocks;
@@ -256,7 +308,7 @@ public sealed partial class PinHtmlReader
                     first = false;
                     if (line.IsBlank) continue;
                     if (MarkerText(line) is { } marker) runs.Add(marker, new PinRichRun(string.Empty));
-                    AddRuns(runs, line, page, cell.IsHeader);
+                    AddRuns(runs, line, page, cell);
                 }
                 cells.Add(new PinRichCell(runs.Take())
                 {
@@ -282,15 +334,17 @@ public sealed partial class PinHtmlReader
         _ => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{line.Number}. "),
     };
 
-    private static void AddRuns(RunWriter runs, SourceBlock source, Page page, bool isHeader)
+    private static void AddRuns(RunWriter runs, SourceBlock source, Page page, SourceCell? cell = null)
     {
         ThemeColor paper = PaperOf(source.Paper, page);
-        // What stands in for a photo reads as its caption, not as a sentence of the text around it.
-        bool caption = source.Runs.TrueForAll(static run => run.Look.IsPicture) && source.Runs.Exists(static run => run.Text.Any(char.IsLetterOrDigit));
         foreach (SourceRun run in source.Runs)
         {
-            PinRichRun look = CreateLook(run.Look, source, paper, page, isHeader);
-            runs.Add(run.Text, caption ? look with { Color = Hex(Between(page.Foreground, paper)), Size = CaptionSize } : look);
+            PinRichRun look = CreateLook(run.Look, source, paper, page, cell);
+            // What stands in for a photo or an icon reads as its caption, not as words of the text around it.
+            if (run.Look.IsPicture && run.Text.Any(char.IsLetterOrDigit))
+                look = look with { Color = Hex(Between(page.Foreground, paper)), Size = CaptionSize, Style = look.Style & ~PinRichTextStyle.Underline };
+            if (run.Separator is { } separator) runs.AddSeparator(separator);
+            runs.Add(run.Text, look);
         }
     }
 
@@ -298,26 +352,29 @@ public sealed partial class PinHtmlReader
 
     private static ThemeColor Between(ThemeColor ink, ThemeColor paper) => ThemeContrast.Composite(ink with { A = 160 }, paper);
 
-    private static PinRichRun CreateLook(RunLook look, SourceBlock source, ThemeColor paper, Page page, bool isHeader)
+    private static PinRichRun CreateLook(RunLook look, SourceBlock source, ThemeColor paper, Page page, SourceCell? cell)
     {
         // A browser writes the page's own colour on a copied span; behind the text it shows nothing new.
         ThemeColor? highlight = look.Highlight is { } marked && Opaque(marked, paper) is var opaque && opaque != paper ? opaque : null;
         if (highlight is null && look.IsCode && source.Kind != PinRichBlockKind.Code) highlight = CodeTint(paper);
         ThemeColor behind = highlight ?? paper;
         ThemeColor? color = look.Color is { } own ? Opaque(own, behind) : null;
-        if (color is { } unreadable && ThemeContrast.Ratio(unreadable, behind) < ReadableContrast) color = null;
-        if (look.Link is null)
+        if (color is { } unseen && ThemeContrast.Ratio(unseen, behind) < LeastContrast((look.Highlight ?? source.Paper) is not null, source.Kind)) color = null;
+        ThemeColor usualColor = look.Link is null ? page.Foreground : LinkColor(page.Background);
+        if (color is null)
         {
-            if (color == page.Foreground) color = null;
-            if (color is null && ThemeContrast.Ratio(page.Foreground, behind) < ReadableContrast)
-                color = ThemeContrast.Ratio(White, behind) > ThemeContrast.Ratio(Black, behind) ? White : Black;
+            // The page's own colour was chosen for the page's paper only.
+            if ((look.Link is not null || behind != page.Background) && ThemeContrast.Ratio(usualColor, behind) < ReadableContrast)
+                color = ThemeContrast.Ratio(White, behind) >= ReadableContrast ? White : Black;
         }
+        else if (look.Link is null && color == usualColor && (behind == page.Background || ThemeContrast.Ratio(usualColor, behind) >= ReadableContrast)) color = null;
 
         PinRichTextStyle style = look.Text;
         // The pin draws headings and header cells in its own weight, and its own sizes for these.
-        bool titled = isHeader || source.Kind == PinRichBlockKind.Heading;
+        bool titled = cell?.IsHeader == true || source.Kind == PinRichBlockKind.Heading;
         if (titled) style &= ~PinRichTextStyle.Bold;
-        if (source.Kind == PinRichBlockKind.Code) style &= ~PinRichTextStyle.Monospace;
+        // A block of code has the font by itself; code in a table cell is text of the cell.
+        if (source.Kind == PinRichBlockKind.Code && cell is null) style &= ~PinRichTextStyle.Monospace;
         double ratio = look.Size / page.Size;
         bool usual = source.Kind == PinRichBlockKind.Heading || Math.Abs(ratio - 1) < 0.07
             || (style & (PinRichTextStyle.Superscript | PinRichTextStyle.Subscript)) != 0;
@@ -330,6 +387,19 @@ public sealed partial class PinHtmlReader
             Size = usual ? null : Math.Round(Math.Clamp(ratio, PinRichDocument.MinRunSize, PinRichDocument.MaxRunSize), 2),
         };
     }
+
+    /// <summary>
+    /// The contrast a colour of the source needs to stay. On a paper the source states it looked just like this, however
+    /// pale. Without one the text may have stood on a dark picture or gradient, as the light words of a code theme do.
+    /// </summary>
+    private static double LeastContrast(bool hasPaper, PinRichBlockKind kind) => hasPaper ? 1.5 : kind == PinRichBlockKind.Code ? ReadableContrast : 2;
+
+    /// <summary>
+    /// The colour a pin gives to a link without a colour of its own. On white it is SteelBlue's hue and saturation at the
+    /// lightness that keeps it at WCAG AA there (5.3:1) and on the shade of a table header (4.9:1); SteelBlue gave 4.1:1 and 3.8:1.
+    /// </summary>
+    public static ThemeColor LinkColor(ThemeColor paper) =>
+        ThemeContrast.RelativeLuminance(paper) < 0.18 ? ThemeColor.Rgb(0x8A, 0xB4, 0xD8) : ThemeColor.Rgb(0x3C, 0x6F, 0x9A);
 
     /// <summary>The shade a pin draws behind code on <paramref name="paper"/>.</summary>
     public static ThemeColor CodeTint(ThemeColor paper) => ThemeContrast.Composite(
@@ -378,6 +448,18 @@ public sealed partial class PinHtmlReader
         {
             _look ??= new PinRichRun(string.Empty);
             _text.Append('\n');
+        }
+
+        /// <summary>Adds what keeps two parts of a line apart, in the look of neither when it would show.</summary>
+        internal void AddSeparator(char separator)
+        {
+            if (_look is not null && !CarriesSpace(_look))
+            {
+                Flush();
+                _look = new PinRichRun(string.Empty);
+            }
+            _look ??= new PinRichRun(string.Empty);
+            _text.Append(separator);
         }
 
         internal PinRichRun[] Take()

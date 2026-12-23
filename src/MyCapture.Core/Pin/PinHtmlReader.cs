@@ -24,14 +24,17 @@ public sealed partial class PinHtmlReader
     private enum Tag
     {
         Inline, Block, Void, Hidden, RawText, Style,
-        A, Big, Blockquote, Br, Button, Caption, Center, Code, Dd, Del, Dl, Dt, Em, Font,
-        H1, H2, H3, H4, H5, H6, Hr, Img, Input, Li, List, Mark, Ol, P, Pre, Small, Strong, Sub, Sup,
+        A, Big, Blockquote, Br, Button, Caption, Center, Code, Dd, Del, Details, Dl, Dt, Em, Font,
+        H1, H2, H3, H4, H5, H6, Hr, Img, Input, Li, List, Mark, Ol, P, Pre, Small, Strong, Sub, Summary, Sup, Svg,
         Table, TableHead, TableBody, Td, Th, Tr, U,
     }
 
     private static readonly FrozenDictionary<string, Tag>.AlternateLookup<ReadOnlySpan<char>> Tags = CreateTags();
 
     private readonly string _html;
+    // A browser copies the words as they were typed, not in the capitals the page shows them in, and leaves out what a
+    // closed section holds. Another application may have written what is shown, or all of it.
+    private readonly bool _isSecondReading;
     private readonly PinHtmlStyleSheet _styles = new();
     private readonly List<Element> _open = [];
     private readonly List<SourceBlock> _root = [];
@@ -46,11 +49,13 @@ public sealed partial class PinHtmlReader
     private int _codeBlocks;
     private int _runCount;
     private bool _inFragment;
+    private bool _canReadAgain;
     private bool _failed;
 
-    private PinHtmlReader(string html)
+    private PinHtmlReader(string html, bool isSecondReading)
     {
         _html = html;
+        _isSecondReading = isSecondReading;
         _inFragment = !html.Contains("<!--StartFragment", StringComparison.OrdinalIgnoreCase);
         _context.Sink = _root;
         _context.Look.Size = PinRichDocument.DefaultFontSizeDip;
@@ -66,9 +71,16 @@ public sealed partial class PinHtmlReader
         ArgumentNullException.ThrowIfNull(isFontInstalled);
         if (string.IsNullOrEmpty(html) || html.Length > PinRichDocument.MaxHtmlLength
             || plainText.Length > PinRichDocument.MaxTextLength || string.IsNullOrWhiteSpace(plainText)) return null;
-        var reader = new PinHtmlReader(html);
-        reader.ReadMarkup();
-        PinRichDocument? document = reader._failed ? null : reader.CreateDocument(plainText, isFontInstalled);
+        var reader = new PinHtmlReader(html, isSecondReading: false);
+        PinRichDocument? document = reader.Read(plainText, isFontInstalled);
+        return document is null && reader is { _canReadAgain: true, _failed: false }
+            ? new PinHtmlReader(html, isSecondReading: true).Read(plainText, isFontInstalled) : document;
+    }
+
+    private PinRichDocument? Read(string plainText, Func<string, bool> isFontInstalled)
+    {
+        ReadMarkup();
+        PinRichDocument? document = _failed ? null : CreateDocument(plainText, isFontInstalled);
         return document?.IsValid() == true ? document : null;
     }
 
@@ -189,7 +201,10 @@ public sealed partial class PinHtmlReader
     {
         switch (tag)
         {
-            case Tag.Br: AddBreak(); return;
+            case Tag.Br:
+                // WebKit and Chromium mark the edge of a copy with one; the page has no line there.
+                if (!attributes.Class.Contains("Apple-interchange-newline", StringComparison.Ordinal)) AddBreak();
+                return;
             case Tag.Hr: AddRule(); return;
             case Tag.Img: AddPicture(attributes); return;
             case Tag.Input: AddInput(attributes); return;
@@ -259,6 +274,13 @@ public sealed partial class PinHtmlReader
                 _context.Item.Depth = ReadInteger(attributes.ListDepth) ?? 0;
                 _context.Look.ListStyle = null;
                 break;
+            case Tag.Details when !attributes.IsOpen:
+                _canReadAgain = true;
+                _context.IsClosed = !_isSecondReading;
+                break;
+            case Tag.Summary when _open.Count > 1 && _open[^2] is { Tag: Tag.Details } section:
+                _context.IsClosed = section.Outer.IsClosed;
+                break;
             case Tag.Table:
                 _context.Table = new SourceTable { IsLayout = attributes.Role is "presentation" or "none" };
                 _context.Look.Alignment = null;
@@ -280,7 +302,7 @@ public sealed partial class PinHtmlReader
                     Paper = _context.Look.Highlight ?? _context.Look.Paper,
                     Alignment = _context.Look.Alignment,
                 };
-                if (!_context.Look.IsHidden) table.Rows[^1].Add(cell);
+                if (_context is { Look.IsHidden: false, IsClosed: false }) table.Rows[^1].Add(cell);
                 _context.Sink = cell.Blocks;
                 (_context.List, _context.Item, _context.Heading, _context.Quote, _context.Code, _context.OfficeLevel) = (null, null, 0, 0, 0, 0);
                 _context.Table = null;
@@ -408,6 +430,8 @@ public sealed partial class PinHtmlReader
             case Tag.Sup: look.Text = look.Text & ~PinRichTextStyle.Subscript | PinRichTextStyle.Superscript; break;
             case Tag.Center: look.Alignment = PinRichAlignment.Center; break;
             case Tag.Button: look.IsOptional = true; break;
+            // The words in a drawing stand for it, as the description of a picture does.
+            case Tag.Svg: look.IsOptional = look.IsPicture = true; break;
             case Tag.Hidden: look.IsHidden = true; break;
         }
     }
@@ -435,13 +459,20 @@ public sealed partial class PinHtmlReader
         }
     }
 
+    private bool IsLeftOut => !_inFragment || _context.Look.IsHidden || _context.IsClosed;
+
     private void AddText(ReadOnlySpan<char> markup)
     {
-        if (!_inFragment || _context.Look.IsHidden) return;
+        if (IsLeftOut) return;
         if (markup.Contains('&')) markup = WebUtility.HtmlDecode(markup.ToString());
         if (_context.IsOfficeMarker) { _officeMarker.Append(markup); return; }
         HtmlWhiteSpace mode = _context.Look.WhiteSpace;
         char transform = _context.Look.Transform;
+        if (transform != default && !_isSecondReading)
+        {
+            transform = default;
+            _canReadAgain = true;
+        }
         int start = _line.Length;
         bool wordStart = start == 0 || char.IsWhiteSpace(_line[^1]);
         for (int index = 0; index < markup.Length; index++)
@@ -485,7 +516,10 @@ public sealed partial class PinHtmlReader
             });
             wordStart = false;
         }
-        AddRun(_line.Length - start);
+        // Two parts of a page can stand apart without a space between them, which the plain text then has.
+        bool isApart = start > 0 && start < _line.Length && _runCount < MaxSourceRuns / 2
+            && (_context.Code > 0 || !char.IsWhiteSpace(_line[start - 1]) && !char.IsWhiteSpace(_line[start]));
+        AddRun(_line.Length - start, isApart);
     }
 
     private void TrimSpace(ref int start)
@@ -502,11 +536,11 @@ public sealed partial class PinHtmlReader
         else _lineRuns[^1] = (length - 1, look);
     }
 
-    private void AddRun(int length)
+    private void AddRun(int length, bool isApart = false)
     {
         if (length <= 0) return;
         var look = new RunLook(_context.Look);
-        if (_lineRuns.Count > 0 && _lineRuns[^1].Look == look) _lineRuns[^1] = (_lineRuns[^1].Length + length, look);
+        if (!isApart && _lineRuns.Count > 0 && _lineRuns[^1].Look == look) _lineRuns[^1] = (_lineRuns[^1].Length + length, look);
         else
         {
             _lineRuns.Add((length, look));
@@ -516,7 +550,7 @@ public sealed partial class PinHtmlReader
 
     private void AddBreak()
     {
-        if (!_inFragment || _context.Look.IsHidden) return;
+        if (IsLeftOut) return;
         int start = _line.Length;
         TrimSpace(ref start);
         _line.Append('\n');
@@ -526,7 +560,7 @@ public sealed partial class PinHtmlReader
 
     private void AddRule()
     {
-        if (!_inFragment || _context.Look.IsHidden) return;
+        if (IsLeftOut) return;
         EndLine();
         _context.Sink.Add(new SourceBlock { Kind = PinRichBlockKind.Rule, Quote = _context.Quote, HasGap = true });
         _gap = BodyMargin;
@@ -711,7 +745,7 @@ public sealed partial class PinHtmlReader
     }
 
     private static bool IsBlock(Tag tag) => tag is Tag.Block or Tag.Blockquote or Tag.Caption or Tag.Center or Tag.Dd or Tag.Dl or Tag.Dt
-        or >= Tag.H1 and <= Tag.H6 or Tag.Li or Tag.List or Tag.Ol or Tag.P or Tag.Pre
+        or Tag.Details or >= Tag.H1 and <= Tag.H6 or Tag.Li or Tag.List or Tag.Ol or Tag.P or Tag.Pre or Tag.Summary
         or Tag.Table or Tag.TableHead or Tag.TableBody or Tag.Tr or Tag.Td or Tag.Th;
 
     private static int? ReadInteger(ReadOnlySpan<char> value) =>
@@ -731,10 +765,10 @@ public sealed partial class PinHtmlReader
     {
         var tags = new Dictionary<string, Tag>();
         void Add(Tag tag, params ReadOnlySpan<string> names) { foreach (string name in names) tags.Add(name, tag); }
-        Add(Tag.Block, "address", "article", "aside", "body", "details", "dialog", "div", "fieldset", "figcaption", "figure", "footer", "form",
-            "header", "hgroup", "html", "legend", "main", "nav", "search", "section", "summary");
+        Add(Tag.Block, "address", "article", "aside", "body", "dialog", "div", "fieldset", "figcaption", "figure", "footer", "form",
+            "header", "hgroup", "html", "legend", "main", "nav", "search", "section");
         Add(Tag.Void, "area", "base", "basefont", "bgsound", "col", "embed", "frame", "keygen", "link", "meta", "param", "source", "track", "wbr");
-        Add(Tag.Hidden, "audio", "canvas", "datalist", "iframe", "map", "noframes", "noscript", "object", "rp", "select", "svg", "template", "video", "xml");
+        Add(Tag.Hidden, "audio", "canvas", "datalist", "iframe", "map", "noframes", "noscript", "object", "rp", "select", "template", "video", "xml");
         Add(Tag.RawText, "script", "textarea", "title", "xmp");
         Add(Tag.Style, "style");
         Add(Tag.A, "a");
@@ -747,6 +781,7 @@ public sealed partial class PinHtmlReader
         Add(Tag.Code, "code", "kbd", "samp", "tt");
         Add(Tag.Dd, "dd");
         Add(Tag.Del, "del", "s", "strike");
+        Add(Tag.Details, "details");
         Add(Tag.Dl, "dl");
         Add(Tag.Dt, "dt");
         Add(Tag.Em, "em", "i", "cite", "dfn", "var");
@@ -769,7 +804,9 @@ public sealed partial class PinHtmlReader
         Add(Tag.Small, "small");
         Add(Tag.Strong, "strong", "b");
         Add(Tag.Sub, "sub");
+        Add(Tag.Summary, "summary");
         Add(Tag.Sup, "sup");
+        Add(Tag.Svg, "svg");
         Add(Tag.Table, "table");
         Add(Tag.TableHead, "thead");
         Add(Tag.TableBody, "tbody", "tfoot");
@@ -783,7 +820,7 @@ public sealed partial class PinHtmlReader
     private ref struct Attributes
     {
         public ReadOnlySpan<char> Style, Class, Address, Type, Start, Value, Align, BackgroundColor, Color, Size, Face, ColumnSpan, RowSpan, Description, Title, Role, Level, ListDepth;
-        public bool IsChecked, IsHidden, IsPin;
+        public bool IsChecked, IsHidden, IsOpen, IsPin;
 
         internal void Set(ReadOnlySpan<char> name, ReadOnlySpan<char> value)
         {
@@ -812,6 +849,7 @@ public sealed partial class PinHtmlReader
                 case "data-stringify-indent": ListDepth = value; break;
                 case "checked": IsChecked = true; break;
                 case "hidden": IsHidden = !value.Equals("until-found", StringComparison.OrdinalIgnoreCase); break;
+                case "open": IsOpen = true; break;
                 case PinAttribute: IsPin = true; break;
             }
         }
@@ -826,7 +864,7 @@ public sealed partial class PinHtmlReader
         public ItemContext? Item;
         public SourceTable? Table;
         public int Heading, Quote, Code, OfficeLevel;
-        public bool InTableHead, IsOfficeMarker;
+        public bool InTableHead, IsClosed, IsOfficeMarker;
     }
 
     private readonly record struct Element(Tag Tag, int Name, int NameLength, bool IsBlock, double MarginBottom, Context Outer);
@@ -893,6 +931,10 @@ public sealed partial class PinHtmlReader
     private sealed record SourceRun(string Text, RunLook Look)
     {
         internal bool IsDropped { get; set; }
+        /// <summary>Where the plain text goes on with this text, or -1.</summary>
+        internal int Start { get; set; } = -1;
+        /// <summary>What only the plain text has between this text and the one before it: a space, or a line break in code.</summary>
+        internal char? Separator { get; set; }
     }
 
     private sealed class SourceBlock

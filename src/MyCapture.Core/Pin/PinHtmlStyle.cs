@@ -202,10 +202,13 @@ internal static class PinHtmlStyle
         foreach (CssDeclaration declaration in declarations)
         {
             string value = declaration.Value;
+            // Takes back what the element itself has set, such as the colour of a link.
+            bool inherits = value.Equals("inherit", StringComparison.OrdinalIgnoreCase) || value.Equals("unset", StringComparison.OrdinalIgnoreCase);
             switch (declaration.Property)
             {
                 case CssProperty.Color:
-                    if (PinHtmlColor.Read(value) is { A: > 0 } color) look.Color = color;
+                    if (inherits) look.Color = parent.Color;
+                    else if (PinHtmlColor.Read(value) is { A: > 0 } color) look.Color = color;
                     break;
                 case CssProperty.BackgroundColor:
                 case CssProperty.Background:
@@ -217,16 +220,19 @@ internal static class PinHtmlStyle
                     break;
                 case CssProperty.FontWeight:
                     // Hancom writes the word in quotation marks.
-                    Set(ref look, PinRichTextStyle.Bold, value.AsSpan().TrimStart('"').StartsWith("bold", StringComparison.OrdinalIgnoreCase)
+                    Set(ref look, PinRichTextStyle.Bold, inherits ? (parent.Text & PinRichTextStyle.Bold) != 0
+                        : value.AsSpan().TrimStart('"').StartsWith("bold", StringComparison.OrdinalIgnoreCase)
                         || int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int weight) && weight >= 600);
                     break;
                 case CssProperty.FontStyle:
-                    Set(ref look, PinRichTextStyle.Italic, value.AsSpan().TrimStart('"').StartsWith("italic", StringComparison.OrdinalIgnoreCase)
+                    Set(ref look, PinRichTextStyle.Italic, inherits ? (parent.Text & PinRichTextStyle.Italic) != 0
+                        : value.AsSpan().TrimStart('"').StartsWith("italic", StringComparison.OrdinalIgnoreCase)
                         || value.StartsWith("oblique", StringComparison.OrdinalIgnoreCase));
                     break;
                 case CssProperty.FontSize:
                     // A size of zero hides the gap between inline blocks; the text inside states its own.
-                    if (ReadSize(value, parent.Size) is { } size && size >= 1) look.Size = size;
+                    if (inherits) look.Size = parent.Size;
+                    else if (ReadSize(value, parent.Size) is { } size && size >= 1) look.Size = size;
                     break;
                 case CssProperty.FontFamily:
                     SetFamily(ref look, value);
@@ -256,7 +262,7 @@ internal static class PinHtmlStyle
                         _ when value.StartsWith("preserve", StringComparison.OrdinalIgnoreCase) =>
                             value.Contains("nowrap", StringComparison.OrdinalIgnoreCase) ? HtmlWhiteSpace.Pre : HtmlWhiteSpace.PreWrap,
                         _ when value.StartsWith("pre", StringComparison.OrdinalIgnoreCase) => HtmlWhiteSpace.Pre,
-                        _ when value.StartsWith("inherit", StringComparison.OrdinalIgnoreCase) => parent.WhiteSpace,
+                        _ when inherits => parent.WhiteSpace,
                         _ => HtmlWhiteSpace.Normal,
                     };
                     break;

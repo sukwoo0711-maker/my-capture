@@ -22,7 +22,7 @@ internal static class ClipboardMarkdownRenderer
     private const int MinimumHeightDip = 80;
 
     private static readonly PinDocumentStyle Style = PinDocumentStyle.Markdown;
-    internal static SolidColorBrush LinkForeground => PinDocumentStyle.LightLink;
+    internal static SolidColorBrush LinkForeground => PinDocumentStyle.Markdown.Link;
     private static readonly Regex Heading = Pattern(@"^ {0,3}(#{1,6})\s+(\S.*)$");
     private static readonly Regex ClosingHeading = Pattern(@"\s+#+\s*$");
     private static readonly Regex ListItemPattern = Pattern(@"^(?<indent>[ \t]{0,64})(?:(?<bullet>[-+*])|(?<number>\d{1,6})[.)])[ \t]+(?<body>.+)$");
