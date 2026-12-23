@@ -9,7 +9,7 @@ namespace MyCapture.App.Capture;
 /// <summary>
 /// The Store rating invitation on the capture card (user decision of 2026-11-06): one row at the bottom of
 /// the card, with Review and Close, there from the card's first appearance so nothing on the card moves
-/// under the pointer.
+/// under the pointer. The same row carries the one-time start-at-sign-in question instead when that is due.
 /// </summary>
 internal sealed partial class QuickAccessWindow
 {
@@ -26,6 +26,7 @@ internal sealed partial class QuickAccessWindow
     private bool _ratingAnswered;
     private bool _ratingWithdrawn;
     private bool _ratingCaptureFailed;
+    private bool _asksStartAtSignIn;
 
     private Grid BuildRatingInvitation()
     {
@@ -82,8 +83,49 @@ internal sealed partial class QuickAccessWindow
         if (_ratingUnavailable) HideRatingInvitationForFailure(_ratingCaptureFailed);
     }
 
+    /// <summary>
+    /// Puts the start-at-sign-in question in the invitation's row, before the card is first shown.
+    /// <paramref name="enable"/> is its button; <paramref name="close"/> and <paramref name="withdraw"/> are
+    /// as for the invitation. The sentence takes the card's width, with the buttons under it.
+    /// </summary>
+    internal void OfferStartAtSignInQuestion(string message, Action enable, Action close, Action withdraw)
+    {
+        ArgumentNullException.ThrowIfNull(enable);
+        OfferRatingInvitation(() => { enable(); return null; }, close, withdraw);
+        _asksStartAtSignIn = true;
+        KoreanWordWrap.Show(_ratingMessage, message);
+        AutomationProperties.SetAutomationId(_ratingMessage, "QuickAccess.StartupMessage");
+        AutomationProperties.SetName(_ratingMessage, message);
+        Name(_ratingReview, "StartupQuestion.Enable", "StartupQuestion.Enable", "QuickAccess.StartupEnable");
+        Name(_ratingClose, "Dialog.Close", "StartupQuestion.CloseName", "QuickAccess.StartupClose");
+        _ratingInvitation.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _ratingInvitation.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetColumnSpan(_ratingMessage, 3);
+        foreach (Button button in new[] { _ratingReview, _ratingClose })
+        {
+            Grid.SetRow(button, 1);
+            button.Margin = new Thickness(8, 6, 0, 0);
+        }
+
+        static void Name(Button button, string label, string name, string automationId)
+        {
+            button.Content = UiText.Get(label);
+            button.ToolTip = UiText.Get(name);
+            AutomationProperties.SetName(button, UiText.Get(name));
+            AutomationProperties.SetAutomationId(button, automationId);
+        }
+    }
+
+    /// <summary>Sign-in start is on now; the status line says so.</summary>
+    internal void ReportStartAtSignInEnabled()
+    {
+        if (_closed || IsHeldForFailure) return;
+        ShowStatus(UiText.Get("StartupQuestion.Enabled"), FeedbackKind.Confirmation);
+        KeepAtLeastTheHoldAfterResult();
+    }
+
     /// <summary>The invitation is on this card's screen now: offered, and neither answered, withdrawn nor hidden by a failure.</summary>
-    internal bool ShowsRatingInvitation => _ratingOffered && _ratingInvitation.Visibility == Visibility.Visible;
+    internal bool ShowsRatingInvitation => _ratingOffered && !_asksStartAtSignIn && _ratingInvitation.Visibility == Visibility.Visible;
 
     /// <summary>
     /// Review: the card becomes the Store dialog's active owner, then the row leaves, keeping its space. It
@@ -99,7 +141,8 @@ internal sealed partial class QuickAccessWindow
         Task? request = null;
         try
         {
-            ActivateForKeyboard();
+            // Only the Store dialog needs the card as its active owner.
+            if (!_asksStartAtSignIn) ActivateForKeyboard();
         }
         catch (Exception)
         {

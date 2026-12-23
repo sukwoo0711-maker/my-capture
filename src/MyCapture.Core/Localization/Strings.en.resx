@@ -4882,6 +4882,11 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="Onboard_StartAtSignIn" xml:space="preserve"><value>Start MyCapture when I sign in to Windows</value></data>
   <data name="Onboard_StartAtSignInHelp" xml:space="preserve"><value>If this is off, shortcuts work only after you start MyCapture yourself each time you sign in.</value></data>
   <data name="Onboard_StartAtSignInTitle" xml:space="preserve"><value>Start at sign-in</value></data>
+  <data name="StartupQuestion.Message" xml:space="preserve"><value>Start MyCapture with Windows, and {0} works as soon as your PC is on.</value></data>
+  <data name="StartupQuestion.MessageNoKey" xml:space="preserve"><value>Start MyCapture with Windows, and its shortcuts work as soon as your PC is on.</value></data>
+  <data name="StartupQuestion.Enable" xml:space="preserve"><value>Start with Windows</value></data>
+  <data name="StartupQuestion.CloseName" xml:space="preserve"><value>Close the startup question</value></data>
+  <data name="StartupQuestion.Enabled" xml:space="preserve"><value>Starts with Windows</value></data>
   <data name="Tray_PinClipboard" xml:space="preserve"><value>Pin clipboard</value></data>
   <data name="Tray_ClipboardEmpty" xml:space="preserve"><value>Clipboard is empty</value></data>
   <data name="Tray_LastCaptureCard" xml:space="preserve"><value>Last capture card</value></data>

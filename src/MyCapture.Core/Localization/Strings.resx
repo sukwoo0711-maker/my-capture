@@ -4882,6 +4882,11 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Onboard_StartAtSignIn" xml:space="preserve"><value>Windows에 로그인하면 MyCapture 실행</value></data>
   <data name="Onboard_StartAtSignInHelp" xml:space="preserve"><value>끄면 Windows에 다시 로그인한 뒤 MyCapture를 직접 실행해야 단축키가 동작합니다.</value></data>
   <data name="Onboard_StartAtSignInTitle" xml:space="preserve"><value>로그인 시 실행</value></data>
+  <data name="StartupQuestion.Message" xml:space="preserve"><value>PC를 켤 때 MyCapture를 함께 시작하면 {0} 키를 바로 쓸 수 있습니다.</value></data>
+  <data name="StartupQuestion.MessageNoKey" xml:space="preserve"><value>PC를 켤 때 MyCapture를 함께 시작하면 단축키를 바로 쓸 수 있습니다.</value></data>
+  <data name="StartupQuestion.Enable" xml:space="preserve"><value>자동 시작 켜기</value></data>
+  <data name="StartupQuestion.CloseName" xml:space="preserve"><value>자동 시작 질문 닫기</value></data>
+  <data name="StartupQuestion.Enabled" xml:space="preserve"><value>자동 시작 켜짐</value></data>
   <data name="Tray_PinClipboard" xml:space="preserve"><value>클립보드를 핀으로 띄우기</value></data>
   <data name="Tray_ClipboardEmpty" xml:space="preserve"><value>클립보드가 비어 있습니다</value></data>
   <data name="Tray_LastCaptureCard" xml:space="preserve"><value>마지막 캡처 카드</value></data>

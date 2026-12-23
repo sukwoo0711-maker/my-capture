@@ -127,6 +127,10 @@ public sealed class SettingsApplyService
         next.Hotkeys.CoreShortcutsAsked = coreShortcutsAsked;
         // The window never edits the Store rating state; keep what captures recorded meanwhile.
         next.StoreRating = previous.StoreRating;
+        // Changing the start-at-sign-in box answers the capture card's question for good.
+        next.StartAtSignInQuestion = previous.StartAtSignInQuestion.Clone();
+        if (next.General.LaunchAtLogin != previous.General.LaunchAtLogin)
+            next.StartAtSignInQuestion.AnsweredUtc ??= DateTimeOffset.UtcNow;
         next.StoreUpdate = previous.StoreUpdate;
         // Only the automatic-check preference is editable; checks and card dismissals can
         // advance while this window holds an older draft.

@@ -676,6 +676,7 @@ public partial class App : Application
             _startupService,
             _services.GetRequiredService<ILogger<SettingsApplyService>>());
         if (s_residentProbe is null) InitializeStoreRating();
+        if (s_residentProbe is null) InitializeStartAtSignInQuestion();
         PrepareCapturePersistenceForExitAsync = PreparePendingCaptureForExitAsync;
         PrepareStoreUpdateProtection = PrepareAndHoldStoreUpdateAsync;
         if (s_residentProbe is null) InitializeUpdates();
@@ -991,6 +992,7 @@ public partial class App : Application
     {
         if (_preferenceSaveTimer?.IsEnabled == true) FlushEditorPreferences();
         _storeRating?.FlushDeferredWrites();
+        _startAtSignInQuestion?.Flush();
     }
 
     /// <summary>Drains preference saves off the dispatcher after exit preparation.</summary>
@@ -1646,7 +1648,9 @@ public partial class App : Application
         var lease = new CardCaptureLease(_queue, record.Id);
         QuickAccessWindow? card = null;
         // Decided before the card is built, so an invitation is on the card from its first appearance.
-        var invitation = copied is null ? null : OfferStoreRatingOnCard(practice);
+        // The start-at-sign-in question comes before the rating invitation and takes its place.
+        bool asksStartup = copied is not null && OfferStartAtSignInOnCard(practice);
+        var invitation = copied is null || asksStartup ? null : OfferStoreRatingOnCard(practice);
         try
         {
             QuickAccessCardActions actions = CreateQuickAccessActions(record, () => card, lease);
@@ -1655,6 +1659,7 @@ public partial class App : Application
             if (copied == CaptureCopyResult.KeptNewer) card.ReportKeptCopy();
             else if (copied == CaptureCopyResult.Failed) card.ReportFailedCopy();
             if (invitation is not null) AttachStoreRatingInvitation(card, invitation);
+            if (asksStartup) AttachStartAtSignInQuestion(card);
             card.PlacementMissed = error => _log?.LogWarning(error, "The capture card missed its bounds; the card stays open");
             ReceiptTimeline.Mark?.Invoke("card-constructed");
             // A notification already in the corner moves above the card instead of under it.
@@ -1673,6 +1678,7 @@ public partial class App : Application
             ReceiptTimeline.Mark?.Invoke("card-show");
             card.Show();
             if (invitation is not null) _storeRating?.NoteCardOfferShown(invitation);
+            if (asksStartup) _startAtSignInQuestion!.NoteShown();
             ReceiptTimeline.Mark?.Invoke("card-shown");
             if (FirstUseTips.ShowCaptureOnce(_settings.General, () => { })) SaveFirstUseTips();
         }
@@ -1682,6 +1688,7 @@ public partial class App : Application
             lease.Dispose();
             // An invitation on a card that never showed is not counted.
             if (invitation is not null && card is not { IsVisible: true }) WithdrawStoreRatingCardOffer(invitation, card);
+            if (asksStartup && card is not { IsVisible: true }) _startAtSignInQuestion!.Withdraw();
             _log?.LogWarning(ex, "Could not show the optional capture receipt");
         }
     }

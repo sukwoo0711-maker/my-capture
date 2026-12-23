@@ -38,6 +38,7 @@ public static class AppSettingsClone
             GitHub = Clone(source.GitHub),
             General = Clone(source.General),
             StoreRating = Clone(source.StoreRating),
+            StartAtSignInQuestion = source.StartAtSignInQuestion.Clone(),
             StoreUpdate = Clone(source.StoreUpdate),
             Updates = Clone(source.Updates),
         };
