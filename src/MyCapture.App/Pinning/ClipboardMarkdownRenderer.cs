@@ -19,16 +19,10 @@ internal static class ClipboardMarkdownRenderer
     private const int MaxDocumentLines = 8_192;
     private const int MaxPreviewCharacters = 16_384;
     private const int MaxColumns = 24;
-    private const int PageWidthDip = 640;
-    private const int PageHeightDip = 900;
-    private const int MaxPreviewHeightDip = 8_192;
-    private const int ContinuationHeightDip = 32;
+    private const int MinimumHeightDip = 80;
 
-    /// <summary>
-    /// SteelBlue's hue and saturation at the lightness that keeps a link at WCAG AA on the white
-    /// page (5.3:1) and on a table header's WhiteSmoke (4.9:1); SteelBlue gave 4.1:1 and 3.8:1.
-    /// </summary>
-    internal static readonly SolidColorBrush LinkForeground = CreateLinkForeground();
+    private static readonly PinDocumentStyle Style = PinDocumentStyle.Markdown;
+    internal static SolidColorBrush LinkForeground => PinDocumentStyle.LightLink;
     private static readonly Regex Heading = Pattern(@"^ {0,3}(#{1,6})\s+(\S.*)$");
     private static readonly Regex ClosingHeading = Pattern(@"\s+#+\s*$");
     private static readonly Regex ListItemPattern = Pattern(@"^(?<indent>[ \t]{0,64})(?:(?<bullet>[-+*])|(?<number>\d{1,6})[.)])[ \t]+(?<body>.+)$");
@@ -209,121 +203,13 @@ internal static class ClipboardMarkdownRenderer
             // The extractor deliberately avoids unbounded browser work. Match that decision
             // here instead of showing a diagram placeholder which can never complete.
             document.Blocks.Clear();
-            document.Blocks.Add(MakeCodeBlock(Limit(sourceText, MaxPreviewCharacters)));
+            document.Blocks.Add(Style.CodeBlock(Limit(sourceText, MaxPreviewCharacters)));
         }
-        KeepKoreanWordsTogether(document.Blocks);
-        // A paginator has no text-input host or TSF attachment. Rendering happens on a
-        // short-lived STA; the selectable RichTextBox belongs only to the UI-lived F2 view.
-        document.Background = null;
-        DocumentPaginator paginator = ((IDocumentPaginatorSource)document).DocumentPaginator;
-        int pageHeight = PageHeightDip;
-        paginator.PageSize = new Size(PageWidthDip, pageHeight);
-        var pages = new List<DocumentPage>();
-        try
-        {
-            bool continued = sourceText.Length > MaxPreviewCharacters || formattingLimit;
-            void Paginate()
-            {
-                int maximumPages = (int)Math.Ceiling((double)MaxPreviewHeightDip / pageHeight);
-                for (int index = 0; index <= maximumPages; index++)
-                {
-                    DocumentPage page = paginator.GetPage(index);
-                    if (ReferenceEquals(page, DocumentPage.Missing)) break;
-                    if (index == maximumPages)
-                    {
-                        continued = true;
-                        page.Dispose();
-                        break;
-                    }
-                    pages.Add(page);
-                }
-            }
-            Paginate();
-            if (pages.Count > 1)
-            {
-                // A diagram or table that does not fit the rest of a short page jumps to the next one and
-                // leaves a blank gap. A document longer than one short page is laid out on one tall page.
-                foreach (DocumentPage page in pages) page.Dispose();
-                pages.Clear();
-                continued = sourceText.Length > MaxPreviewCharacters || formattingLimit;
-                pageHeight = MaxPreviewHeightDip;
-                paginator.PageSize = new Size(PageWidthDip, pageHeight);
-                Paginate();
-            }
-            var whitePage = new DrawingVisual();
-            using (DrawingContext drawing = whitePage.RenderOpen())
-                drawing.DrawRectangle(Brushes.White, null, new Rect(0, 0, PageWidthDip, pageHeight));
-            var lastPreview = new RenderTargetBitmap(PageWidthDip, pageHeight, 96, 96, PixelFormats.Pbgra32);
-            lastPreview.Render(whitePage);
-            if (pages.Count > 0) lastPreview.Render(pages[^1].Visual);
-            int naturalHeight = Math.Max(0, pages.Count - 1) * pageHeight + MeasurePaintedHeight(lastPreview);
-            continued |= naturalHeight > MaxPreviewHeightDip;
-            int contentHeight = Math.Min(naturalHeight, MaxPreviewHeightDip - (continued ? ContinuationHeightDip : 0));
-            int height = contentHeight + (continued ? ContinuationHeightDip : 0);
-            double rasterScale = ClipboardTextRenderer.BoundedScale(PageWidthDip, height, scale);
-            int pixelWidth = checked((int)Math.Ceiling(PageWidthDip * rasterScale));
-            int pixelHeight = checked((int)Math.Ceiling(height * rasterScale));
-            if (pages.Count <= 1 && !continued && rasterScale == 1)
-            {
-                // Keep the common short-note path free of visual-brush composition.
-                var cropped = new WriteableBitmap(new CroppedBitmap(lastPreview, new Int32Rect(0, 0, PageWidthDip, height)));
-                cropped.Freeze();
-                return cropped;
-            }
-            var composed = new DrawingVisual();
-            using (DrawingContext drawing = composed.RenderOpen())
-            {
-                // The page covers every device pixel, including a last row the DIP height only half reaches.
-                drawing.DrawRectangle(Brushes.White, null, new Rect(0, 0, pixelWidth / rasterScale, pixelHeight / rasterScale));
-                drawing.PushClip(new RectangleGeometry(new Rect(0, 0, PageWidthDip, contentHeight)));
-                for (int index = 0; index < pages.Count; index++)
-                {
-                    drawing.DrawRectangle(new VisualBrush(pages[index].Visual)
-                    {
-                        ViewboxUnits = BrushMappingMode.Absolute,
-                        Viewbox = new Rect(0, 0, PageWidthDip, pageHeight),
-                        Stretch = Stretch.Fill,
-                    }, null, new Rect(0, index * pageHeight, PageWidthDip, pageHeight));
-                }
-                drawing.Pop();
-                if (continued)
-                {
-                    var note = new FormattedText(UiText.Get("Pin_MarkdownContinued"), UiText.Culture,
-                        FlowDirection.LeftToRight, new Typeface(NoteFont(), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), TypeScale.Content.MarkdownFallback, Brushes.DimGray, rasterScale);
-                    drawing.DrawText(note, new Point(24, contentHeight + 8));
-                }
-            }
-            var bitmap = new RenderTargetBitmap(pixelWidth, pixelHeight, 96 * rasterScale, 96 * rasterScale, PixelFormats.Pbgra32);
-            bitmap.Render(composed);
-            bitmap.Freeze();
-            return bitmap;
-        }
-        finally
-        {
-            foreach (DocumentPage page in pages) page.Dispose();
-        }
-    }
-
-    private static int MeasurePaintedHeight(BitmapSource bitmap)
-    {
-        const int rowsPerStrip = 64;
-        int stride = bitmap.PixelWidth * 4;
-        var pixels = new byte[stride * rowsPerStrip];
-        for (int bottom = bitmap.PixelHeight; bottom > 0;)
-        {
-            int top = Math.Max(0, bottom - rowsPerStrip);
-            int rows = bottom - top;
-            bitmap.CopyPixels(new Int32Rect(0, top, bitmap.PixelWidth, rows), pixels, stride, 0);
-            for (int row = rows - 1; row >= 0; row--)
-                for (int column = 0; column < stride; column += 4)
-                {
-                    int pixel = row * stride + column;
-                    if (pixels[pixel] != 255 || pixels[pixel + 1] != 255 || pixels[pixel + 2] != 255)
-                        return Math.Clamp(top + row + 1 + 20, 80, bitmap.PixelHeight);
-                }
-            bottom = top;
-        }
-        return 80;
+        // A diagram takes the place of the note that says it is being drawn, in a picture of the same width.
+        double width = results is { Count: > 0 } || document.Blocks.Any(static block => block.Tag is MarkdownMermaidBlock)
+            ? PinDocumentLayout.MaxPageWidth : PinDocumentLayout.PageWidth(document);
+        PinDocumentLayout.Fit(document, width);
+        return PinDocumentPicture.Render(document, Style, width, MinimumHeightDip, sourceText.Length > MaxPreviewCharacters || formattingLimit, scale);
     }
 
     /// <summary>Creates a fresh selectable document; fenced Paragraph.Tag holds the exact code body.</summary>
@@ -332,16 +218,7 @@ internal static class ClipboardMarkdownRenderer
         IReadOnlyDictionary<int, MermaidRenderResult>? results = null)
     {
         ArgumentNullException.ThrowIfNull(sourceText);
-        var document = new FlowDocument
-        {
-            FontFamily = new FontFamily("Segoe UI"),
-            FontSize = TypeScale.Content.MarkdownBody,
-            Foreground = Brushes.Black,
-            Background = Brushes.White,
-            PagePadding = new Thickness(24, 20, 24, 20),
-            ColumnWidth = double.PositiveInfinity,
-            TextAlignment = TextAlignment.Left,
-        };
+        FlowDocument document = Style.CreateDocument();
         // Limit formatting complexity, never the reading/searchable payload. A single run
         // is also the safe fallback for unusually large or highly fragmented documents.
         if (sourceText.Length > MaxDocumentCharacters)
@@ -376,60 +253,33 @@ internal static class ClipboardMarkdownRenderer
                 int bodyEnd = index < lines.Count ? lines[index].Start : lines[^1].End;
                 string code = source[bodyStart..bodyEnd];
                 if (mermaid) AddMermaidBlock(document.Blocks, new MarkdownMermaidBlock(mermaidIndex++, code), results);
-                else document.Blocks.Add(MakeCodeBlock(code));
+                else document.Blocks.Add(Style.CodeBlock(code));
                 if (index < lines.Count) index++;
                 continue;
             }
             if (IsHorizontalRule(line))
             {
-                document.Blocks.Add(new Paragraph
-                {
-                    Tag = MarkdownBlockKind.HorizontalRule,
-                    BorderBrush = Brushes.LightGray,
-                    BorderThickness = new Thickness(0, 0, 0, 1),
-                    FontSize = TypeScale.Content.MarkdownRuleSpacer,
-                    LineHeight = 1,
-                    Margin = new Thickness(0, 8, 0, 12),
-                });
+                document.Blocks.Add(Style.Rule(MarkdownBlockKind.HorizontalRule));
                 index++;
                 continue;
             }
             Match heading = Heading.Match(line);
             if (heading.Success)
             {
-                int level = heading.Groups[1].Length;
-                Paragraph paragraph = MakeParagraph(ClosingHeading.Replace(heading.Groups[2].Value, string.Empty));
-                paragraph.Tag = level;
-                paragraph.FontSize = level switch { 1 => TypeScale.Content.MarkdownHeading1, 2 => TypeScale.Content.MarkdownHeading2, 3 => TypeScale.Content.MarkdownHeading3, _ => TypeScale.Content.MarkdownHeadingOther };
-                paragraph.FontWeight = FontWeights.SemiBold;
-                paragraph.Margin = new Thickness(0, level == 1 ? 0 : 10, 0, 10);
-                paragraph.KeepWithNext = true;
+                Paragraph paragraph = Style.Heading(heading.Groups[1].Length);
+                AddInlines(paragraph, ClosingHeading.Replace(heading.Groups[2].Value, string.Empty));
                 document.Blocks.Add(paragraph);
                 index++;
                 continue;
             }
             if (index + 1 < lines.Count && TryTableHeader(line, lines[index + 1].Text, out string[]? headers))
             {
-                var table = new Table { CellSpacing = 0, Margin = new Thickness(0, 6, 0, 12) };
-                for (int column = 0; column < headers.Length; column++) table.Columns.Add(new TableColumn());
-                var group = new TableRowGroup();
-                table.RowGroups.Add(group);
-                group.Rows.Add(MakeTableRow(headers, headers.Length, true));
-                // Columns share the width by their longest text, so a name or a path is not broken into letters.
-                var longest = new int[headers.Length];
-                for (int column = 0; column < headers.Length; column++) longest[column] = headers[column].Length;
+                string[] separators = SplitCells(lines[index + 1].Text);
+                List<string[]> rows = [headers];
                 index += 2;
                 while (index < lines.Count && lines[index].Text.Contains('|') && !string.IsNullOrWhiteSpace(lines[index].Text))
-                {
-                    string[] cells = SplitCells(lines[index].Text);
-                    for (int column = 0; column < headers.Length && column < cells.Length; column++)
-                        longest[column] = Math.Max(longest[column], cells[column].Length);
-                    group.Rows.Add(MakeTableRow(cells, headers.Length, false));
-                    index++;
-                }
-                for (int column = 0; column < headers.Length; column++)
-                    table.Columns[column].Width = new GridLength(Math.Clamp(longest[column] + 3, 11, 42), GridUnitType.Star);
-                document.Blocks.Add(table);
+                    rows.Add(TableRow(SplitCells(lines[index++].Text), headers.Length));
+                document.Blocks.Add(MakeTable(rows, separators));
                 continue;
             }
             Match item = ListItemPattern.Match(line);
@@ -440,19 +290,11 @@ internal static class ClipboardMarkdownRenderer
             }
             if (line.TrimStart().StartsWith(">", StringComparison.Ordinal))
             {
-                var quote = new Section
-                {
-                    BorderBrush = Brushes.LightGray,
-                    BorderThickness = new Thickness(3, 0, 0, 0),
-                    Padding = new Thickness(12, 2, 0, 2),
-                    Margin = new Thickness(0, 4, 0, 12),
-                    Foreground = Brushes.DimGray,
-                };
+                List<Block> quoted = [];
                 while (index < lines.Count && lines[index].Text.TrimStart().StartsWith(">", StringComparison.Ordinal))
-                {
-                    quote.Blocks.Add(MakeParagraph(lines[index].Text.TrimStart()[1..].TrimStart()));
-                    index++;
-                }
+                    quoted.Add(MakeParagraph(lines[index++].Text.TrimStart()[1..].TrimStart()));
+                Section quote = Style.Quote(quoted);
+                quote.Foreground = Style.Faint;
                 document.Blocks.Add(quote);
                 continue;
             }
@@ -463,22 +305,6 @@ internal static class ClipboardMarkdownRenderer
         return document;
     }
 
-    /// <summary>The product UI font for the page note, falling back to Segoe UI when no theme is loaded or off the UI thread.</summary>
-    private static FontFamily NoteFont() =>
-        Application.Current is { } app && app.Dispatcher.CheckAccess() && app.TryFindResource("Font.Ui") is FontFamily family
-            ? family : new FontFamily("Segoe UI");
-
-    private static Paragraph MakeCodeBlock(string code) => new(new Run(code))
-    {
-        Tag = code,
-        FontFamily = new FontFamily("Consolas"),
-        FontSize = TypeScale.Content.MarkdownCode,
-        Background = Brushes.WhiteSmoke,
-        Padding = new Thickness(12),
-        Margin = new Thickness(0, 5, 0, 12),
-        KeepTogether = false,
-    };
-
     private static void AddMermaidBlock(BlockCollection blocks, MarkdownMermaidBlock block,
         IReadOnlyDictionary<int, MermaidRenderResult>? results)
     {
@@ -487,8 +313,8 @@ internal static class ClipboardMarkdownRenderer
             blocks.Add(new Paragraph(new Run(UiText.Get("Pin_MarkdownDrawing")))
             {
                 Tag = block,
-                Foreground = Brushes.DimGray,
-                Background = Brushes.WhiteSmoke,
+                Foreground = Style.Faint,
+                Background = Style.Shade,
                 Padding = new Thickness(12),
                 Margin = new Thickness(0, 5, 0, 12),
             });
@@ -510,10 +336,10 @@ internal static class ClipboardMarkdownRenderer
             blocks.Add(new BlockUIContainer(image) { Tag = block, Margin = new Thickness(0, 5, 0, 12) });
             return;
         }
-        blocks.Add(MakeCodeBlock(block.Source));
+        blocks.Add(Style.CodeBlock(block.Source));
         blocks.Add(new Paragraph(new Run(UiText.Get("Pin_MarkdownDiagramFallback")))
         {
-            Foreground = Brushes.DimGray,
+            Foreground = Style.Faint,
             FontSize = TypeScale.Content.MarkdownFallback,
             Margin = new Thickness(0, 0, 0, 12),
         });
@@ -572,52 +398,6 @@ internal static class ClipboardMarkdownRenderer
         return trimmed.Count(character => character == marker) >= 3
             && trimmed.All(character => character == marker || character is ' ' or '\t');
     }
-
-    private static void KeepKoreanWordsTogether(BlockCollection blocks)
-    {
-        foreach (Block block in blocks.Cast<Block>().ToArray())
-            switch (block)
-            {
-                case Paragraph paragraph when paragraph.Tag is not string:
-                    KeepWordsInInlines(paragraph.Inlines);
-                    break;
-                case Section section:
-                    KeepKoreanWordsTogether(section.Blocks);
-                    break;
-                case System.Windows.Documents.List list:
-                    foreach (ListItem item in list.ListItems.Cast<ListItem>().ToArray()) KeepKoreanWordsTogether(item.Blocks);
-                    break;
-                case Table table:
-                    foreach (TableRowGroup group in table.RowGroups.Cast<TableRowGroup>().ToArray())
-                    foreach (TableRow row in group.Rows.Cast<TableRow>().ToArray())
-                    foreach (TableCell cell in row.Cells.Cast<TableCell>().ToArray()) KeepKoreanWordsTogether(cell.Blocks);
-                    break;
-            }
-    }
-
-    private static void KeepWordsInInlines(InlineCollection inlines)
-    {
-        foreach (Inline inline in inlines.Cast<Inline>().ToArray())
-        {
-            if (inline.FontFamily.Source == "Consolas") continue;
-            if (inline is Span span) { KeepWordsInInlines(span.Inlines); continue; }
-            if (inline is not Run run || !run.Text.Any(IsHangul)) continue;
-            // Only the disposable bitmap document receives nonbreaking hints. Selectable
-            // documents, exact source copies, HTML and fenced/inline code stay unchanged.
-            var text = new StringBuilder(run.Text.Length * 2);
-            for (int index = 0; index < run.Text.Length; index++)
-            {
-                char current = run.Text[index];
-                text.Append(current);
-                if (index + 1 < run.Text.Length && (IsHangul(current) || IsHangul(run.Text[index + 1]))
-                    && char.IsLetterOrDigit(current) && char.IsLetterOrDigit(run.Text[index + 1])) text.Append('\u2060');
-            }
-            run.Text = text.ToString();
-        }
-    }
-
-    private static bool IsHangul(char character) => character is >= '\uAC00' and <= '\uD7AF'
-        or >= '\u1100' and <= '\u11FF' or >= '\u3130' and <= '\u318F';
 
     /// <summary>Produces safe fragment HTML from the same document; call on an STA thread.</summary>
     internal static string ToHtml(string sourceText)
@@ -699,7 +479,13 @@ internal static class ClipboardMarkdownRenderer
 
     private static Paragraph MakeParagraph(string text)
     {
-        var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 7), LineHeight = 23 };
+        Paragraph paragraph = Style.Paragraph();
+        AddInlines(paragraph, text);
+        return paragraph;
+    }
+
+    private static void AddInlines(Paragraph paragraph, string text)
+    {
         int offset = 0;
         foreach (Match match in InlinePattern.Matches(text))
         {
@@ -707,7 +493,7 @@ internal static class ClipboardMarkdownRenderer
             if (match.Groups["escape"].Success) paragraph.Inlines.Add(new Run(match.Value[1..]));
             else if (match.Groups["code"].Success)
             {
-                paragraph.Inlines.Add(new Span(new Run(match.Value[1..^1])) { FontFamily = new FontFamily("Consolas"), Background = Brushes.WhiteSmoke });
+                paragraph.Inlines.Add(new Span(new Run(match.Value[1..^1])) { FontFamily = PinDocumentStyle.CodeFont, Background = Style.Shade });
             }
             else if (match.Groups["strong"].Success) paragraph.Inlines.Add(new Bold(new Run(UnescapePunctuation(match.Value[2..^2]))));
             else if (match.Groups["strike"].Success) paragraph.Inlines.Add(new Span(new Run(UnescapePunctuation(match.Value[2..^2]))) { TextDecorations = TextDecorations.Strikethrough });
@@ -717,12 +503,11 @@ internal static class ClipboardMarkdownRenderer
                 // Display destinations but never construct navigation-capable Hyperlink or Image objects.
                 string label = UnescapePunctuation(match.Groups["label"].Value);
                 string destination = UnescapePunctuation(match.Groups["destination"].Value);
-                paragraph.Inlines.Add(new Run(label + " (" + destination + ")") { Foreground = LinkForeground, TextDecorations = TextDecorations.Underline });
+                paragraph.Inlines.Add(new Run(label + " (" + destination + ")") { Foreground = Style.Link, TextDecorations = TextDecorations.Underline });
             }
             offset = match.Index + match.Length;
         }
         if (offset < text.Length) paragraph.Inlines.Add(new Run(text[offset..]));
-        return paragraph;
     }
 
     private static string UnescapePunctuation(string text)
@@ -738,23 +523,31 @@ internal static class ClipboardMarkdownRenderer
         return unescaped.ToString();
     }
 
-    private static TableRow MakeTableRow(string[] values, int columns, bool header)
+    /// <summary>The cells of a row for <paramref name="columns"/> columns; the last one takes what is left over.</summary>
+    private static string[] TableRow(string[] values, int columns)
     {
-        var row = new TableRow();
-        for (int column = 0; column < columns; column++)
+        if (values.Length > columns) return [.. values[..(columns - 1)], string.Join(" | ", values[(columns - 1)..])];
+        return [.. values, .. Enumerable.Repeat(string.Empty, columns - values.Length)];
+    }
+
+    private static Table MakeTable(List<string[]> rows, string[] separators)
+    {
+        Table table = Style.Table(separators.Length);
+        TextAlignment[] alignments = separators.Select((separator, column) => (separator.StartsWith(':'), separator.EndsWith(':')) switch
         {
-            string value = column < values.Length ? values[column] : string.Empty;
-            if (column == columns - 1 && values.Length > columns) value = string.Join(" | ", values.Skip(column));
-            row.Cells.Add(new TableCell(MakeParagraph(value))
-            {
-                BorderBrush = Brushes.LightGray,
-                BorderThickness = new Thickness(0.5),
-                Padding = new Thickness(9, 6, 9, 6),
-                FontWeight = header ? FontWeights.SemiBold : FontWeights.Normal,
-                Background = header ? Brushes.WhiteSmoke : Brushes.Transparent,
-            });
+            (true, true) => TextAlignment.Center,
+            (false, true) => TextAlignment.Right,
+            (true, false) => TextAlignment.Left,
+            _ => NumberColumns.IsNumeric(rows.Select(row => row[column])) ? TextAlignment.Right : TextAlignment.Left,
+        }).ToArray();
+        for (int index = 0; index < rows.Count; index++)
+        {
+            var row = new TableRow();
+            for (int column = 0; column < separators.Length; column++)
+                row.Cells.Add(Style.Cell(MakeParagraph(rows[index][column]), header: index == 0, alignments[column], firstColumn: column == 0, firstRow: index == 0));
+            table.RowGroups[0].Rows.Add(row);
         }
-        return row;
+        return table;
     }
 
     private static bool TryTableHeader(string header, string separator, out string[] headers)
@@ -824,12 +617,6 @@ internal static class ClipboardMarkdownRenderer
 
     private static Regex Pattern(string pattern) => new(pattern, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromMilliseconds(100));
 
-    private static SolidColorBrush CreateLinkForeground()
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(0x3C, 0x6F, 0x9A));
-        brush.Freeze();
-        return brush;
-    }
     private enum MarkdownBlockKind { HorizontalRule }
     private readonly record struct SourceLine(string Text, int Start, int End);
 }

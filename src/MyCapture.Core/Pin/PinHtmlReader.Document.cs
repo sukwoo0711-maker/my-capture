@@ -351,8 +351,8 @@ public sealed partial class PinHtmlReader
         };
     }
 
-    /// <summary>The shade behind inline code whose source gave none, as in a Markdown pin.</summary>
-    internal static ThemeColor CodeTint(ThemeColor paper) => ThemeContrast.Composite(
+    /// <summary>The shade a pin draws behind code on <paramref name="paper"/>.</summary>
+    public static ThemeColor CodeTint(ThemeColor paper) => ThemeContrast.Composite(
         ThemeContrast.RelativeLuminance(paper) < 0.18 ? ThemeColor.Argb(30, 255, 255, 255) : ThemeColor.Argb(10, 0, 0, 0), paper);
 
     private static ThemeColor PaperOf(ThemeColor? paper, Page page) => paper is { } own ? Opaque(own, page.Background) : page.Background;

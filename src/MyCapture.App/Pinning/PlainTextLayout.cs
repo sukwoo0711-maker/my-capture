@@ -41,6 +41,8 @@ internal static class PlainTextLayout
     private const int MaxLineCharacters = 1_024;
 
     private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("ko-KR");
+    private static readonly ITextAdvances ProseAdvances = new SizedAdvances(TextAdvances.Prose, FontSizeDip);
+    private static readonly ITextAdvances FixedWidthAdvances = new SizedAdvances(TextAdvances.FixedWidth, FontSizeDip);
 
     /// <summary>The style of prose, without the ligatures that rewrite "0x1F" and "1280x720".</summary>
     internal static readonly TextRunProperties Prose = Properties(ThemeFonts.Ui, literal: true);
@@ -70,14 +72,15 @@ internal static class PlainTextLayout
         foreach (double width in ReadingWidths)
         {
             lines.Clear();
-            Break(lines, text, start, length, width, MaxPictureLines + 1, PlainTextAdvances.Prose);
+            Break(lines, text, start, length, width, MaxPictureLines + 1, ProseAdvances);
             if (lines.Count <= MaxPictureLines) return lines;
         }
-        if (maximum > lines.Count) Break(lines, text, lines[^1].Next, length, MaxLineWidth, maximum, PlainTextAdvances.Prose);
+        if (maximum > lines.Count) Break(lines, text, lines[^1].Next, length, MaxLineWidth, maximum, ProseAdvances);
         return lines;
     }
 
-    private static void Break(List<Line> lines, string text, int start, int length, double width, int maximum, PlainTextAdvances advances)
+    /// <summary>Adds the lines of [start, length) at <paramref name="width"/>, until there are <paramref name="maximum"/>.</summary>
+    internal static void Break(List<Line> lines, string text, int start, int length, double width, int maximum, ITextAdvances advances)
     {
         while (start < length && lines.Count < maximum)
         {
@@ -105,7 +108,7 @@ internal static class PlainTextLayout
     }
 
     /// <summary>The index after the characters of [start, end) that go on one line.</summary>
-    private static int NextLine(string text, int start, int end, double width, PlainTextAdvances advances)
+    private static int NextLine(string text, int start, int end, double width, ITextAdvances advances)
     {
         double used = 0;
         int wrap = -1;
@@ -113,7 +116,7 @@ internal static class PlainTextLayout
         for (int index = start; index < limit;)
         {
             if (index > start && CanBreak(text, index)) wrap = index;
-            double advance = advances.At(text, index, out int length) * FontSizeDip;
+            double advance = advances.At(text, index, out int length);
             // Spaces at the end of a line hang past it unseen.
             if (used + advance > width && !IsSpace(text[index])) return wrap > start ? wrap : BreakInside(text, start, index);
             used += advance;
@@ -137,7 +140,7 @@ internal static class PlainTextLayout
     }
 
     /// <summary>Whether a line may end before <paramref name="index"/>.</summary>
-    private static bool CanBreak(string text, int index)
+    internal static bool CanBreak(string text, int index)
     {
         char previous = text[index - 1], next = text[index];
         if (IsSpace(next)) return false;
@@ -161,7 +164,7 @@ internal static class PlainTextLayout
 
     /// <summary>Whether the character at <paramref name="index"/> belongs to the glyph before it.</summary>
     private static bool IsAttached(string text, int index) =>
-        char.IsLowSurrogate(text[index]) || PlainTextAdvances.IsZeroWidth(text[index]) || text[index - 1] == '\u200D';
+        char.IsLowSurrogate(text[index]) || TextAdvances.IsZeroWidth(text[index]) || text[index - 1] == '\u200D';
 
     private static readonly SearchValues<char> Separators = SearchValues.Create("/\\?&=-_.,;:#%+|\u00B7");
     // Characters Chinese and Japanese text does not start or end a line with.
@@ -172,7 +175,7 @@ internal static class PlainTextLayout
     private static readonly SearchValues<char> NeverLast = SearchValues.Create(
         "([{\u2018\u201C\u3008\u300A\u300C\u300E\u3010\u3014\u3016\u3018\u301D\uFF08\uFF3B\uFF5B\uFF5F\uFF62\uFFE5\uFF04");
 
-    private static bool IsSpace(char character) =>
+    internal static bool IsSpace(char character) =>
         character is ' ' or '\t' or '\u3000' or '\u1680' or >= '\u2000' and <= '\u200A' and not '\u2007' or '\u205F';
 
     internal static bool IsHangul(char character) => character is >= '\uAC00' and <= '\uD7AF'
@@ -198,7 +201,7 @@ internal static class PlainTextLayout
             else if (lines.Count >= MaxPictureLines)
             {
                 // Below the picture nothing has to match, and a long log must not hold the window.
-                Break(lines, text, start, end, MaxLineWidth, int.MaxValue, PlainTextAdvances.FixedWidth);
+                Break(lines, text, start, end, MaxLineWidth, int.MaxValue, FixedWidthAdvances);
                 lines[^1] = lines[^1] with { Next = next };
             }
             else
@@ -227,73 +230,4 @@ internal static class PlainTextLayout
             if ((width += (character < 0x0250 ? .55 : 1.4) * FontSizeDip) > MaxLineWidth) return true;
         return false;
     }
-}
-
-/// <summary>The advance width of each character, in ems, in a font and the ones that stand in for its missing characters.</summary>
-internal sealed class PlainTextAdvances
-{
-    internal static PlainTextAdvances Prose { get; } = new(ThemeFonts.Ui, "Segoe UI", "Malgun Gothic", "Segoe UI Symbol", "Segoe UI Emoji");
-    internal static PlainTextAdvances FixedWidth { get; } = new(PlainTextFont.FixedWidth, "Malgun Gothic", "Segoe UI", "Segoe UI Symbol", "Segoe UI Emoji");
-
-    private readonly Lazy<Metrics?> _font;
-    private readonly Lazy<Metrics?[]> _fallbacks;
-    // Measured widths by character; a page is filled as its characters appear. Two threads may fill the
-    // same page, both with the same widths.
-    private readonly float[]?[] _pages = new float[]?[256];
-    private float _syllable = -1;
-
-    private PlainTextAdvances(FontFamily family, params string[] fallbacks)
-    {
-        _font = new(() => Open(family));
-        _fallbacks = new(() => fallbacks.Select(static name => Open(new FontFamily(name))).ToArray());
-    }
-
-    // The dictionaries are asked for once: each read of the GlyphTypeface properties creates a new one.
-    private sealed record Metrics(IDictionary<int, ushort> Glyphs, IDictionary<ushort, double> Widths)
-    {
-        internal float? Width(int character) => Glyphs.TryGetValue(character, out ushort glyph) ? (float)Widths[glyph] : null;
-    }
-
-    private static Metrics? Open(FontFamily family) =>
-        new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal).TryGetGlyphTypeface(out GlyphTypeface face)
-            ? new Metrics(face.CharacterToGlyphMap, face.AdvanceWidths) : null;
-
-    /// <summary>The width of the character at <paramref name="index"/>, which takes <paramref name="length"/> code units.</summary>
-    internal double At(string text, int index, out int length)
-    {
-        length = 1;
-        char character = text[index];
-        // Every Hangul syllable of the fonts here has the same width.
-        if (character is >= '\uAC00' and <= '\uD7A3') return _syllable >= 0 ? _syllable : _syllable = Measure('\uAC00');
-        if (!char.IsHighSurrogate(character) || index + 1 >= text.Length || !char.IsLowSurrogate(text[index + 1])) return Width(character);
-        length = 2;
-        // The skin tone and the parts of a joined emoji add nothing to the glyph they change.
-        int scalar = char.ConvertToUtf32(character, text[index + 1]);
-        return scalar is >= 0x1F3FB and <= 0x1F3FF || (index > 0 && text[index - 1] == '\u200D') ? 0 : Measure(scalar);
-    }
-
-    private float Width(char character)
-    {
-        float[]? page = _pages[character >> 8];
-        if (page is null)
-        {
-            page = new float[256];
-            Array.Fill(page, -1);
-            _pages[character >> 8] = page;
-        }
-        float width = page[character & 0xFF];
-        return width >= 0 ? width : page[character & 0xFF] = Measure(character);
-    }
-
-    private float Measure(int character)
-    {
-        if (character <= 0xFFFF && IsZeroWidth((char)character)) return 0;
-        if (_font.Value?.Width(character) is { } width) return width;
-        foreach (Metrics? fallback in _fallbacks.Value)
-            if (fallback?.Width(character) is { } substitute) return substitute;
-        return 1;
-    }
-
-    internal static bool IsZeroWidth(char character) => character is >= '\u200B' and <= '\u200F' or '\u2060' or '\uFEFF' or >= '\uFE00' and <= '\uFE0F'
-        || (character >= '\u0300' && char.GetUnicodeCategory(character) is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark);
 }

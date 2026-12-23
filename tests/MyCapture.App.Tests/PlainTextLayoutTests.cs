@@ -124,7 +124,7 @@ public sealed class PlainTextLayoutTests
         {
             string text = string.Join("\r\n", Enumerable.Repeat(Korean, paragraphs));
             return PlainTextLayout.ProseLines(text).Max(line => Enumerable.Range(line.Start, line.End - line.Start)
-                .Sum(index => PlainTextAdvances.Prose.At(text, index, out _))) * PlainTextLayout.FontSizeDip;
+                .Sum(index => TextAdvances.Prose.At(text, index, out _))) * PlainTextLayout.FontSizeDip;
         }
 
         Assert.InRange(Widest(5), 600, 680);

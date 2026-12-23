@@ -194,25 +194,34 @@ internal sealed class PinTextSelectionView : Grid
         }
         else if (content.IsMarkdown)
         {
-            MarkdownBox = new RichTextBox(ClipboardMarkdownRenderer.CreateDocument(_original, content.MermaidResults))
+            FlowDocument document = ClipboardMarkdownRenderer.CreateDocument(_original, content.MermaidResults);
+            // The picture's own width and lines, also while a scroll bar covers part of the right margin.
+            PinDocumentLayout.Fit(document, content.LayoutWidthDip);
+            document.PageWidth = content.LayoutWidthDip;
+            MarkdownBox = new RichTextBox(document)
             {
                 Style = null,
                 IsReadOnly = true,
                 IsReadOnlyCaretVisible = true,
                 IsDocumentEnabled = false,
-                Background = Brushes.White,
-                Foreground = Brushes.Black,
+                Background = document.Background,
+                Foreground = document.Foreground,
                 BorderThickness = new Thickness(0),
                 Padding = new Thickness(0),
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 SelectionOpacity = 1,
                 IsUndoEnabled = false,
             };
             FollowSystemSelectionColors(MarkdownBox);
+            ThemeFonts.ApplyText(MarkdownBox);
             AutomationProperties.SetName(MarkdownBox, UiText.Get("Pin_SelectText"));
             BindPinContextMenu(MarkdownBox);
             Children.Add(MarkdownBox);
+            // The template gives the document room for the caret in place of its margins; the picture keeps them.
+            Thickness margins = document.PagePadding;
+            MarkdownBox.ApplyTemplate();
+            document.PagePadding = margins;
         }
         else
         {
@@ -307,7 +316,7 @@ internal sealed class PinTextSelectionView : Grid
                 var last = markdown.Document.ContentEnd.GetInsertionPosition(LogicalDirection.Backward);
                 if (markdown.Selection.Start.CompareTo(first) <= 0
                     && markdown.Selection.End.CompareTo(last) >= 0) return _original;
-                return markdown.Selection.Text;
+                return PinDocumentLayout.TextOf(markdown.Selection);
             }
             if (TextBox is not { SelectionLength: > 0 } textBox) return null;
             int start = Math.Min(textBox.SelectionStart, _characterStarts.Length);
