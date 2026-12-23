@@ -262,8 +262,7 @@ internal static class ClipboardImageReader
             return PinReadAttempt.Success(code with { PendingProvenance = captured.PendingProvenance });
         }
 
-        var document = new Lazy<PinRichDocument?>(() => HasSourceText(captured)
-            ? PinHtmlReader.Read(captured.Html, captured.OriginalText!, FontCatalog.IsInstalled) : null);
+        var document = new Lazy<PinRichDocument?>(() => ReadDocument(captured));
 
         // A pin with formatting publishes its picture for other applications. Pinned again, it is the same text.
         if (PinHtmlReader.IsPin(captured.Html) && document.Value is not null
@@ -335,6 +334,21 @@ internal static class ClipboardImageReader
         return image.Outcome.Status == ClipboardImageStatus.Busy
             ? PinReadAttempt.Busy()
             : PinReadAttempt.NoContent();
+    }
+
+    /// <summary>The copy as its HTML formats it; null when the HTML says nothing more than the plain text.</summary>
+    private static PinRichDocument? ReadDocument(CapturedAttempt captured)
+    {
+        if (!HasSourceText(captured)) return null;
+        try
+        {
+            return PinHtmlReader.Read(captured.Html, captured.OriginalText!, FontCatalog.IsInstalled);
+        }
+        catch (Exception ex) when (IsRecoverableTextFormatException(ex) || ex is IndexOutOfRangeException or ArithmeticException)
+        {
+            // Any application may have written the HTML. The plain text of the same copy is still there to show.
+            return null;
+        }
     }
 
     private static CapturedAttempt CaptureOnce() => CaptureOneCopy(GetClipboardSequenceNumber, CaptureNow);
