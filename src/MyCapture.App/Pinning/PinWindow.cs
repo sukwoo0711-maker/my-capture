@@ -2294,7 +2294,7 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         string? text = VisibleText;
         ShowFeedback(UiText.Get(text is null ? "Text_4C160257F02C" : "Pin_CopyTextImageBusy"), FeedbackKind.Progress);
         // Ctrl+C copies what the pin shows: the translation while it is shown, with its picture.
-        CopyRequested?.Invoke(this, new PinImageCopyRequest(DisplayContent.Image, SourcePageUrl, text));
+        CopyRequested?.Invoke(this, new PinImageCopyRequest(DisplayContent.Image, SourcePageUrl, text, DisplayContent.RichDocument));
     }
 
     /// <summary>Copies only the picture the pin shows, never its text.</summary>

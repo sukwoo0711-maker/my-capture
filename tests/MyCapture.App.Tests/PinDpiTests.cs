@@ -191,8 +191,8 @@ public sealed class PinDpiTests : KoreanCaptionTest
             Assert.Equal(new Thickness(
                 ClipboardCodeRenderer.HorizontalPaddingDip * state.Zoom - TextBoxLayout.ContentInsetDip,
                 ClipboardCodeRenderer.VerticalPaddingDip * state.Zoom,
-                ClipboardCodeRenderer.HorizontalPaddingDip * state.Zoom - TextBoxLayout.ContentInsetDip,
-                ClipboardCodeRenderer.VerticalPaddingDip * state.Zoom), textBox.Padding);
+                ClipboardCodeRenderer.HorizontalPaddingDip * state.Zoom - TextBoxLayout.ContentInsetDip - PinTextSelectionView.ScrollSlackDip,
+                ClipboardCodeRenderer.VerticalPaddingDip * state.Zoom - PinTextSelectionView.ScrollSlackDip), textBox.Padding);
             Assert.Equal(Color.FromRgb(0x12, 0x34, 0x56), Assert.IsType<SolidColorBrush>(selection.Background).Color);
             Assert.Same(selection.Background, textBox.Background);
             Assert.Equal(liveZoom, pin.IsLiveZoomingForTest);

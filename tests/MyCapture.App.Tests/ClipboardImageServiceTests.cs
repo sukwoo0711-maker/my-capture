@@ -310,8 +310,9 @@ public sealed class ClipboardImageServiceTests
     [Fact]
     public void RerenderingThePinDropsTheOldPng() => StaTestHost.Run(() =>
     {
-        var pin = new PinWindow(PinContent.FromText(Image(), "rendered text", false),
-            new PinViewState(32, 24, 1, 1, 0.1), -10000, -10000, () => new PinSettings());
+        PinContent content = PinContent.FromText(ClipboardTextRenderer.Render("rendered text", false), "rendered text", false);
+        var pin = new PinWindow(content,
+            new PinViewState(content.LayoutWidthDip, content.LayoutHeightDip, 1, 1, 0.1), -10000, -10000, () => new PinSettings());
         try
         {
             BitmapSource original = pin.PinnedContent.Image;
