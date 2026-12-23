@@ -441,8 +441,7 @@ public sealed partial class PinTextSelectionViewTests
                 int i = (y * stride) + (x * 4);
                 int distance = Math.Abs(pixels[i] - pixels[paper]) + Math.Abs(pixels[i + 1] - pixels[paper + 1])
                     + Math.Abs(pixels[i + 2] - pixels[paper + 2]);
-                // An antialiased edge drawn over opaque paper ends up with alpha 254.
-                if (pixels[i + 3] < 254 || distance < 240) continue;
+                if (pixels[i + 3] < 255 || distance < 240) continue;
                 left = Math.Min(left, x);
                 top = Math.Min(top, y);
                 right = Math.Max(right, x);

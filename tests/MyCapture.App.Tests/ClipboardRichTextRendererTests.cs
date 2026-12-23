@@ -136,7 +136,7 @@ public sealed class ClipboardRichTextRendererTests
             var pixel = new byte[4];
             picture.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
             Assert.Equal(paper, Color.FromRgb(pixel[2], pixel[1], pixel[0]));
-            Assert.InRange(pixel[3], 254, 255);
+            Assert.Equal(255, pixel[3]);
         }
         var view = new PinTextSelectionView(PinContent.FromRichText(picture, sample.Text, document));
         Assert.Equal(paper, Assert.IsType<SolidColorBrush>(view.Background).Color);
