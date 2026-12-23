@@ -142,7 +142,7 @@ public sealed class MarkLookTests
     {
         AnnotationEditorController controller = NewController(AnnotationDocument.CreateFor(120, 120));
         TextAnnotation step = controller.AddStepNumber(new PointD(60, 60));
-        foreach ((ColorRgba colour, ColorRgba ink) in new[] { (Red, ColorRgba.White), (Amber, Dark), (Blue, ColorRgba.White), (Dark, ColorRgba.White), (ColorRgba.White, Dark) })
+        foreach ((ColorRgba colour, ColorRgba ink) in new[] { (Red, ColorRgba.White), (Amber, Dark), (Green, Dark), (Blue, ColorRgba.White), (Dark, ColorRgba.White), (ColorRgba.White, Dark) })
         {
             controller.ApplyStrokeColor(colour);
             Assert.Equal(colour, step.Background);
@@ -163,7 +163,7 @@ public sealed class MarkLookTests
         TextAnnotation caption = controller.BeginTextAnnotation(new PointD(100, 80), 200, 40);
         controller.CommitTextEdit(caption, "■ 판");
         controller.SetSelected(caption);
-        foreach ((ColorRgba colour, ColorRgba ink) in new[] { (Red, ColorRgba.White), (Amber, Dark), (ColorRgba.White, Dark), (Dark, ColorRgba.White) })
+        foreach ((ColorRgba colour, ColorRgba ink) in new[] { (Red, ColorRgba.White), (Amber, Dark), (Green, Dark), (ColorRgba.White, Dark), (Dark, ColorRgba.White) })
         {
             controller.ApplyTextBackground(true);
             controller.ApplyStrokeColor(colour);

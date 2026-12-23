@@ -102,6 +102,58 @@ public sealed class AnnotationLookTests
         Assert.Equal(0, Step(AnnotationLook.Classic).DistanceTo(new PointD(1, 1)));
     }
 
+    [Fact]
+    public void AHighlighterStrokeIsPickedOnlyWhereNothingLiesClearOnTopOfIt()
+    {
+        var inside = new PointD(100, 100);
+        var edge = new PointD(60, 100);
+        (AnnotationItem Item, PointD Point, bool Clear)[] cases =
+        [
+            (new TextAnnotation { IsStepNumber = true, Rect = new RectD(80, 80, 40, 40), Text = "1", Background = ColorRgba.Black, Look = AnnotationLook.Current }, inside, true),
+            (new TextAnnotation { IsStepNumber = true, Rect = new RectD(80, 80, 40, 40), Text = "1", Background = ColorRgba.Black }, inside, true),
+            (new TextAnnotation { Rect = new RectD(60, 80, 80, 40), Text = "글자" }, inside, true),
+            (new TextAnnotation { Rect = new RectD(60, 80, 80, 40), Text = "글자", Background = ColorRgba.Black, Look = AnnotationLook.Current }, inside, false),
+            (new PolylineAnnotation { Points = [new PointD(20, 100), new PointD(180, 100)] }, inside, true),
+            (new PenAnnotation { Points = [new PointD(20, 100), new PointD(180, 100)] }, inside, true),
+            (new RectangleAnnotation { Rect = new RectD(60, 60, 80, 80), Fill = ColorRgba.Transparent }, edge, true),
+            (new RectangleAnnotation { Rect = new RectD(60, 60, 80, 80), Fill = ColorRgba.Transparent }, inside, false),
+            (new RectangleAnnotation { Rect = new RectD(60, 60, 80, 80), Fill = ColorRgba.Black }, edge, false),
+            (new EllipseAnnotation { Rect = new RectD(60, 60, 80, 80), Fill = ColorRgba.Black }, inside, false),
+            (new BlurAnnotation { Rect = new RectD(60, 60, 80, 80) }, inside, false),
+            (new ImageAnnotation { Rect = new RectD(60, 60, 80, 80), AssetFileName = "a.png", SourceWidth = 80, SourceHeight = 80 }, inside, false),
+        ];
+        foreach ((AnnotationItem item, PointD point, bool clear) in cases)
+        {
+            string what = $"{item.GetType().Name} at {point.X}, {point.Y}";
+            AnnotationDocument document = AnnotationDocument.CreateFor(200, 200);
+            PenAnnotation Stroke(int look) => new() { IsHighlighter = true, Points = [new PointD(20, 100), new PointD(180, 100)], StrokeThickness = 30, Look = look };
+            document.Add(item);
+            PenAnnotation stroke = Stroke(AnnotationLook.Current);
+            document.Add(stroke);
+            Assert.True(ReferenceEquals(clear ? item : stroke, document.HitTest(point, 0)), what);
+
+            // The stroke on top is the one that shows of two, and neither reaches the item.
+            PenAnnotation upper = Stroke(AnnotationLook.Current);
+            document.Add(upper);
+            Assert.True(ReferenceEquals(clear ? item : upper, document.HitTest(point, 0)), $"{what}, two strokes");
+
+            // What is drawn over the stroke is met first, as ever.
+            document.SendToBack(upper);
+            document.SendToBack(stroke);
+            Assert.True(ReferenceEquals(item.PaintedDistanceTo(point) <= 1e-9 ? item : upper, document.HitTest(point, 0)), $"{what}, drawn over them");
+
+            // A stroke of 7.0.0 lies over everything before it, and so does the one next to an item that is not shown.
+            document = AnnotationDocument.CreateFor(200, 200);
+            document.Add(item);
+            PenAnnotation classic = Stroke(AnnotationLook.Classic);
+            document.Add(classic);
+            Assert.True(ReferenceEquals(classic, document.HitTest(point, 0)), $"{what}, a stroke of 7.0.0");
+            item.Opacity = 0;
+            classic.Look = AnnotationLook.Current;
+            Assert.True(ReferenceEquals(classic, document.HitTest(point, 0)), $"{what}, not shown");
+        }
+    }
+
     private static RectD Rounded(RectD rect) =>
         new(Math.Round(rect.X, 6), Math.Round(rect.Y, 6), Math.Round(rect.Width, 6), Math.Round(rect.Height, 6));
 

@@ -196,7 +196,7 @@ public sealed class AnnotationDocument
             double distance = item.Opacity > 0 ? item.PaintedDistanceTo(point) : double.PositiveInfinity;
             // Visible ink wins over a later item's enlarged picking allowance. When
             // neither contains the point, choose the nearest, keeping paint-order ties.
-            if (distance <= 1e-9) return item;
+            if (distance <= 1e-9) return SeenAt(i, point);
             double pickDistance = item.DistanceTo(point);
             if (pickDistance <= tolerance && pickDistance < nearestDistance)
             {
@@ -206,6 +206,31 @@ public sealed class AnnotationDocument
         }
 
         return nearest;
+    }
+
+    /// <summary>
+    /// What is seen at a point the item at <paramref name="index"/> covers: that item or, under a
+    /// highlighter stroke, an earlier one.
+    /// </summary>
+    /// <remarks>
+    /// A stroke of the current look is painted on the page wherever it stands in the paint order, so a
+    /// step number, a caption or an outline drawn before it still lies on top of it. What takes the
+    /// stroke's colour lies under it (see <see cref="AnnotationItem.TakesHighlighter"/>).
+    /// </remarks>
+    public AnnotationItem SeenAt(int index, PointD point)
+    {
+        AnnotationItem item = Items[index];
+        if (!IsOnPage(item)) return item;
+        for (int i = index - 1; i >= 0; i--)
+        {
+            AnnotationItem earlier = Items[i];
+            if (IsOnPage(earlier) || earlier.Opacity <= 0 || !(earlier.PaintedDistanceTo(point) <= 1e-9)) continue;
+            return earlier.TakesHighlighter ? item : earlier;
+        }
+
+        return item;
+
+        static bool IsOnPage(AnnotationItem item) => item is PenAnnotation { IsHighlighter: true, HasCurrentLook: true };
     }
 
     /// <summary>

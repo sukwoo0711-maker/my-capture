@@ -252,8 +252,12 @@ internal sealed partial class AnnotationRenderer
         return Frozen(geometry);
     }
 
-    /// <summary>A step number's disc: its shadow, its ring and its colour.</summary>
-    private void DrawStepDisc(DrawingContext dc, TextAnnotation step, Rect box, LiveCaptionScroll? scroll)
+    /// <summary>
+    /// A step number's disc: its shadow, its ring and its colour. The number stays clear on top of a
+    /// highlighter stroke, as captions and outlines do: it marks a place, and ink across it would read
+    /// as part of the number.
+    /// </summary>
+    private void DrawStepDisc(DrawingContext dc, TextAnnotation step, Rect box)
     {
         double size = Math.Min(box.Width, box.Height);
         double ring = MarkInk.StepRing(size), unit = MarkInk.StepUnit(size), radius = MarkInk.StepRadius(size);
@@ -265,7 +269,6 @@ internal sealed partial class AnnotationRenderer
         if (translucent) dc.Pop();
         dc.DrawEllipse(BrushOf(MarkInk.RingOf(step.Background)), null, centre, radius + ring, radius + ring);
         dc.DrawEllipse(BrushOf(step.Background), null, centre, radius, radius);
-        InkPlate(dc, step, new Rect(centre.X - radius, centre.Y - radius, 2 * radius, 2 * radius), radius, step.Background, scroll);
     }
 
     /// <summary>

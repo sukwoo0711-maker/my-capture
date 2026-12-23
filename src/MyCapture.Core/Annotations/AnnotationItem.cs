@@ -135,6 +135,14 @@ public abstract class AnnotationItem : ObservableObject
     public virtual double PaintedDistanceTo(PointD point) => DistanceTo(point);
 
     /// <summary>
+    /// Whether a highlighter stroke drawn after this item colours it as it does the page. Everything
+    /// else stays clear on top of the stroke, and is what a press there meets
+    /// (see <see cref="AnnotationDocument.SeenAt"/>).
+    /// </summary>
+    [JsonIgnore]
+    public virtual bool TakesHighlighter => false;
+
+    /// <summary>
     /// Deep copy with a new <see cref="Id"/>. Used by duplicate and by undo
     /// snapshots of style changes.
     /// </summary>

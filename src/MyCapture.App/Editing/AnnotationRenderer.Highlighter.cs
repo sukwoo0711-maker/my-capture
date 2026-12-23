@@ -14,11 +14,12 @@ namespace MyCapture.App.Editing;
 /// drawn over something put there to hide the page. All of them are therefore painted right on the
 /// capture, before any other annotation, wherever they stand in the paint order: whatever hides the page
 /// hides them with it, and no stroke can bring back what a blur, a mosaic or a filled shape covers.
-/// Captions, arrows and outlines stay clear on top of the ink for the same reason.
+/// Captions, step numbers, arrows and outlines stay clear on top of the ink for the same reason.
 /// </para>
 /// <para>
-/// An earlier annotation that covers the page takes the ink instead, right after it is drawn: an inserted
-/// picture from its own pixels, everything else as a plain colour. Neither reads the capture there.
+/// An earlier annotation that covers the page takes the ink instead, right after it is drawn (see
+/// <see cref="AnnotationItem.TakesHighlighter"/>): an inserted picture from its own pixels, everything
+/// else as a plain colour. Neither reads the capture there.
 /// </para>
 /// </remarks>
 internal sealed partial class AnnotationRenderer
@@ -144,7 +145,7 @@ internal sealed partial class AnnotationRenderer
             bounds, shape.Fill);
     }
 
-    /// <summary>Inks the plate of a caption or a step number, before its glyphs are drawn on it.</summary>
+    /// <summary>Inks the plate of a caption, before its glyphs are drawn on it.</summary>
     private void InkPlate(DrawingContext dc, TextAnnotation text, Rect plate, double corner, ColorRgba colour, LiveCaptionScroll? scroll)
     {
         if (_highlights.Count == 0) return;

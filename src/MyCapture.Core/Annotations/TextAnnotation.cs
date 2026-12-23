@@ -144,6 +144,10 @@ public sealed class TextAnnotation : AnnotationItem
     [JsonIgnore]
     public override RectD Bounds => _rect;
 
+    /// <summary>Only a caption's plate does. Its letters, and a step number, stay clear.</summary>
+    [JsonIgnore]
+    public override bool TakesHighlighter => !IsStepNumber && Background.A > 0;
+
     public override void Translate(double dx, double dy) =>
         Rect = new RectD(_rect.X + dx, _rect.Y + dy, _rect.Width, _rect.Height);
 

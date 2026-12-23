@@ -2711,7 +2711,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         AutomationProperties.SetHelpText(_toolButtons[EditorTool.Eraser], UiText.Get("Tools.EraserHelp"));
         ToolGroup(groups,
             (EditorTool.Text, UiText.Get("Text_258AD4B095A1"), UiText.Get("Text_B3711BAFCD9C"), "Icon.Text", FallbackText),
-            (EditorTool.StepNumber, UiText.Get("Tools.StepNumber"), UiText.Get("EditorUx_StepNumberToolTip"), "Icon.StepNumber", () => Geometry.Parse("M3,3 H17 V17 H3 Z M8,7 L10,5 V15 M7,15 H13")));
+            (EditorTool.StepNumber, UiText.Get("Tools.StepNumber"), UiText.Get("EditorUx_StepNumberToolTip"), "Icon.StepNumber", () => Geometry.Parse("M10,2.75 A7.25,7.25 0 1 1 10,17.25 A7.25,7.25 0 1 1 10,2.75 Z M8.25,7.75 L10.5,6.25 V13.75")));
         // Keep the purpose sentence in accessibility help; tooltips use the shared name/key form.
         AutomationProperties.SetHelpText(_toolButtons[EditorTool.StepNumber], UiText.Get("EditorUx_StepNumberInstruction"));
         ToolGroup(groups,

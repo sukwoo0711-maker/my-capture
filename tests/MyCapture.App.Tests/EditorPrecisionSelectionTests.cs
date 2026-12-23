@@ -117,6 +117,32 @@ public sealed class EditorPrecisionSelectionTests
     }
 
     [Fact]
+    public void ANumberAndACaptionTakeThePressOnTopOfAHighlighterStrokeDrawnAfterThem()
+    {
+        var c = Create();
+        var number = new TextAnnotation { IsStepNumber = true, Rect = new(100, 100, 40, 40), Text = "1", Background = ColorRgba.Black, Look = AnnotationLook.Current };
+        var caption = new TextAnnotation { Rect = new(200, 100, 120, 40), Text = "Caption", Look = AnnotationLook.Current };
+        var stroke = new PenAnnotation { IsHighlighter = true, Points = [new(60, 120), new(400, 120)], StrokeThickness = 30, Look = AnnotationLook.Current };
+        foreach (AnnotationItem item in new AnnotationItem[] { number, caption, stroke }) c.Document.Add(item);
+
+        foreach (TextAnnotation item in new[] { number, caption })
+        {
+            PointD p = item.Rect.Center;
+            // Another click on the same spot still reaches the stroke under it.
+            foreach (AnnotationItem expected in new AnnotationItem[] { item, stroke, item })
+            {
+                c.PointerDown(p);
+                c.PointerUp(p);
+                Assert.Same(expected, c.Selected);
+            }
+        }
+
+        c.SetSelected(null);
+        Assert.Same(stroke, c.ResolvePointerIntent(new(170, 120)).Target);
+        Assert.Same(caption, c.BeginTextAtPointer(caption.Rect.Center, 2, shift: false));
+    }
+
+    [Fact]
     public void ExtraHandleReachGivesWayToVisibleNeighbourWhileTheHandleItselfResizes()
     {
         var c = Create();

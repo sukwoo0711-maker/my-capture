@@ -27,7 +27,7 @@ internal static class MarkInk
     internal static ColorRgba RingOf(ColorRgba ink) => (Luma(ink) > 225 ? DarkRing : ColorRgba.White).WithAlpha(ink.A);
 
     /// <summary>The ink that reads on a plate of <paramref name="plate"/>.</summary>
-    internal static ColorRgba InkOn(ColorRgba plate) => (Luma(plate) > 160 ? DarkInk : ColorRgba.White).WithAlpha(plate.A);
+    internal static ColorRgba InkOn(ColorRgba plate) => (Luma(plate) > 150 ? DarkInk : ColorRgba.White).WithAlpha(plate.A);
 
     /// <summary>
     /// The colour <paramref name="text"/>'s glyphs are drawn in. In the current look a step number and

@@ -1606,7 +1606,7 @@ internal sealed class AnnotationEditorController
             AnnotationItem item = _document.Items[i];
             if (item.Opacity <= 0) continue;
             double distance = item.PaintedDistanceTo(point);
-            if (distance <= 1e-9) return item;
+            if (distance <= 1e-9) return _document.SeenAt(i, point);
             if (item is ShapeAnnotation shape && IsSmallBody(shape, point))
                 distance = Math.Min(distance, HitTolerance);
             if (distance <= HitTolerance && distance < best)

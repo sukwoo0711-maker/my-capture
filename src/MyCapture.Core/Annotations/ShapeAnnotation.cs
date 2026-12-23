@@ -86,6 +86,9 @@ public abstract class ShapeAnnotation : AnnotationItem
     [JsonIgnore]
     public bool HasFill => Fill.A > 0;
 
+    [JsonIgnore]
+    public override bool TakesHighlighter => HasFill;
+
     public override void Translate(double dx, double dy) =>
         Rect = new RectD(_rect.X + dx, _rect.Y + dy, _rect.Width, _rect.Height);
 

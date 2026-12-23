@@ -98,7 +98,8 @@ public sealed class HighlighterRenderingTests
         AnnotationItem stroke = document.Items[^1];
         controller.Tool = EditorTool.Select;
         controller.SetSelected(stroke);
-        Drag(stroke, new PointD(262, 97.1), -6, 5, "a stroke moves over it");
+        // Taken beside the cover: a step number lies on top of the stroke, and takes the press there.
+        Drag(stroke, new PointD(153, 81), -6, 5, "a stroke moves over it");
         controller.SetSelected(hiding);
         // Taken where no stroke lies on it, and not so far that it uncovers what it hides.
         Drag(hiding, new PointD(300, 124), 2, -2, "the cover moves");
@@ -224,12 +225,23 @@ public sealed class HighlighterRenderingTests
         {
             Rect = new RectD(60, 60, 120, 72), Stroke = ColorRgba.FromRgb(0x3B, 0x82, 0xF6), StrokeThickness = 8, Fill = ColorRgba.Transparent, Look = AnnotationLook.Current,
         });
+        foreach ((double left, int look) in new[] { (240.0, AnnotationLook.Current), (320.0, AnnotationLook.Classic) })
+        {
+            document.Add(new TextAnnotation
+            {
+                IsStepNumber = true, Rect = new RectD(left, 76, 40, 40), Text = "1", FontSize = 20, Bold = true, Background = ColorRgba.FromRgb(0xEF, 0x44, 0x44), Look = look,
+            });
+        }
+
         document.Add(Stroke(Yellow, 40, new PointD(20, 96), new PointD(490, 96)));
 
         byte[] inked = Pixels(AnnotationFlattener.Flatten(page, document, new AnnotationRenderer(new AnnotationImageStore())));
 
         AssertPixel(inked, 60, 96, 0x3B, 0x82, 0xF6, "the outline");
         AssertPixel(inked, 120, 96, 255, 235, 107, "the page inside it");
+        AssertPixel(inked, 249, 96, 0xEF, 0x44, 0x44, "the number's disc");
+        AssertPixel(inked, 325, 96, 0xEF, 0x44, 0x44, "the disc of a number of 7.0.0");
+        AssertPixel(inked, 300, 96, 255, 235, 107, "the page between the numbers");
     });
 
     [Fact]

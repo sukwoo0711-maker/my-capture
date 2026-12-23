@@ -616,14 +616,14 @@ internal sealed partial class AnnotationRenderer
         Brush? plate = BrushOrNull(text.Background);
         if (text.HasCurrentLook)
         {
-            if (text.IsStepNumber) DrawStepDisc(dc, text, box, scroll);
+            if (text.IsStepNumber) DrawStepDisc(dc, text, box);
             else if (plate is not null) DrawPlate(dc, text, formatted, scroll);
         }
         else if (plate is not null)
         {
             Rect under = text.IsStepNumber ? box : TextAnnotationLayout.PlateBounds(box, formatted);
             dc.DrawRectangle(plate, null, under);
-            InkPlate(dc, text, under, 0, text.Background, scroll);
+            if (text.TakesHighlighter) InkPlate(dc, text, under, 0, text.Background, scroll);
         }
 
         var origin = !text.IsStepNumber ? new Point(box.Left, box.Top)
