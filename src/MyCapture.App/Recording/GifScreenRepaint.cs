@@ -36,6 +36,8 @@ namespace MyCapture.App.Recording;
 /// are only near as well: there even a changed pixel may stay, up to as many levels further off
 /// in texture and up to <see cref="CalmExcess"/> outside it, but not in a flat area whose exact
 /// colour the candidate has, nor in one that moved as a whole to a colour the candidate matches.
+/// Where the picture has so many strong colours that the candidate's own are far off, following
+/// every change gains little and costs much: there somewhat more may stay outside texture too.
 /// </para>
 /// <para>
 /// So where a pixel is kept, the candidate's colour was closer by no more than the noise of the
@@ -65,8 +67,15 @@ internal sealed unsafe class GifScreenRepaint
     /// <summary>A change this little beyond the noise needs a changed neighbour.</summary>
     private const int SlightExcess = 8;
 
-    /// <summary>Levels a changed pixel of a photo or a video may stay further off outside texture.</summary>
+    /// <summary>
+    /// Levels a changed pixel of a photo or a video may stay further off outside texture: two
+    /// thirds of what the candidate's own colours are off on average, but at least and at most these.
+    /// </summary>
     private const int CalmExcess = 8;
+    private const int LargestCalmExcess = 12;
+
+    /// <summary>That average is taken over one in so many rows.</summary>
+    private const int ErrorRows = 8;
 
     // The state of a pixel by itself.
     private const int Changed = 1;
@@ -95,6 +104,7 @@ internal sealed unsafe class GifScreenRepaint
     private readonly byte[] _blocks;
     private readonly bool[] _kept;
     private readonly Band[] _bands;
+    private int _calmExcess;
 
     internal GifScreenRepaint(int width, int height)
     {
@@ -140,6 +150,13 @@ internal sealed unsafe class GifScreenRepaint
     {
         var frame = new Frame(shown, candidate, source, stride);
         _ = Parallel.ForEach(_bands, band => band.MeasureBends(frame));
+        long error = 0, measured = (long)((_height + ErrorRows - 1) / ErrorRows) * _width;
+        foreach (Band band in _bands)
+        {
+            error += band.Error;
+        }
+
+        _calmExcess = (int)Math.Clamp(error * 2 / (measured * 3), CalmExcess, LargestCalmExcess);
         _ = Parallel.ForEach(_bands, band => band.Judge(frame));
         _ = Parallel.ForEach(_bands, band => band.DropLonePixels());
         _ = Parallel.ForEach(_bands, band => band.Settle(frame));
@@ -201,11 +218,18 @@ internal sealed unsafe class GifScreenRepaint
 
         internal int Bottom { get; private set; }
 
-        /// <summary>Notes how far every pixel bends away from its neighbours, and the mean of every 4x4 block.</summary>
+        /// <summary>Levels the colours of a photo or a video are off in all along every eighth row.</summary>
+        internal long Error { get; private set; }
+
+        /// <summary>
+        /// Notes how far every pixel bends away from its neighbours, the mean of every 4x4 block,
+        /// and how far off the candidate's colours are.
+        /// </summary>
         [MethodImpl(PerPixel)]
         internal void MeasureBends(Frame frame)
         {
             int width = _canvas._width, last = _canvas._height - 1;
+            Error = 0;
             fixed (uint* rows = _rows)
             fixed (int* sums = _around)
             fixed (byte* source = frame.Source)
@@ -232,6 +256,11 @@ internal sealed unsafe class GifScreenRepaint
                         }
 
                         (Vector256.Load(sums + x) + bend).Store(sums + x);
+                    }
+
+                    if (y % ErrorRows == 0 && frame.Candidate.ManyColours)
+                    {
+                        Error += MeasureError(here, frame.Candidate, y);
                     }
 
                     if (y == last || y % BlockSize == BlockSize - 1)
@@ -336,7 +365,7 @@ internal sealed unsafe class GifScreenRepaint
                         Vector256<int> changed = together | (wrong & (left | exact));
                         Vector256<int> slight = left & Vector256.LessThanOrEqual(extra, noise + Vector256.Create(SlightExcess));
                         Vector256<int> far = Vector256.GreaterThan(extra, Vector256.Create(GifBoundedCanvas.MaximumExtraDeviation));
-                        Vector256<int> calm = Vector256.LessThanOrEqual(extra, Vector256.Create(CalmExcess));
+                        Vector256<int> calm = Vector256.LessThanOrEqual(extra, Vector256.Create(_canvas._calmExcess));
 
                         // Texture hides more, unless a smooth part of it has moved as a whole.
                         Vector256<int> hidden = Vector256.ConditionalSelect(
@@ -461,6 +490,22 @@ internal sealed unsafe class GifScreenRepaint
 
             static Vector256<byte> Has(Vector256<byte> states, int bit) =>
                 ~Vector256.Equals(states & Vector256.Create((byte)bit), Vector256<byte>.Zero);
+        }
+
+        /// <summary>Levels the candidate's colours are off in all along a row of the source.</summary>
+        [MethodImpl(PerPixel)]
+        private long MeasureError(uint* row, GifIndexedImage candidate, int y)
+        {
+            int width = _canvas._width;
+            uint[] palette = candidate.Palette;
+            ReadOnlySpan<byte> indices = candidate.Indices.AsSpan(y * width, width);
+            long error = 0;
+            for (int x = 0; x < indices.Length; x++)
+            {
+                error += GifScreenQuantizer.ChannelDistance(row[x], palette[indices[x]]);
+            }
+
+            return error;
         }
 
         private uint* Row(uint* rows, int group, int y) => rows + (((group + (y % 3)) * _padded) + Lanes);

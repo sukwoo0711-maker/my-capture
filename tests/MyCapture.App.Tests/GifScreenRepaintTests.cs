@@ -39,6 +39,7 @@ public sealed class GifScreenRepaintTests(ITestOutputHelper output)
         rule.Reset(source);
 
         int repainted = 0;
+        var calmExcesses = new SortedSet<int>();
         for (int frame = 0; frame < 24; frame++)
         {
             Change(picture, width, height, random);
@@ -51,6 +52,7 @@ public sealed class GifScreenRepaintTests(ITestOutputHelper output)
             Assert.True(kept.AsSpan().SequenceEqual(repaint.Kept), $"Frame {frame} keeps other pixels than the rule.");
             Assert.Equal(Around(kept, width, height), bounds);
             rule.AssertPromise(kept);
+            _ = calmExcesses.Add(image.ManyColours ? rule.CalmExcess : 0);
             for (int pixel = 0; pixel < kept.Length; pixel++)
             {
                 if (!kept[pixel])
@@ -62,8 +64,12 @@ public sealed class GifScreenRepaintTests(ITestOutputHelper output)
         }
 
         double share = repainted / (24.0 * width * height);
-        output.WriteLine($"{width}x{height}: {share:P1} of the pixels repainted per frame");
+        output.WriteLine($"{width}x{height}: {share:P1} of the pixels repainted per frame, photos keep {string.Join(", ", calmExcesses)}");
         Assert.InRange(share, 0.001, 0.95);
+        if (width * height > 4)
+        {
+            Assert.True(calmExcesses.Contains(8) && calmExcesses.Contains(12), "No photo was far off its source, or every one.");
+        }
     }
 
     /// <summary>
@@ -315,6 +321,65 @@ public sealed class GifScreenRepaintTests(ITestOutputHelper output)
     });
 
     /// <summary>
+    /// Strong colours all over a picture that moves as a whole are the most that can be asked of
+    /// 255 colours: the image is far off every pixel, and every pixel changes. The file is at
+    /// most a twentieth larger than with the platform encoder, and closer to the source.
+    /// </summary>
+    [Fact]
+    public void StrongColoursThatAllMove_TakeAboutAsMuchAsWithThePlatformEncoder() => BenchmarkSta.Run(() =>
+    {
+        const int width = 640, height = 360, frames = 16;
+        byte[][] pictures = Enumerable.Range(0, frames).Select(frame => Picture(width, height, (x, y) =>
+        {
+            double across = (x + (frame * 3)) / (double)width, down = y / (double)height;
+            uint Wave(double angle) => (uint)(128 + (127 * Math.Sin(angle)));
+            return 0xFF000000 | (Wave((across * 6) + (down * 5) + (Math.PI / 2)) << 16) | (Wave((across * 4) - (down * 7) + 1) << 8) | Wave((across * 9) + (down * 3));
+        })).ToArray();
+        string root = OwnedTestDirectory.Create("mycapture-gif-screen-");
+        try
+        {
+            (long platformBytes, double platformDb) = Measure(GifImageEncoder.Wic);
+            (long bytes, double db) = Measure(GifImageEncoder.Screen);
+            output.WriteLine($"{bytes:N0} B, {db:0.0} dB (platform {platformBytes:N0} B, {platformDb:0.0} dB)");
+            Assert.True(bytes <= platformBytes * 1.05, $"{bytes:N0} B against {platformBytes:N0} B with the platform encoder.");
+            Assert.True(db > platformDb, $"{db:0.0} dB against {platformDb:0.0} dB with the platform encoder.");
+
+            (long Bytes, double Db) Measure(GifImageEncoder encoder)
+            {
+                string path = Path.Combine(root, $"{encoder}.gif");
+                using (FileStream file = File.Create(path))
+                using (var writer = new AnimatedGifWriter(file, width, height, 10, encoder: encoder))
+                {
+                    foreach (byte[] picture in pictures)
+                    {
+                        _ = writer.AddFrame(picture, width * 4, 10);
+                    }
+
+                    writer.Complete();
+                }
+
+                var player = new GifSizeReductionEvidenceTests.GifPlayer(path);
+                double squared = 0;
+                for (int frame = 0; frame < frames; frame++)
+                {
+                    byte[] shown = player.At(frame * 10, out _);
+                    for (int offset = 0; offset < shown.Length; offset++)
+                    {
+                        double off = offset % 4 == 3 ? 0 : pictures[frame][offset] - shown[offset];
+                        squared += off * off;
+                    }
+                }
+
+                return (new FileInfo(path).Length, 10 * Math.Log10(255.0 * 255.0 / (squared / (frames * (double)width * height * 3))));
+            }
+        }
+        finally
+        {
+            OwnedTestDirectory.Delete(root);
+        }
+    });
+
+    /// <summary>
     /// A page as a program shows it: flat, with a bar, letters with soft sides and a soft gradient.
     /// Even recorded it has few enough colours that every image has them all.
     /// </summary>
@@ -456,7 +521,9 @@ public sealed class GifScreenRepaintTests(ITestOutputHelper output)
             return GifScreenQuantizer.Quantize(source, width * 4, width, height)!;
         }
 
-        uint[] palette = Enumerable.Range(0, 48)
+        // A photo of strong colours is far off them: five colours have to do for everything then.
+        bool manyColours = random.Next(2) == 0;
+        uint[] palette = Enumerable.Range(0, manyColours && random.Next(2) == 0 ? 5 : 48)
             .Select(_ => Shade(Get(source, width, random.Next(width), random.Next(height)), random.Next(kind == 1 ? 1 : -4, kind == 1 ? 2 : 5) * (kind - 1)))
             .ToArray();
         byte[] indices = new byte[width * height];
@@ -475,7 +542,6 @@ public sealed class GifScreenRepaintTests(ITestOutputHelper output)
             indices[pixel] = (byte)nearest;
         }
 
-        bool manyColours = random.Next(2) == 0;
         return new GifIndexedImage(palette, indices, manyColours, FlatColours: manyColours ? random.Next(palette.Length) : palette.Length);
     }
 
@@ -574,6 +640,8 @@ public sealed class GifScreenRepaintTests(ITestOutputHelper output)
         private readonly int[] _extra = new int[width * height];
         private readonly int[] _noise = new int[width * height];
 
+        internal int CalmExcess { get; private set; }
+
         internal void Reset(byte[] source) => Buffer.BlockCopy(source, 0, _judged, 0, source.Length);
 
         internal bool[] Choose(uint[] shown, GifIndexedImage image, byte[] source)
@@ -582,6 +650,11 @@ public sealed class GifScreenRepaintTests(ITestOutputHelper output)
             var now = new uint[count];
             Buffer.BlockCopy(source, 0, now, 0, source.Length);
             int[] bend = Bends(now), bendBefore = Bends(_judged), around = CalmestBlocks(bend);
+
+            // The further off the colours of a photo are, the more of it may stay.
+            int[] measured = Enumerable.Range(0, count).Where(pixel => pixel / width % 8 == 0).ToArray();
+            int error = measured.Sum(pixel => Off(image.Palette[image.Indices[pixel]], now[pixel]));
+            CalmExcess = Math.Clamp(error * 2 / (measured.Length * 3), 8, 12);
             var changed = new bool[count];
             var doubtful = new bool[count];
             var slight = new bool[count];
@@ -614,7 +687,7 @@ public sealed class GifScreenRepaintTests(ITestOutputHelper output)
 
                 // A changed pixel of a photo stays all the same where that hardly shows.
                 bool calm = around[pixel] <= 1, joined = common && bend[pixel] <= 4;
-                hidden[pixel] = image.ManyColours && extra <= (calm || joined ? 8 : 16) && !(calm && (exact || (near && together)));
+                hidden[pixel] = image.ManyColours && extra <= (calm || joined ? CalmExcess : 16) && !(calm && (exact || (near && together)));
             }
 
             // A slight change without a changed neighbour is only doubtful.

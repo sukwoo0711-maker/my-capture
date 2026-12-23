@@ -1446,7 +1446,8 @@ internal static unsafe class GifScreenQuantizer
         }
     }
 
-    private static int ChannelDistance(uint first, uint second) =>
+    /// <summary>The largest difference of two colours in any channel.</summary>
+    internal static int ChannelDistance(uint first, uint second) =>
         Math.Max(
             Math.Abs((int)(first & 255) - (int)(second & 255)),
             Math.Max(
