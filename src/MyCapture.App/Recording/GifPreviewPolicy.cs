@@ -483,17 +483,18 @@ internal sealed record GifEstimateCalibration(
     /// <summary>
     /// Fitted to 1080p30 synthetic recordings of 10 to 20 s (GifPreviewEstimateEvidenceTests:
     /// scrolling text, still page, still/scroll/code-page mix, panning photo) with changed-area
-    /// frames (<see cref="GifFrameDifferencing.ErrorBounded"/>). The centred 3 s sample plus the
-    /// 1 s start and end segments put the full size at 0.61 to 1.43 of the estimate: the mixed
-    /// clip scrolls only around the centre the sample sees (0.61 to 0.63), and two encoder
-    /// keyframe repaints of the still page fall outside the samples (1.27 and 1.43, about 80 kB
-    /// at 960 px). A low margin of 0.6 and one first image of repaint margin keep all 16
-    /// estimates inside their ranges; the high margin is unchanged. Bytes after the first image
-    /// followed the frame rate to the power 0.22 to 0.71 (0.5 used) and the pixel count around
-    /// 0.87; with a 25% margin all 48 cross-preset estimates held. The playback speed did not
-    /// change the size at all.
+    /// frames (<see cref="GifFrameDifferencing.ErrorBounded"/>) in the colours of
+    /// <see cref="GifImageEncoder.Screen"/>. The centred 3 s sample plus the 1 s start and end
+    /// segments put the full size at 0.55 to 1.27 of the estimate: the mixed clip scrolls only
+    /// around the centre the sample sees (0.55 to 0.58), and encoder keyframe repaints of the
+    /// still page fall outside the samples (1.17 to 1.27). A low margin of 0.6 and one first
+    /// image of repaint margin keep all 16 estimates inside their ranges. Bytes after the first
+    /// image followed the frame rate to the power 0.46 (photo pan) to 0.82 (scrolling text;
+    /// 0.68 used) and the pixel count to 0.73 to 0.85 (0.82 used): all 48 cross-preset sizes
+    /// were 0.84 to 1.19 times their estimate, inside the 25% margin. The playback speed did
+    /// not change the size at all.
     /// </summary>
-    internal static GifEstimateCalibration Default { get; } = new(0.6, 0.3, 0.25, 0.87, 1.0, 0.5);
+    internal static GifEstimateCalibration Default { get; } = new(0.6, 0.3, 0.25, 0.82, 1.0, 0.68);
 }
 
 /// <summary>
@@ -700,7 +701,7 @@ internal static class GifSharePolicy
 {
     /// <summary>
     /// 960 px at 5 fps: the text sharpness of 960/10 for still UI walkthroughs where 640 px
-    /// would blur small text. With changed-area frames it measured 0.6 to 0.9 of the bytes of
+    /// would blur small text. With changed-area frames it measured 0.6 to 0.8 of the bytes of
     /// 960/10 (scrolling text to a still page), not half: an unchanged frame costs nothing at
     /// either rate.
     /// </summary>
@@ -754,10 +755,10 @@ internal static class GifSharePolicy
     /// <summary>
     /// Motion class boundaries for the mean changed-block share of the sample. research-gif.md
     /// proposed still UI under 5% and high motion over 25% of changed pixels; with 4x4 blocks
-    /// the evidence clips measured 0.1 to 0.2% for a still page with a moving pointer, 8 to 11%
-    /// for a slow photo pan and 16 to 18% for scrolling text, which the research counts as high
-    /// motion, so the high boundary is 15%. Between moderate and high only the 960/5 fallback
-    /// differs (1.2 to 1.8 times the size of 640/10 with changed-area frames).
+    /// the evidence clips measured 0.1% for a still page with a moving pointer, 8% for a slow
+    /// photo pan (18% at 5 fps) and 16 to 25% for scrolling text, which the research counts as
+    /// high motion, so the high boundary is 15%. Between moderate and high only the 960/5
+    /// fallback differs (1.1 to 1.5 times the size of 640/10 with changed-area frames).
     /// </summary>
     internal const double StaticMotionLimit = 0.05;
 

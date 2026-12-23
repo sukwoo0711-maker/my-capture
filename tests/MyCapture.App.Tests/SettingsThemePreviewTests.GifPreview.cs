@@ -57,7 +57,7 @@ public sealed partial class SettingsThemePreviewTests
             VerifyGifPreviewTheme(recording, document, AppTheme.System, animate: true, "en-US");
 
             RecordingResult longer = GifPreviewFixtureClips.Encode(Path.Combine(root, "long.mp4"),
-                GifPreviewFixtureClips.Kind.Mixed, 1280, 720, 15, 12_000);
+                GifPreviewFixtureClips.Kind.Photo, 1280, 720, 15, 12_000);
             VerifyGifPreviewLongRange(longer);
             Console.WriteLine("GIF preview layout checks completed before cleanup.");
         }
@@ -406,7 +406,7 @@ public sealed partial class SettingsThemePreviewTests
             Assert.True(position.IsVisible);
             SaveGifPreviewEvidence(dialog, "gif-preview-long-Glass-ko-KR.png");
 
-            // A 5 MB limit cannot hold 12 s at 960/10: the advice names another preset or MP4.
+            // A 5 MB limit cannot hold 12 s of a moving photo at 960/10: the advice names another preset or MP4.
             dialog.ShareTargetIndex = 0;
             Drain(dialog);
             GifRecommendation recommendation = Assert.IsType<GifRecommendation>(dialog.Recommendation);
