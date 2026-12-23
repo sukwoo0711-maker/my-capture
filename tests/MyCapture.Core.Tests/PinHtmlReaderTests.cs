@@ -281,6 +281,9 @@ public sealed class PinHtmlReaderTests
     [InlineData("<ul><li><ul><li>안쪽</li></ul></li></ul>", "안쪽", "  * 안쪽")]
     [InlineData("<ul><li style=\"list-style-type:'가. '\">항목</li></ul>", "가. 항목", "가. 항목")]
     [InlineData("<ul data-indent='1'><li data-stringify-indent='1'>안쪽</li></ul>", "안쪽", "  * 안쪽")]
+    // An editor's empty item holds a character without a shape.
+    [InlineData("<ol><li>하나</li><li>&#8203;</li></ol><p>감사합니다.</p>", "하나\n\u200B\n감사합니다.", "1. 하나\n2. \u200B\n감사합니다.")]
+    [InlineData("<ol><li>하나</li><li>&#8203;</li></ol><p>- 끝</p>", "1. 하나\n2.\t\u200B\n- 끝", "1. 하나\n2. \u200B\n- 끝")]
     [InlineData("<blockquote><p>인용</p><blockquote>안쪽</blockquote></blockquote>", "인용\n\n안쪽", ">인용\n>>안쪽")]
     [InlineData("<p>앞</p><hr><p>뒤</p>", "앞\n\n----------\n뒤", "앞\n---\n뒤")]
     [InlineData("<dl><dt>낱말</dt><dd>뜻</dd></dl>", "낱말\n뜻", "낱말\\n뜻")]

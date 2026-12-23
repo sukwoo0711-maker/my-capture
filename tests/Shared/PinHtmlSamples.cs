@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text;
 using MyCapture.Core.Pin;
 
@@ -365,6 +364,4 @@ public static class PinHtmlSamples
 
     /// <summary>The same document as saved text, for comparing two documents.</summary>
     public static string Json(PinRichDocument? document) => document is null ? "null" : System.Text.Json.JsonSerializer.Serialize(document);
-
-    public static string Encode(string text) => WebUtility.HtmlEncode(text);
 }

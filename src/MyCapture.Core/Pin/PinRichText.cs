@@ -113,6 +113,9 @@ internal static class PinRichText
     private static int AlignItem(string plain, int position, List<Piece> pieces, int start, int end, HashSet<int>? dropped, int[]? starts)
     {
         position = Skip(plain, position);
+        // The words after an empty item are not its marker.
+        if (pieces.GetRange(start, end - start).TrueForAll(static piece => piece.Text.All(IsIgnored)))
+            return AlignBlock(plain, SkipLoneMarker(plain, position), pieces, start, end, dropped, starts);
         int token = SkipToken(plain, position), afterToken = Skip(plain, token);
         int matched = -1, from = -1;
         // The text itself first, then after a marker, then after a bullet and a check box.
@@ -211,6 +214,15 @@ internal static class PinRichText
         int start = index;
         while (index < plain.Length && index - start < 6 && char.IsLetterOrDigit(plain[index])) index++;
         return index > start && index < plain.Length && plain[index] is '.' or ')' ? index + 1 : plain.Length + 1;
+    }
+
+    /// <summary>A marker with nothing after it on its line. A short word and a full stop is a sentence.</summary>
+    private static int SkipLoneMarker(string plain, int position)
+    {
+        int end = SkipMarker(plain, position);
+        if (end > plain.Length || end - position > 2 && char.IsLetter(plain[position])) return position;
+        while (end < plain.Length && plain[end] is not ('\r' or '\n') && IsIgnored(plain[end])) end++;
+        return end == plain.Length || plain[end] is '\r' or '\n' ? end : position;
     }
 
     /// <summary>A check box written as "[ ]" or "[x]".</summary>
