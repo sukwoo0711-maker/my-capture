@@ -489,7 +489,7 @@ internal sealed record GifEstimateCalibration(
     /// around the centre the sample sees (0.55 to 0.58), and encoder keyframe repaints of the
     /// still page fall outside the samples (1.17 to 1.27). A low margin of 0.6 and one first
     /// image of repaint margin keep all 16 estimates inside their ranges. Bytes after the first
-    /// image followed the frame rate to the power 0.46 (photo pan) to 0.82 (scrolling text;
+    /// image followed the frame rate to the power 0.45 (photo pan) to 0.82 (scrolling text;
     /// 0.68 used) and the pixel count to 0.73 to 0.85 (0.82 used): all 48 cross-preset sizes
     /// were 0.84 to 1.19 times their estimate, inside the 25% margin. The playback speed did
     /// not change the size at all.
@@ -755,8 +755,8 @@ internal static class GifSharePolicy
     /// <summary>
     /// Motion class boundaries for the mean changed-block share of the sample. research-gif.md
     /// proposed still UI under 5% and high motion over 25% of changed pixels; with 4x4 blocks
-    /// the evidence clips measured 0.1% for a still page with a moving pointer, 8% for a slow
-    /// photo pan (18% at 5 fps) and 16 to 25% for scrolling text, which the research counts as
+    /// the evidence clips measured 0.1% for a still page with a moving pointer, 9% for a slow
+    /// photo pan (19% at 5 fps) and 16 to 25% for scrolling text, which the research counts as
     /// high motion, so the high boundary is 15%. Between moderate and high only the 960/5
     /// fallback differs (1.1 to 1.5 times the size of 640/10 with changed-area frames).
     /// </summary>
