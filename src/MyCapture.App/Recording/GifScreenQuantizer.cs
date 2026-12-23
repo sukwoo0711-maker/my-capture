@@ -30,9 +30,10 @@ internal sealed record GifIndexedImage(uint[] Palette, byte[] Indices, bool Many
 /// The entries left over are fitted to the other colours: the box whose split removes most
 /// squared error is split until the palette is full or no split would show (Wu's criterion),
 /// followed by one k-means step. An error counts most in smooth areas, where the eye finds it,
-/// and least at edges and in texture. Some entries are held back for the colours that never win
-/// a split: small things in a colour of their own, such as a blue label on a page of photos, and
-/// shades that would lose their tint, such as the brown among the greens of a forest.
+/// and least at edges and in texture. Some entries go to colours that never win a split: on a
+/// screen of few colours small things in a colour of their own, such as a blue label on a grey
+/// page, and in a photo the shades no mix of the palette comes to. A small dark green lawn among
+/// greys would otherwise turn grey.
 /// </para>
 /// <para>
 /// Colours are mixed only where that hides something. On a screen of few colours a smooth area
@@ -42,7 +43,8 @@ internal sealed record GifIndexedImage(uint[] Palette, byte[] Indices, bool Many
 /// and edges get the nearest colour alone. The palette is too sparse for that in a photo or a
 /// video, where any fixed pattern shows as a grid: there every pixel passes seven eighths of
 /// what its palette colour misses on to its neighbours (error diffusion), except the pixels of
-/// a palette colour, and those next to one, so the page around a photo stays plain.
+/// a palette colour, and those a level or two off the colour of a flat area, so the page around
+/// a photo stays plain.
 /// </para>
 /// <para>
 /// Every decision is an exact integer function of the pixels or a fixed sequence of double
@@ -62,10 +64,11 @@ internal static unsafe class GifScreenQuantizer
     internal const int MaximumColours = 1 << 14;
 
     /// <summary>
-    /// Palette of an image with more colours than that. Entries past this number add little to
-    /// a photo and make the file larger: more colours in turn mean shorter LZW matches.
+    /// Palette an image with more colours than that starts from. Entries past this number add
+    /// little to a photo unless it lacks their tint, and make the file larger: more colours in
+    /// turn mean shorter LZW matches.
     /// </summary>
-    internal const int ManyColoursPalette = 192;
+    private const int ManyColoursPalette = 144;
 
     /// <summary>The largest image the 32-bit sums can hold; no video this app reads comes near it.</summary>
     private const int MaximumPixels = 1 << 26;
@@ -92,12 +95,21 @@ internal static unsafe class GifScreenQuantizer
 
     // Colours further than about 20 levels from every entry, or 14 in tint alone (a brown that
     // turns green shows sooner than one that is too dark), in blocks of 32 levels that fill at
-    // least 1/8192 of the image, share this many entries.
+    // least 1/8192 of the image, share this many entries on a screen of few colours.
     private const int MissedDistance = 1200;
     private const int MissedTint = 200;
     private const int MissedShare = 8192;
     private const int MissedBlockBits = 3;
     private const int MaximumMissedColours = 64;
+
+    // In a photo, colours that every mix of the palette misses by more than four levels, in
+    // blocks of 16 levels that fill as much, get up to this many. One of them often serves the
+    // blocks beside it too, so they are added in rounds.
+    private const int UnreachedDistance = 16;
+    private const int UnreachedBlockBits = 4;
+    private const int UnreachedRounds = 3;
+    private const int MaximumUnreachedColours = 64;
+    private const int MaximumUnreachedBlocks = 768;
 
     // A smooth pixel differs from its neighbours by small steps and lies near their middle.
     private const int SmoothStep = 48;
@@ -111,8 +123,10 @@ internal static unsafe class GifScreenQuantizer
     private const int MaximumMissing = 40;
 
     /// <summary>
-    /// A pixel of a photo no more levels than this from a palette colour in any channel takes
-    /// that colour as it is: the difference does not show, the dots to hide it would.
+    /// A pixel no more levels than this from the colour of a flat area in any channel takes that
+    /// colour as it is, also in a photo: what is between them is the noise a recording leaves, and
+    /// would come out as dots. What a pixel misses of another colour is passed on however little
+    /// it is, or a sky would get steps.
     /// </summary>
     private const int NearLevels = 2;
 
@@ -211,15 +225,16 @@ internal static unsafe class GifScreenQuantizer
             work.StartPalette();
             if (manyColours)
             {
-                FixWideColours(work, area, ManyColoursPalette);
+                FixWideColours(work, area, MaximumPalette - MaximumUnreachedColours);
                 CollectCells(work);
-                FitRemainingColours(work, area, ManyColoursPalette);
+                FitRemainingColours(work, area, Math.Max(ManyColoursPalette, work.FixedCount + MinimumFittedColours), 0);
+                AddUnreachedColours(work, area);
             }
             else if (work.ColourCount > MaximumPalette)
             {
                 FixWideColours(work, area, MaximumPalette);
                 CollectColours(work);
-                FitRemainingColours(work, area, MaximumPalette);
+                FitRemainingColours(work, area, MaximumPalette, MaximumMissedColours);
                 SnapToFlatColours(work);
             }
             else
@@ -525,11 +540,11 @@ internal static unsafe class GifScreenQuantizer
     }
 
     /// <summary>
-    /// Fills the rest of the palette from the points: the best splits first, then the colours
-    /// those miss by far, then one k-means step.
+    /// Fills the rest of the palette from the points: the best splits first, then up to
+    /// <paramref name="missedColours"/> colours those miss by far, then one k-means step.
     /// </summary>
     [MethodImpl(PerPixel)]
-    private static void FitRemainingColours(Workspace work, long area, int palette)
+    private static void FitRemainingColours(Workspace work, long area, int palette, int missedColours)
     {
         int wanted = palette - work.FixedCount;
         if (work.PointCount == 0)
@@ -539,9 +554,9 @@ internal static unsafe class GifScreenQuantizer
 
         work.Boxes[0] = Box.Whole(work.PointCount);
         MeasureBox(work, ref work.Boxes[0]);
-        int held = Math.Min(MaximumMissedColours, wanted / 2);
+        int held = Math.Min(missedColours, wanted / 2);
         int boxes = SplitBoxes(work, 1, wanted - held);
-        int missed = FindMissedColours(work, area, boxes, held);
+        int missed = held == 0 ? 0 : FindMissedColours(work, area, boxes, held);
         boxes = SplitBoxes(work, boxes, wanted - missed);
         for (int box = 0; box < boxes; box++)
         {
@@ -722,7 +737,9 @@ internal static unsafe class GifScreenQuantizer
             ref Point current = ref work.Points[point];
             int blue = current.Blue, green = current.Green, red = current.Red;
             int nearest = Nearest(work, blue, green, red), distance = nearest >> 8;
-            if (distance > MissedDistance || TintDistance(work.Palette[nearest & 255], blue, green, red) > MissedTint)
+            uint entry = work.Palette[nearest & 255];
+            if (distance > MissedDistance
+                || TintDistance((int)(entry & 255) - blue, (int)((entry >> 8) & 255) - green, (int)((entry >> 16) & 255) - red) > MissedTint)
             {
                 const int Shift = 8 - MissedBlockBits;
                 int block = (blue >> Shift) | ((green >> Shift) << MissedBlockBits) | ((red >> Shift) << (2 * MissedBlockBits));
@@ -756,15 +773,134 @@ internal static unsafe class GifScreenQuantizer
         }
 
         return found;
+    }
 
-        // What red and blue are off by beside green: nothing for a grey that is too light.
-        static int TintDistance(uint entry, int blue, int green, int red)
+    /// <summary>
+    /// Adds to the palette of a photo the colours that no mix of it comes to. Passing errors on
+    /// makes up for them only while there are palette colours on every side. Past the outermost
+    /// one all pixels miss the same way, and what they pass on is lost. So the average of every
+    /// block of colours is mixed here as <see cref="SpreadErrors"/> would mix an area of it. The
+    /// blocks whose mix is furthest off, counting their pixels, get an entry, as far beyond the
+    /// average as the mix fell short of it: a few pixels of that make up for the others.
+    /// </summary>
+    [MethodImpl(PerPixel)]
+    private static void AddUnreachedColours(Workspace work, long area)
+    {
+        const int Shift = 8 - UnreachedBlockBits;
+        Vector256<double>[] sums = work.UnreachedSums;
+        Array.Clear(sums);
+        for (int point = 0; point < work.PointCount; point++)
         {
-            int offGreen = (int)((entry >> 8) & 255) - green;
-            int offRed = (int)((entry >> 16) & 255) - red - offGreen, offBlue = (int)(entry & 255) - blue - offGreen;
-            return (offRed * offRed) + (offBlue * offBlue / 2);
+            ref Point current = ref work.Points[point];
+            int blue = current.Blue, green = current.Green, red = current.Red;
+            int block = (blue >> Shift) | ((green >> Shift) << UnreachedBlockBits) | ((red >> Shift) << (2 * UnreachedBlockBits));
+            double pixels = current.Pixels;
+            sums[block] += Vector256.Create(pixels, pixels * blue, pixels * green, pixels * red);
+        }
+
+        int[] blocks = work.UnreachedBlocks;
+        double[] errors = work.UnreachedErrors;
+        uint[] colours = work.UnreachedColours;
+        double smallest = Math.Max(MinimumFlatPixels, area / (double)MissedShare);
+        int count;
+        do
+        {
+            // Only the larger blocks when there are very many: the others would hardly get an entry.
+            count = 0;
+            for (int block = 0; block < sums.Length; block++)
+            {
+                if (sums[block].ToScalar() >= smallest)
+                {
+                    blocks[count++] = block;
+                }
+            }
+
+            smallest *= 2;
+        }
+        while (count > MaximumUnreachedBlocks);
+
+        int left = Math.Min(MaximumUnreachedColours, MaximumPalette - work.PaletteCount);
+        for (int rounds = UnreachedRounds; rounds > 0 && left > 0; rounds--)
+        {
+            work.ForgetEntries();
+            int unreached = 0;
+            for (int index = 0; index < count; index++)
+            {
+                Vector256<double> sum = sums[blocks[index]];
+                double distance = MixDistance(work, sum, out uint beyond);
+                if (distance > UnreachedDistance << (2 * LevelBits))
+                {
+                    blocks[unreached] = blocks[index];
+                    errors[unreached] = distance * sum.ToScalar();
+                    colours[unreached++] = beyond;
+                }
+            }
+
+            count = unreached;
+            int before = work.PaletteCount;
+            for (int wanted = Math.Min(count, (left + rounds - 1) / rounds); wanted > 0; wanted--)
+            {
+                int worst = 0;
+                for (int index = 1; index < count; index++)
+                {
+                    worst = errors[index] > errors[worst] ? index : worst;
+                }
+
+                work.AddPaletteEntry(colours[worst]);
+                errors[worst] = 0;
+            }
+
+            left -= work.PaletteCount - before;
         }
     }
+
+    /// <summary>
+    /// How far off an area of one colour, the average of <paramref name="sum"/>, looks once
+    /// mixed: sixteen pixels of it, each of which passes on what its palette colour misses. In
+    /// squared eighths of a level. <paramref name="beyond"/> is the colour as far on its other side.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int MixDistance(Workspace work, Vector256<double> sum, out uint beyond)
+    {
+        const int PixelBits = 4; // sixteen times at most 255 * 8 still fits
+        double scale = (1 << LevelBits) / sum.ToScalar();
+        Vector128<short> most = Vector128.Create((short)(255 << LevelBits));
+        Vector128<short> own = Vector128.Create(
+            (short)((sum.GetElement(1) * scale) + 0.5),
+            (short)((sum.GetElement(2) * scale) + 0.5),
+            (short)((sum.GetElement(3) * scale) + 0.5),
+            0,
+            0,
+            0,
+            0,
+            0);
+        Vector128<short> total = Vector128<short>.Zero, passed = Vector128<short>.Zero;
+        for (int pixel = 0; pixel < 1 << PixelBits; pixel++)
+        {
+            Vector128<short> wanted = Vector128.Min(Vector128.Max(own + passed, Vector128<short>.Zero), most);
+            int entry = EntryOf(work, CellOfLevels(wanted.AsUInt64().ToScalar()));
+            Vector128<short> given = Vector128.CreateScalar(work.PaletteLevels[entry]).AsInt16();
+            Vector128<short> missed = wanted - given;
+            total += given;
+            passed = ((missed << 3) - missed) >> 3;
+        }
+
+        Vector128<short> off = own - (total >> PixelBits);
+        Vector128<short> half = Vector128.Create((short)(1 << (LevelBits - 1)));
+        Vector128<ushort> other = ((Vector128.Min(Vector128.Max(own + off, Vector128<short>.Zero), most) + half) >> LevelBits).AsUInt16();
+        beyond = 0xFF000000u | other.GetElement(0) | ((uint)other.GetElement(1) << 8) | ((uint)other.GetElement(2) << 16);
+        int blue = off.GetElement(0), green = off.GetElement(1), red = off.GetElement(2);
+        int light = ((BlueShare * blue) + (GreenShare * green) + (RedShare * red)) / (BlueShare + GreenShare + RedShare);
+        return TintDistance(blue, green, red) + (light * light);
+    }
+
+    /// <summary>
+    /// What a difference in red and blue comes to beside the one in green, squared: nothing for a
+    /// grey that is too light.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int TintDistance(int blue, int green, int red) =>
+        ((red - green) * (red - green)) + ((blue - green) * (blue - green) / 2);
 
     /// <summary>
     /// Replaces a fitted colour by a flat colour it mostly stands for, so small panels, buttons
@@ -888,7 +1024,7 @@ internal static unsafe class GifScreenQuantizer
     [MethodImpl(PerPixel)]
     private static void SpreadErrors(Workspace work, in Source source, byte[] indices)
     {
-        int width = source.Width, stride = width + 2;
+        int width = source.Width, stride = width + 2, flats = work.FixedCount;
         work.ListExactColours();
         Vector128<short> near = Vector128.Create((short)(NearLevels << LevelBits));
         Vector128<short> most = Vector128.Create((short)(255 << LevelBits));
@@ -924,11 +1060,13 @@ internal static unsafe class GifScreenQuantizer
                         continue;
                     }
 
-                    // All ones unless the nearest colour is next to the pixel's own. Not a branch,
-                    // which nothing in a photo would let the processor foresee.
+                    // All ones unless the nearest colour is that of a flat area and next to the
+                    // pixel's own. Not a branch, which nothing in a photo would let the processor
+                    // foresee.
                     Vector128<short> own = Vector128.WidenLower(Vector128.CreateScalar(colour & 0xFFFFFF).AsByte()).AsInt16() << LevelBits;
-                    Vector128<short> off = own - Vector128.CreateScalar(levels[EntryOf(work, CellOf(colour))]).AsInt16();
-                    ulong over = Vector128.GreaterThan(Vector128.Abs(off), near).AsUInt64().ToScalar();
+                    int nearest = EntryOf(work, CellOf(colour));
+                    Vector128<short> off = own - Vector128.CreateScalar(levels[nearest]).AsInt16();
+                    ulong over = Vector128.GreaterThan(Vector128.Abs(off), near).AsUInt64().ToScalar() | (ulong)((long)(flats - 1 - nearest) >> 63);
                     Vector128<short> apart = Vector128.CreateScalar((ulong)((long)(over | (0 - over)) >> 63)).AsInt16();
 
                     // The next pixel gets 6/16 of the error, those below it 3/16, 4/16 and 1/16.
@@ -944,9 +1082,6 @@ internal static unsafe class GifScreenQuantizer
                 }
             }
         }
-
-        static int CellOfLevels(ulong channels) =>
-            (int)(((channels >> (LevelBits + 2)) & 0x3F) | ((channels >> (LevelBits + 12)) & 0xFC0) | ((channels >> (LevelBits + 22)) & 0x3F000));
     }
 
     /// <summary>The palette entry nearest to the middle of a 4x4x4 cell, found when it is first asked for.</summary>
@@ -1289,6 +1424,11 @@ internal static unsafe class GifScreenQuantizer
     private static int CellOf(uint colour) =>
         (int)(((colour >> 2) & 0x3F) | ((colour >> 4) & 0xFC0) | ((colour >> 6) & 0x3F000));
 
+    /// <summary>The same of a colour in eighths of a level, 16 bits per channel.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CellOfLevels(ulong channels) =>
+        (int)(((channels >> (LevelBits + 2)) & 0x3F) | ((channels >> (LevelBits + 12)) & 0xFC0) | ((channels >> (LevelBits + 22)) & 0x3F000));
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void Fill(byte* target, int start, int end, byte value)
     {
@@ -1393,6 +1533,10 @@ internal static unsafe class GifScreenQuantizer
         internal readonly double[] MissedErrors = new double[1 << (3 * MissedBlockBits)];
         internal readonly Vector256<double>[] MissedSums = new Vector256<double>[1 << (3 * MissedBlockBits)];
         internal readonly uint[] MissedColours = new uint[MaximumMissedColours];
+        internal readonly Vector256<double>[] UnreachedSums = new Vector256<double>[1 << (3 * UnreachedBlockBits)];
+        internal readonly int[] UnreachedBlocks = new int[1 << (3 * UnreachedBlockBits)];
+        internal readonly double[] UnreachedErrors = new double[1 << (3 * UnreachedBlockBits)];
+        internal readonly uint[] UnreachedColours = new uint[1 << (3 * UnreachedBlockBits)];
         internal readonly Vector256<double>[] ClusterSums = new Vector256<double>[MaximumPalette];
         internal readonly long[] ClusterPixels = new long[MaximumPalette];
         internal readonly int[] Flattest = new int[MaximumPalette];

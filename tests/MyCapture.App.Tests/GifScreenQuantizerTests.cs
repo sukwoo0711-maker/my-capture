@@ -186,8 +186,8 @@ public sealed class GifScreenQuantizerTests(ITestOutputHelper output)
         (double brightness, double channel) = LargestSpotErrors(pixels, painted, width, height, 8);
         (double platformBrightness, double platformChannel) = LargestSpotErrors(pixels, platform, width, height, 8);
         output.WriteLine($"5x5 {spots:0.0} dB, 8x8 mean off by at most {brightness:0.0} levels of brightness ({platformBrightness:0.0} platform) and {channel:0.0} of a channel ({platformChannel:0.0} platform)");
-        Assert.True(spots >= 36.9, $"Seen as spots the picture is off: {spots:0.0} dB.");
-        Assert.True(brightness <= 9, $"A spot is {brightness:0.0} levels too bright or dark: a patch.");
+        Assert.True(spots >= 38.5, $"Seen as spots the picture is off: {spots:0.0} dB.");
+        Assert.True(brightness <= 8, $"A spot is {brightness:0.0} levels too bright or dark: a patch.");
         Assert.True(channel <= 23, $"A spot is off by {channel:0.0} levels in one channel: a patch.");
     }
 
@@ -216,6 +216,76 @@ public sealed class GifScreenQuantizerTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// A sky above a photo. Most of its pixels are within a level or two of an entry. Written
+    /// as that entry without passing the rest on, they would form areas of one colour with
+    /// edges the sky does not have.
+    /// </summary>
+    [Theory]
+    [InlineData(0xFFB4C8D2, 0xFFE6D8D2, 1)]
+    [InlineData(0xFF1A2A44, 0xFF6E5A64, 0)]
+    [InlineData(0xFF5C5E5E, 0xFF947064, 0)]
+    public void SkyAboveAPhoto_HasNoSteps(uint from, uint to, int grain)
+    {
+        const int width = 640, height = 360, sky = 200;
+        byte[] pixels = Photo(width, height, seed: 43, tint: 0x606848);
+        var random = new Random(43);
+        ForEach(width, sky, (x, y) =>
+        {
+            uint colour = Mix(from, to, Math.Clamp((y / (double)sky) + (0.06 * Math.Sin((x * 0.013) + (y * 0.021))), 0, 1));
+            Put(pixels, width, x, y, (uint)(colour + (random.Next(-grain, grain + 1) * 0x010101L)));
+        });
+
+        GifIndexedImage image = Quantize(pixels, width, height);
+        Assert.True(image.ManyColours, "The photo has too few colours for this test.");
+        byte[] painted = Paint(image, width, height);
+        byte[] platform = Decode(WicGifFrameEncoder.Encode(pixels, width, height, width * 4));
+
+        double spots = Psnr(SpotSquaredError(pixels, painted, width, sky)), theirs = Psnr(SpotSquaredError(pixels, platform, width, sky));
+        output.WriteLine($"5x5 of the sky {spots:0.0} dB ({theirs:0.0} platform)");
+        Assert.True(spots >= 57, $"Seen as spots the sky is off: {spots:0.0} dB ({theirs:0.0} with the platform encoder).");
+    }
+
+    /// <summary>
+    /// Small areas of a photo in a muted shade that nothing else in it has, such as a lawn or a
+    /// brick wall in the evening. The entries near them are greys, and no mix of greys is green:
+    /// they keep their tint only while the palette also has a colour on the other side of it.
+    /// </summary>
+    [Theory]
+    [InlineData(31, 0x808080)]
+    [InlineData(33, 0x808080)]
+    [InlineData(34, 0x506078)]
+    public void SmallShadesOfAPhoto_KeepTheirTint(int seed, int tint)
+    {
+        const int width = 640, height = 360, across = 40, down = 24;
+        (int Left, int Top, uint Shade)[] areas = [(120, 90, 0xFF34482C), (440, 90, 0xFF564668), (120, 250, 0xFF2C4C58), (440, 250, 0xFF60402C)];
+        byte[] pixels = Photo(width, height, seed, tint);
+        var random = new Random(seed);
+        foreach ((int left, int top, uint shade) in areas)
+        {
+            ForEach(across, down, (x, y) => Put(pixels, width, left + x, top + y, (uint)(shade + (random.Next(-30, 31) * 0x010101L))));
+        }
+
+        GifIndexedImage image = Quantize(pixels, width, height);
+        Assert.True(image.ManyColours, "The photo has too few colours for this test.");
+        byte[] painted = Paint(image, width, height);
+
+        foreach ((int left, int top, uint shade) in areas)
+        {
+            double blue = 0, green = 0, red = 0;
+            ForEach(across, down, (x, y) =>
+            {
+                int offset = (((top + y) * width) + left + x) * 4;
+                blue += (painted[offset] - pixels[offset]) / (double)(across * down);
+                green += (painted[offset + 1] - pixels[offset + 1]) / (double)(across * down);
+                red += (painted[offset + 2] - pixels[offset + 2]) / (double)(across * down);
+            });
+            double off = Math.Max(Math.Abs(blue - green), Math.Abs(red - green));
+            output.WriteLine($"{shade & 0xFFFFFF:X6} on average off by {red:0.0} red, {green:0.0} green, {blue:0.0} blue");
+            Assert.True(off <= 3, $"The area of {shade & 0xFFFFFF:X6} has another tint: {off:0.0} levels.");
+        }
+    }
+
+    /// <summary>
     /// Against the platform encoder, whose colours 7.0.0 used, on pictures full of colours:
     /// pixels are closer on average, spots of 5x5 are close enough, and a colour that has an
     /// entry of its own is written exactly wherever it appears.
@@ -237,7 +307,7 @@ public sealed class GifScreenQuantizerTests(ITestOutputHelper output)
         double ourSpots = Psnr(SpotSquaredError(pixels, painted, width, height)), theirSpots = Psnr(SpotSquaredError(pixels, platform, width, height));
         output.WriteLine($"pixels {ours:0.0} dB ({theirs:0.0} platform), 5x5 {ourSpots:0.0} dB ({theirSpots:0.0} platform)");
         Assert.True(ours >= theirs + 2, $"{ours:0.0} dB against {theirs:0.0} dB with the platform encoder.");
-        Assert.True(ourSpots >= 42, $"Seen as spots the photo is off: {ourSpots:0.0} dB ({theirSpots:0.0} with the platform encoder).");
+        Assert.True(ourSpots >= 47, $"Seen as spots the photo is off: {ourSpots:0.0} dB ({theirSpots:0.0} with the platform encoder).");
         var own = image.Palette.ToHashSet();
         ForEach(width, height, (x, y) =>
         {
