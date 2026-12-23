@@ -145,6 +145,17 @@ internal sealed partial class AnnotationEditorControl
     {
         // Use the same formatter as preview and export, in image pixels independent of monitor DPI.
         var probe = (TextAnnotation)badge.Clone();
+        if (badge.HasCurrentLook)
+        {
+            // Every number of the same length has the same size, set by the disc. Only a family with
+            // very wide digits takes a smaller one, to keep their corners on the disc.
+            double disc = Math.Min(badge.Rect.Width, badge.Rect.Height), wanted = MarkInk.StepFontSize(disc, badge.Text.Length);
+            probe.FontSize = wanted;
+            Rect digits = TextAnnotationLayout.Format(probe, 1).BuildGeometry(default).Bounds;
+            double reach = digits.IsEmpty ? 0 : Math.Sqrt((digits.Width * digits.Width) + (digits.Height * digits.Height)) / 2;
+            return wanted * Math.Min(1, 0.9 * MarkInk.StepRadius(disc) / Math.Max(0.01, reach));
+        }
+
         double low = 10, high = Math.Max(low, Math.Min(badge.Rect.Width, badge.Rect.Height) / 2);
         for (int i = 0; i < 16; i++)
         {

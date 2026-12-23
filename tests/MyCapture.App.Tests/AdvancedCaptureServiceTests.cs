@@ -324,6 +324,7 @@ public sealed class AdvancedCaptureServiceTests
             .GetAwaiter().GetResult();
         Assert.True(result.IsCompleted);
         Assert.True(env.LastOpenedHeight > 20);
+        Assert.Equal(1.5, env.LastSelection!.Frame.DpiScale);
         Assert.False(env.LastSelection!.RecordForRepeat);
         Assert.Equal(0, store.Count);
     });
@@ -479,6 +480,7 @@ public sealed class AdvancedCaptureServiceTests
         }
         public int LastOpenedHeight { get; private set; }
         public AdvancedSelection? LastSelection { get; private set; }
+        public double? ScaleAt(RectD bounds) => bounds == new RectD(0, 0, _width, _regionHeight) ? 1.5 : null;
         public PointD CursorPosition => new(_width / 2d, _regionHeight / 2d);
         public FrozenFrame CaptureMonitorUnderCursor() =>
             new(CaptureRegion(new RectD(0, 0, _width, _regionHeight)), new RectD(0, 0, _width, _regionHeight), null, 0);

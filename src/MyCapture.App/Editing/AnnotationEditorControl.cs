@@ -99,6 +99,10 @@ internal sealed partial class AnnotationEditorControl : Grid
     private int _canvasHeight;
     private MonitorInfo? _frameMonitor;
     private double _frameElapsedMilliseconds;
+    // How many times their stored size new marks are on this picture (see AnnotationSizes), and each size as
+    // last remembered.
+    private readonly double _markScale;
+    private (double Pixels, double Stored) _strokeSize, _highlighterSize, _fontSize;
     private RectD _originalCropRegion;
     private int _rotationTurns;
 
@@ -250,18 +254,25 @@ internal sealed partial class AnnotationEditorControl : Grid
         _controller.BaseWidthAtZeroTurns = selectedBitmap.PixelWidth;
         _controller.BaseHeightAtZeroTurns = selectedBitmap.PixelHeight;
         AnnotationDefaults defaults = AnnotationEditorPreferences.Read?.Invoke() ?? new AnnotationDefaults();
+        _markScale = AnnotationSizes.ScaleOf(frame.DpiScale);
         _controller.StrokeColor = defaults.StrokeColor;
         // The settings contract is the editor's range: a width saved in settings is the width drawn.
         _controller.StrokeThickness = double.IsFinite(defaults.StrokeThickness)
-            ? Math.Clamp(defaults.StrokeThickness, SettingsRanges.StrokeThickness.Min, SettingsRanges.StrokeThickness.Max) : 3;
+            ? Math.Clamp(AnnotationSizes.OnCapture(defaults.StrokeThickness, _markScale), SettingsRanges.StrokeThickness.Min, SettingsRanges.StrokeThickness.Max) : 3;
+        // Before the line style, which may ask for a wider one that is then remembered.
+        _strokeSize = (_controller.StrokeThickness, defaults.StrokeThickness);
         // The controller keeps the highlighter's own width within 12 to 64 and reads anything else as 12.
-        _controller.HighlighterThickness = defaults.HighlighterThickness;
+        _controller.HighlighterThickness = AnnotationSizes.OnCapture(defaults.HighlighterThickness, _markScale);
+        _highlighterSize = (_controller.HighlighterThickness, defaults.HighlighterThickness);
+        _controller.HighlighterColor = defaults.HighlighterColor;
         _controller.HighlighterAlpha = defaults.HighlighterAlpha;
         _controller.ApplyStrokeStyle(Enum.IsDefined(defaults.StrokeStyle) ? defaults.StrokeStyle : AnnotationStrokeStyle.Solid);
         _controller.ApplyArrowHeads(defaults.ArrowHeads);
         _controller.ApplyFillTransparency(double.IsFinite(defaults.FillTransparency) ? Math.Clamp(defaults.FillTransparency, 0, 100) : 100);
         _controller.DefaultFontSize = double.IsFinite(defaults.FontSize)
-            ? Math.Clamp(defaults.FontSize, SettingsRanges.FontSize.Min, SettingsRanges.FontSize.Max) : new AnnotationDefaults().FontSize;
+            ? Math.Clamp(AnnotationSizes.OnCapture(defaults.FontSize, _markScale), SettingsRanges.FontSize.Min, SettingsRanges.FontSize.Max) : new AnnotationDefaults().FontSize;
+        _fontSize = (_controller.DefaultFontSize, defaults.FontSize);
+        _controller.StepSize = AnnotationSizes.OnCapture(AnnotationSizes.StepNumber, _markScale);
         _controller.DefaultFontFamily = string.IsNullOrWhiteSpace(defaults.FontFamily) ? AnnotationDefaults.DefaultFontFamily : defaults.FontFamily;
         _defaultTextBold = defaults.TextBold;
         _defaultTextBackground = defaults.TextBackground;
@@ -1376,7 +1387,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             kind,
             pixelSize,
             kind == EditorCursorKind.StepNumber ? _controller.NextStepNumber : 0,
-            _controller.StrokeColor,
+            _controller.ToolColor,
             SystemParameters.HighContrast || ThemeService.Current == MyCapture.Core.Themes.AppTheme.HighContrast,
             _cursorStyle,
             EditorCursors.IsBrush(kind) ? BrushCursorOffset(pixelSize, dpiScale) : 0,
@@ -1546,7 +1557,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         // Settle that layout before copying the image scale into the live font size.
         UpdateLayout();
         double dipPerPixel = Math.Max(double.Epsilon, _surface.DipPerPixel);
-        SolidColorBrush ink = annotation.Foreground.ToBrush();
+        SolidColorBrush ink = MarkInk.GlyphInk(annotation).ToBrush();
         var textBox = new TextBox
         {
             Text = annotation.Text,
@@ -1557,7 +1568,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             FontFamily = FontCatalog.Resolve(annotation.FontFamily),
             Language = System.Windows.Markup.XmlLanguage.GetLanguage(CultureInfo.CurrentUICulture.IetfLanguageTag),
             FontSize = Math.Max(1, annotation.FontSize * dipPerPixel),
-            FontWeight = annotation.Bold ? FontWeights.Bold : FontWeights.Normal,
+            FontWeight = TextAnnotationLayout.WeightOf(annotation),
             FontStyle = annotation.Italic ? FontStyles.Italic : FontStyles.Normal,
             Foreground = ink,
             // The box draws only the glyphs, caret, selection and IME composition. The surface
@@ -1573,7 +1584,7 @@ internal sealed partial class AnnotationEditorControl : Grid
             AcceptsReturn = true,
             TextWrapping = TextWrapping.NoWrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Padding = new Thickness(4, 2, 4, 2),
+            Padding = LiveTextPadding(annotation, annotation.FontSize * dipPerPixel),
         };
         // The committed caption is drawn with ideal glyph metrics (FormattedText). The editor
         // window's display-mode text would space and wrap the live copy differently.
@@ -1713,6 +1724,13 @@ internal sealed partial class AnnotationEditorControl : Grid
 
         double dipPerPixel = Math.Max(double.Epsilon, _surface.DipPerPixel);
         box.FontSize = Math.Max(1, editing.FontSize * dipPerPixel);
+        Thickness padding = LiveTextPadding(editing, box.FontSize);
+        if (padding != box.Padding)
+        {
+            _liveTextInset.Offset(padding.Left - box.Padding.Left, padding.Top - box.Padding.Top);
+            box.Padding = padding;
+        }
+
         // New text, a new font size or a new width can move the caret without moving its index.
         _caretOutlineStale = true;
         string content = box.Text ?? string.Empty;
@@ -1754,6 +1772,17 @@ internal sealed partial class AnnotationEditorControl : Grid
     }
 
     /// <summary>
+    /// The room between the live box's frame and the text: a little air, and around a plate that
+    /// reaches past the text as much as the plate takes.
+    /// </summary>
+    private static Thickness LiveTextPadding(TextAnnotation caption, double em)
+    {
+        if (!caption.HasCurrentLook || caption.Background.A == 0) return new Thickness(4, 2, 4, 2);
+        double beside = TextAnnotation.PlateMarginX * em, above = (TextAnnotation.PlateMarginY * em) + 2;
+        return new Thickness(beside, above, beside, above);
+    }
+
+    /// <summary>
     /// Keeps the live box's glyphs in the caption's colour, and its caret in the colours that go
     /// with it, when the caption changes while the box stays open; the surface takes the outline
     /// and plate from the caption on its next paint.
@@ -1762,9 +1791,9 @@ internal sealed partial class AnnotationEditorControl : Grid
     {
         if (_activeTextBox is not { } box || _editingText is not { } editing) return;
         SyncCaretInk();
-        Color ink = editing.Foreground.ToColor();
-        if (box.Foreground is SolidColorBrush { Color: var current } && current == ink) return;
-        box.Foreground = editing.Foreground.ToBrush();
+        ColorRgba ink = MarkInk.GlyphInk(editing);
+        if (box.Foreground is SolidColorBrush { Color: var current } && current == ink.ToColor()) return;
+        box.Foreground = ink.ToBrush();
     }
 
     private TextLayout LiveTextLayout(TextAnnotation text, string content) =>
@@ -2682,7 +2711,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         AutomationProperties.SetHelpText(_toolButtons[EditorTool.Eraser], UiText.Get("Tools.EraserHelp"));
         ToolGroup(groups,
             (EditorTool.Text, UiText.Get("Text_258AD4B095A1"), UiText.Get("Text_B3711BAFCD9C"), "Icon.Text", FallbackText),
-            (EditorTool.StepNumber, UiText.Get("Tools.StepNumber"), UiText.Get("EditorUx_StepNumberToolTip"), "Icon.StepNumber", () => Geometry.Parse("M3,3 H17 V17 H3 Z M8,7 L10,5 V15 M7,15 H13")));
+            (EditorTool.StepNumber, UiText.Get("Tools.StepNumber"), UiText.Get("EditorUx_StepNumberToolTip"), "Icon.StepNumber", () => Geometry.Parse("M10,2.75 A7.25,7.25 0 1 1 10,17.25 A7.25,7.25 0 1 1 10,2.75 Z M8.25,7.75 L10.5,6.25 V13.75")));
         // Keep the purpose sentence in accessibility help; tooltips use the shared name/key form.
         AutomationProperties.SetHelpText(_toolButtons[EditorTool.StepNumber], UiText.Get("EditorUx_StepNumberInstruction"));
         ToolGroup(groups,
@@ -2847,9 +2876,9 @@ internal sealed partial class AnnotationEditorControl : Grid
     {
         var panel = PropertyGroup("AnnotationStepProperties");
         panel.Children.Add(PropertyLabel(UiText.Get("EditorUx_StepNumberNext")));
-        // The canvas strokes a badge's outline and fills the number over it, so only the outer
-        // half of the outline shows; the preview layers two paths the same way. The number's
-        // clear stroke gives both paths the same measured size, so centring keeps them aligned.
+        // A badge of an earlier version has an outline under its number, of which only the outer
+        // half shows; the preview layers two paths the same way. The number's clear stroke gives
+        // both paths the same measured size, so centring keeps them aligned.
         _stepPreviewOutline = new Path
         {
             Stroke = StepPreviewOutlineBrush,
@@ -2868,7 +2897,6 @@ internal sealed partial class AnnotationEditorControl : Grid
         {
             Width = 32,
             Height = 32,
-            // Square, as the canvas paints a step badge's plate.
             BorderThickness = new Thickness(1),
             Child = new Grid { Children = { _stepPreviewOutline, _stepPreviewNumber } },
             SnapsToDevicePixels = true,
@@ -2891,17 +2919,18 @@ internal sealed partial class AnnotationEditorControl : Grid
         double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         string name = UiText.Format("EditorUx_StepNumberNextName", number);
         string family = _controller.DefaultFontFamily;
+        int look = _controller.NextStepLook;
         // The inspector refreshes on every selection and history event while the step tool is
         // active; the badge is rebuilt only when something it draws or announces changes.
-        var shown = (text, CultureInfo.CurrentCulture.Name, color, pixelsPerDip, name, family);
+        var shown = (text, CultureInfo.CurrentCulture.Name, color, pixelsPerDip, name, family, look);
         if (_stepPreviewShown == shown) return;
         _stepPreviewShown = shown;
         _stepPreview.Background = new SolidColorBrush(Color.FromRgb(color.R, color.G, color.B));
-        // The badge the next click adds, laid out as the canvas lays it out: its font, weight
+        // The badge the next click adds, laid out as the canvas lays it out: its shape, font, weight
         // and outline, fitted to the preview's size by the measure the step tool uses.
         var badge = new TextAnnotation
         {
-            IsStepNumber = true, Text = text, Rect = new RectD(0, 0, _stepPreview.Width, _stepPreview.Height),
+            Look = look, IsStepNumber = true, Text = text, Rect = new RectD(0, 0, _stepPreview.Width, _stepPreview.Height),
             FontFamily = family, Background = color, Foreground = ColorRgba.White, Bold = true, HasOutline = true,
         };
         badge.FontSize = MeasureStepNumberFont(badge);
@@ -2911,16 +2940,18 @@ internal sealed partial class AnnotationEditorControl : Grid
         if (!ink.IsEmpty) digits.Transform = new TranslateTransform(-ink.X, -ink.Y);
         _stepPreviewNumber.Data = digits;
         _stepPreviewOutline.Data = digits;
+        _stepPreviewNumber.Fill = MarkInk.GlyphInk(badge).ToBrush();
+        _stepPreview.CornerRadius = new CornerRadius(badge.HasCurrentLook ? _stepPreview.Width / 2 : 0);
         // The canvas's outline width for this badge (AnnotationRenderer.DrawText).
-        double outline = badge.OutlineStyle == TextOutlineStyle.Consistent
-            ? badge.FontSize / 18 : Math.Max(1, badge.FontSize / 12);
+        double outline = badge.HasCurrentLook ? 0
+            : badge.OutlineStyle == TextOutlineStyle.Consistent ? badge.FontSize / 18 : Math.Max(1, badge.FontSize / 12);
         _stepPreviewOutline.StrokeThickness = outline;
         _stepPreviewNumber.StrokeThickness = outline;
         AutomationName(_stepPreview, name);
     }
 
     /// <summary>What the step preview last drew and announced.</summary>
-    private (string Text, string Culture, ColorRgba Color, double PixelsPerDip, string Name, string Family)? _stepPreviewShown;
+    private (string Text, string Culture, ColorRgba Color, double PixelsPerDip, string Name, string Family, int Look)? _stepPreviewShown;
 
     /// <summary>The number the step preview shows, for tests.</summary>
     internal string StepPreviewName => AutomationProperties.GetName(_stepPreview);
@@ -3665,9 +3696,12 @@ internal sealed partial class AnnotationEditorControl : Grid
         AnnotationEditorPreferences.Write(new AnnotationDefaults
         {
             LastTool = _preferredTool.ToString(), StrokeColor = _controller.StrokeColor,
-            StrokeThickness = _controller.StrokeThickness, HighlighterThickness = _controller.HighlighterThickness,
+            SizesRevision = previous.SizesRevision,
+            StrokeThickness = ToStore(ref _strokeSize, _controller.StrokeThickness),
+            HighlighterThickness = ToStore(ref _highlighterSize, _controller.HighlighterThickness),
+            HighlighterColor = _controller.HighlighterColor,
             StrokeStyle = _controller.StrokeStyle, ArrowHeads = _controller.ArrowHeads,
-            FillTransparency = _controller.FillTransparency, FontSize = _controller.DefaultFontSize,
+            FillTransparency = _controller.FillTransparency, FontSize = ToStore(ref _fontSize, _controller.DefaultFontSize),
             FontFamily = _controller.DefaultFontFamily, TextColor = previous.TextColor,
             TextBold = _defaultTextBold, TextBackground = _defaultTextBackground, TextOutline = _defaultTextOutline,
             RecentFontFamilies = [.. _recentFontFamilies],
@@ -3675,6 +3709,16 @@ internal sealed partial class AnnotationEditorControl : Grid
             RecentColors = [.. previous.RecentColors], BlurRadius = _controller.BlurRadius,
             Stamp = stamp ?? previous.Stamp.Clone(),
         });
+    }
+
+    /// <summary>
+    /// The size to remember for one that is <paramref name="pixels"/> on this picture. An unchanged one
+    /// keeps the size it was read from: a limit of the editor may have held it back here.
+    /// </summary>
+    private double ToStore(ref (double Pixels, double Stored) size, double pixels)
+    {
+        if (pixels != size.Pixels || !double.IsFinite(size.Stored)) size = (pixels, AnnotationSizes.ToStore(pixels, _markScale));
+        return size.Stored;
     }
 
     private void SyncToolButtons()

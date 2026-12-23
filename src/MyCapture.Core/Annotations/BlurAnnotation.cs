@@ -56,6 +56,9 @@ public sealed class BlurAnnotation : AnnotationItem
     public override string DisplayName => UiText.Get("EditorBlur_Name");
 
     [JsonIgnore]
+    public override bool TakesHighlighter => true;
+
+    [JsonIgnore]
     public override RectD Bounds => _rect;
 
     /// <summary>Clamps a requested strength to the supported range.</summary>

@@ -104,7 +104,9 @@ public partial class App
         var selection = new BatchSelectionWindow(frame, series, _settings.Capture.AbortOnFocusLoss);
         if (selection.ShowDialog() != true || _preparingExit) return null;
         var areas = selection.Areas.ToArray();
-        var sources = areas.Select(area => CaptureRegionSource.Resolve(windows, confirmed, area)).ToArray();
+        CaptureRegionSource Source(IReadOnlyList<WindowCandidate> shown, Task<IReadOnlyList<WindowCandidate>>? details, RectD area) =>
+            CaptureRegionSource.Resolve(shown, details, area) with { DpiScale = overlay.MonitorShowing(area)?.ScaleFactor ?? 1 };
+        var sources = areas.Select(area => Source(windows, confirmed, area)).ToArray();
         if (selection.Combine)
         {
             if (!ImageCombineLayout.CanRead(areas.Length, selection.Regions.Pixels))
@@ -147,7 +149,7 @@ public partial class App
             if (area.ClampTo(overlay.DesktopBounds) != area)
                 throw UserFacingError.Mark(new InvalidOperationException(UiText.Get("Capture.DisplayChanged")));
             var (grabbed, shown, details) = await overlay.CaptureRegionAsync(area, cursor);
-            waiting[grabbed.Bitmap] = CaptureRegionSource.Resolve(shown, details, area);
+            waiting[grabbed.Bitmap] = Source(shown, details, area);
             return grabbed.Bitmap;
         }
 
@@ -175,7 +177,7 @@ public partial class App
     {
         // Read before the current source: details that arrive from here on are added to the saved capture.
         var late = region.Pending;
-        var record = CreateBatchRecord(image, region.Current, _settings!.Export.ShowSourceWindowTitle);
+        var record = CreateBatchRecord(image, region.DpiScale, region.Current, _settings!.Export.ShowSourceWindowTitle);
         var png = new CapturePng(image, record.SourcePageUrl,
             record.InitialRenderShowsSourceWindowTitle == true ? record.SourceWindowTitle : null);
         batch.Leases.Add(_queue!.AcquireEvictionLease(record.Id));
@@ -210,9 +212,9 @@ public partial class App
         }
     }
 
-    private static CaptureRecord CreateBatchRecord(BitmapSource image, CaptureSelectionSource source, bool showTitle)
+    private static CaptureRecord CreateBatchRecord(BitmapSource image, double scale, CaptureSelectionSource source, bool showTitle)
     {
-        var record = CapturePersistenceService.CreatePendingRecord(image, 1, source.Title, string.Empty,
+        var record = CapturePersistenceService.CreatePendingRecord(image, scale, source.Title, string.Empty,
             initialRenderShowsSourceWindowTitle: showTitle, sourcePageUrl: source.PageUrl, sourceDetails: source.Details);
         if (record.SourcePageUrl.Length > 0) record.Tags = UiText.Get("Capture.WebpageTag");
         return record;
@@ -318,7 +320,7 @@ public partial class App
     {
         // Commit the usable flattened capture first. A failed layer transaction
         // rolls back to the complete picture instead of an empty background.
-        var record = CreateBatchRecord(result.Image, await result.Source, showTitle: false);
+        var record = CreateBatchRecord(result.Image, 1, await result.Source, showTitle: false);
         using var lease = queue.AcquireEvictionLease(record.Id);
         var png = sharedPng ?? new CapturePng(result.Image, record.SourcePageUrl);
         await persistence.PersistPendingOriginalAsync(record, result.Image, png: png);

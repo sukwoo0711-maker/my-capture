@@ -152,15 +152,19 @@ public sealed class EditorTextFitRenderingTests
 
         Assert.True(enlarged.AutoSize);
         Assert.False(edge.AutoSize);
-        Assert.Equal(640, edge.Rect.Right, 6);
+        // The ring reaches a ninth of the font size past the box, up to the image's edge.
+        Assert.Equal(640 - (edge.FontSize / 9), edge.Rect.Right, 6);
         Assert.True(lines.AutoSize);
 
         foreach (TextAnnotation caption in new[] { enlarged, edge, lines })
         {
-            AnnotationDocument document = Single((TextAnnotation)caption.Clone(), 640, 360);
+            // The glyphs alone: the ring and its shadow are drawn from the same layout.
+            var glyphs = (TextAnnotation)caption.Clone();
+            glyphs.HasOutline = false;
+            AnnotationDocument document = Single(glyphs, 640, 360);
             BitmapSource flattened = AnnotationFlattener.Flatten(background, document, new AnnotationRenderer(new AnnotationImageStore()));
             double? wrap = caption.AutoSize ? null : caption.Rect.Width;
-            Assert.Equal(Pixels(ReferenceFlatten(background, caption, wrap)), Pixels(flattened));
+            Assert.Equal(Pixels(ReferenceFlatten(background, glyphs, wrap)), Pixels(flattened));
 
             Int32Rect ink = InkBounds(background, flattened);
             RectD box = caption.Rect;
@@ -336,7 +340,7 @@ public sealed class EditorTextFitRenderingTests
         new Typeface(text.FontFamily == "Pretendard"
                 ? new FontFamily(new Uri(FontCatalog.BundledFontRoot, UriKind.Absolute), "./Pretendard/#Pretendard")
                 : new FontFamily(text.FontFamily), text.Italic ? FontStyles.Italic : FontStyles.Normal,
-            text.Bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal),
+            text.Bold ? FontWeights.Bold : text.HasCurrentLook ? FontWeights.Medium : FontWeights.Normal, FontStretches.Normal),
         Math.Max(1, text.FontSize),
         text.Foreground.ToBrush(),
         pixelsPerDip);

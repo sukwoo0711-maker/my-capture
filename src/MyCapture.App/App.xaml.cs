@@ -289,7 +289,9 @@ public partial class App : Application
             throw new InvalidOperationException("Application services are unavailable.");
         }
 
-        _settings = _services.GetRequiredService<SettingsStore>().Load();
+        var settingsStore = _services.GetRequiredService<SettingsStore>();
+        settingsStore.MainDisplayScale = () => MonitorEnumerator.GetPrimary().ScaleFactor;
+        _settings = settingsStore.Load();
         if (s_residentProbe is not null) ApplyResidentProbeSettings(_settings);
         UiText.Configure(_settings.General.Language);
         ThemeService.ApplyFromSettings(_settings.General);

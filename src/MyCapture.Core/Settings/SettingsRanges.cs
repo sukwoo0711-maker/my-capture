@@ -54,13 +54,19 @@ public static class SettingsRanges
     public static readonly Range<double> ZoomStep = new(0.02, 0.5);
 
     /// <summary>
-    /// Stroke width in image pixels. The image editor's slider, number box and stored widths
-    /// use this same range, so a default saved here is drawn as saved.
+    /// Stroke width: in the image editor pixels of the image, and here at a display scale of 100%. The
+    /// editor's slider and number box use this same range, so a default saved here is drawn as saved.
     /// </summary>
     public static readonly Range<double> StrokeThickness = new(1, 64);
 
     /// <summary>Text size in pixels; the image editor applies the same range.</summary>
     public static readonly Range<double> FontSize = new(6, 400);
+
+    /// <summary>
+    /// What the file may hold for the two sizes above. The smallest ones the editor offers are stored
+    /// divided by the scale of the display they were chosen for, up to 300% (see <see cref="AnnotationSizes"/>).
+    /// </summary>
+    public static readonly Range<double> StoredStrokeThickness = new(0.3, 64), StoredFontSize = new(2, 400);
     public static readonly Range<int> MosaicBlockSize = new(2, 128);
     public static readonly Range<int> HighlighterAlpha = new(0, 255);
 

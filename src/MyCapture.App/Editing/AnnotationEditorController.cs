@@ -128,8 +128,14 @@ internal sealed class AnnotationEditorController
         }
     }
 
-    /// <summary>Current stroke/foreground colour applied to new items.</summary>
+    /// <summary>Current stroke/foreground colour applied to new items, except highlighter strokes.</summary>
     internal ColorRgba StrokeColor { get; set; } = ColorRgba.FromRgb(0xEF, 0x44, 0x44);
+
+    /// <summary>Colour of new highlighter strokes, kept apart from <see cref="StrokeColor"/> as their width is.</summary>
+    internal ColorRgba HighlighterColor { get; set; } = AnnotationDefaults.DefaultHighlighterColor;
+
+    /// <summary>The colour the active tool draws in.</summary>
+    internal ColorRgba ToolColor => _tool == EditorTool.Highlighter ? HighlighterColor : StrokeColor;
 
     /// <summary>Current stroke thickness applied to new shape/line/pen items.</summary>
     internal double StrokeThickness { get; set; } = 3;
@@ -150,14 +156,25 @@ internal sealed class AnnotationEditorController
     } = MinimumHighlighterThickness;
 
     internal byte HighlighterAlpha { get; set; } = AnnotationRenderer.HighlighterMaxAlpha;
-    internal ColorRgba BrushInk => _tool == EditorTool.Highlighter ? StrokeColor.WithAlpha(HighlighterAlpha) : StrokeColor;
+    internal ColorRgba BrushInk => _tool == EditorTool.Highlighter ? HighlighterColor.WithAlpha(HighlighterAlpha) : StrokeColor;
     internal double BrushThickness => _tool == EditorTool.Highlighter ? HighlighterThickness : StrokeThickness;
 
     internal bool HasPointerGesture => _gesture != Gesture.None;
     internal AnnotationItem? ActiveDraft => _gesture is Gesture.Create or Gesture.PenDraw ? _draftItem : null;
     internal bool IsDrawingStroke => _gesture == Gesture.PenDraw;
     internal bool IsResizingShape => _gesture == Gesture.Resize && _selected is ShapeAnnotation or PolylineAnnotation;
-    internal bool IsMovingSelection => _gesture == Gesture.Move;
+
+    /// <summary>Whether the selection follows the pointer, as it is or changing size.</summary>
+    internal bool IsMovingSelection => _gesture is Gesture.Move or Gesture.Resize;
+
+    /// <summary>The annotations the gesture under way changes as the pointer moves. An eraser changes the document instead.</summary>
+    internal ReadOnlySpan<AnnotationItem> GestureItems => _gesture switch
+    {
+        Gesture.Create or Gesture.PenDraw when _draftItem is not null => new ReadOnlySpan<AnnotationItem>(ref _draftItem!),
+        Gesture.Move => _gestureSelection,
+        Gesture.Resize when _selected is not null => new ReadOnlySpan<AnnotationItem>(ref _selected!),
+        _ => default,
+    };
 
     // ---- Eraser ----------------------------------------------------------------------
 
@@ -331,11 +348,13 @@ internal sealed class AnnotationEditorController
         bool changed = !_liveTextShown
             || !string.Equals(_liveText.Text, content, StringComparison.Ordinal)
             || TextLayout.Of(_liveText) != layout
+            || _liveText.Look != editing.Look
             || !string.Equals(_liveText.FontFamily, editing.FontFamily, StringComparison.Ordinal)
             || _liveText.Bold != editing.Bold
             || _liveText.Italic != editing.Italic
             || !_liveText.RotationDegrees.Equals(editing.RotationDegrees);
         _liveText.Text = content;
+        _liveText.Look = editing.Look;
         _liveText.FontFamily = editing.FontFamily;
         _liveText.Bold = editing.Bold;
         _liveText.Italic = editing.Italic;
@@ -1083,6 +1102,7 @@ internal sealed class AnnotationEditorController
     {
         var text = new TextAnnotation
         {
+            Look = AnnotationLook.Current,
             Rect = new RectD(topLeft.X, topLeft.Y, defaultBoxWidth, defaultBoxHeight),
             Foreground = StrokeColor,
             FontSize = DefaultFontSize,
@@ -1159,10 +1179,11 @@ internal sealed class AnnotationEditorController
     /// <para>
     /// The caption stays inside the image, which clips what it draws. An auto-size box that would
     /// run past the image's right edge becomes a fixed-width box at least ten em wide, capped to
-    /// the image width minus the outline margin, so the caption stays readable as it wraps. A box
+    /// what the image holds beside the outline, so the caption stays readable as it wraps. A box
     /// that still reaches past the right or bottom edge or starts before the left or top
     /// edge moves just enough to lie inside it. The live editing box takes this same box, so what
-    /// is typed near an edge or a corner is exactly what the committed caption shows.
+    /// is typed near an edge or a corner is exactly what the committed caption shows. In the current
+    /// look the plate and the ring reach past the box, and the image holds them too.
     /// </para>
     /// <para>
     /// Typing, committing and changing the size all follow this rule; moving does not refit, so a
@@ -1186,19 +1207,33 @@ internal sealed class AnnotationEditorController
         }
 
         // A box that starts outside the image wraps from the edge it moves to.
-        double anchor = Math.Clamp(rect.X, 0, canvasWidth);
-        if (probe.AutoSize && anchor + measured.Width > canvasWidth + 0.01)
+        RectD room = Room(measured);
+        double anchor = Math.Clamp(rect.X, room.Left, Math.Max(room.Left, room.Right));
+        if (probe.AutoSize && anchor + measured.Width > room.Right + 0.01)
         {
-            double minimumWidth = Math.Min(10 * probe.FontSize,
-                Math.Max(1, canvasWidth - TextAnnotationLayout.OutlineMargin(probe)));
             probe.AutoSize = false;
-            probe.Rect = new RectD(rect.X, rect.Y, Math.Max(canvasWidth - anchor, minimumWidth), rect.Height);
+            room = Room(measured);
+            double margin = probe.HasCurrentLook ? 0 : TextAnnotationLayout.OutlineMargin(probe);
+            double minimumWidth = Math.Min(10 * probe.FontSize, Math.Max(1, room.Width - margin));
+            probe.Rect = new RectD(rect.X, rect.Y, Math.Max(room.Right - anchor, minimumWidth), rect.Height);
             measured = TextFitter?.Invoke(probe) ?? probe.Rect;
         }
 
-        double left = Math.Max(0, Math.Min(measured.X, canvasWidth - measured.Width));
-        double top = Math.Max(0, Math.Min(measured.Y, canvasHeight - measured.Height));
+        double left = Math.Max(room.Left, Math.Min(measured.X, room.Right - measured.Width));
+        double top = Math.Max(room.Top, Math.Min(measured.Y, room.Bottom - measured.Height));
         return new TextLayout(measured with { X = left, Y = top }, probe.FontSize, probe.AutoSize);
+
+        // Where the box may lie: the image, less what the caption's plate or ring reaches past the box.
+        RectD Room(RectD box)
+        {
+            probe.Rect = box;
+            RectD plate = probe.PlateBox;
+            double ring = MarkInk.HasRing(probe) ? probe.FontSize * MarkInk.TextRing / 2 : 0;
+            double left = box.Left - plate.Left + ring, top = box.Top - plate.Top + ring;
+            double right = plate.Right - box.Right + Math.Max(0, ring - (probe.AutoSize ? probe.OutlineRoom : 0));
+            double bottom = plate.Bottom - box.Bottom + Math.Max(0, ring - probe.OutlineRoom);
+            return new RectD(left, top, canvasWidth - left - right, canvasHeight - top - bottom);
+        }
     }
 
     /// <param name="opacity">
@@ -1271,7 +1306,8 @@ internal sealed class AnnotationEditorController
 
     internal void ApplyStrokeColor(ColorRgba color)
     {
-        StrokeColor = color;
+        if (EditsHighlighter) HighlighterColor = color;
+        else StrokeColor = color;
         ApplySelectionStyle(UiText.Get("Text_D1B87ACB2D22"), item => ApplyStrokeColor(item, color));
     }
 
@@ -1305,17 +1341,17 @@ internal sealed class AnnotationEditorController
     }
 
     /// <summary>
-    /// True when a width edit belongs to the highlighter's own width: the highlighter tool with
-    /// nothing selected, or a selection of only highlighter strokes. Anything else edits the
-    /// width the pen and shapes share.
+    /// True when a colour or width edit belongs to the highlighter's own: the highlighter tool with
+    /// nothing selected, or a selection of only highlighter strokes. Anything else edits what the
+    /// other tools share.
     /// </summary>
-    private bool ThicknessEditsHighlighter => _selection.Count == 0
+    internal bool EditsHighlighter => _selection.Count == 0
         ? _tool == EditorTool.Highlighter
         : _selection.All(item => item is PenAnnotation { IsHighlighter: true });
 
     internal void ApplyStrokeThickness(double thickness)
     {
-        bool highlighter = ThicknessEditsHighlighter;
+        bool highlighter = EditsHighlighter;
         // The settings range is the one contract for a stroke width, wherever it is typed.
         thickness = double.IsFinite(thickness)
             ? Math.Clamp(thickness, SettingsRanges.StrokeThickness.Min, SettingsRanges.StrokeThickness.Max)
@@ -1570,7 +1606,7 @@ internal sealed class AnnotationEditorController
             AnnotationItem item = _document.Items[i];
             if (item.Opacity <= 0) continue;
             double distance = item.PaintedDistanceTo(point);
-            if (distance <= 1e-9) return item;
+            if (distance <= 1e-9) return _document.SeenAt(i, point);
             if (item is ShapeAnnotation shape && IsSmallBody(shape, point))
                 distance = Math.Min(distance, HitTolerance);
             if (distance <= HitTolerance && distance < best)
@@ -1677,6 +1713,7 @@ internal sealed class AnnotationEditorController
             _draftPenPoints = [point];
             var pen = new PenAnnotation
             {
+                Look = _tool == EditorTool.Highlighter ? AnnotationLook.Current : AnnotationLook.Classic,
                 IsHighlighter = _tool == EditorTool.Highlighter,
                 Points = _draftPenPoints,
                 Stroke = BrushInk,
@@ -1696,12 +1733,14 @@ internal sealed class AnnotationEditorController
         {
             EditorTool.Ellipse => new EllipseAnnotation
             {
+                Look = AnnotationLook.Current,
                 Rect = new RectD(point.X, point.Y, 0, 0), Stroke = StrokeColor,
                 StrokeThickness = StrokeThickness, StrokeStyle = StrokeStyle,
                 Fill = ShapeAnnotation.FillForTransparency(StrokeColor, FillTransparency), FillMatchesStroke = true,
             },
             EditorTool.Rectangle => new RectangleAnnotation
             {
+                Look = AnnotationLook.Current,
                 Rect = new RectD(point.X, point.Y, 0, 0),
                 Stroke = StrokeColor,
                 StrokeThickness = StrokeThickness,
@@ -1711,6 +1750,7 @@ internal sealed class AnnotationEditorController
             },
             EditorTool.Arrow => new PolylineAnnotation
             {
+                Look = AnnotationLook.Current,
                 Points = [point, point], Stroke = StrokeColor, StrokeThickness = StrokeThickness,
                 HeadAtStart = ArrowHeads == ArrowHeadStyle.Both, HeadAtEnd = ArrowHeads != ArrowHeadStyle.None,
             },
@@ -1847,7 +1887,7 @@ internal sealed class AnnotationEditorController
     private string? _nextStepPositiveSign;
     private string? _nextStepNegativeSign;
     private int? _manualNextStep;
-    internal double StepSize { get; private set; } = 36;
+    internal double StepSize { get; set; } = AnnotationSizes.StepNumber;
     internal double MaximumStepSize => Math.Min(256, Math.Min(_document.CanvasWidth, _document.CanvasHeight));
     internal bool CanFitStepNumber => MaximumStepSize >= 24;
     internal bool CanAddStepNumber => CanFitStepNumber && NextStepNumber is >= 1 and <= 999;
@@ -1878,6 +1918,23 @@ internal sealed class AnnotationEditorController
         }
     }
 
+    /// <summary>
+    /// The look the next badge takes: that of the badges already on the image, so one sequence never
+    /// mixes two.
+    /// </summary>
+    internal int NextStepLook
+    {
+        get
+        {
+            for (int i = _document.Items.Count - 1; i >= 0; i--)
+            {
+                if (_document.Items[i] is TextAnnotation { IsStepNumber: true } badge) return badge.Look;
+            }
+
+            return AnnotationLook.Current;
+        }
+    }
+
     internal bool TrySetNextStepNumber(int number)
     {
         if (number is < 1 or > 999) return false;
@@ -1902,7 +1959,7 @@ internal sealed class AnnotationEditorController
         if (StepNumberPreviewBounds(point) is not { } bounds) return null;
         int number = NextStepNumber;
         var badge = new TextAnnotation { IsStepNumber = true, Text = number.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            Rect = bounds, FontFamily = DefaultFontFamily,
+            Look = NextStepLook, Rect = bounds, FontFamily = DefaultFontFamily,
             Background = StrokeColor, Foreground = ColorRgba.White, Bold = true, HasOutline = true };
         FitStepFont(badge);
         _undo.Execute(new StepSequenceCommand(this, new AddAnnotationCommand(_document, badge), _manualNextStep,
@@ -1981,7 +2038,8 @@ internal sealed class AnnotationEditorController
     private void FitStepFont(TextAnnotation badge)
     {
         double size = Math.Min(badge.Rect.Width, badge.Rect.Height);
-        badge.FontSize = Math.Max(10, Math.Min(size / 2, (size - 4) / Math.Max(0.65, badge.Text.Length * 0.65)));
+        badge.FontSize = Math.Max(10, badge.HasCurrentLook ? MarkInk.StepFontSize(size, badge.Text.Length)
+            : Math.Min(size / 2, (size - 4) / Math.Max(0.65, badge.Text.Length * 0.65)));
         if (StepFontFitter is not null) badge.FontSize = Math.Max(10, StepFontFitter(badge));
     }
 
@@ -2034,7 +2092,20 @@ internal sealed class AnnotationEditorController
             ColorRgba background = enabled
                 ? (text.Background == ColorRgba.Transparent ? ColorRgba.Black : text.Background.WithAlpha(255))
                 : text.Background.WithAlpha(0);
-            PushProperty(text, label, static (t, v) => t.Background = v, text.Background, background);
+            TextLayout layout = TextLayout.Of(text), fitted = layout;
+            if (enabled && text.HasCurrentLook)
+            {
+                // This plate reaches past the box: a caption at the image's edge moves in to show all of it.
+                var probe = (TextAnnotation)text.Clone();
+                probe.Background = background;
+                fitted = FitText(probe, text.Text, text.FontSize, text.AutoSize, text.Rect);
+            }
+
+            PushProperty(text, label, static (t, v) =>
+            {
+                t.Background = v.Background;
+                TextLayout.Apply(t, v.Layout);
+            }, (Background: text.Background, Layout: layout), (Background: background, Layout: fitted));
         });
     }
 

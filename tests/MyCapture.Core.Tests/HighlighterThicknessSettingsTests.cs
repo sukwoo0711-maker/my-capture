@@ -55,7 +55,8 @@ public sealed class HighlighterThicknessSettingsTests
 
         draft.ResetToDefaults();
 
-        Assert.Equal(12, draft.ToAppSettings().Annotation.HighlighterThickness);
+        // A new installation starts wide enough for a line of text; saved settings without the field keep twelve.
+        Assert.Equal(20, draft.ToAppSettings().Annotation.HighlighterThickness);
         Assert.Equal(28, source.Annotation.HighlighterThickness);
     }
 }

@@ -22,13 +22,19 @@ namespace MyCapture.Core.Settings;
 /// Ctrl+Shift+Z opens the library, F3 pins content, Shift+F3 hides or
 /// shows the pins, Ctrl+Shift+F3 reopens a closed pin, and the upload shortcut stays unassigned.
 /// Shortcut keys stay visible in every button tooltip, a double-click closes a pin,
-/// and pins left open at exit reopen at the next launch.
+/// pins left open at exit reopen at the next launch, and the highlighter covers a line of text.
 /// </para>
 /// </remarks>
 public static class NewInstallDefaults
 {
     /// <summary>The chord that reopens a closed pin; the settings store also gives it to existing users once.</summary>
     internal static Hotkey RestoreClosedPin { get; } = new(HotkeyModifiers.Control | HotkeyModifiers.Shift, Hotkey.VkF3);
+
+    /// <summary>
+    /// A line of text at its usual size fits under it. Existing users keep the former 12, which is only
+    /// just as high as the letters.
+    /// </summary>
+    internal const double HighlighterThickness = 20;
 
     /// <summary>Creates the settings a launch without a settings file starts from.</summary>
     public static AppSettings Create()
@@ -55,6 +61,8 @@ public static class NewInstallDefaults
         settings.General.ShowShortcutHints = false;
         settings.General.AlwaysShowShortcutHints = false;
         settings.General.ShortcutHintsRevision = 1;
+        settings.Annotation.HighlighterThickness = HighlighterThickness;
+        settings.Annotation.SizesRevision = AnnotationSizes.Revision;
         ApplyLibraryRetention(settings.Queue);
         CoreShortcuts.Accept(settings.Hotkeys);
     }

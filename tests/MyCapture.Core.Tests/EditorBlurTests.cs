@@ -278,6 +278,25 @@ public sealed class EditorBlurTests
         }
     }
 
+    [Theory]
+    [InlineData(1, 1, 3.2)]
+    [InlineData(67, 5, 3.2)]
+    [InlineData(5, 67, 1.5)]
+    [InlineData(340, 49, 2.4)]
+    [InlineData(40, 30, 0.4)]
+    [InlineData(700, 420, 6)] // above the parallel threshold
+    public void PlaneBlur_GivesWhatThePlaneGetsAsAChannelOfAPicture(int width, int height, double sigma)
+    {
+        var plane = new byte[width * height];
+        new Random(24).NextBytes(plane);
+        byte[] picture = Fill(width, height, (x, y) => ((byte)0, (byte)0, (byte)0, plane[(y * width) + x]));
+
+        GaussianBlurKernel.BlurInPlace(picture, width, height, sigma);
+        GaussianBlurKernel.BlurPlaneInPlace(plane, width, height, sigma);
+
+        Assert.Equal(picture.Where((_, i) => i % 4 == 3).ToArray(), plane);
+    }
+
     [Fact]
     public void DefaultStrength_FlattensTextSizedDetailBeyondRecognition()
     {

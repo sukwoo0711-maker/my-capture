@@ -1048,7 +1048,8 @@
                             <TextBlock Style="{StaticResource Settings.Description}" Margin="0,4,0,0" Text="{loc:Text Settings_FontScope}" />
                         </StackPanel>
 
-                        <settings:SettingsField Header="{loc:Text Text_A51DCD82F2A1}" Hint="{loc:Text SettingsRange_FontSize}">
+                        <settings:SettingsField Header="{loc:Text Text_A51DCD82F2A1}" Hint="{loc:Text SettingsRange_FontSize}"
+                                                Note="{loc:Text Settings_MarkSizeScope}">
                             <TextBox Style="{StaticResource Settings.NumberBox}"
                                      AutomationProperties.Name="{loc:Text Text_A51DCD82F2A1}"
                                      Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />

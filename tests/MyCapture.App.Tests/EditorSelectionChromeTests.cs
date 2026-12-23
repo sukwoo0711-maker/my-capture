@@ -535,7 +535,7 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
         {
             Text = "주", Rect = text.Rect, FontFamily = text.FontFamily, FontSize = text.FontSize,
             Bold = text.Bold, Italic = text.Italic, Foreground = text.Foreground,
-            HasOutline = text.HasOutline, OutlineStyle = text.OutlineStyle, AutoSize = true,
+            HasOutline = text.HasOutline, OutlineStyle = text.OutlineStyle, AutoSize = true, Look = text.Look,
         };
         return OutlinedGlyphs(first, dpi);
     }
@@ -544,7 +544,8 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
     {
         Geometry glyph = TextAnnotationLayout.Format(text, dpi).BuildGeometry(new Point(text.Rect.Left, text.Rect.Top));
         if (!text.HasOutline) return glyph;
-        double thickness = text.OutlineStyle == TextOutlineStyle.Consistent ? text.FontSize / 18 : Math.Max(1, text.FontSize / 12);
+        double thickness = text.HasCurrentLook ? text.FontSize / 4.5
+            : text.OutlineStyle == TextOutlineStyle.Consistent ? text.FontSize / 18 : Math.Max(1, text.FontSize / 12);
         var pen = new Pen(Brushes.Black, thickness) { LineJoin = PenLineJoin.Round };
         return Geometry.Combine(glyph, glyph.GetWidenedPathGeometry(pen), GeometryCombineMode.Union, null);
     }

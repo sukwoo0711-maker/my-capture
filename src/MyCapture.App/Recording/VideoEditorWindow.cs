@@ -2633,10 +2633,11 @@ internal sealed partial class VideoEditorWindow : Window
                 using (DrawingContext dc = visual.RenderOpen())
                 {
                     dc.DrawRectangle(Brushes.Black, null, new Rect(0, 0, width, height));
-                    dc.PushTransform(new TranslateTransform((width - drawWidth) / 2, (height - drawHeight) / 2));
+                    // On whole pixels, where the pieces a highlighter's page is coloured in meet without a seam.
+                    dc.PushTransform(new TranslateTransform(Math.Round((width - drawWidth) / 2), Math.Round((height - drawHeight) / 2)));
                     dc.PushTransform(new ScaleTransform(scale, scale));
                     dc.DrawImage(result.SelectedBitmap, new Rect(0, 0, canvasWidth, canvasHeight));
-                    renderer.Render(dc, result.Document, pixelsPerDip: 1.0, blurSource: result.SelectedBitmap);
+                    renderer.Render(dc, result.Document, pixelsPerDip: 1.0, blurSource: result.SelectedBitmap, zoom: scale);
                     dc.Pop();
                     dc.Pop();
                 }
@@ -2647,8 +2648,9 @@ internal sealed partial class VideoEditorWindow : Window
                 {
                     dc.PushTransform(new TranslateTransform(result.CropOrigin.X, result.CropOrigin.Y));
                     // Blur layers bake the edited frame's pixels into this overlay, like the
-                    // mosaic patches already do.
-                    renderer.Render(dc, result.Document, pixelsPerDip: 1.0, blurSource: result.SelectedBitmap);
+                    // mosaic patches already do. A highlighter stays translucent ink, since the
+                    // page under it changes from frame to frame.
+                    renderer.Render(dc, result.Document, pixelsPerDip: 1.0, blurSource: result.SelectedBitmap, overlay: true);
                     dc.Pop();
                 }
             }
