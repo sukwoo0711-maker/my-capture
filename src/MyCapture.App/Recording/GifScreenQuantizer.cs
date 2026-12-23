@@ -336,13 +336,9 @@ internal static unsafe class GifScreenQuantizer
     private static bool CountCells(Workspace work, in Source source)
     {
         work.ClearColours();
-        ulong[] cellSums = work.CellSums ??= new ulong[CellCount * 2];
-        int[] cellPixels = work.CellPixels ??= new int[CellCount];
-        Array.Clear(cellSums);
-        Array.Clear(cellPixels);
+        work.ClearCells();
         uint all = uint.MaxValue;
-        fixed (ulong* sums = cellSums)
-        fixed (int* counts = cellPixels)
+        fixed (int* slots = work.CellSlots)
         fixed (int* weights = work.RowWeights)
         {
             int width = source.Width;
@@ -350,31 +346,43 @@ internal static unsafe class GifScreenQuantizer
             {
                 ReadRows(work, source, y);
                 MeasureWeights(work, width);
+                work.ReserveCells(width);
                 uint* row = source.Row(y);
                 uint* above = source.Row(Math.Max(0, y - 1));
-                for (int x = 0; x < width;)
+                fixed (ulong* sums = work.CellSums)
+                fixed (int* counts = work.CellPixels)
                 {
-                    uint colour = row[x];
-                    int end = x + 1, weight = weights[x];
-                    if (end < width && row[end] == colour)
+                    for (int x = 0; x < width;)
                     {
-                        int flat = 0;
-                        end = RunEnd(row, above, weights, colour, end, width, ref flat, ref weight);
-                        if (y > 0 && flat != 0)
+                        uint colour = row[x];
+                        int end = x + 1, weight = weights[x];
+                        if (end < width && row[end] == colour)
                         {
-                            work.AddFlatPixels(colour, flat);
+                            int flat = 0;
+                            end = RunEnd(row, above, weights, colour, end, width, ref flat, ref weight);
+                            if (y > 0 && flat != 0)
+                            {
+                                work.AddFlatPixels(colour, flat);
+                            }
                         }
-                    }
 
-                    // The weight and the blue remainder, then the green and red remainders, in
-                    // 32 bits each.
-                    all &= colour;
-                    int cell = CellOf(colour);
-                    counts[cell] += end - x;
-                    ulong* sum = sums + (cell * 2);
-                    sum[0] += (ulong)weight * ((1UL << 32) | (colour & 3));
-                    sum[1] += (ulong)weight * (((ulong)((colour >> 8) & 3) << 32) | ((colour >> 16) & 3));
-                    x = end;
+                        all &= colour;
+                        int cell = CellOf(colour), slot = slots[cell];
+                        if (slot == 0)
+                        {
+                            slots[cell] = slot = ++work.UsedCells;
+                            counts[slot] = 0;
+                            sums[slot * 2] = sums[(slot * 2) + 1] = 0;
+                        }
+
+                        // The weight and the blue remainder, then the green and red remainders,
+                        // in 32 bits each.
+                        counts[slot] += end - x;
+                        ulong* sum = sums + (slot * 2);
+                        sum[0] += (ulong)weight * ((1UL << 32) | (colour & 3));
+                        sum[1] += (ulong)weight * (((ulong)((colour >> 8) & 3) << 32) | ((colour >> 16) & 3));
+                        x = end;
+                    }
                 }
             }
         }
@@ -481,16 +489,10 @@ internal static unsafe class GifScreenQuantizer
     [MethodImpl(PerPixel)]
     private static void CollectCells(Workspace work)
     {
-        int[] counts = work.CellPixels!;
-        ulong[] sums = work.CellSums!;
-        int used = CellCount;
-        for (int cell = 0; cell < CellCount; cell += Lanes)
-        {
-            used -= BitOperations.PopCount(Vector256.Equals(Vector256.LoadUnsafe(ref counts[cell]), Vector256<int>.Zero).ExtractMostSignificantBits());
-        }
-
-        work.StartPoints(Math.Min(used, CellCount / 8));
-        int side = used > MaximumFinePoints ? 2 : 1;
+        int[] slots = work.CellSlots, counts = work.CellPixels;
+        ulong[] sums = work.CellSums;
+        work.StartPoints(Math.Min(work.UsedCells, CellCount / 8));
+        int side = work.UsedCells > MaximumFinePoints ? 2 : 1;
         for (int red = 0; red < 1 << CellBits; red += side)
         {
             for (int green = 0; green < 1 << CellBits; green += side)
@@ -498,7 +500,7 @@ internal static unsafe class GifScreenQuantizer
                 for (int blue = 0; blue < 1 << CellBits; blue += side)
                 {
                     if (side == 1 && blue % Lanes == 0
-                        && Vector256.LoadUnsafe(ref counts[blue | (green << CellBits) | (red << (2 * CellBits))]) == Vector256<int>.Zero)
+                        && Vector256.LoadUnsafe(ref slots[blue | (green << CellBits) | (red << (2 * CellBits))]) == Vector256<int>.Zero)
                     {
                         blue += Lanes - 1;
                         continue;
@@ -509,15 +511,15 @@ internal static unsafe class GifScreenQuantizer
                     for (int part = 0; part < side * side * side; part++)
                     {
                         int partBlue = blue + (part & 1), partGreen = green + ((part >> 1) & 1), partRed = red + (part >> 2);
-                        int cell = partBlue | (partGreen << CellBits) | (partRed << (2 * CellBits));
-                        if (counts[cell] == 0)
+                        int slot = slots[partBlue | (partGreen << CellBits) | (partRed << (2 * CellBits))];
+                        if (slot == 0)
                         {
                             continue;
                         }
 
-                        ulong low = sums[cell * 2], high = sums[(cell * 2) + 1];
+                        ulong low = sums[slot * 2], high = sums[(slot * 2) + 1];
                         long partWeight = (long)(low >> 32);
-                        pixels += counts[cell];
+                        pixels += counts[slot];
                         weight += partWeight;
                         blueSum += (partBlue * 4 * partWeight) + (uint)low;
                         greenSum += (partGreen * 4 * partWeight) + (long)(high >> 32);
@@ -1551,8 +1553,13 @@ internal static unsafe class GifScreenQuantizer
         internal readonly int[] Shortlists = new int[1 << BlockBits];
         internal readonly uint[] ExactKeys = new uint[1 << ExactBits];
         internal readonly byte[] ExactEntries = new byte[1 << ExactBits];
-        internal ulong[]? CellSums;
-        internal int[]? CellPixels;
+
+        // The colour cells an image has pixels in, numbered from one as they come up: all of them
+        // would take 5 MB on each thread, and few pictures have a tenth of them.
+        internal int[] CellSlots = [];
+        internal ulong[] CellSums = [];
+        internal int[] CellPixels = [];
+        internal int UsedCells;
         internal byte[] CellEntries = [];
         internal int[] ShortlistEntries = new int[256 * GroupInts];
         internal Point[] Points = [];
@@ -1607,12 +1614,35 @@ internal static unsafe class GifScreenQuantizer
             Flats[KeySlots[at]] += pixels;
         }
 
+        internal void ClearCells()
+        {
+            if (CellSlots.Length == 0)
+            {
+                CellSlots = new int[CellCount];
+            }
+
+            Array.Clear(CellSlots);
+            UsedCells = 0;
+        }
+
+        /// <summary>Makes room for up to this many more cells.</summary>
+        internal void ReserveCells(int more)
+        {
+            int needed = Math.Min(UsedCells + more, CellCount) + 1;
+            if (CellPixels.Length < needed)
+            {
+                int length = Math.Clamp(CellPixels.Length * 2, needed, CellCount + 1);
+                Array.Resize(ref CellPixels, length);
+                Array.Resize(ref CellSums, length * 2);
+            }
+        }
+
         internal void StartPoints(int capacity)
         {
             PointCount = 0;
             if (Points.Length < capacity)
             {
-                Points = new Point[capacity];
+                Points = new Point[BitOperations.RoundUpToPowerOf2((uint)capacity)];
             }
         }
 
