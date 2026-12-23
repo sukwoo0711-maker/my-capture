@@ -37,7 +37,10 @@ public sealed record PinSessionPin(
     Guid? CaptureId = null,
     long? CaptureRevision = null,
     Guid? GroupId = null,
-    string? SourceDocumentPlace = null);
+    string? SourceDocumentPlace = null,
+    PinRichDocument? RichDocument = null,
+    PinTableLook? TableLook = null,
+    int? TextLayout = null);
 
 /// <param name="PngBytes">Null reuses this content's previously saved PNG.</param>
 /// <param name="ProtectionPending">The saved image could not be decrypted and must be kept for a later retry.</param>
@@ -713,7 +716,7 @@ public sealed class PinSessionStore
                 try
                 {
                     PinSessionPin? pin = item.Deserialize<PinSessionPin>(JsonOptions);
-                    if (pin is not null) records.Add(pin);
+                    if (pin is not null) records.Add(WithReadableLook(pin, item));
                 }
                 catch (JsonException ex)
                 {
@@ -855,6 +858,19 @@ public sealed class PinSessionStore
                 && document.MatchesOriginalText(pin.OriginalText),
             _ => false,
         };
+    }
+
+    // A look never costs a pin. One that is damaged, or of other text, is left out: the pin opens as the plain text or
+    // grid it is saved as, drawn again because the saved picture shows the look.
+    private static PinSessionPin WithReadableLook(PinSessionPin pin, JsonElement record)
+    {
+        bool readable = (pin.RichDocument is { } document
+                ? pin.TextStyle == PinTextStyle.PlainText && document.MatchesOriginalText(pin.OriginalText) : !IsSaved(nameof(PinSessionPin.RichDocument)))
+            && (pin.TableLook is null ? !IsSaved(nameof(PinSessionPin.TableLook)) : pin.TextStyle == PinTextStyle.Grid);
+        return readable ? pin : pin with { RichDocument = null, TableLook = null, TextLayout = null };
+
+        bool IsSaved(string property) => record.TryGetProperty(JsonNamingPolicy.CamelCase.ConvertName(property), out JsonElement value)
+            && value.ValueKind != JsonValueKind.Null;
     }
 
     private static bool IsFinite(RectD rect) => double.IsFinite(rect.X) && double.IsFinite(rect.Y)

@@ -20,16 +20,16 @@ internal static class NumberColumns
 
     /// <summary>
     /// Whether the cells of a column, from top to bottom, are numbers. Empty cells and dashes do not count
-    /// against it, and neither does a heading in the first one.
+    /// against it, and neither does a heading in the first one when the table does not name its headings.
     /// </summary>
-    internal static bool IsNumeric(IEnumerable<string> cells)
+    internal static bool IsNumeric(IEnumerable<string> cells, bool headingFirst)
     {
-        bool first = true, any = false;
+        bool any = false;
         foreach (string cell in cells)
         {
             if (IsNumber(cell)) any = true;
-            else if (!first && cell.Trim() is not ("" or "-" or "\u2013" or "\u2014")) return false;
-            first = false;
+            else if (!headingFirst && cell.Trim() is not ("" or "-" or "\u2013" or "\u2014")) return false;
+            headingFirst = false;
         }
         return any;
     }

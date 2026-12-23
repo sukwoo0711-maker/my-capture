@@ -23,6 +23,7 @@ internal sealed class PinDocumentStyle
     internal static readonly SolidColorBrush LightLink = Frozen(ThemeColor.Rgb(0x3C, 0x6F, 0x9A));
     private static readonly SolidColorBrush DarkLink = Frozen(ThemeColor.Rgb(0x8A, 0xB4, 0xD8));
     internal static readonly FontFamily CodeFont = PlainTextFont.FixedWidth;
+    private static readonly FontFamily SymbolFont = new("Segoe UI Symbol");
 
     internal static PinDocumentStyle Markdown { get; } = new(ThemeFonts.Ui, TypeScale.Content.MarkdownBody, ThemeColor.Rgb(255, 255, 255), ThemeColor.Rgb(0, 0, 0));
 
@@ -44,7 +45,7 @@ internal sealed class PinDocumentStyle
 
     internal FontFamily Family { get; }
     internal double FontSize { get; }
-    internal double LineHeight => Math.Round(FontSize * 1.52);
+    internal double LineHeight => LineHeightOf(FontSize);
 
     internal Brush Background { get; }
     internal Brush Foreground { get; }
@@ -77,6 +78,9 @@ internal sealed class PinDocumentStyle
 
     internal Paragraph Paragraph() => new()
     {
+        // Repeated from the document, which does not hold the paragraph yet when its text is measured.
+        FontFamily = Family,
+        FontSize = FontSize,
         Margin = Space(0, 0, 0, 7),
         LineHeight = LineHeight,
         // A line whose missing characters come from a taller font keeps the rhythm of the others.
@@ -95,6 +99,7 @@ internal sealed class PinDocumentStyle
         return new Paragraph
         {
             Tag = level,
+            FontFamily = Family,
             FontSize = size,
             FontWeight = FontWeights.SemiBold,
             LineHeight = Math.Max(LineHeight, Math.Round(size * 1.3)),
@@ -115,39 +120,102 @@ internal sealed class PinDocumentStyle
         Margin = Space(0, 8, 0, 12),
     };
 
-    internal Section Quote(IReadOnlyList<Block> blocks)
+    internal Section Quote(IReadOnlyList<Block> blocks) => Enclose(blocks, new Section
     {
-        var quote = new Section
+        BorderBrush = Line,
+        BorderThickness = new Thickness(3, 0, 0, 0),
+        Padding = Space(12, 2, 0, 2),
+        Margin = Space(0, 4, 0, 12),
+    });
+
+    /// <summary>Text on a colour of its own, as a note in an article.</summary>
+    internal Section Panel(Brush background, IReadOnlyList<Block> blocks) => Enclose(blocks, new Section
+    {
+        Background = background,
+        Padding = Space(12, 10, 12, 10),
+        Margin = Space(0, 5, 0, 12),
+    });
+
+    // The section is as tall as the text in it: its own padding takes the place of the last margin.
+    private static Section Enclose(IReadOnlyList<Block> blocks, Section section)
+    {
+        section.Blocks.AddRange(blocks);
+        foreach (Block last in Ends(section.Blocks)) last.Margin = last.Margin with { Bottom = 0 };
+        return section;
+    }
+
+    /// <summary>The last of the blocks and, inside it, the last ones of its own blocks.</summary>
+    internal static IEnumerable<Block> Ends(BlockCollection blocks)
+    {
+        for (Block? last = blocks.LastBlock; last is not null; last = last switch
         {
-            BorderBrush = Line,
-            BorderThickness = new Thickness(3, 0, 0, 0),
-            Padding = Space(12, 2, 0, 2),
-            Margin = Space(0, 4, 0, 12),
-        };
-        quote.Blocks.AddRange(blocks);
-        // The bar is as long as the text beside it.
-        if (blocks.Count > 0) blocks[^1].Margin = blocks[^1].Margin with { Bottom = 0 };
-        return quote;
+            Section section => section.Blocks.LastBlock,
+            List list => list.ListItems.LastListItem?.Blocks.LastBlock,
+            _ => null,
+        }) yield return last;
     }
 
     /// <summary>A block of code; <see cref="FrameworkContentElement.Tag"/> holds its exact text.</summary>
     internal Paragraph CodeBlock(string code)
     {
-        double size = _scale * TypeScale.Content.MarkdownCode;
         // The line break before a closing fence ends the last line; it does not start another one.
         string shown = code.EndsWith("\r\n", StringComparison.Ordinal) ? code[..^2] : code.EndsWith('\n') || code.EndsWith('\r') ? code[..^1] : code;
-        return new Paragraph(new Run(shown))
-        {
-            Tag = code,
-            FontFamily = CodeFont,
-            FontSize = size,
-            LineHeight = Math.Round(size * 1.43),
-            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-            Background = Shade,
-            Padding = Space(12, 11, 12, 11),
-            Margin = Space(0, 5, 0, 12),
-            KeepTogether = false,
-        };
+        Paragraph block = CodeBlock(code, CodeFontSize);
+        block.Inlines.Add(new Run(shown));
+        return block;
+    }
+
+    internal double CodeFontSize => _scale * TypeScale.Content.MarkdownCode;
+
+    /// <summary>An empty block for the code in <paramref name="tag"/>.</summary>
+    internal Paragraph CodeBlock(string tag, double fontSize) => new()
+    {
+        Tag = tag,
+        FontFamily = CodeFont,
+        FontSize = fontSize,
+        LineHeight = Math.Round(fontSize * 1.43),
+        LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+        Background = Shade,
+        Padding = Space(12, 11, 12, 11),
+        Margin = Space(0, 5, 0, 12),
+        KeepTogether = false,
+    };
+
+    private const double ListIndent = 23;
+
+    internal List List(TextMarkerStyle marker, int start) => new()
+    {
+        MarkerStyle = marker,
+        StartIndex = start,
+        Margin = Space(0, 0, 0, 8),
+        Padding = Space(ListIndent, 0, 0, 0),
+    };
+
+    /// <remarks>A text glyph remains selectable and has no interactive checkbox state.</remarks>
+    internal void AddCheckBox(Paragraph item, bool isChecked) => AddMarker(item, new Run(isChecked ? "☑ " : "☐ ") { FontFamily = SymbolFont });
+
+    /// <summary>The ring of a list inside a list; WPF's own is as tall as a letter.</summary>
+    internal void AddRing(Paragraph item)
+    {
+        Insert(item, new Run("○\t") { FontFamily = SymbolFont, FontSize = FontSize / 2, BaselineAlignment = BaselineAlignment.Center });
+        // Right above and below the bullets of the other lists. The tab ends where the text begins.
+        item.TextIndent = -FontSize * 1.06;
+    }
+
+    private static void Insert(Paragraph item, Run marker)
+    {
+        if (item.Inlines.FirstInline is { } first) item.Inlines.InsertBefore(first, marker);
+        else item.Inlines.Add(marker);
+    }
+
+    /// <summary>Puts a marker WPF has no list style for where the bullet of the item would be.</summary>
+    internal void AddMarker(Paragraph item, Run marker)
+    {
+        Insert(item, marker);
+        double width = PinDocumentLayout.MarkerWidth(item);
+        item.TextIndent = -width;
+        // A long one moves the text of its item; the lines after the first begin below that text.
+        item.Margin = item.Margin with { Left = Math.Ceiling(Math.Max(0, width - Space(ListIndent, 0, 0, 0).Left)) };
     }
 
     internal Table Table(int columns)
@@ -174,6 +242,8 @@ internal sealed class PinDocumentStyle
             Background = header ? Shade : Brushes.Transparent,
         };
     }
+
+    internal static double LineHeightOf(double fontSize) => Math.Round(fontSize * 1.52);
 
     internal Thickness Space(double left, double top, double right, double bottom) =>
         new(Math.Round(left * _scale), Math.Round(top * _scale), Math.Round(right * _scale), Math.Round(bottom * _scale));

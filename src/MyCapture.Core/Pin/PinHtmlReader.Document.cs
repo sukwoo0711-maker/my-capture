@@ -23,7 +23,7 @@ public sealed partial class PinHtmlReader
         // A pin's own text has been checked already, and its table cells hold their markers as text.
         if (_root.Count == 0 || _pin is null && !KeepPlainTextOnly(plainText)) return null;
         TrimBlank(_root);
-        if (_root.Count == 0 || _pin is null && IsCodeOnly()) return null;
+        if (_root.Count == 0) return null;
         Page page = ReadPage(isFontInstalled);
         var document = new PinRichDocument(CreateBlocks(_root, page))
         {
@@ -83,26 +83,6 @@ public sealed partial class PinHtmlReader
         }
         // A picture alone on its line leaves no empty line behind.
         blocks.RemoveAll(static block => block is { IsBlank: true, Runs.Count: 0 });
-    }
-
-    /// <summary>
-    /// Nothing but code or text in a typewriter font: the plain text pin aligns it better, and a
-    /// copy from an editor has already become a code pin.
-    /// </summary>
-    private bool IsCodeOnly()
-    {
-        int all = 0, monospace = 0;
-        foreach (SourceBlock block in _root)
-        {
-            if (block.Kind is not (PinRichBlockKind.Paragraph or PinRichBlockKind.Code) || block.Marker != PinRichMarker.None) return false;
-            foreach (SourceRun run in block.Runs)
-            {
-                int length = CountShown(run.Text);
-                all += length;
-                if (block.Kind == PinRichBlockKind.Code || (run.Look.Text & PinRichTextStyle.Monospace) != 0) monospace += length;
-            }
-        }
-        return monospace * 10 >= all * 9;
     }
 
     private Page ReadPage(Func<string, bool> isFontInstalled)

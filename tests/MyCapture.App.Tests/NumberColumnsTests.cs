@@ -59,7 +59,14 @@ public sealed class NumberColumnsTests
     [InlineData(false, "연락처", "010-1234-5678")]
     [InlineData(false, "코드", "0012", "0145")]
     public void AColumnIsNumericWhenEverythingUnderItsHeadingIs(bool expected, params string[] cells) =>
-        Assert.Equal(expected, NumberColumns.IsNumeric(cells));
+        Assert.Equal(expected, NumberColumns.IsNumeric(cells, headingFirst: true));
+
+    [Fact]
+    public void ATableThatNamesItsHeadingsHasNoneAmongItsNumbers()
+    {
+        Assert.False(NumberColumns.IsNumeric(["미정", "1,200"], headingFirst: false));
+        Assert.True(NumberColumns.IsNumeric(["", "1,200"], headingFirst: false));
+    }
 
     [Fact]
     public void AVeryLongCellIsNotReadAsANumber() => Assert.False(NumberColumns.IsNumber(new string('9', 1_000_000)));

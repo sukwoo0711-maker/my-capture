@@ -75,6 +75,13 @@ public sealed partial class PinHtmlReader
     /// <summary>Whether a rich pin wrote this HTML.</summary>
     public static bool IsPin(string? html) => html?.Contains(PinAttribute, StringComparison.Ordinal) == true;
 
+    /// <summary>Whether a CSS <c>font-family</c> list asks for a typewriter font.</summary>
+    public static bool IsMonospace(string families)
+    {
+        ArgumentNullException.ThrowIfNull(families);
+        return PinHtmlStyle.IsMonospace(families);
+    }
+
     private void ReadMarkup()
     {
         int position = _html.IndexOf('<');

@@ -42,6 +42,9 @@ internal sealed class PinTextSelectionView : Grid
     private static readonly DependencyProperty FocusRingWidthProperty = DependencyProperty.Register(
         "FocusRingWidth", typeof(object), typeof(PinTextSelectionView),
         new PropertyMetadata(null, static (owner, e) => ((PinTextSelectionView)owner).OnFocusRingWidthChanged(e.NewValue)));
+    // Taken from the empty margins at the right and below the text, which otherwise fills the pin exactly: a pin
+    // whose size is rounded down to whole pixels must not get a scroll bar.
+    internal const double ScrollSlackDip = 4;
     private readonly DispatcherTimer? _dragScrollTimer;
     private int _anchorRow;
     private int _anchorColumn;
@@ -77,7 +80,7 @@ internal sealed class PinTextSelectionView : Grid
         Color background = SampleBackground(content.Image);
         // Keep the rendered card's exact border colour. A spreadsheet's dark header pixel
         // does not describe the white grid behind the F2 scroll bars.
-        if (content.Kind == PinContentKind.Table && Luminance(background) <= 0.179) background = Colors.White;
+        if (content.Kind == PinContentKind.Table && content.TableLook?.Background is null && Luminance(background) <= 0.179) background = Colors.White;
         _background = background;
         var backgroundBrush = new SolidColorBrush(background);
         backgroundBrush.Freeze();
@@ -95,17 +98,17 @@ internal sealed class PinTextSelectionView : Grid
         if (content.Kind == PinContentKind.Table)
         {
             _table = new PinTableSelection(_original);
-            _tableLayout = new PinTableCellLayout(_original, _table);
+            _tableLayout = new PinTableCellLayout(_original, _table, content.TableLook);
             TableGrid = new DataGrid
             {
                 Style = null,
                 Background = backgroundBrush,
-                Foreground = ClipboardTextRenderer.TextForeground,
+                Foreground = _tableLayout.Style.Ink,
                 RowBackground = Brushes.Transparent,
                 AlternatingRowBackground = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 GridLinesVisibility = DataGridGridLinesVisibility.None,
-                CellStyle = PinTableCell.CreateCellStyle(),
+                CellStyle = PinTableCell.CreateCellStyle(_tableLayout.Style.Ink),
                 RowStyle = PinTableCell.CreateRowStyle(),
                 UseLayoutRounding = false,
                 SnapsToDevicePixels = false,
@@ -123,10 +126,11 @@ internal sealed class PinTextSelectionView : Grid
                 ClipboardCopyMode = DataGridClipboardCopyMode.None,
                 EnableRowVirtualization = true,
                 EnableColumnVirtualization = true,
-                FontFamily = new FontFamily("Segoe UI"),
+                FontFamily = ThemeFonts.Ui,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             };
+            ThemeFonts.ApplyText(TableGrid);
             VirtualizingPanel.SetVirtualizationMode(TableGrid, VirtualizationMode.Recycling);
             // The unthemed WPF template otherwise uses the OS's 17-DIP bars. The shared
             // app style uses 16 DIP; keep isolated hosts and the template's corner equal.
@@ -192,9 +196,10 @@ internal sealed class PinTextSelectionView : Grid
                 Children.Add(_tableLimit);
             }
         }
-        else if (content.IsMarkdown)
+        else if (content.IsDocument)
         {
-            FlowDocument document = ClipboardMarkdownRenderer.CreateDocument(_original, content.MermaidResults);
+            FlowDocument document = content.RichDocument is { } formatted ? ClipboardRichTextRenderer.CreateDocument(formatted)
+                : ClipboardMarkdownRenderer.CreateDocument(_original, content.MermaidResults);
             // The picture's own width and lines, also while a scroll bar covers part of the right margin.
             PinDocumentLayout.Fit(document, content.LayoutWidthDip);
             document.PageWidth = content.LayoutWidthDip;
@@ -210,8 +215,12 @@ internal sealed class PinTextSelectionView : Grid
                 Padding = new Thickness(0),
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                SelectionOpacity = 1,
+                // WPF draws a document's selection over the text: opaque, it hides the selected words.
+                SelectionOpacity = 0.4,
                 IsUndoEnabled = false,
+                // Rounded inside its zoom, the box was a little smaller than its place and stood in the middle of it,
+                // one device pixel to the right of the picture.
+                UseLayoutRounding = false,
             };
             FollowSystemSelectionColors(MarkdownBox);
             ThemeFonts.ApplyText(MarkdownBox);
@@ -221,7 +230,7 @@ internal sealed class PinTextSelectionView : Grid
             // The template gives the document room for the caret in place of its margins; the picture keeps them.
             Thickness margins = document.PagePadding;
             MarkdownBox.ApplyTemplate();
-            document.PagePadding = margins;
+            document.PagePadding = margins with { Bottom = margins.Bottom - ScrollSlackDip };
         }
         else
         {
@@ -251,6 +260,8 @@ internal sealed class PinTextSelectionView : Grid
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 SelectionOpacity = 1,
                 IsUndoEnabled = false,
+                // Rounding makes each line of a zoomed text a little taller than the picture's.
+                UseLayoutRounding = false,
             };
             FollowSystemSelectionColors(TextBox);
             if (_isProse)
@@ -350,7 +361,8 @@ internal sealed class PinTextSelectionView : Grid
             // The text padding gives back the TextBox's own inset, so the selectable text lands on
             // the picture's glyphs and a line that fits the picture does not scroll.
             double horizontal = Math.Max(0, (paddingX * _zoom) - TextBoxLayout.ContentInsetDip);
-            TextBox.Padding = new Thickness(horizontal, top * _zoom, horizontal, bottom * _zoom);
+            TextBox.Padding = new Thickness(horizontal, top * _zoom,
+                Math.Max(0, horizontal - ScrollSlackDip), Math.Max(0, (bottom * _zoom) - ScrollSlackDip));
             TextBlock.SetLineHeight(TextBox, (_isCode ? ClipboardCodeRenderer.LineHeightFor(_code) : PlainTextLayout.LineHeightDip) * _zoom);
         }
         if (TableGrid is not null)

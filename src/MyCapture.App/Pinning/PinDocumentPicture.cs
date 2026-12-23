@@ -21,7 +21,7 @@ internal static class PinDocumentPicture
         // The picture's own background reaches its last device pixels.
         document.Background = null;
         // An empty background makes the last line count in full below, not only the ink on it.
-        for (Block? last = document.Blocks.LastBlock; last is not null; last = Inside(last)) last.Background ??= Brushes.Transparent;
+        foreach (Block last in PinDocumentStyle.Ends(document.Blocks)) last.Background ??= Brushes.Transparent;
         // A paginator has no text-input host or TSF attachment. Rendering happens on a
         // short-lived STA; the selectable RichTextBox belongs only to the UI-lived F2 view.
         DocumentPaginator paginator = ((IDocumentPaginatorSource)document).DocumentPaginator;
@@ -39,9 +39,7 @@ internal static class PinDocumentPicture
         int pictureWidth = (int)Math.Ceiling(width);
         if (continued)
         {
-            note = new FormattedText(UiText.Get("Pin_MarkdownContinued"), UiText.Culture, FlowDirection.LeftToRight,
-                new Typeface(ThemeFonts.Ui, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
-                TypeScale.Content.MarkdownFallback, style.Faint, 1);
+            note = ContinuationNote(style.Faint);
             pictureWidth = Math.Max(pictureWidth, (int)Math.Ceiling(note.Width + (2 * PinDocumentLayout.SidePadding)));
         }
         scale = ClipboardTextRenderer.BoundedScale(pictureWidth, height, scale);
@@ -60,12 +58,9 @@ internal static class PinDocumentPicture
         return bitmap;
     }
 
-    private static Block? Inside(Block block) => block switch
-    {
-        Section section => section.Blocks.LastBlock,
-        List list => list.ListItems.LastListItem?.Blocks.LastBlock,
-        _ => null,
-    };
+    /// <summary>Says below the part a picture shows that the copied text goes on.</summary>
+    internal static FormattedText ContinuationNote(Brush ink) => new(UiText.Get("Pin_MarkdownContinued"), UiText.Culture, FlowDirection.LeftToRight,
+        new Typeface(ThemeFonts.Ui, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), TypeScale.Content.MarkdownFallback, ink, 1);
 
     /// <summary>The lower edge of what the page draws. The page itself fills its whole height, so it is left out.</summary>
     private static double PaintedBottom(Visual page)

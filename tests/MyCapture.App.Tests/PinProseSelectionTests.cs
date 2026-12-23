@@ -72,6 +72,8 @@ public sealed class PinProseSelectionTests
     [InlineData(1, 1)]
     [InlineData(1.25, 1)]
     [InlineData(1.5, 1)]
+    [InlineData(1.5, 1.1)]
+    [InlineData(1.5, 1.3)]
     [InlineData(1.5, 2)]
     [InlineData(2, 1)]
     public void TheSelectionDrawsThePicturesGlyphsInTheirPlaces(double scale, double zoom) => StaTestHost.Run(() =>
@@ -92,6 +94,22 @@ public sealed class PinProseSelectionTests
         Assert.True(moved < ink / 10, $"{100.0 * moved / ink:0.0}% of the ink is elsewhere in the selection.");
         Assert.False(Typography.GetStandardLigatures(view.TextBox) || Typography.GetContextualAlternates(view.TextBox)
             || Typography.GetContextualLigatures(view.TextBox));
+    });
+
+    [Theory]
+    [InlineData("한 줄 메모입니다.")]
+    [InlineData("내일 회의 2시로 옮겼습니다.\r\n장소는 3층 대회의실이고\r\n지난주 자료 최신본으로 챙겨 주세요.\r\n확인하시면 답장 부탁드립니다.")]
+    [InlineData("The release goes out on Thursday.\r\nPlease test it before noon.\r\nThanks")]
+    [InlineData("int total = 0;\r\nforeach (var line in lines)\r\n    total += line.Length;\r\nreturn total;")]
+    public void ATextThatFitsItsPinHasNoScrollBarAtAnyZoom(string original) => StaTestHost.Run(() =>
+    {
+        foreach (double scale in new[] { 1, 1.25, 1.5, 2 })
+        foreach (double zoom in new[] { 0.7, 0.9, 1, 1.1, 1.25, 1.3, 1.75, 2.35 })
+        {
+            TextBox box = Open(original, scale, zoom, out _).TextBox!;
+            Assert.True(box.ExtentWidth <= box.ViewportWidth && box.ExtentHeight <= box.ViewportHeight,
+                $"scale {scale}, zoom {zoom}: the text of {box.ExtentWidth:0.00} x {box.ExtentHeight:0.00} has a room of {box.ViewportWidth:0.00} x {box.ViewportHeight:0.00}.");
+        }
     });
 
     [Fact]

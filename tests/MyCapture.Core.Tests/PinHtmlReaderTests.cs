@@ -343,7 +343,13 @@ public sealed class PinHtmlReaderTests
     [InlineData("<pre>int x = 1;\nint y = 2;</pre>", "int x = 1;\nint y = 2;")]
     [InlineData("<div style='font-family:Consolas'><div>a = 1</div><div>b = 2</div></div>", "a = 1\nb = 2")]
     [InlineData("<table><tr><td></td><td style='font-family:monospace;white-space:pre'>+ added</td></tr><tr><td></td><td style='font-family:monospace;white-space:pre'>- removed</td></tr></table>", "\t+ added\n\t- removed")]
-    public void CodeAlone_StaysWithThePlainTextPin(string html, string text) => Assert.Null(Read(html, text));
+    public void CodeAlone_StaysWithThePlainTextPin(string html, string text)
+    {
+        PinRichDocument document = Assert.IsType<PinRichDocument>(Read(html, text));
+        Assert.False(document.HasFormatting);
+        // The lines of a code view are not the rows of a table.
+        Assert.False(document.HasTable);
+    }
 
     [Fact]
     public void LayoutTables_BecomeWhatTheyHold()

@@ -88,6 +88,9 @@ internal static class PinDocumentLayout
         return widest;
     }
 
+    /// <summary>The width of the marker that is the first run of a list item.</summary>
+    internal static double MarkerWidth(Paragraph item) => new ParagraphText(item).MarkerWidth();
+
     /// <summary>Breaks the lines of a paragraph with Korean at its spaces; returns its length.</summary>
     private static int KeepWordsWhole(Paragraph paragraph, double width)
     {
@@ -216,6 +219,8 @@ internal static class PinDocumentLayout
 
         private readonly List<Piece> _pieces = [];
         private readonly double _tab;
+        // The marker of a list item hangs before its text and takes nothing from the lines.
+        private readonly int _hanging;
         private int _current;
 
         internal string Text { get; }
@@ -227,6 +232,20 @@ internal static class PinDocumentLayout
             var text = new StringBuilder();
             Add(paragraph.Inlines, text);
             Text = text.ToString();
+            if (paragraph.TextIndent < 0) _hanging = MarkerLength;
+        }
+
+        private int MarkerLength => _pieces[0].Run!.Text.Length;
+
+        internal double MarkerWidth()
+        {
+            double width = 0;
+            for (int index = 0; index < MarkerLength;)
+            {
+                width += At(Text, index, out int length);
+                index += length;
+            }
+            return width;
         }
 
         private void Add(InlineCollection inlines, StringBuilder text)
@@ -261,6 +280,11 @@ internal static class PinDocumentLayout
         public double At(string text, int index, out int length)
         {
             Piece piece = _pieces[PieceAt(index)];
+            if (index < _hanging)
+            {
+                length = 1;
+                return 0;
+            }
             if (piece.EvenDigits && char.IsAsciiDigit(text[index]))
             {
                 length = 1;

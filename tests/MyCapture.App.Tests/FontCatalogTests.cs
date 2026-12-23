@@ -40,6 +40,18 @@ public sealed class FontCatalogTests
     }
 
     [Theory]
+    [InlineData("Segoe UI", true)]
+    [InlineData("segoe ui", true)]
+    [InlineData("Consolas", true)]
+    [InlineData("SF Pro Text", false)]
+    [InlineData("-apple-system", false)]
+    [InlineData("No Such Font 7", false)]
+    [InlineData("", false)]
+    [InlineData("Segoe UI, Consolas", false)]
+    [InlineData("./#Segoe UI", false)]
+    public void AFontIsInstalledUnderItsOwnNameOnly(string name, bool expected) => Assert.Equal(expected, FontCatalog.IsInstalled(name));
+
+    [Theory]
     [InlineData("Maple Mono", false)]
     [InlineData("Maple Mono", true)]
     [InlineData("JetBrains Mono", false)]

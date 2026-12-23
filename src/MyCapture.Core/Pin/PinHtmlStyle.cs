@@ -375,7 +375,7 @@ internal static class PinHtmlStyle
         look.IsSymbol = value.Contains("Wingdings", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsMonospace(string families)
+    internal static bool IsMonospace(string families)
     {
         int comma = families.IndexOf(',');
         ReadOnlySpan<char> first = (comma < 0 ? families : families.AsSpan(0, comma)).Trim(" \"'");

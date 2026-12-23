@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using MyCapture.App.Pinning;
 using Xunit;
 
@@ -108,25 +107,8 @@ public sealed class PinDocumentLayoutTests
         string original = "## 배포 절차\n" + Korean + "\n1. 태그를 확인합니다.\n   - 0x1F 1280x720 --> !=\n\n> 되돌리기는 5분 안에 끝나야 합니다.\n\n"
             + "```text\ngit push origin v7.1.0\n```\n---\n| 날짜 | 비용 |\n| --- | ---: |\n| 2026-01-05 | 1,450,000 |\n\n- [x] 확인\n- [ ] 배포";
         PinContent content = PinContent.FromMarkdown(ClipboardMarkdownRenderer.Render(original), original);
-        BitmapSource picture = content.RenderedAt(scale * zoom).Image;
-        var view = new PinTextSelectionView(content) { UseLayoutRounding = true, SnapsToDevicePixels = true };
-        view.SetZoom(zoom);
-        VisualTreeHelper.SetRootDpi(view, new DpiScale(scale, scale));
-        var size = new Size(content.LayoutWidthDip * zoom, content.LayoutHeightDip * zoom);
-        view.Measure(size);
-        view.Arrange(new Rect(size));
-        view.UpdateLayout();
-        var drawn = new RenderTargetBitmap(picture.PixelWidth, picture.PixelHeight, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
-        drawn.Render(view);
-        byte[] expected = Gray(picture), actual = Gray(drawn);
-        long ink = 0, moved = 0;
-        for (int index = 0; index < expected.Length; index++)
-        {
-            ink += 252 - Math.Min((byte)252, expected[index]);
-            moved += Math.Abs(expected[index] - actual[index]);
-        }
-        // A shift by one pixel moves about all of the ink; a scroll bar would cover part of it.
-        Assert.True(moved < ink / 50, $"{100.0 * moved / ink:0.0}% of the ink is elsewhere in the selection.");
+        double moved = PinSelectionComparison.MovedInk(content, scale, zoom, out PinTextSelectionView view);
+        Assert.True(moved < 0.02, $"{100 * moved:0.0}% of the ink is elsewhere in the selection.");
         view.SelectAll();
         Assert.Equal(original, view.SelectedOriginalText);
     });
@@ -140,12 +122,4 @@ public sealed class PinDocumentLayoutTests
 
     private static int Lines(DependencyObject visual) => (visual.GetType().Name == "LineVisual" ? 1 : 0)
         + Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(visual)).Sum(index => Lines(VisualTreeHelper.GetChild(visual, index)));
-
-    private static byte[] Gray(BitmapSource image)
-    {
-        var gray = new FormatConvertedBitmap(image, PixelFormats.Gray8, null, 0);
-        var pixels = new byte[gray.PixelWidth * gray.PixelHeight];
-        gray.CopyPixels(pixels, gray.PixelWidth, 0);
-        return pixels;
-    }
 }

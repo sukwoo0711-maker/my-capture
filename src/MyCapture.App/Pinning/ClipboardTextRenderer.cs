@@ -1,4 +1,5 @@
 using MyCapture.App.Themes;
+using MyCapture.Core.Pin;
 using System.Buffers;
 using System.Globalization;
 using System.Text;
@@ -28,7 +29,7 @@ internal static class ClipboardTextRenderer
 
     private const int PlainMinimumWidth = 240;
     // One line and its padding.
-    private const int PlainMinimumHeight = 64;
+    internal const int PlainMinimumHeight = 64;
     private const int PlainHorizontalPadding = 24;
     private const int PlainVerticalPadding = 20;
     private const double PlainFontSize = TypeScale.Content.PlainText;
@@ -41,7 +42,6 @@ internal static class ClipboardTextRenderer
     internal const int TableRowHeight = 34;
     internal const double TableFontSize = TypeScale.Content.TableText;
     internal const int TableHorizontalPadding = 12;
-    internal const int TableVerticalPadding = 7;
     internal const int MinimumColumnWidth = 72;
     internal const int MaximumColumnWidth = 320;
     internal const int MaxTableRows = 24;
@@ -59,7 +59,7 @@ internal static class ClipboardTextRenderer
     // The text formatter takes only a finite line width; a prose line never reaches this one.
     private const double UnboundedLineWidth = 100_000;
 
-    private static readonly SolidColorBrush CardBackground = FrozenBrush(0xFF, 0xFC, 0xFC, 0xFD);
+    internal static readonly SolidColorBrush CardBackground = FrozenBrush(0xFF, 0xFC, 0xFC, 0xFD);
     internal static readonly Brush TableBackground = FrozenBrush(0xFF, 0xFF, 0xFF, 0xFF);
     internal static readonly Brush AlternateRowBackground = FrozenBrush(0xFF, 0xF8, 0xFA, 0xFC);
     internal static readonly Brush TextForeground = FrozenBrush(0xFF, 0x1F, 0x29, 0x37);
@@ -83,12 +83,13 @@ internal static class ClipboardTextRenderer
     internal static BitmapSource Render(string sourceText, bool isTabularContent) =>
         Render(sourceText, isTabularContent, 1);
 
-    internal static BitmapSource Render(string sourceText, bool isTabularContent, double scale)
+    /// <param name="tableLook">The look of tabular content in its source, when the clipboard had one.</param>
+    internal static BitmapSource Render(string sourceText, bool isTabularContent, double scale, PinTableLook? tableLook = null)
     {
         ArgumentNullException.ThrowIfNull(sourceText);
         ValidateScale(scale);
         return isTabularContent
-            ? RenderTable(sourceText, scale)
+            ? RenderTable(sourceText, scale, tableLook)
             : RenderPlainText(sourceText, scale);
     }
 
@@ -113,8 +114,7 @@ internal static class ClipboardTextRenderer
             CreatePlainPreview(sourceText).Replace("\t", "    ", StringComparison.Ordinal),
             PlainFontSize,
             MaxBitmapWidth - (PlainHorizontalPadding * 2),
-            MaxBitmapHeight - (PlainVerticalPadding * 2),
-            singleLine: false);
+            MaxBitmapHeight - (PlainVerticalPadding * 2));
         text.LineHeight = PlainLineHeight;
         text.SetFontFamily(PlainTextFont.FixedWidth);
         return RenderCard(CreateVisual(), text.WidthIncludingTrailingWhitespace, text.Height + (PlainVerticalPadding * 2), background, scale,
@@ -187,10 +187,11 @@ internal static class ClipboardTextRenderer
         return preview.Continued && heightDip < gridHeight + ContinuationHeight / 2;
     }
 
-    private static BitmapSource RenderTable(string sourceText, double scale)
+    private static BitmapSource RenderTable(string sourceText, double scale, PinTableLook? look)
     {
         TablePreview preview = ParseTablePreview(sourceText);
-        int[] columnWidths = MeasureColumnWidths(preview);
+        var style = new PinTableStyle(preview.Rows, preview.ColumnCount, look);
+        int[] columnWidths = MeasureColumnWidths(preview.Rows, preview.ColumnCount, fitColumns: true, style);
         int tableWidth = columnWidths.Sum();
         int width = Math.Min(MaxBitmapWidth, tableWidth + (TableMargin * 2));
         int gridBottom = TableMargin + preview.Rows.Count * TableRowHeight;
@@ -198,38 +199,38 @@ internal static class ClipboardTextRenderer
         FormattedText? note = null;
         if (preview.Continued)
         {
-            note = new FormattedText(UiText.Get("Pin_MarkdownContinued"), UiText.Culture, FlowDirection.LeftToRight,
-                TextTypeface, TypeScale.Content.MarkdownFallback, Brushes.DimGray, 1);
+            note = PinDocumentPicture.ContinuationNote(style.Note);
             width = Math.Max(width, (int)Math.Ceiling(note.Width) + 2 * TableMargin);
         }
         scale = BoundedScale(width, height, scale);
 
-        var visual = CreateVisual();
+        var visual = new ThemeTextVisual();
+        using (TextFormatter formatter = TextFormatter.Create(ThemeFonts.Formatting))
         using (DrawingContext drawing = visual.RenderOpen())
         {
-            drawing.DrawRectangle(CardBackground, null, PixelBounds(width, height, scale));
+            drawing.DrawRectangle(style.Paper, null, PixelBounds(width, height, scale));
             var tableBounds = new Rect(
                 TableMargin + 0.5,
                 TableMargin + 0.5,
                 tableWidth - 1,
                 (preview.Rows.Count * TableRowHeight) - 1);
-            drawing.DrawRectangle(TableBackground, null, tableBounds);
+            drawing.DrawRectangle(style.Background, null, tableBounds);
 
             for (int rowIndex = 0; rowIndex < preview.Rows.Count; rowIndex++)
             {
                 double rowTop = TableMargin + (rowIndex * TableRowHeight);
-                if ((rowIndex & 1) == 1)
+                if (style.Stripe is { } stripe && (rowIndex & 1) == 1)
                 {
                     drawing.DrawRectangle(
-                        AlternateRowBackground,
+                        stripe,
                         null,
                         new Rect(TableMargin, rowTop, tableWidth, TableRowHeight));
                 }
 
-                DrawTableRow(drawing, preview.Rows[rowIndex], columnWidths, rowTop);
+                DrawTableRow(drawing, formatter, preview.Rows[rowIndex], rowIndex, columnWidths, style, scale);
             }
 
-            DrawGrid(drawing, columnWidths, preview.Rows.Count, tableWidth, scale);
+            DrawGrid(drawing, columnWidths, preview.Rows.Count, tableWidth, style, scale);
             if (note is not null)
                 drawing.DrawText(note, new Point(TableMargin, gridBottom + (ContinuationHeight - note.Height) / 2));
         }
@@ -247,38 +248,52 @@ internal static class ClipboardTextRenderer
 
     private static void DrawTableRow(
         DrawingContext drawing,
+        TextFormatter formatter,
         IReadOnlyList<string> row,
+        int rowIndex,
         IReadOnlyList<int> columnWidths,
-        double rowTop)
+        PinTableStyle style,
+        double scale)
     {
         double left = TableMargin;
+        double rowTop = TableMargin + (rowIndex * TableRowHeight);
         for (int columnIndex = 0; columnIndex < columnWidths.Count; columnIndex++)
         {
             int columnWidth = columnWidths[columnIndex];
+            PinTableStyle.Cell cell = style.At(rowIndex, columnIndex);
+            if (cell.Background is { } background)
+            {
+                // From the pixel of one grid line to the pixel of the next one, without a blended edge beside them.
+                var start = new Point(PixelStart(left, scale), PixelStart(rowTop, scale));
+                drawing.DrawRectangle(background, null, new Rect(start, new Point(PixelStart(left + columnWidth, scale), PixelStart(rowTop + TableRowHeight, scale))));
+            }
             string value = columnIndex < row.Count ? row[columnIndex] : string.Empty;
             if (value.Length > 0)
             {
-                FormattedText text = CreateTableCellText(value, columnWidth);
-                double textTop = rowTop + ((TableRowHeight - text.Height) / 2);
-                drawing.DrawText(text, new Point(left + TableHorizontalPadding, textTop));
+                drawing.PushTransform(new TranslateTransform(left, rowTop));
+                drawing.DrawDrawing(new PinTableCellText(formatter, value, columnWidth, cell.Alignment, cell.Weight, cell.Ink).Drawing);
+                drawing.Pop();
             }
 
             left += columnWidth;
         }
     }
 
+    private static double PixelStart(double position, double scale) => Math.Floor(position * scale) / scale;
+
     private static void DrawGrid(
         DrawingContext drawing,
         IReadOnlyList<int> columnWidths,
         int rowCount,
         int tableWidth,
+        PinTableStyle style,
         double scale)
     {
         double top = SnapLine(TableMargin, scale);
         double bottom = SnapLine(TableMargin + (rowCount * TableRowHeight), scale) - (1 / scale);
         double left = SnapLine(TableMargin, scale);
         double right = SnapLine(TableMargin + tableWidth, scale) - (1 / scale);
-        Pen gridLine = DevicePixelPen(GridLine, scale);
+        Pen gridLine = DevicePixelPen(style.Line, scale);
 
         double x = TableMargin;
         for (int columnIndex = 1; columnIndex < columnWidths.Count; columnIndex++)
@@ -296,22 +311,9 @@ internal static class ClipboardTextRenderer
 
         drawing.DrawRectangle(
             null,
-            DevicePixelPen(GridBorder, scale),
+            DevicePixelPen(style.Border, scale),
             new Rect(left, top, right - left, bottom - top));
     }
-
-    private static int[] MeasureColumnWidths(TablePreview preview) =>
-        MeasureColumnWidths(preview.Rows, preview.ColumnCount, fitColumns: true);
-
-    /// <summary>
-    /// A table cell's one-line text. A value with line breaks (a quoted spreadsheet cell) shows
-    /// them as spaces, so a one-line cell does not hide everything after its first line, or show
-    /// nothing for a value that starts with one, and a value that does not fit ends with an
-    /// ellipsis. The value itself, which copying uses, keeps its line breaks.
-    /// </summary>
-    internal static FormattedText CreateTableCellText(string value, double columnWidth) =>
-        CreateFormattedText(SingleLine(value), TableFontSize, Math.Max(1, columnWidth - (TableHorizontalPadding * 2)),
-            TableRowHeight - (TableVerticalPadding * 2), singleLine: true);
 
     // Every character WPF's line formatting breaks at; CRLF becomes one space.
     internal static readonly SearchValues<char> LineBreaks = SearchValues.Create("\r\n\u000B\u000C\u0085\u2028\u2029");
@@ -337,12 +339,14 @@ internal static class ClipboardTextRenderer
     }
 
     internal static int[] MeasureColumnWidths(IReadOnlyList<IReadOnlyList<string>> rows, int columnCount,
-        bool fitColumns, Dictionary<string, int>? measured = null)
+        bool fitColumns, PinTableStyle? style = null)
     {
-        measured ??= new(StringComparer.Ordinal);
+        var measured = new Dictionary<(string, FontWeight), int>();
         var widths = Enumerable.Repeat(MinimumColumnWidth, columnCount).ToArray();
-        foreach (IReadOnlyList<string> row in rows.Take(MaxTableRows))
+        using TextFormatter formatter = TextFormatter.Create(ThemeFonts.Formatting);
+        for (int rowIndex = 0; rowIndex < Math.Min(rows.Count, MaxTableRows); rowIndex++)
         {
+            IReadOnlyList<string> row = rows[rowIndex];
             int cellCount = Math.Min(row.Count, widths.Length);
             for (int columnIndex = 0; columnIndex < cellCount; columnIndex++)
             {
@@ -352,12 +356,12 @@ internal static class ClipboardTextRenderer
                 }
 
                 string value = row[columnIndex];
-                if (!measured.TryGetValue(value, out int preferred))
+                FontWeight weight = style?.At(rowIndex, columnIndex).Weight ?? FontWeights.Normal;
+                if (!measured.TryGetValue((value, weight), out int preferred))
                 {
-                    FormattedText text = CreateTableCellText(value, MaximumColumnWidth);
                     preferred = (int)Math.Ceiling(Math.Min(MaximumColumnWidth,
-                        text.WidthIncludingTrailingWhitespace + (TableHorizontalPadding * 2)));
-                    measured.Add(value, preferred);
+                        PinTableCellText.Measure(formatter, value, weight) + (TableHorizontalPadding * 2)));
+                    measured.Add((value, weight), preferred);
                 }
                 widths[columnIndex] = Math.Max(widths[columnIndex], preferred);
             }
@@ -398,13 +402,12 @@ internal static class ClipboardTextRenderer
         string value,
         double fontSize,
         double maxWidth,
-        double maxHeight,
-        bool singleLine)
+        double maxHeight)
     {
         // FormattedText's ideal advances at 96 DPI keep wrapping and ellipsis decisions
         // fixed. DrawText records vector glyphs, which the target re-rasterises at its DPI;
         // no 96-DPI bitmap is scaled and no display-mode reflow is introduced.
-        var text = new FormattedText(
+        return new FormattedText(
             value,
             TextCulture,
             FlowDirection.LeftToRight,
@@ -417,13 +420,6 @@ internal static class ClipboardTextRenderer
             MaxTextHeight = Math.Max(1, maxHeight),
             Trimming = TextTrimming.CharacterEllipsis,
         };
-
-        if (singleLine)
-        {
-            text.MaxLineCount = 1;
-        }
-
-        return text;
     }
 
     private static string CreatePlainPreview(string sourceText)

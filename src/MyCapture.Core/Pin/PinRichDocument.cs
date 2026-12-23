@@ -86,6 +86,27 @@ public sealed record PinRichTable(IReadOnlyList<PinRichRow> Rows)
         get => _rows;
         init => _rows = PinRichDocument.Copy(value);
     }
+
+    /// <summary>
+    /// The cells with their row and the column each one starts in, past the cells that reach down from
+    /// the rows above. The ones beyond <see cref="PinRichDocument.MaxTableColumns"/> are left out.
+    /// </summary>
+    public IEnumerable<(PinRichCell Cell, int Row, int Column)> PlacedCells()
+    {
+        var covered = new int[PinRichDocument.MaxTableColumns];
+        for (int row = 0; row < Rows.Count; row++)
+        {
+            int column = 0;
+            foreach (PinRichCell cell in Rows[row].Cells)
+            {
+                while (column < covered.Length && covered[column] > 0) covered[column++]--;
+                if (column >= covered.Length) break;
+                yield return (cell, row, column);
+                for (int end = Math.Min(covered.Length, column + (cell.ColumnSpan ?? 1)); column < end; column++) covered[column] = (cell.RowSpan ?? 1) - 1;
+            }
+            for (; column < covered.Length; column++) if (covered[column] > 0) covered[column]--;
+        }
+    }
 }
 
 public sealed record PinRichRow(IReadOnlyList<PinRichCell> Cells)
@@ -171,15 +192,46 @@ public sealed record PinRichDocument(IReadOnlyList<PinRichBlock> Blocks)
     /// <summary>The document's only table when it holds nothing else, which a grid pin shows better.</summary>
     public PinRichTable? OnlyTable => Blocks is [{ Kind: PinRichBlockKind.Table, Table: { } table }] ? table : null;
 
+    public bool HasTable => Blocks.Any(static block => block.Table is not null);
+
     /// <summary>
     /// The look carries something a plain text pin would lose. Paragraphs alone do not, unless
     /// they came from a dark page or in another size than a plain pin's.
     /// </summary>
-    public bool HasFormatting => IsDark || Math.Abs(FontSizeDip - DefaultFontSizeDip) >= 0.5
-        || Blocks.Any(static block => block.Kind != PinRichBlockKind.Paragraph || block.Quote > 0
-            || block.Marker != PinRichMarker.None || block.Alignment != PinRichAlignment.Left || block.Background is not null
-            || block.Runs.Any(static run => run.Style != PinRichTextStyle.None || run.Color is not null
-                || run.Background is not null || run.Link is not null || run.Size is not null));
+    public bool HasFormatting => !IsCodeOnly && (IsDark || Math.Abs(FontSizeDip - DefaultFontSizeDip) >= 0.5
+        || HasFormattedParts || AllRuns().Any(static run => run.Link is not null));
+
+    /// <summary>
+    /// Somebody made parts of the text look unlike the rest: a heading, a list, a table, bold words, a colour. An
+    /// address that a messenger turned into a link says nothing about the text around it.
+    /// </summary>
+    public bool HasFormattedParts => Blocks.Any(static block => block.Kind != PinRichBlockKind.Paragraph || block.Quote > 0
+        || block.Marker != PinRichMarker.None || block.Alignment != PinRichAlignment.Left || block.Background is not null
+        || block.Runs.Any(static run => run.Link?.Contains(run.Text.Trim().TrimEnd('\u2026'), StringComparison.OrdinalIgnoreCase) != true
+            && (run.Style != PinRichTextStyle.None || run.Color is not null || run.Background is not null || run.Link is not null || run.Size is not null)));
+
+    /// <summary>
+    /// Nothing but code or text in a typewriter font. A plain text pin aligns it better, and a
+    /// copy from an editor has already become a code pin.
+    /// </summary>
+    private bool IsCodeOnly
+    {
+        get
+        {
+            int all = 0, monospace = 0;
+            foreach (PinRichBlock block in Blocks)
+            {
+                if (block.Kind is not (PinRichBlockKind.Paragraph or PinRichBlockKind.Code) || block.Marker != PinRichMarker.None) return false;
+                foreach (PinRichRun run in block.Runs)
+                {
+                    int length = run.Text.Count(static character => !char.IsWhiteSpace(character));
+                    all += length;
+                    if (block.Kind == PinRichBlockKind.Code || run.Style.HasFlag(PinRichTextStyle.Monospace)) monospace += length;
+                }
+            }
+            return monospace * 10 >= all * 9;
+        }
+    }
 
     /// <summary>Every run in reading order, including those in table cells.</summary>
     public IEnumerable<PinRichRun> AllRuns()
@@ -262,7 +314,8 @@ public sealed record PinRichDocument(IReadOnlyList<PinRichBlock> Blocks)
         && Uri.TryCreate(value, UriKind.Absolute, out Uri? address)
         && (address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps);
 
-    internal static ThemeColor? TryColor(string? value) => value is { Length: 7 } && value[0] == '#'
+    /// <summary>The colour a "#RRGGBB" value of a document names, or null.</summary>
+    public static ThemeColor? TryColor(string? value) => value is { Length: 7 } && value[0] == '#'
         && uint.TryParse(value.AsSpan(1), System.Globalization.NumberStyles.AllowHexSpecifier,
             System.Globalization.CultureInfo.InvariantCulture, out uint rgb)
         ? ThemeColor.Rgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb) : null;
@@ -277,7 +330,7 @@ public sealed record PinRichDocument(IReadOnlyList<PinRichBlock> Blocks)
 /// </summary>
 internal sealed class PinRichDocumentJsonConverter : JsonConverter<PinRichDocument>
 {
-    private static readonly JsonSerializerOptions Options = new()
+    internal static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault,

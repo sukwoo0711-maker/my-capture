@@ -351,13 +351,8 @@ internal static class ClipboardMarkdownRenderer
         bool ordered = first.Groups["number"].Success;
         bool tasks = TaskItem.IsMatch(first.Groups["body"].Value);
         int indent = ListIndent(first);
-        var list = new System.Windows.Documents.List
-        {
-            MarkerStyle = tasks ? TextMarkerStyle.None : ordered ? TextMarkerStyle.Decimal : TextMarkerStyle.Disc,
-            Margin = new Thickness(0, 0, 0, 8),
-            Padding = new Thickness(tasks ? 4 : 23, 0, 0, 0),
-            StartIndex = ordered ? Math.Max(1, int.Parse(first.Groups["number"].Value, CultureInfo.InvariantCulture)) : 1,
-        };
+        System.Windows.Documents.List list = Style.List(tasks ? TextMarkerStyle.None : ordered ? TextMarkerStyle.Decimal : TextMarkerStyle.Disc,
+            ordered ? Math.Max(1, int.Parse(first.Groups["number"].Value, CultureInfo.InvariantCulture)) : 1);
         while (index < lines.Count)
         {
             Match match = ListItemPattern.Match(lines[index].Text);
@@ -372,16 +367,7 @@ internal static class ClipboardMarkdownRenderer
             string body = match.Groups["body"].Value;
             Match task = TaskItem.Match(body);
             Paragraph paragraph = MakeParagraph(task.Success ? task.Groups["body"].Value : body);
-            if (task.Success)
-            {
-                // A text glyph remains selectable and has no interactive checkbox state.
-                var box = new Run(task.Groups["done"].Value == " " ? "☐ " : "☑ ")
-                {
-                    FontFamily = new FontFamily("Segoe UI Symbol"),
-                };
-                if (paragraph.Inlines.FirstInline is { } firstInline) paragraph.Inlines.InsertBefore(firstInline, box);
-                else paragraph.Inlines.Add(box);
-            }
+            if (task.Success) Style.AddCheckBox(paragraph, isChecked: task.Groups["done"].Value != " ");
             list.ListItems.Add(new ListItem(paragraph));
             index++;
         }
@@ -538,7 +524,7 @@ internal static class ClipboardMarkdownRenderer
             (true, true) => TextAlignment.Center,
             (false, true) => TextAlignment.Right,
             (true, false) => TextAlignment.Left,
-            _ => NumberColumns.IsNumeric(rows.Select(row => row[column])) ? TextAlignment.Right : TextAlignment.Left,
+            _ => NumberColumns.IsNumeric(rows.Skip(1).Select(row => row[column]), headingFirst: false) ? TextAlignment.Right : TextAlignment.Left,
         }).ToArray();
         for (int index = 0; index < rows.Count; index++)
         {

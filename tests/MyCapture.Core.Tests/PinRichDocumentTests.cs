@@ -55,6 +55,39 @@ public sealed class PinRichDocumentTests
         block.Table is null ? string.Concat(block.Runs.Select(static run => run.Text))
             : string.Join('\n', block.Table.Rows.Select(static row => string.Join('\t', row.Cells.Select(static cell => string.Concat(cell.Runs.Select(static run => run.Text))))))));
 
+    [Theory]
+    [InlineData("https://example.com/spec", "https://example.com/spec", false)]
+    [InlineData("example.com/spec", "https://example.com/spec", false)]
+    [InlineData("https://example.com/a-lon\u2026", "https://example.com/a-long-page-name", false)]
+    [InlineData("사양서", "https://example.com/spec", true)]
+    public void AnAddressTurnedIntoALink_IsNoFormattedPart(string text, string link, bool expected)
+    {
+        var document = new PinRichDocument([Paragraph(new PinRichRun("여기서 봅니다. "), new PinRichRun(text) { Link = link, Color = "#1155CC", Style = PinRichTextStyle.Underline })]);
+        Assert.Equal(expected, document.HasFormattedParts);
+        // The link itself is still worth showing.
+        Assert.True(document.HasFormatting);
+    }
+
+    [Fact]
+    public void OneMarkedPart_MakesAFormattedText()
+    {
+        static PinRichDocument With(PinRichBlock block) => new([Paragraph(new PinRichRun("앞 문단")), block]);
+        PinRichBlock plain = Paragraph(new PinRichRun("글"));
+        Assert.False(With(plain).HasFormattedParts);
+        Assert.False(With(plain).HasFormatting);
+        foreach (PinRichBlock block in new[]
+        {
+            plain with { Kind = PinRichBlockKind.Heading, Level = 2 }, plain with { Quote = 1 }, plain with { Marker = PinRichMarker.Bullet, Indent = 1 },
+            plain with { Alignment = PinRichAlignment.Center }, plain with { Background = "#FFF2CC" },
+            Paragraph(new PinRichRun("글") { Style = PinRichTextStyle.Bold }), Paragraph(new PinRichRun("글") { Color = "#C00000" }),
+            Paragraph(new PinRichRun("글") { Background = "#FFFF00" }), Paragraph(new PinRichRun("글") { Size = 0.8 }),
+        })
+        {
+            Assert.True(With(block).HasFormattedParts, block.ToString());
+            Assert.True(With(block).HasFormatting, block.ToString());
+        }
+    }
+
     [Fact]
     public void WrittenHtml_ReadsBackAsTheSameDocument()
     {

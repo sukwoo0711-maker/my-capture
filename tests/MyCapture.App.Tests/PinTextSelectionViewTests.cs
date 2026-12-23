@@ -60,9 +60,9 @@ public sealed partial class PinTextSelectionViewTests
         (double top, double bottom) = prose ? (19, 21) : (20, 20);
         Assert.Equal(16, textBox.FontSize);
         Assert.Equal(24, TextBlock.GetLineHeight(textBox));
-        // The TextBox's own inset completes the picture's 24 DIP padding.
-        const double inset = TextBoxLayout.ContentInsetDip;
-        Assert.Equal(new Thickness(24 - inset, top, 24 - inset, bottom), textBox.Padding);
+        // The TextBox's own inset completes the picture's 24 DIP padding; the empty sides leave room for a rounded size.
+        const double inset = TextBoxLayout.ContentInsetDip, slack = PinTextSelectionView.ScrollSlackDip;
+        Assert.Equal(new Thickness(24 - inset, top, 24 - inset - slack, bottom - slack), textBox.Padding);
         Assert.Equal(LineStackingStrategy.BlockLineHeight, TextBlock.GetLineStackingStrategy(textBox));
         Assert.True(textBox.IsReadOnly);
         Assert.Equal(ScrollBarVisibility.Auto, textBox.VerticalScrollBarVisibility);
@@ -71,7 +71,7 @@ public sealed partial class PinTextSelectionViewTests
         view.SetZoom(2);
         Assert.Equal(32, textBox.FontSize);
         Assert.Equal(48, TextBlock.GetLineHeight(textBox));
-        Assert.Equal(new Thickness(48 - inset, 2 * top, 48 - inset, 2 * bottom), textBox.Padding);
+        Assert.Equal(new Thickness(48 - inset, 2 * top, 48 - inset - slack, (2 * bottom) - slack), textBox.Padding);
     });
 
     /// <summary>
@@ -138,8 +138,8 @@ public sealed partial class PinTextSelectionViewTests
         Assert.Equal("Consolas", textBox.FontFamily.Source);
         Assert.Equal(15 * zoom, textBox.FontSize);
         Assert.Equal(23 * zoom, TextBlock.GetLineHeight(textBox));
-        const double inset = TextBoxLayout.ContentInsetDip;
-        Assert.Equal(new Thickness(24 * zoom - inset, 20 * zoom, 24 * zoom - inset, 20 * zoom), textBox.Padding);
+        const double inset = TextBoxLayout.ContentInsetDip, slack = PinTextSelectionView.ScrollSlackDip;
+        Assert.Equal(new Thickness(24 * zoom - inset, 20 * zoom, 24 * zoom - inset - slack, 20 * zoom - slack), textBox.Padding);
         Assert.Equal(Color.FromRgb(0x1E, 0x1E, 0x1E), Assert.IsType<SolidColorBrush>(view.Background).Color);
         Assert.Same(view.Background, textBox.Background);
         view.SelectAll();
