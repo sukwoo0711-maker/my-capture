@@ -61,7 +61,8 @@ internal static class PlainTextLayout
     /// The prose lines of <paramref name="text"/>, up to <paramref name="maximum"/> of them. The blank lines
     /// around the text take none.
     /// </summary>
-    internal static List<Line> ProseLines(string text, int maximum = int.MaxValue)
+    /// <param name="pageWidth">The width of the text with its side padding, or null for a comfortable reading width.</param>
+    internal static List<Line> ProseLines(string text, int maximum = int.MaxValue, double? pageWidth = null)
     {
         ReadOnlySpan<char> all = text;
         int length = all.TrimEnd().Length;
@@ -69,6 +70,11 @@ internal static class PlainTextLayout
         int start = all[..(all.Length - all.TrimStart().Length)].LastIndexOfAny(ClipboardTextRenderer.LineBreaks) + 1;
         List<Line> lines = [];
         if (length == 0) return lines;
+        if (pageWidth is { } page)
+        {
+            Break(lines, text, start, length, page - (2 * PinDocumentLayout.SidePadding), maximum, ProseAdvances);
+            return lines;
+        }
         foreach (double width in ReadingWidths)
         {
             lines.Clear();

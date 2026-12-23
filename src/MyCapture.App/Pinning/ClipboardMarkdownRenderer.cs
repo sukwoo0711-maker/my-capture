@@ -190,14 +190,14 @@ internal static class ClipboardMarkdownRenderer
 
     internal static BitmapSource Render(string sourceText, double scale) => Render(sourceText, scale, null);
 
+    /// <param name="pageWidth">The width of the page, or null for the one that fits the text.</param>
     internal static BitmapSource Render(string sourceText, double scale,
-        IReadOnlyDictionary<int, MermaidRenderResult>? results)
+        IReadOnlyDictionary<int, MermaidRenderResult>? results, double? pageWidth = null)
     {
         ArgumentNullException.ThrowIfNull(sourceText);
         ClipboardTextRenderer.ValidateScale(scale);
         FlowDocument document = CreateDocument(Limit(sourceText, MaxPreviewCharacters), results);
-        bool formattingLimit = sourceText.Length > MaxDocumentCharacters
-            || ReadLines(sourceText, MaxDocumentLines + 1).Count > MaxDocumentLines;
+        bool formattingLimit = IsOverLimit(sourceText);
         if (formattingLimit)
         {
             // The extractor deliberately avoids unbounded browser work. Match that decision
@@ -206,11 +206,34 @@ internal static class ClipboardMarkdownRenderer
             document.Blocks.Add(Style.CodeBlock(Limit(sourceText, MaxPreviewCharacters)));
         }
         // A diagram takes the place of the note that says it is being drawn, in a picture of the same width.
-        double width = results is { Count: > 0 } || document.Blocks.Any(static block => block.Tag is MarkdownMermaidBlock)
-            ? PinDocumentLayout.MaxPageWidth : PinDocumentLayout.PageWidth(document);
+        double width = results is { Count: > 0 } || HasDiagram(document) ? PinDocumentLayout.MaxPageWidth
+            : pageWidth ?? PinDocumentLayout.PageWidth(document);
         PinDocumentLayout.Fit(document, width);
         return PinDocumentPicture.Render(document, Style, width, MinimumHeightDip, sourceText.Length > MaxPreviewCharacters || formattingLimit, scale);
     }
+
+    /// <summary>
+    /// The page width for a text that takes the place of another one in <paramref name="frame"/>; null for a text whose page
+    /// has a width of its own.
+    /// </summary>
+    /// <remarks>Call on an STA thread.</remarks>
+    internal static double? PageWidthFor(string sourceText, Size frame)
+    {
+        ArgumentNullException.ThrowIfNull(sourceText);
+        string shown = Limit(sourceText, MaxPreviewCharacters);
+        if (IsOverLimit(sourceText) || HasDiagram(CreateDocument(shown))) return null;
+        return PinDocumentLayout.WidthFor(frame, width =>
+        {
+            FlowDocument document = CreateDocument(shown);
+            PinDocumentLayout.Fit(document, width);
+            return PinDocumentPicture.Height(document, width, MinimumHeightDip);
+        });
+    }
+
+    private static bool HasDiagram(FlowDocument document) => document.Blocks.Any(static block => block.Tag is MarkdownMermaidBlock);
+
+    private static bool IsOverLimit(string sourceText) => sourceText.Length > MaxDocumentCharacters
+        || ReadLines(sourceText, MaxDocumentLines + 1).Count > MaxDocumentLines;
 
     /// <summary>Creates a fresh selectable document; fenced Paragraph.Tag holds the exact code body.</summary>
     /// <remarks>Call on the owning UI/STA thread. The caller retains the unmodified original text.</remarks>

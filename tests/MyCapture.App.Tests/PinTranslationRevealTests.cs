@@ -512,7 +512,7 @@ public sealed class PinTranslationRevealTests(ITestOutputHelper output) : Korean
         finally { manager.CloseAll(); }
     });
 
-    public static TheoryData<string> Documents => new() { "text", "table", "markdown" };
+    public static TheoryData<string> Documents => new() { "text", "table", "markdown", "formatted" };
 
     [Theory]
     [MemberData(nameof(Documents))]
@@ -524,12 +524,14 @@ public sealed class PinTranslationRevealTests(ITestOutputHelper output) : Korean
         {
             "table" => PinContent.FromText(ClipboardTextRenderer.Render("Name\tStatus\r\nDocument\tReady", true),
                 "Name\tStatus\r\nDocument\tReady", true),
+            "formatted" => Formatted(Sentence),
             "markdown" => PinContent.FromMarkdown(ClipboardMarkdownRenderer.Render(Markdown), Markdown),
             _ => PinContent.FromText(ClipboardTextRenderer.Render(Sentence, false), Sentence, false),
         };
         PinContent translated = kind switch
         {
             "table" => PinContent.FromText(ClipboardTextRenderer.Render("이름\t상태\r\n문서\t준비됨", true), "이름\t상태\r\n문서\t준비됨", true),
+            "formatted" => Formatted(SentenceKorean),
             "markdown" => PinContent.FromMarkdown(ClipboardMarkdownRenderer.Render(MarkdownKorean), MarkdownKorean),
             _ => PinContent.FromText(ClipboardTextRenderer.Render(SentenceKorean, false), SentenceKorean, false),
         };
@@ -607,9 +609,11 @@ public sealed class PinTranslationRevealTests(ITestOutputHelper output) : Korean
     [InlineData("text", 1.5, 1.0)]
     [InlineData("table", 1.5, 1.0)]
     [InlineData("markdown", 1.5, 1.0)]
+    [InlineData("formatted", 1.5, 1.0)]
     [InlineData("text", 1.0, 1.3)]
     [InlineData("markdown", 1.0, 1.3)]
     [InlineData("text", 1.25, 1.3)]
+    [InlineData("formatted", 1.25, 1.3)]
     public Task ADocumentPinStartsItsChangeFromTheDimmedSourceAtAnyScaleAndZoom(string kind, double scale, double zoom) =>
         RunAsync(() =>
     {
@@ -690,11 +694,19 @@ public sealed class PinTranslationRevealTests(ITestOutputHelper output) : Korean
         "table" => (PinContent.FromText(ClipboardTextRenderer.Render("Name\tStatus\r\nDocument\tReady", true),
                 "Name\tStatus\r\nDocument\tReady", true),
             PinContent.FromText(ClipboardTextRenderer.Render("이름\t상태\r\n문서\t준비됨", true), "이름\t상태\r\n문서\t준비됨", true)),
+        "formatted" => (Formatted(Sentence), Formatted(SentenceKorean)),
         "markdown" => (PinContent.FromMarkdown(ClipboardMarkdownRenderer.Render(Markdown), Markdown),
             PinContent.FromMarkdown(ClipboardMarkdownRenderer.Render(MarkdownKorean), MarkdownKorean)),
         _ => (PinContent.FromText(ClipboardTextRenderer.Render(Sentence, false), Sentence, false),
             PinContent.FromText(ClipboardTextRenderer.Render(SentenceKorean, false), SentenceKorean, false)),
     };
+
+    /// <summary>A text from a page with a dark background.</summary>
+    private static PinContent Formatted(string text)
+    {
+        var document = new PinRichDocument([new(PinRichBlockKind.Paragraph, [new(text)])]) { Background = "#0D1117", Foreground = "#F0F6FC" };
+        return PinContent.FromRichText(ClipboardRichTextRenderer.Render(document, 1), text, document);
+    }
 
     private const string Sentence = "Save the document before closing the window.";
     private const string SentenceKorean = "창을 닫기 전에 문서를 저장합니다.";

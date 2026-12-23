@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using MyCapture.Core.Pin;
 
 namespace MyCapture.App.Pinning;
 
@@ -13,7 +14,43 @@ internal static partial class PinTranslationPlanner
     private static PinTranslationPlan CreateProse(string source, PinTranslationDirection direction)
     {
         var builder = new PlanBuilder(source);
-        List<LineSpan> lines = SplitLines(source);
+        AddProse(builder, source, 0, source.Length, direction);
+        return new PinTranslationPlan(PinTextFormat.Prose, builder.Finish());
+    }
+
+    /// <summary>
+    /// Formatted text. Its paragraphs, list items and cells are known, so none is taken for a part of its neighbour, and
+    /// so is which of them are code.
+    /// </summary>
+    internal static PinTranslationPlan CreateFormatted(string source, PinRichTextMap map, PinTranslationDirection direction)
+    {
+        try
+        {
+            var builder = new PlanBuilder(source);
+            foreach (PinRichTextMap.Part part in map.Parts)
+            {
+                if (part.IsCode || (part.IsCell && LooksLikeData(source[part.Start..part.End]))) continue;
+                int start = part.Start;
+                if (part.Lead > start)
+                {
+                    // A bold label stays apart, or its look would be lost among the words of the sentence.
+                    AddProse(builder, source, start, part.Lead, direction);
+                    start = part.Lead;
+                    while (start < part.End && (char.IsWhiteSpace(source[start]) || source[start] is ':' or '\uFF1A' or '-' or '\u2013' or '\u2014')) start++;
+                }
+                AddProse(builder, source, start, part.End, direction);
+            }
+            return new PinTranslationPlan(PinTextFormat.Prose, builder.Finish());
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return Unchanged(source, PinTextFormat.Prose);
+        }
+    }
+
+    private static void AddProse(PlanBuilder builder, string source, int from, int to, PinTranslationDirection direction)
+    {
+        List<LineSpan> lines = SplitLines(source, from, to);
         int index = 0;
         while (index < lines.Count)
         {
@@ -23,7 +60,6 @@ internal static partial class PinTranslationPlanner
             AddParagraphRun(builder, source, lines, index, end, direction);
             index = end;
         }
-        return new PinTranslationPlan(PinTextFormat.Prose, builder.Finish());
     }
 
     /// <summary>One run of consecutive non-blank lines: footer lines split it or are bridged, then each group is joined or translated per line.</summary>

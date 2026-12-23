@@ -93,19 +93,34 @@ internal static class ClipboardTextRenderer
             : RenderPlainText(sourceText, scale);
     }
 
-    internal static BitmapSource RenderTranslation(string sourceText, double scale = 1)
+    internal static BitmapSource RenderTranslation(string sourceText, double scale = 1, double? pageWidth = null)
     {
         ArgumentNullException.ThrowIfNull(sourceText);
         ValidateScale(scale);
-        return RenderPlainText(sourceText, scale, borderless: true);
+        return RenderPlainText(sourceText, scale, borderless: true, pageWidth);
     }
 
-    private static BitmapSource RenderPlainText(string sourceText, double scale, bool borderless = false)
+    /// <summary>
+    /// The page width for a plain text that takes the place of another one in <paramref name="frame"/>; null for a text
+    /// that keeps the lines it has.
+    /// </summary>
+    internal static double? PageWidthFor(string sourceText, Size frame)
+    {
+        ArgumentNullException.ThrowIfNull(sourceText);
+        if (PlainTextFont.NeedsFixedWidth(sourceText)) return null;
+        // A text that long gets the page that shows the most of it.
+        if (PlainTextLayout.ProseLines(sourceText, PlainTextLayout.MaxPictureLines + 1, frame.Width).Count > PlainTextLayout.MaxPictureLines) return null;
+        return Math.Min(MaxBitmapWidth, PinDocumentLayout.WidthFor(frame, width =>
+            Math.Max(PlainMinimumHeight, ProseHeight(PlainTextLayout.ProseLines(sourceText, pageWidth: width).Count))));
+    }
+
+    /// <param name="pageWidth">The width of the page prose is broken for, or null for a comfortable one.</param>
+    private static BitmapSource RenderPlainText(string sourceText, double scale, bool borderless = false, double? pageWidth = null)
     {
         Brush background = borderless ? Brushes.White : CardBackground;
         return PlainTextFont.NeedsFixedWidth(sourceText)
             ? RenderFixedWidthText(sourceText, background, scale)
-            : RenderProse(sourceText, background, scale);
+            : RenderProse(sourceText, background, scale, pageWidth);
     }
 
     private static BitmapSource RenderFixedWidthText(string sourceText, Brush background, double scale)
@@ -122,9 +137,9 @@ internal static class ClipboardTextRenderer
     }
 
     /// <summary>Draws the lines <see cref="PlainTextLayout"/> breaks the text into, which the selectable text shows too.</summary>
-    private static BitmapSource RenderProse(string sourceText, Brush background, double scale)
+    private static BitmapSource RenderProse(string sourceText, Brush background, double scale, double? pageWidth)
     {
-        List<PlainTextLayout.Line> lines = PlainTextLayout.ProseLines(sourceText, PlainTextLayout.MaxPictureLines + 1);
+        List<PlainTextLayout.Line> lines = PlainTextLayout.ProseLines(sourceText, PlainTextLayout.MaxPictureLines + 1, pageWidth);
         int count = Math.Min(lines.Count, PlainTextLayout.MaxPictureLines);
         var drawn = new DrawingGroup();
         double width = 0;
@@ -147,9 +162,10 @@ internal static class ClipboardTextRenderer
                 }
             }
         }
-        int height = PlainTextLayout.TopPaddingDip + (count * PlainTextLayout.LineHeightDip) + PlainTextLayout.BottomPaddingDip;
-        return RenderCard(new ThemeTextVisual(), width, height, background, scale, drawing => drawing.DrawDrawing(drawn));
+        return RenderCard(new ThemeTextVisual(), width, ProseHeight(count), background, scale, drawing => drawing.DrawDrawing(drawn));
     }
+
+    private static int ProseHeight(int lines) => PlainTextLayout.TopPaddingDip + (lines * PlainTextLayout.LineHeightDip) + PlainTextLayout.BottomPaddingDip;
 
     /// <summary>The last line of a picture whose text goes on, ending with an ellipsis.</summary>
     private static TextLine LastLine(TextFormatter formatter, string text)
@@ -174,8 +190,14 @@ internal static class ClipboardTextRenderer
             // A card with its own rounded border left transparent corners: the desktop showed
             // through them inside a square Windows 10 pin, a second arc appeared inside a Windows 11
             // pin's outline, and they turned black wherever a copied bitmap's alpha is dropped.
-            drawing.DrawRectangle(background, null, PixelBounds(width, height, scale));
+            Rect card = PixelBounds(width, height, scale);
+            drawing.DrawRectangle(background, null, card);
+            // Without a clip of its own, smooth text leaves the edges of its letters a level short of opaque, and
+            // what lies under the pin shows through them.
+            bool smooth = visual is ThemeTextVisual;
+            if (smooth) drawing.PushClip(new RectangleGeometry(card));
             drawText(drawing);
+            if (smooth) drawing.Pop();
         }
         return RenderFrozen(visual, width, height, scale);
     }
@@ -208,7 +230,9 @@ internal static class ClipboardTextRenderer
         using (TextFormatter formatter = TextFormatter.Create(ThemeFonts.Formatting))
         using (DrawingContext drawing = visual.RenderOpen())
         {
-            drawing.DrawRectangle(style.Paper, null, PixelBounds(width, height, scale));
+            Rect card = PixelBounds(width, height, scale);
+            drawing.DrawRectangle(style.Paper, null, card);
+            drawing.PushClip(new RectangleGeometry(card));
             var tableBounds = new Rect(
                 TableMargin + 0.5,
                 TableMargin + 0.5,
@@ -233,6 +257,7 @@ internal static class ClipboardTextRenderer
             DrawGrid(drawing, columnWidths, preview.Rows.Count, tableWidth, style, scale);
             if (note is not null)
                 drawing.DrawText(note, new Point(TableMargin, gridBottom + (ContinuationHeight - note.Height) / 2));
+            drawing.Pop();
         }
 
         return RenderFrozen(visual, width, height, scale);

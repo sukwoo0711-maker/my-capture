@@ -84,7 +84,8 @@ internal static class PinRichText
     /// Whether <paramref name="pieces"/> read as <paramref name="plain"/>. The indexes of the
     /// optional pieces the plain text does not have are added to <paramref name="dropped"/>.
     /// </summary>
-    internal static bool Align(string plain, List<Piece> pieces, HashSet<int>? dropped)
+    /// <param name="starts">Receives the place in the plain text each piece is read from, or -1 for one it does not have.</param>
+    internal static bool Align(string plain, List<Piece> pieces, HashSet<int>? dropped, int[]? starts = null)
     {
         int position = 0;
         for (int start = 0; start < pieces.Count;)
@@ -97,10 +98,10 @@ internal static class PinRichText
                     position = SkipRule(plain, position);
                     break;
                 case PieceKind.Item:
-                    position = AlignItem(plain, position, pieces, start + 1, end, dropped);
+                    position = AlignItem(plain, position, pieces, start + 1, end, dropped, starts);
                     break;
                 default:
-                    position = AlignBlock(plain, position, pieces, start + 1, end, dropped);
+                    position = AlignBlock(plain, position, pieces, start + 1, end, dropped, starts);
                     break;
             }
             if (position < 0) return false;
@@ -109,24 +110,25 @@ internal static class PinRichText
         return Skip(plain, position) == plain.Length;
     }
 
-    private static int AlignItem(string plain, int position, List<Piece> pieces, int start, int end, HashSet<int>? dropped)
+    private static int AlignItem(string plain, int position, List<Piece> pieces, int start, int end, HashSet<int>? dropped, int[]? starts)
     {
         position = Skip(plain, position);
         int token = SkipToken(plain, position), afterToken = Skip(plain, token);
-        int matched = -1;
+        int matched = -1, from = -1;
         // The text itself first, then after a marker, then after a bullet and a check box.
         foreach (int candidate in (ReadOnlySpan<int>)[position, token, SkipMarker(plain, position), SkipCheckBox(plain, afterToken), SkipToken(plain, afterToken)])
         {
-            int next = AlignBlock(plain, candidate, pieces, start, end, dropped);
+            int next = AlignBlock(plain, candidate, pieces, start, end, dropped, starts);
             if (next < 0) continue;
             // "1" also begins "1. 1": prefer the reading that ends where the item does.
             if (next >= plain.Length || IsIgnored(plain[next])) return next;
-            matched = Math.Max(matched, next);
+            if (next > matched) (matched, from) = (next, candidate);
         }
-        return matched;
+        // Once more, for the pieces the readings after this one have moved.
+        return matched < 0 ? matched : AlignBlock(plain, from, pieces, start, end, dropped, starts);
     }
 
-    private static int AlignBlock(string plain, int position, List<Piece> pieces, int start, int end, HashSet<int>? dropped)
+    private static int AlignBlock(string plain, int position, List<Piece> pieces, int start, int end, HashSet<int>? dropped, int[]? starts)
     {
         if (position > plain.Length) return -1;
         // A description that repeats the words after it could take their place, so a failed block is read again without any.
@@ -138,6 +140,7 @@ internal static class PinRichText
             {
                 Piece piece = pieces[index];
                 int after = piece.Kind == PieceKind.Optional && attempt == 1 ? -1 : Match(plain, next, piece.Text);
+                if (starts is not null) starts[index] = after < 0 ? -1 : next;
                 if (piece.Kind == PieceKind.Text) { next = after; continue; }
                 if (piece.Kind == PieceKind.Optional)
                 {
@@ -161,6 +164,22 @@ internal static class PinRichText
             position++;
         }
         return position;
+    }
+
+    /// <summary>Adds the place of each character of a piece read from <paramref name="start"/>, or -1 for one that may be missing.</summary>
+    internal static void AddPlaces(List<int> places, string plain, int start, string text)
+    {
+        int position = start;
+        foreach (char shown in text)
+        {
+            if (start < 0 || IsIgnored(shown))
+            {
+                places.Add(-1);
+                continue;
+            }
+            position = Skip(plain, position);
+            places.Add(position++);
+        }
     }
 
     private static int Skip(string text, int position)

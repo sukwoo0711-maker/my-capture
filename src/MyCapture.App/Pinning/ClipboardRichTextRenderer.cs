@@ -17,17 +17,32 @@ internal static class ClipboardRichTextRenderer
 {
     private const int MaxPreviewCharacters = 16_384;
 
+    /// <param name="pageWidth">The width of the page, or null for the one that fits the text.</param>
     /// <remarks>Call on an STA thread. The returned bitmap can be used across threads.</remarks>
-    internal static BitmapSource Render(PinRichDocument source, double scale)
+    internal static BitmapSource Render(PinRichDocument source, double scale, double? pageWidth = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ClipboardTextRenderer.ValidateScale(scale);
         PinRichDocument shown = Limit(source);
         PinDocumentStyle style = StyleOf(source);
         FlowDocument document = new Builder(shown, style).Document();
-        double width = PinDocumentLayout.PageWidth(document);
+        double width = pageWidth ?? PinDocumentLayout.PageWidth(document);
         PinDocumentLayout.Fit(document, width);
         return PinDocumentPicture.Render(document, style, width, ClipboardTextRenderer.PlainMinimumHeight, continued: !ReferenceEquals(shown, source), scale);
+    }
+
+    /// <summary>The page width for a text that takes the place of another one in <paramref name="frame"/>.</summary>
+    /// <remarks>Call on an STA thread.</remarks>
+    internal static double PageWidthFor(PinRichDocument source, Size frame)
+    {
+        PinRichDocument shown = Limit(source);
+        PinDocumentStyle style = StyleOf(source);
+        return PinDocumentLayout.WidthFor(frame, width =>
+        {
+            FlowDocument document = new Builder(shown, style).Document();
+            PinDocumentLayout.Fit(document, width);
+            return PinDocumentPicture.Height(document, width, ClipboardTextRenderer.PlainMinimumHeight);
+        });
     }
 
     /// <summary>Creates a fresh selectable document with all of the text.</summary>

@@ -20,18 +20,8 @@ internal static class PinDocumentPicture
     {
         // The picture's own background reaches its last device pixels.
         document.Background = null;
-        // An empty background makes the last line count in full below, not only the ink on it.
-        foreach (Block last in PinDocumentStyle.Ends(document.Blocks)) last.Background ??= Brushes.Transparent;
-        // A paginator has no text-input host or TSF attachment. Rendering happens on a
-        // short-lived STA; the selectable RichTextBox belongs only to the UI-lived F2 view.
-        DocumentPaginator paginator = ((IDocumentPaginatorSource)document).DocumentPaginator;
-        // One tall page: a diagram or a table that does not fit the rest of a short page jumps to the
-        // next one and leaves a gap.
-        paginator.PageSize = new Size(width, MaxHeightDip);
-        using DocumentPage page = paginator.GetPage(0);
-        continued |= !paginator.IsPageCountValid || paginator.PageCount > 1;
-
-        int natural = Math.Max(minimumHeight, (int)Math.Ceiling(PaintedBottom(page.Visual)) + BottomPaddingDip);
+        using DocumentPage page = FirstPage(document, width, ref continued);
+        int natural = NaturalHeight(page, minimumHeight);
         continued |= natural > MaxHeightDip;
         int contentHeight = Math.Min(natural, MaxHeightDip - (continued ? ContinuationHeightDip : 0));
         int height = contentHeight + (continued ? ContinuationHeightDip : 0);
@@ -57,6 +47,33 @@ internal static class PinDocumentPicture
         content.Children.Clear();
         return bitmap;
     }
+
+    /// <summary>The height of the picture of <paramref name="document"/>, which is laid out for <paramref name="width"/>.</summary>
+    /// <remarks>Call on an STA thread.</remarks>
+    internal static double Height(FlowDocument document, double width, int minimumHeight)
+    {
+        bool continued = false;
+        using DocumentPage page = FirstPage(document, width, ref continued);
+        return NaturalHeight(page, minimumHeight);
+    }
+
+    private static DocumentPage FirstPage(FlowDocument document, double width, ref bool continued)
+    {
+        // An empty background makes the last line count in full in the height, not only the ink on it.
+        foreach (Block last in PinDocumentStyle.Ends(document.Blocks)) last.Background ??= Brushes.Transparent;
+        // A paginator has no text-input host or TSF attachment. Rendering happens on a
+        // short-lived STA; the selectable RichTextBox belongs only to the UI-lived F2 view.
+        DocumentPaginator paginator = ((IDocumentPaginatorSource)document).DocumentPaginator;
+        // One tall page: a diagram or a table that does not fit the rest of a short page jumps to the
+        // next one and leaves a gap.
+        paginator.PageSize = new Size(width, MaxHeightDip);
+        DocumentPage page = paginator.GetPage(0);
+        continued |= !paginator.IsPageCountValid || paginator.PageCount > 1;
+        return page;
+    }
+
+    private static int NaturalHeight(DocumentPage page, int minimumHeight) =>
+        Math.Max(minimumHeight, (int)Math.Ceiling(PaintedBottom(page.Visual)) + BottomPaddingDip);
 
     /// <summary>Says below the part a picture shows that the copied text goes on.</summary>
     internal static FormattedText ContinuationNote(Brush ink) => new(UiText.Get("Pin_MarkdownContinued"), UiText.Culture, FlowDirection.LeftToRight,

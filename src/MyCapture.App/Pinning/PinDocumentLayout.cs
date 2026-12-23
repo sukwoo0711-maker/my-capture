@@ -29,6 +29,25 @@ internal static class PinDocumentLayout
     internal static double PageWidth(FlowDocument document) =>
         Math.Max(MinPageWidth, Math.Ceiling(Math.Min(MaxContentWidth, Roomy(NaturalWidth(document.Blocks))) + (2 * SidePadding)));
 
+    /// <summary>
+    /// The page width at which a text is shown largest in the frame of another one: a translation takes the place of its
+    /// source, and the pin shows it smaller when it needs more room. A wider page has fewer lines, so it needs less of that.
+    /// </summary>
+    /// <param name="heightAt">The height of the text's picture at a page width.</param>
+    internal static double WidthFor(Size frame, Func<double, double> heightAt)
+    {
+        double tooLarge = Math.Min(1, frame.Width / MinPageWidth), height = heightAt(frame.Width / tooLarge);
+        if (height * tooLarge <= frame.Height) return frame.Width / tooLarge;
+        double fits = frame.Height / height;
+        for (int step = 0; step < 4; step++)
+        {
+            double scale = (fits + tooLarge) / 2;
+            if (heightAt(frame.Width / scale) * scale <= frame.Height) fits = scale;
+            else tooLarge = scale;
+        }
+        return Math.Ceiling(frame.Width / fits);
+    }
+
     /// <summary>Gives the document's tables their columns and its Korean paragraphs their lines at <paramref name="pageWidth"/>.</summary>
     internal static void Fit(FlowDocument document, double pageWidth)
     {

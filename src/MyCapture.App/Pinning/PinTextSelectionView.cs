@@ -239,7 +239,7 @@ internal sealed class PinTextSelectionView : Grid
             if (!_isCode)
             {
                 (display, _characterStarts, _characterEnds) = BreakLines(display, _characterStarts, _characterEnds,
-                    _isProse ? PlainTextLayout.ProseLines(display) : PlainTextLayout.FixedWidthLines(display));
+                    _isProse ? PlainTextLayout.ProseLines(display, pageWidth: content.PageWidth) : PlainTextLayout.FixedWidthLines(display));
             }
             TextBox = new TextBox
             {

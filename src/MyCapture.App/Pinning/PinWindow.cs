@@ -1061,8 +1061,8 @@ internal sealed partial class PinWindow : Window, IPinAnchor
         if (_isClosed) return;
         _mermaidMonitorScale = monitorScale;
         if (_state.IsCollapsed || !_content.CanRerender) return;
-        PinContent rendered = _content.RenderedAt(rasterScale);
-        PinContent? renderedSource = _markdownSourceContent?.RenderedAt(rasterScale);
+        PinContent rendered = _showingTranslation ? RenderedToFit(_content, rasterScale) : _content.RenderedAt(rasterScale);
+        PinContent? renderedSource = _markdownSourceContent is null ? null : RenderedToFit(_markdownSourceContent, rasterScale);
         if (ReferenceEquals(rendered, _content) && ReferenceEquals(renderedSource, _markdownSourceContent)) return;
         ClipboardCache.Clear();
         _content = rendered;

@@ -57,6 +57,30 @@ public sealed class ClipboardRendererDpiTests
         }, "clipboard render DPI test");
     }
 
+    /// <summary>Nothing that lies under a pin shows through the edges of its letters.</summary>
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    public async Task SmoothText_IsOpaqueToTheEdgesOfItsLetters(double scale)
+    {
+        await StaThreadTask.RunAsync(() =>
+        {
+            foreach (BitmapSource image in new[]
+            {
+                ClipboardTextRenderer.Render(PlainText, false, scale),
+                ClipboardTextRenderer.RenderTranslation(PlainText, scale),
+                ClipboardTextRenderer.Render(TableText, true, scale),
+                ClipboardMarkdownRenderer.Render("# " + PlainText, scale),
+            })
+            {
+                byte[] pixels = CopyPixels(image);
+                Assert.DoesNotContain(Enumerable.Range(0, pixels.Length / 4), index => pixels[(index * 4) + 3] < 255);
+            }
+            return true;
+        }, "clipboard text opacity test");
+    }
+
     [Fact]
     public async Task LegacyOverloads_EqualExplicitScaleOnePixelForPixel()
     {

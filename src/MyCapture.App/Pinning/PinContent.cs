@@ -175,6 +175,13 @@ internal sealed record PinContent
     // Translation fills the existing pin frame, whose chrome already supplies its border.
     internal bool BorderlessText { get; init; }
 
+    /// <summary>The page width a translation's lines were made for, to fit its source's frame; null for the text's own.</summary>
+    internal double? PageWidth { get; init; }
+
+    /// <summary>The paper of a text, for the part of its pin's frame the picture does not cover.</summary>
+    internal Brush Paper => PinRichDocument.TryColor(CodeDocument?.Background ?? RichDocument?.Background ?? TableLook?.Background) is { } own
+        ? PinDocumentStyle.Frozen(own) : TextStyle == PinTextStyle.Grid ? ClipboardTextRenderer.CardBackground : Brushes.White;
+
     internal IReadOnlyDictionary<int, MermaidRenderResult>? MermaidResults { get; init; }
 
     /// <summary>
@@ -200,6 +207,7 @@ internal sealed record PinContent
             TextStyle, CodeDocument, LayoutWidthDip, LayoutHeightDip, provenance)
         {
             BorderlessText = BorderlessText,
+            PageWidth = PageWidth,
             MermaidResults = MermaidResults,
             RichDocument = RichDocument,
             TableLook = TableLook,
@@ -391,9 +399,9 @@ internal sealed record PinContent
     private BitmapSource Draw(double scale) => TextStyle switch
     {
         PinTextStyle.Code => ClipboardCodeRenderer.Render(CodeDocument!, scale),
-        PinTextStyle.Markdown => ClipboardMarkdownRenderer.Render(OriginalText!, scale, MermaidResults),
-        PinTextStyle.PlainText when BorderlessText => ClipboardTextRenderer.RenderTranslation(OriginalText!, scale),
-        PinTextStyle.PlainText when RichDocument is { } document => ClipboardRichTextRenderer.Render(document, scale),
+        PinTextStyle.Markdown => ClipboardMarkdownRenderer.Render(OriginalText!, scale, MermaidResults, PageWidth),
+        PinTextStyle.PlainText when BorderlessText => ClipboardTextRenderer.RenderTranslation(OriginalText!, scale, PageWidth),
+        PinTextStyle.PlainText when RichDocument is { } document => ClipboardRichTextRenderer.Render(document, scale, PageWidth),
         _ => ClipboardTextRenderer.Render(OriginalText!, TextStyle == PinTextStyle.Grid, scale, TableLook),
     };
 
@@ -403,6 +411,7 @@ internal sealed record PinContent
         {
             PendingProvenance = PendingProvenance,
             BorderlessText = BorderlessText,
+            PageWidth = PageWidth,
             MermaidResults = MermaidResults,
             RichDocument = RichDocument,
             TableLook = TableLook,

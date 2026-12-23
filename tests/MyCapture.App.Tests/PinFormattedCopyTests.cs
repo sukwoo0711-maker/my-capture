@@ -10,7 +10,6 @@ using MyCapture.Core.Localization;
 using MyCapture.Core.Pin;
 using MyCapture.Core.Settings;
 using MyCapture.Platform.Imaging;
-using MyCapture.Tests;
 using Xunit;
 
 namespace MyCapture.App.Tests;
@@ -55,6 +54,17 @@ public sealed class PinFormattedCopyTests
     });
 
     [Fact]
+    public void AShownTranslationIsCopiedWithItsFormatting() => StaTestHost.Run(() =>
+    {
+        var source = new PinRichDocument([new(PinRichBlockKind.Heading, [new("Open settings")]) { Level = 2 }]);
+        PinRichDocument translated = PinRichTextMap.Of(source, "Open settings")!.Replace([new(0, 13, "설정 열기")])!;
+        IReadOnlyDictionary<string, object?> copy = Copy(PinContent.FromRichText(ClipboardRichTextRenderer.Render(source, 1), "Open settings", source), "Ctrl+C",
+            pin => pin.ApplyTranslation(PinContent.FromRichText(ClipboardRichTextRenderer.Render(translated, 1), "설정 열기", translated), needsReview: false));
+        Assert.Equal("설정 열기", copy[DataFormats.UnicodeText]);
+        Assert.Equal("h2: 설정 열기\n", PinHtmlSamples.Describe(PinAgain(copy).RichDocument!));
+    });
+
+    [Fact]
     public void ThePictureAloneIsCopiedWithoutTheFormatting() => StaTestHost.Run(() =>
     {
         PinHtmlSample sample = PinHtmlSamples.SlackMessage;
@@ -88,7 +98,7 @@ public sealed class PinFormattedCopyTests
     }
 
     /// <summary>Copies from the pin's menu and returns the formats the clipboard received.</summary>
-    private static IReadOnlyDictionary<string, object?> Copy(PinContent content, string item)
+    private static IReadOnlyDictionary<string, object?> Copy(PinContent content, string item, Action<PinWindow>? prepare = null)
     {
         Assert.True(ClipboardWriter.IsTestOverrideInstalled);
         var manager = new PinManager(static () => new PinSettings(), saveService: null, NullLogger.Instance)
@@ -99,6 +109,7 @@ public sealed class PinFormattedCopyTests
         try
         {
             PinWindow pin = manager.RestoreSessionPin(new PinManager.ClosedPin(content, content.LayoutWidthDip, content.LayoutHeightDip, 1, 1, null));
+            prepare?.Invoke(pin);
             long before = RecordingClipboard.WriteCount;
             MenuItem command = Assert.Single(pin.ContextMenu!.Items.OfType<MenuItem>(), each => each.InputGestureText == item || Equals(each.Header, item));
             // As a click arrives, in a dispatcher turn: the pin reports the finished copy in a later one.
