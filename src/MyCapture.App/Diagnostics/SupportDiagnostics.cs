@@ -27,7 +27,10 @@ internal static class SupportDiagnostics
         if (!Uri.TryCreate(uri, UriKind.Absolute, out Uri? destination)
             || !(destination.Scheme == Uri.UriSchemeHttps && destination.Host == "github.com"
                 && destination.AbsolutePath == "/sukwoo0711-maker/mycapture-support/issues/new")
-            && uri != MyCapture.Core.Settings.StoreRatingPolicy.ReviewUri) return false;
+            && uri != MyCapture.Core.Settings.StoreRatingPolicy.ReviewUri
+            // Our own address with a subject and nothing else.
+            && !(uri.StartsWith($"mailto:{SupportMail.Address}?subject=", StringComparison.Ordinal)
+                && !uri.Contains('&'))) return false;
         try
         {
             OpenUri(uri);

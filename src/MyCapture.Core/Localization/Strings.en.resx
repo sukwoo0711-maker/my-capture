@@ -4292,6 +4292,12 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="Support_Diagnostics" xml:space="preserve"><value>Diagnostics</value></data>
   <data name="Support_Message" xml:space="preserve"><value>Message</value></data>
   <data name="Support_GitHub" xml:space="preserve"><value>Send to GitHub issue</value></data>
+  <data name="Support_Mail" xml:space="preserve"><value>Send mail to {0}</value></data>
+  <data name="About_SupportMail" xml:space="preserve"><value>Send mail to support@mimiloaf.com</value></data>
+  <data name="Support_MailSubject" xml:space="preserve"><value>MyCapture {0} support</value></data>
+  <data name="Support_MailOpened" xml:space="preserve"><value>New message opened</value></data>
+  <data name="Support_MailCopied" xml:space="preserve"><value>Mail address copied</value></data>
+  <data name="Support_MailCopyFailed" xml:space="preserve"><value>The address could not be copied. Address: {0}</value></data>
   <data name="Support_StoreReview" xml:space="preserve"><value>Rate in Microsoft Store</value></data>
   <data name="Support_Accounts" xml:space="preserve"><value>GitHub issues need a GitHub account; Store reviews use your Microsoft account.</value></data>
   <data name="Support_GitHubAccount" xml:space="preserve"><value>You need a GitHub account to send an issue.</value></data>
