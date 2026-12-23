@@ -216,6 +216,8 @@ internal static class Fixtures
     {
         /// <summary>Row 4, columns A–C: the request the clips mark.</summary>
         internal static readonly Rect SecondItem = new(31, 122, 268, 23);
+        /// <summary>The ring around the word in E7, the declined request, with room beside its first and last letters.</summary>
+        internal static Rect Declined(bool korean) => new(466, 194, korean ? 64 : 82, 29);
         /// <summary>D3:D7, the requesters' addresses the privacy clips cover.</summary>
         internal static readonly Rect Requesters = new(300, 96, 180, 125);
         /// <summary>A1:C8, the sheet as far as its total, for the pin clips.</summary>

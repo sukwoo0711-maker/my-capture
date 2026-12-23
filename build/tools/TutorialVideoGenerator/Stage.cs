@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using MyCapture.App.Editing;
 using MyCapture.Core.Primitives;
 
 namespace MyCapture.TutorialGenerator;
@@ -51,6 +52,15 @@ internal static class Stage
         bitmap.Render(visual);
         bitmap.Freeze();
         return bitmap;
+    }
+
+    /// <summary><paramref name="picture"/> averaged down to the device pixels that <paramref name="width"/> DIPs cover.</summary>
+    internal static BitmapSource Shrunk(BitmapSource picture, double width)
+    {
+        double k = width * Scale / picture.PixelWidth;
+        var shrunk = new TransformedBitmap(picture, new ScaleTransform(k, k));
+        shrunk.Freeze();
+        return shrunk;
     }
 
     internal static Brush Res(string key) => (Brush)Application.Current.Resources[key];
@@ -222,6 +232,34 @@ internal static class Stage
                 break;
         }
 
+        dc.Pop();
+    }
+
+    /// <summary>The pointer <paramref name="editor"/> itself shows over its canvas, <paramref name="zoom"/> times as large.</summary>
+    internal static void DrawCanvasPointer(DrawingContext dc, AnnotationEditorControl editor, PointD point, int nextStep = 1, double zoom = 1)
+    {
+        EditorCursorKind kind = editor.CanvasCursorKind;
+        if (EditorCursorPolicy.IsCustom(kind))
+        {
+            int size = (int)Math.Round(32 * zoom * Scale);
+            EditorCursorImage image = EditorCursors.Render(kind, size, nextStep, ColorRgba.FromRgb(0xEF, 0x44, 0x44), EditorCursorStyle.White,
+                EditorCursors.IsBrush(kind) ? editor.BrushCursorOffset(size, Scale) : 0);
+            DrawCursorBitmap(dc, image.Bitmap, new PointD(image.HotSpotX / Scale, image.HotSpotY / Scale), point);
+            return;
+        }
+
+        dc.PushTransform(new ScaleTransform(zoom, zoom, point.X, point.Y));
+        DrawPointer(dc, point, kind switch
+        {
+            EditorCursorKind.TextBeam => PointerKind.Beam,
+            EditorCursorKind.Cross => PointerKind.Cross,
+            EditorCursorKind.Move => PointerKind.Move,
+            EditorCursorKind.ResizeNorthwestSoutheast => PointerKind.SizeNwse,
+            EditorCursorKind.ResizeNortheastSouthwest => PointerKind.SizeNesw,
+            EditorCursorKind.ResizeNorthSouth => PointerKind.SizeNs,
+            EditorCursorKind.ResizeWestEast => PointerKind.SizeWe,
+            _ => PointerKind.Arrow,
+        });
         dc.Pop();
     }
 

@@ -39,6 +39,7 @@ internal sealed class EditorScene : TutorialScene
     private int _steps;
     private string _typed = string.Empty;
     private PointD _dragStart;
+    private BitmapSource? _saved;
     private readonly PointD _plannedImageOrigin, _plannedImageUnit;
 
     internal EditorScene(string id, string language) : base(id, language)
@@ -82,7 +83,11 @@ internal sealed class EditorScene : TutorialScene
     {
         var document = AnnotationDocument.CreateFor(image.PixelWidth, image.PixelHeight);
         Rect item = Fixtures.PurchaseSheetParts.SecondItem;
-        document.Add(new RectangleAnnotation { Rect = new RectD(item.X, item.Y, item.Width, item.Height), Stroke = ColorRgba.FromRgb(0xEF, 0x44, 0x44), StrokeThickness = 3 });
+        document.Add(new RectangleAnnotation
+        {
+            Look = AnnotationLook.Current, Rect = new RectD(item.X - 2, item.Y - 4, item.Width + 4, item.Height + 8),
+            Stroke = ColorRgba.FromRgb(0xEF, 0x44, 0x44), StrokeThickness = 3,
+        });
         return document;
     }
 
@@ -129,9 +134,15 @@ internal sealed class EditorScene : TutorialScene
         switch (_feature)
         {
             case "rectangle":
+                ChooseTool(story);
+                // The sides follow the column lines, so the next column's text stays whole.
+                Drag(story, Image(part.X - 2, part.Y - 4), Image(part.Right + 2, part.Bottom + 4));
+                break;
             case "ellipse":
                 ChooseTool(story);
-                Drag(story, Image(part.X - 6, part.Y - 4), Image(part.Right + 8, part.Bottom + 4));
+                // The declined request: the ring passes beside the word, not through its ends.
+                Rect status = Fixtures.PurchaseSheetParts.Declined(Korean);
+                Drag(story, Image(status.X, status.Y), Image(status.Right, status.Bottom));
                 break;
             case "arrow":
                 ChooseTool(story);
@@ -139,11 +150,11 @@ internal sealed class EditorScene : TutorialScene
                 break;
             case "highlighter":
                 ChooseTool(story);
-                Drag(story, Image(56, part.Y + part.Height / 2), Image(part.Right + 4, part.Y + part.Height / 2));
+                Drag(story, Image(part.X + 5, part.Y + part.Height / 2), Image(part.Right - 4, part.Y + part.Height / 2));
                 break;
             case "pen":
                 ChooseTool(story);
-                Drag(story, Image(56, part.Bottom + 2), Image(part.Right + 6, part.Bottom + 2));
+                Drag(story, Loop(0), Loop(1), frames: 56);
                 break;
             case "mosaic":
             case "blur":
@@ -159,13 +170,15 @@ internal sealed class EditorScene : TutorialScene
                 ChooseTool(story);
                 story.Move("canvas", Image(200, 256)).Click("place").Hold("placed", 0.4);
                 story.Hold("typing", 1.6).Hold("typed", 0.8);
-                story.Move("away", Image(500, 280)).Click("commit");
+                story.Move("away", Image(430, 284)).Hold("commit", 0.4);
                 story.Hold("result", 0.6);
                 break;
             case "step-number":
                 ChooseTool(story);
-                foreach (PointD at in new[] { Image(290, 62), Image(262, 144), Image(290, 216) })
+                // Rows 3, 5 and 7, right of their status, where the numbers cover no text.
+                foreach (PointD at in new[] { Image(570, 109), Image(570, 159), Image(570, 209) })
                     story.Move("step-move", at, 12).Click("step").Hold("stepped", 0.5);
+                story.Move("rest", Image(430, 270));
                 break;
             case "crop":
                 story.Move("command", Of(ByAutomationId("Capture410Crop"))).Click("crop-open").Hold("crop-mode", 1.2);
@@ -227,10 +240,20 @@ internal sealed class EditorScene : TutorialScene
     private void ChooseTool(TutorialStoryboard story) =>
         story.Move("tool-move", Of(_editor.ToolButton(_tool))).Click("tool").Hold("tool-chosen", 0.9);
 
-    private void Drag(TutorialStoryboard story, PointD from, PointD to)
+    private void Drag(TutorialStoryboard story, PointD from, PointD to, int frames = 34)
     {
         _dragStart = from;
-        story.Move("canvas", from).Motion("drag", _feature == "pen" ? 40 : 34, from, to, pressed: true).Hold("dragged", 0.2);
+        story.Move("canvas", from).Motion("drag", frames, from, to, pressed: true).Hold("dragged", 0.2);
+        // The pointer leaves what it drew in view.
+        story.Move("rest", Image(430, 270));
+    }
+
+    /// <summary>A freehand loop around the total (C8), a little more than once round, for a progress of 0 to 1.</summary>
+    private PointD Loop(double progress)
+    {
+        double angle = -2.1 + progress * 6.9;
+        double spread = 1 + progress * 0.07;
+        return Image(250 + Math.Cos(angle) * 61 * spread, 233.5 + Math.Sin(angle) * 19 * spread);
     }
 
     // ---- Frames -----------------------------------------------------------------------------
@@ -241,7 +264,7 @@ internal sealed class EditorScene : TutorialScene
         if (frame.Segment is "canvas" or "drag" or "dragged" or "place" or "placed" or "typing" or "typed"
             or "away" or "commit" or "step-move" or "step" or "stepped" or "handle" or "crop-drag"
             or "crop-adjusted" or "handle2" or "crop-drag2" or "crop-ready"
-            || frame.Segment == "result" && _tool is not (EditorTool.Select or EditorTool.Crop))
+            || frame.Segment is "result" or "rest" && _tool is not (EditorTool.Select or EditorTool.Crop))
             cursor = Reproject(cursor);
         Apply(frame, ref cursor);
         Stage.DrawDesktop(dc);
@@ -262,11 +285,7 @@ internal sealed class EditorScene : TutorialScene
     private void Apply(TutorialFramePlan frame, ref PointD cursor)
     {
         if (_closed) return;
-        if (frame.Segment == "drag" && _feature == "pen")
-        {
-            double t = Stage.Ease(frame.Progress);
-            cursor = new PointD(cursor.X, cursor.Y + Math.Sin(t * Math.PI * 3) * 14);
-        }
+        if (frame.Segment == "drag" && _feature == "pen") cursor = Loop(Stage.Ease(frame.Progress));
 
         Point viewport = Viewport(cursor);
         switch (frame.Segment)
@@ -295,11 +314,14 @@ internal sealed class EditorScene : TutorialScene
                 _typed = frame.Segment == "typed" ? full : full[..Math.Max(1, full.Length * 2 / 3)];
                 if (ActiveTextBox() is { } box) { box.Text = _typed; box.CaretIndex = box.Text.Length; }
                 break;
-            case "commit" when frame.IsLast:
+            case "commit":
+                if (!_editor.HandleShortcut(Key.Escape, ModifierKeys.None) || ActiveTextBox() is not null)
+                    throw new InvalidOperationException("Esc did not finish the text.");
+                break;
             case "step" when frame.IsLast:
                 _editor.SimulatePointerDown(viewport);
                 _editor.SimulatePointerUp(viewport);
-                if (frame.Segment == "step") _steps++;
+                _steps++;
                 break;
             case "crop-open" when frame.IsLast:
                 ((Button)ByAutomationId("Capture410Crop")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
@@ -323,6 +345,9 @@ internal sealed class EditorScene : TutorialScene
                 ((Button)ByAutomationId("EditorRotateRight")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 break;
             case "save-key":
+                Task<BitmapSource> rendering = _editor.RenderCurrentImageAsync();
+                LibraryFixture.Wait(rendering);
+                _saved = Stage.Shrunk(rendering.Result, 120);
                 BeginCommit(() => Press(ShortcutScope.Annotation, "Save"));
                 break;
             case "copy" when frame.IsLast:
@@ -373,27 +398,7 @@ internal sealed class EditorScene : TutorialScene
                 return;
             }
 
-            EditorCursorKind kind = _editor.CanvasCursorKind;
-            if (EditorCursorPolicy.IsCustom(kind))
-            {
-                int size = (int)Math.Round(32 * Stage.Scale);
-                EditorCursorImage image = EditorCursors.Render(kind, size, _steps + 1, ColorRgba.FromRgb(0xEF, 0x44, 0x44), EditorCursorStyle.White,
-                    EditorCursors.IsBrush(kind) ? _editor.BrushCursorOffset(size, Stage.Scale) : 0);
-                Stage.DrawCursorBitmap(dc, image.Bitmap, new PointD(image.HotSpotX / Stage.Scale, image.HotSpotY / Stage.Scale), cursor);
-                return;
-            }
-
-            Stage.DrawPointer(dc, cursor, kind switch
-            {
-                EditorCursorKind.TextBeam => Stage.PointerKind.Beam,
-                EditorCursorKind.Cross => Stage.PointerKind.Cross,
-                EditorCursorKind.Move => Stage.PointerKind.Move,
-                EditorCursorKind.ResizeNorthwestSoutheast => Stage.PointerKind.SizeNwse,
-                EditorCursorKind.ResizeNortheastSouthwest => Stage.PointerKind.SizeNesw,
-                EditorCursorKind.ResizeNorthSouth => Stage.PointerKind.SizeNs,
-                EditorCursorKind.ResizeWestEast => Stage.PointerKind.SizeWe,
-                _ => Stage.PointerKind.Arrow,
-            });
+            Stage.DrawCanvasPointer(dc, _editor, cursor, _steps + 1);
             return;
         }
 
@@ -422,8 +427,7 @@ internal sealed class EditorScene : TutorialScene
             Fixtures.SheetTitle(Korean)) + ".png";
         var row = new Rect(client.X + 12, client.Y + 82, client.Width - 24, 76);
         dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(0x2F, 0x3D, 0x5C)), null, row, 4, 4);
-        dc.DrawImage(_image, new Rect(row.X + 10, row.Y + 8, 120, 60));
-        dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44)), 1.2), new Rect(row.X + 10 + 4.4, row.Y + 8 + 26.6, 43, 7));
+        dc.DrawImage(_saved!, new Rect(row.X + 10, row.Y + 8, 120, 60));
         Stage.Text(dc, name, row.X + 146, row.Y + 28, 14, Brushes.White);
         Stage.Text(dc, "2026-10-13  09:30", client.X + 470, row.Y + 28, 13, Brushes.LightGray);
     }
@@ -494,7 +498,7 @@ internal sealed class EditorScene : TutorialScene
                 {
                     "open" or "tool-move" or "tool" or "tool-chosen" => (L(tool + " 도구 선택", "Choose " + tool), _toolKey),
                     "canvas" or "place" or "placed" or "typing" or "typed" => (L("이미지를 클릭하고 내용 입력", "Click the image and type"), ""),
-                    _ => (L("입력 상자 밖을 클릭하여 확정", "Click outside the box to commit"), ""),
+                    _ => (L("Esc로 입력 끝냄 · 글자를 클릭하면 다시 고침", "Esc finishes · click the text to edit it again"), "Esc"),
                 };
             case "step-number":
                 return segment switch

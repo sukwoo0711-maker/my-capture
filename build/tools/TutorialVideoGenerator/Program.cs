@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using MyCapture.App;
+using MyCapture.App.Editing;
 using MyCapture.App.Themes;
 using MyCapture.Core.Themes;
 
@@ -89,8 +90,9 @@ internal static class Program
         // App normally wires this preference (General.AlwaysShowShortcutHints) at startup. The
         // resource-only host uses the new-install value: key captions stay hidden, as they do in
         // the product until Alt is held, and no scene holds Alt.
-        bool showShortcutHints = MyCapture.Core.Settings.NewInstallDefaults.Create().General.AlwaysShowShortcutHints;
-        ShortcutPresentation.ReadEnabled = () => showShortcutHints;
+        MyCapture.Core.Settings.AppSettings newInstall = MyCapture.Core.Settings.NewInstallDefaults.Create();
+        ShortcutPresentation.ReadEnabled = () => newInstall.General.AlwaysShowShortcutHints;
+        AnnotationEditorPreferences.Read = () => newInstall.Annotation;
         ShortcutPresentation.Refresh();
         // The product clips use the defaults (Glass, red accent); review renders may pick others.
         ThemeService.ApplyFromSettings(options.Theme, captureGuideColor: null, accentColor: options.Accent);
