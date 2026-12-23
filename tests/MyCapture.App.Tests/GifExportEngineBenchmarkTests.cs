@@ -147,7 +147,8 @@ public sealed class GifExportEngineBenchmarkTests
                          ("960px-10fps-gpu-resize", new GifEngineOptions { GpuResize = true }),
                          ("960px-10fps-1-pixel-thread", new GifEngineOptions { WorkerThreads = 1 }),
                          ("960px-10fps-default-stats", GifEngineOptions.Default),
-                         ("960px-10fps-wic-on-caller", new GifEngineOptions { EncodeOnWorkers = false }),
+                         ("960px-10fps-encode-on-caller", new GifEngineOptions { EncodeOnWorkers = false }),
+                         ("960px-10fps-wic-encoder", new GifEngineOptions { Encoder = GifImageEncoder.Wic }),
                          ("960px-10fps-wpf-encoder", new GifEngineOptions { Encoder = GifImageEncoder.Wpf }),
                      })
             {

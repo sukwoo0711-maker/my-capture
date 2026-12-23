@@ -102,10 +102,13 @@ public sealed class GifExportEngineTests
     });
 
     [Theory]
-    [InlineData(960, 1.0)]
-    [InlineData(480, 2.0)]
-    public void ParallelEngine_MatchesTheSequentialPipelineByteForByte(int preset, double speed) => RunSta(() =>
+    [InlineData(960, 1.0, (int)GifImageEncoder.Wic)]
+    [InlineData(480, 2.0, (int)GifImageEncoder.Wic)]
+    [InlineData(960, 1.0, (int)GifImageEncoder.Screen)]
+    [InlineData(480, 2.0, (int)GifImageEncoder.Screen)]
+    public void ParallelEngine_MatchesTheSequentialPipelineByteForByte(int preset, double speed, int imageEncoder) => RunSta(() =>
     {
+        var encoder = (GifImageEncoder)imageEncoder;
         string root = OwnedTestDirectory.Create("mycapture-gif-engine-");
         try
         {
@@ -115,15 +118,19 @@ public sealed class GifExportEngineTests
 
             // With the original software RGB converter the only differences left are parallel
             // encoding, per-frame composition bypass and worker composition: none may change a byte.
-            // The original pipeline encoded with WPF; the direct WIC encoder writes the same file.
-            byte[] legacy = LegacySequentialGif(recording, document, quality, speed, GifImageEncoder.Wpf);
-            Assert.Equal(legacy, LegacySequentialGif(recording, document, quality, speed));
+            byte[] legacy = LegacySequentialGif(recording, document, quality, speed, encoder);
+            if (encoder == GifImageEncoder.Wic)
+            {
+                // The original pipeline encoded with WPF; the direct WIC encoder writes the same file.
+                Assert.Equal(LegacySequentialGif(recording, document, quality, speed, GifImageEncoder.Wpf), legacy);
+            }
+
             foreach (int threads in new[] { 1, 4 })
             {
                 string path = Path.Combine(root, $"engine-{threads}.gif");
                 int frames = AnimatedGifExporter.ExportCore(
                     recording, document, path, null, default, speed, quality, null,
-                    new GifEngineOptions { PreferHardwareDecode = false, DecodeNv12 = false, WorkerThreads = threads },
+                    new GifEngineOptions { PreferHardwareDecode = false, DecodeNv12 = false, WorkerThreads = threads, Encoder = encoder },
                     NullLogger.Instance, out GifRenderStatistics statistics);
                 Assert.Equal("software", statistics.FrameSource);
                 Assert.Equal(threads, statistics.WorkerThreads);
@@ -137,12 +144,17 @@ public sealed class GifExportEngineTests
                 Assert.Equal(statistics.WorkerEncodes, statistics.PreEncodedImages);
             }
 
-            // Encoding everything on the calling thread, with WIC or with WPF, changes nothing.
-            foreach ((string name, GifEngineOptions options) in new[]
-                     {
-                         ("wic-caller", new GifEngineOptions { EncodeOnWorkers = false }),
-                         ("wpf", new GifEngineOptions { Encoder = GifImageEncoder.Wpf }),
-                     })
+            // Encoding everything on the calling thread, or WIC's bytes with WPF, changes nothing.
+            var onCaller = new List<(string Name, GifEngineOptions Options)>
+            {
+                ("caller", new GifEngineOptions { EncodeOnWorkers = false, Encoder = encoder }),
+            };
+            if (encoder == GifImageEncoder.Wic)
+            {
+                onCaller.Add(("wpf", new GifEngineOptions { Encoder = GifImageEncoder.Wpf }));
+            }
+
+            foreach ((string name, GifEngineOptions options) in onCaller)
             {
                 string path = Path.Combine(root, $"engine-{name}.gif");
                 _ = AnimatedGifExporter.ExportCore(
@@ -156,7 +168,17 @@ public sealed class GifExportEngineTests
             // The production default — GPU decode when available, NV12 read back and converted
             // on the workers — reproduces the original bytes as well.
             string production = Path.Combine(root, "production.gif");
-            _ = AnimatedGifExporter.Export(recording, document, production, playbackSpeed: speed, quality: quality);
+            if (encoder == GifEngineOptions.Default.Encoder)
+            {
+                _ = AnimatedGifExporter.Export(recording, document, production, playbackSpeed: speed, quality: quality);
+            }
+            else
+            {
+                _ = AnimatedGifExporter.ExportCore(
+                    recording, document, production, null, default, speed, quality, null,
+                    new GifEngineOptions { Encoder = encoder }, NullLogger.Instance, out _);
+            }
+
             Assert.Equal(legacy, File.ReadAllBytes(production));
         }
         finally
@@ -173,9 +195,12 @@ public sealed class GifExportEngineTests
     /// carries a frame layer and some carry text; repeated four-worker exports must equal a
     /// single-worker export byte for byte. Set MYCAPTURE_GIF_STRESS=1 for a 300-export run.
     /// </summary>
-    [Fact]
-    public void ParallelEngine_RepeatedLayerExportsStayByteIdentical() => RunSta(() =>
+    [Theory]
+    [InlineData((int)GifImageEncoder.Wic)]
+    [InlineData((int)GifImageEncoder.Screen)]
+    public void ParallelEngine_RepeatedLayerExportsStayByteIdentical(int imageEncoder) => RunSta(() =>
     {
+        var encoder = (GifImageEncoder)imageEncoder;
         string root = OwnedTestDirectory.Create("mycapture-gif-determinism-");
         try
         {
@@ -189,14 +214,14 @@ public sealed class GifExportEngineTests
                 Bounds = new(0.55, 0.1, 0.25, 0.25),
             });
             document.TextOverlays.Add(new TimedTextOverlay { Text = "LAYER", StartMs = 300, EndMs = 900 });
-            var single = new GifEngineOptions { PreferHardwareDecode = false, DecodeNv12 = false, WorkerThreads = 1 };
+            var single = new GifEngineOptions { PreferHardwareDecode = false, DecodeNv12 = false, WorkerThreads = 1, Encoder = encoder };
             var parallel = single with { WorkerThreads = 4 };
             string referencePath = Path.Combine(root, "single.gif");
             _ = AnimatedGifExporter.ExportCore(
                 recording, document, referencePath, null, default, 1.0, GifExportQuality.Smallest, null,
                 single, NullLogger.Instance, out _);
             byte[] reference = File.ReadAllBytes(referencePath);
-            Assert.Equal(reference, LegacySequentialGif(recording, document, GifExportQuality.Smallest, 1.0));
+            Assert.Equal(reference, LegacySequentialGif(recording, document, GifExportQuality.Smallest, 1.0, encoder));
 
             int exports = Environment.GetEnvironmentVariable("MYCAPTURE_GIF_STRESS") == "1" ? 300 : 12;
             string path = Path.Combine(root, "parallel.gif");
@@ -219,16 +244,20 @@ public sealed class GifExportEngineTests
     /// <summary>
     /// Worker encoding over cached frames, where every source buffer is known: frames with
     /// nothing drawn over them are encoded on the workers except repeats the writer will merge,
-    /// a texted frame is composed and encoded on the calling thread, and the file equals the
-    /// WPF-encoded one.
+    /// a texted frame is composed and encoded on the calling thread, and the file equals the one
+    /// encoded there, by WPF for the platform codec.
     /// </summary>
     [Theory]
-    [InlineData((int)GifFrameDifferencing.ErrorBounded, 4, 3)]
-    [InlineData((int)GifFrameDifferencing.MergeIdentical, 4, 3)]
-    [InlineData((int)GifFrameDifferencing.None, 7, 7)]
-    public void CachedFrames_WorkersEncodeOnlyFramesTheWriterWillWrite(int differencing, int workerEncodes, int preEncoded) => RunSta(() =>
+    [InlineData((int)GifFrameDifferencing.ErrorBounded, 4, 3, (int)GifImageEncoder.Wic)]
+    [InlineData((int)GifFrameDifferencing.MergeIdentical, 4, 3, (int)GifImageEncoder.Wic)]
+    [InlineData((int)GifFrameDifferencing.None, 7, 7, (int)GifImageEncoder.Wic)]
+    [InlineData((int)GifFrameDifferencing.ErrorBounded, 4, 3, (int)GifImageEncoder.Screen)]
+    [InlineData((int)GifFrameDifferencing.MergeIdentical, 4, 3, (int)GifImageEncoder.Screen)]
+    [InlineData((int)GifFrameDifferencing.None, 7, 7, (int)GifImageEncoder.Screen)]
+    public void CachedFrames_WorkersEncodeOnlyFramesTheWriterWillWrite(int differencing, int workerEncodes, int preEncoded, int imageEncoder) => RunSta(() =>
     {
         var mode = (GifFrameDifferencing)differencing;
+        var encoder = (GifImageEncoder)imageEncoder;
         const int width = 96;
         const int height = 54;
         string root = OwnedTestDirectory.Create("mycapture-gif-candidates-");
@@ -266,16 +295,19 @@ public sealed class GifExportEngineTests
                 times,
                 Enumerable.Repeat(10, frames.Length).ToArray());
 
-            byte[] reference = RenderCached(new GifEngineOptions { Encoder = GifImageEncoder.Wpf, WorkerThreads = 1 }, out GifRenderStatistics wpf);
-            Assert.Equal(0, wpf.WorkerEncodes);
+            GifEngineOptions onCaller = encoder == GifImageEncoder.Wic
+                ? new GifEngineOptions { Encoder = GifImageEncoder.Wpf, WorkerThreads = 1 }
+                : new GifEngineOptions { Encoder = encoder, WorkerThreads = 1, EncodeOnWorkers = false };
+            byte[] reference = RenderCached(onCaller, out GifRenderStatistics caller);
+            Assert.Equal(0, caller.WorkerEncodes);
             foreach (int threads in new[] { 1, 4 })
             {
-                byte[] actual = RenderCached(new GifEngineOptions { WorkerThreads = threads }, out GifRenderStatistics statistics);
+                byte[] actual = RenderCached(new GifEngineOptions { Encoder = encoder, WorkerThreads = threads }, out GifRenderStatistics statistics);
                 Assert.Equal("cache-decoded", statistics.FrameSource);
                 Assert.Equal(reference, actual);
                 Assert.Equal(workerEncodes, statistics.WorkerEncodes);
                 Assert.Equal(preEncoded, statistics.PreEncodedImages);
-                Assert.Equal(wpf.Images, statistics.Images);
+                Assert.Equal(caller.Images, statistics.Images);
             }
 
             byte[] RenderCached(GifEngineOptions options, out GifRenderStatistics statistics)
@@ -306,37 +338,46 @@ public sealed class GifExportEngineTests
     /// byte for byte. Set MYCAPTURE_GIF_STRESS=1 for a 1,000-export run.
     /// </summary>
     [Fact]
-    public void ParallelEngine_WorkerEncodedExportsMatchTheWpfPathUnderRepetition() => BenchmarkSta.Run(() =>
+    public void ParallelEngine_WorkerEncodedExportsMatchTheWpfPathUnderRepetition() => AssertRepeatedExportsMatch(
+        new GifEngineOptions { PreferHardwareDecode = false, WorkerThreads = 1, Encoder = GifImageEncoder.Wpf },
+        new GifEngineOptions { WorkerThreads = 4, Encoder = GifImageEncoder.Wic });
+
+    /// <summary>The same for the default encoder, against its exports made on the calling thread alone.</summary>
+    [Fact]
+    public void ParallelEngine_DefaultExportsMatchTheCallersThreadUnderRepetition() => AssertRepeatedExportsMatch(
+        new GifEngineOptions { PreferHardwareDecode = false, WorkerThreads = 1, EncodeOnWorkers = false },
+        new GifEngineOptions { WorkerThreads = 4 });
+
+    private static void AssertRepeatedExportsMatch(GifEngineOptions onCaller, GifEngineOptions onWorkers) => BenchmarkSta.Run(() =>
     {
         string root = OwnedTestDirectory.Create("mycapture-gif-worker-encode-");
         try
         {
             RecordingResult recording = EncodeMovingClip(Path.Combine(root, "source.mp4"), 640, 360, 10, 12);
             VideoEditDocument document = EditedDocument(recording);
-            string referencePath = Path.Combine(root, "wpf.gif");
+            string referencePath = Path.Combine(root, "reference.gif");
             _ = AnimatedGifExporter.ExportCore(
                 recording, document, referencePath, null, default, 1.0, GifExportQuality.Standard, null,
-                new GifEngineOptions { PreferHardwareDecode = false, WorkerThreads = 1, Encoder = GifImageEncoder.Wpf },
-                NullLogger.Instance, out _);
+                onCaller, NullLogger.Instance, out _);
             byte[] reference = File.ReadAllBytes(referencePath);
 
             int exports = Environment.GetEnvironmentVariable("MYCAPTURE_GIF_STRESS") == "1" ? 1_000 : 6;
-            var options = new GifEngineOptions { WorkerThreads = 4 };
             string path = Path.Combine(root, "workers.gif");
             int workerEncodes = 0;
             for (int export = 0; export < exports; export++)
             {
                 _ = AnimatedGifExporter.ExportCore(
                     recording, document, path, null, default, 1.0, GifExportQuality.Standard, null,
-                    options, NullLogger.Instance, out GifRenderStatistics statistics);
+                    onWorkers, NullLogger.Instance, out GifRenderStatistics statistics);
                 Assert.True(
                     reference.AsSpan().SequenceEqual(File.ReadAllBytes(path)),
-                    $"Worker-encoded export {export + 1} of {exports} differed from the WPF-encoded export.");
+                    $"Worker-encoded export {export + 1} of {exports} differed from the {onCaller.Encoder} export of the calling thread.");
                 Assert.True(statistics.PreEncodedImages > 0, "No image was encoded on the pixel workers.");
                 workerEncodes += statistics.WorkerEncodes;
             }
 
             Assert.Equal(0, WicGifFrameEncoder.Failures);
+            Assert.Equal(0, GifScreenQuantizer.Failures);
             Assert.True(workerEncodes >= exports, $"{workerEncodes} worker encodes in {exports} exports.");
         }
         finally
@@ -768,7 +809,7 @@ public sealed class GifExportEngineTests
         VideoEditDocument document,
         GifExportQuality quality,
         double speed,
-        GifImageEncoder encoder = GifImageEncoder.Wic)
+        GifImageEncoder encoder)
     {
         VideoEditDocument normalized = document.NormalizeFor(recording.Width, recording.Height, recording.DurationMs);
         GifFrameSchedule schedule = AnimatedGifExporter.BuildFrameSchedule(normalized, speed, quality.FramesPerSecond);

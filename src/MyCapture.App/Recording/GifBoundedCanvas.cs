@@ -10,16 +10,21 @@ namespace MyCapture.App.Recording;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Every changed frame is first quantised whole by the platform encoder, exactly as the
-/// full-frame output did; call that the candidate. Repainting a pixel with the candidate's
-/// colour gives the full-frame error there; keeping it gives the error of the colour already on
-/// screen. Pixels where the colour on screen is at least as close to the source are kept, and
-/// the squared error they save is spent keeping the pixels that would be worse by the smallest
-/// amounts. The kept pixels therefore never add more squared error than they save: every
-/// composited frame is at least as close to the source (its PSNR at least as high) as the
-/// full-frame output, while still areas stop shimmering and cost almost nothing. So that a
-/// frame-wide saving can never pay for a visible stale spot (a pointer left behind, say), a
-/// pixel is also repainted whenever any channel on screen is more than
+/// Every changed frame is first quantised whole, from its own pixels alone; call that the
+/// candidate. Repainting a pixel with the candidate's colour gives the full-frame error there;
+/// keeping it gives the error of the colour already on screen. For the colours
+/// <see cref="GifScreenQuantizer"/> chooses, <see cref="GifScreenRepaint"/> repaints what has
+/// changed on the screen and leaves the noise of the recording alone.
+/// </para>
+/// <para>
+/// A candidate of the platform encoder misses the source by more than that noise everywhere, so
+/// for it the choice is about the error alone. Pixels where the colour on screen is at least as
+/// close to the source are kept, and the squared error they save is spent keeping the pixels
+/// that would be worse by the smallest amounts. The kept pixels therefore never add more squared
+/// error than they save: every composited frame is at least as close to the source (its PSNR at
+/// least as high) as the full-frame output, while still areas stop shimmering and cost almost
+/// nothing. So that a frame-wide saving can never pay for a visible stale spot (a pointer left
+/// behind, say), a pixel is also repainted whenever any channel on screen is more than
 /// <see cref="MaximumExtraDeviation"/> levels further from the source than the candidate's.
 /// </para>
 /// <para>
@@ -27,9 +32,10 @@ namespace MyCapture.App.Recording;
 /// colours they use, in a local table just large enough for them plus one transparent entry
 /// for the kept pixels inside their bounding rectangle, and is re-compressed with
 /// <see cref="GifLzw"/>; a small repaint therefore costs tens of bytes instead of a 768-byte
-/// table. The platform encoder leaves one of its 256 entries unused as its transparent index
-/// (measured on Windows 11), so the colours always fit; if a candidate ever used all 256 or
-/// its own transparent index, it is written whole.
+/// table. <see cref="GifScreenQuantizer"/> never uses more than 255 entries, and the platform
+/// encoder leaves one of its 256 unused as its transparent index (measured on Windows 11), so
+/// the colours always fit; if a candidate ever used all 256 or its own transparent index, it is
+/// written whole.
 /// </para>
 /// <para>
 /// The per-pixel arithmetic runs on a few thread-pool threads over fixed row bands. It only
@@ -51,44 +57,41 @@ internal sealed class GifBoundedCanvas
     private readonly int _width;
     private readonly int _height;
     private readonly uint[] _shown;
-    private readonly int[] _cost;
-    private readonly Band[] _bands;
-    private readonly int[] _histogram = new int[ExactLevels];
+    private readonly GifScreenRepaint? _screen;
+    private int[] _cost = [];
+    private int[] _histogram = [];
+    private Band[] _bands = [];
 
-    internal GifBoundedCanvas(int width, int height)
+    /// <param name="width">Canvas width.</param>
+    /// <param name="height">Canvas height.</param>
+    /// <param name="screen">Whether candidates of <see cref="GifScreenQuantizer"/> will come.</param>
+    internal GifBoundedCanvas(int width, int height, bool screen)
     {
         _width = width;
         _height = height;
         _shown = new uint[checked(width * height)];
-        _cost = new int[_shown.Length];
-        int bands = Math.Clamp(height / 32, 1, 8);
-        _bands = new Band[bands];
-        for (int band = 0; band < bands; band++)
-        {
-            _bands[band] = new Band(band * height / bands, (band + 1) * height / bands);
-        }
+        _screen = screen ? new GifScreenRepaint(width, height) : null;
     }
 
     /// <summary>
-    /// A decoded candidate: its palette as BGRA, one index per pixel, and whether a pixel uses
+    /// A candidate's colours: its palette as BGRA, one index per pixel, and whether a pixel uses
     /// the index the candidate declares transparent (never seen for opaque input).
+    /// <paramref name="Screen"/> is the image they come from when <see cref="GifScreenQuantizer"/>
+    /// chose them, and null when the platform encoder did.
     /// </summary>
-    internal sealed record Candidate(byte[] Payload, AnimatedGifWriter.EncodedGifFrame Parsed, uint[] Palette, byte[] Indices, bool UsesTransparentIndex);
+    internal sealed record Candidate(uint[] Palette, byte[] Indices, bool UsesTransparentIndex, GifIndexedImage? Screen = null);
 
     /// <summary>
-    /// The image that keeps the composited frame within the candidate's error, or
-    /// <see cref="GifFrameUpdate.Unchanged"/> when the screen already is at least as close.
-    /// <see cref="Commit"/> applies it once it has been written.
+    /// The image that repaints the pixels the screen must not keep, or
+    /// <see cref="GifFrameUpdate.Unchanged"/> when it may keep them all. <see cref="Commit"/>
+    /// applies it once it has been written.
     /// </summary>
     internal sealed record Plan(GifFrameUpdate Update, Candidate Candidate, GifPixelRect Repainted, bool[]? Kept);
 
-    /// <summary>Reads a full-canvas candidate's indices, or returns null when it cannot.</summary>
-    internal Candidate? Read(byte[] payload, AnimatedGifWriter.EncodedGifFrame parsed) =>
-        ReadCandidate(payload, parsed, _shown.Length);
-
     /// <summary>
-    /// <see cref="Read"/> for a canvas of <paramref name="pixelCount"/> pixels. It depends on no
-    /// canvas state, so it may run on any thread ahead of <see cref="Choose"/>.
+    /// Reads the colours of a platform-encoded image of <paramref name="pixelCount"/> pixels, or
+    /// returns null when it cannot. It depends on no canvas state, so it may run on any thread
+    /// ahead of <see cref="Choose"/>.
     /// </summary>
     internal static Candidate? ReadCandidate(byte[] payload, AnimatedGifWriter.EncodedGifFrame parsed, int pixelCount)
     {
@@ -127,16 +130,35 @@ internal sealed class GifBoundedCanvas
             usesTransparent |= index == reserved;
         }
 
-        return new Candidate(payload, parsed, palette, indices, usesTransparent);
+        return new Candidate(palette, indices, usesTransparent);
     }
 
-    /// <summary>Shows a whole candidate, as after a full-canvas image.</summary>
-    internal void Reset(Candidate candidate)
+    /// <summary>
+    /// A complete single-frame GIF of an image given as colours, with the smallest table that
+    /// holds them, as <see cref="Choose"/> writes a rectangle.
+    /// </summary>
+    internal static byte[] EncodeWhole(Candidate image, int width, int height)
+    {
+        int sizeCode = PaletteSizeCode(image.Palette.Length);
+        byte[] table = new byte[3 * (1 << (sizeCode + 1))];
+        for (int index = 0; index < image.Palette.Length; index++)
+        {
+            PutColour(table, index, image.Palette[index]);
+        }
+
+        byte[] imageData = GifLzw.Encode(image.Indices, Math.Max(2, sizeCode + 1));
+        return SingleFrame(new GifPixelRect(0, 0, width, height), table, sizeCode, transparent: -1, imageData);
+    }
+
+    /// <summary>Shows a whole candidate of <paramref name="source"/>, as after a full-canvas image.</summary>
+    internal void Reset(Candidate candidate, byte[] source, int stride)
     {
         for (int pixel = 0; pixel < _shown.Length; pixel++)
         {
             _shown[pixel] = candidate.Palette[candidate.Indices[pixel]];
         }
+
+        _screen?.Reset(source, stride);
     }
 
     /// <summary>
@@ -148,6 +170,38 @@ internal sealed class GifBoundedCanvas
         if (candidate.UsesTransparentIndex)
         {
             return null;
+        }
+
+        bool[] kept;
+        GifPixelRect bounds;
+        if (_screen is not null && candidate.Screen is { } image)
+        {
+            bounds = _screen.Choose(_shown, image, source, stride);
+            kept = _screen.Kept;
+        }
+        else
+        {
+            bounds = ChooseByError(candidate, source, stride, out kept);
+            _screen?.Reset(source, stride);
+        }
+
+        return bounds.IsEmpty
+            ? new Plan(GifFrameUpdate.Unchanged, candidate, default, null)
+            : Draw(candidate, bounds, kept);
+    }
+
+    /// <summary>Keeps pixels while their squared error stays within what the full-frame image would show.</summary>
+    private GifPixelRect ChooseByError(Candidate candidate, byte[] source, int stride, out bool[] kept)
+    {
+        if (_bands.Length == 0)
+        {
+            _cost = new int[_shown.Length];
+            _histogram = new int[ExactLevels];
+            _bands = new Band[Math.Clamp(_height / 32, 1, 8)];
+            for (int band = 0; band < _bands.Length; band++)
+            {
+                _bands[band] = new Band(band * _height / _bands.Length, (band + 1) * _height / _bands.Length);
+            }
         }
 
         // Cost of keeping a pixel: its squared error on screen minus the candidate's.
@@ -183,7 +237,7 @@ internal sealed class GifBoundedCanvas
 
         bool everyLevel = keepUpTo == ExactLevels - 1;
         bool keepOverflow = everyLevel && spent + overflowSum <= saved;
-        var kept = new bool[_shown.Length];
+        kept = new bool[_shown.Length];
         if (!keepOverflow)
         {
             int partial = everyLevel ? ExactLevels : keepUpTo + 1;
@@ -199,7 +253,8 @@ internal sealed class GifBoundedCanvas
             }
         }
 
-        _ = Parallel.ForEach(_bands, band => band.Decide(this, kept, keepUpTo, keepOverflow));
+        bool[] decided = kept;
+        _ = Parallel.ForEach(_bands, band => band.Decide(this, decided, keepUpTo, keepOverflow));
         int left = _width, top = _height, right = -1, bottom = -1;
         foreach (Band band in _bands)
         {
@@ -212,13 +267,12 @@ internal sealed class GifBoundedCanvas
             }
         }
 
-        if (right < 0)
-        {
-            return new Plan(GifFrameUpdate.Unchanged, candidate, default, null);
-        }
+        return right < 0 ? default : new GifPixelRect(left, top, right - left + 1, bottom - top + 1);
+    }
 
-        var bounds = new GifPixelRect(left, top, right - left + 1, bottom - top + 1);
-
+    /// <summary>The image of the repainted pixels, or null when they and a transparent entry need more than 256 colours.</summary>
+    private Plan? Draw(Candidate candidate, GifPixelRect bounds, bool[] kept)
+    {
         // A local table of just the repainted colours, in candidate order, plus a transparent
         // entry when kept pixels fall inside the rectangle.
         Span<int> map = stackalloc int[256];
@@ -256,18 +310,13 @@ internal sealed class GifBoundedCanvas
         }
 
         int transparent = keepsInside ? colours : -1;
-        int sizeCode = 0;
-        while (1 << (sizeCode + 1) < entries)
-        {
-            sizeCode++;
-        }
-
+        int sizeCode = PaletteSizeCode(entries);
         byte[] table = new byte[3 * (1 << (sizeCode + 1))];
         for (int index = 0; index < candidate.Palette.Length; index++)
         {
             if (map[index] >= 0)
             {
-                candidate.Payload.AsSpan(candidate.Parsed.PaletteOffset + (index * 3), 3).CopyTo(table.AsSpan(map[index] * 3));
+                PutColour(table, map[index], candidate.Palette[index]);
             }
         }
 
@@ -307,6 +356,25 @@ internal sealed class GifBoundedCanvas
                 }
             }
         }
+    }
+
+    /// <summary>The GIF size code of the smallest colour table with room for the entries.</summary>
+    private static int PaletteSizeCode(int entries)
+    {
+        int sizeCode = 0;
+        while (1 << (sizeCode + 1) < entries)
+        {
+            sizeCode++;
+        }
+
+        return sizeCode;
+    }
+
+    private static void PutColour(byte[] table, int entry, uint colour)
+    {
+        table[entry * 3] = (byte)(colour >> 16);
+        table[(entry * 3) + 1] = (byte)(colour >> 8);
+        table[(entry * 3) + 2] = (byte)colour;
     }
 
     /// <summary>A complete single-frame GIF of the region, in the platform encoder's layout.</summary>

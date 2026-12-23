@@ -22,43 +22,79 @@ internal sealed record GifFrameUpdate(GifPixelRect Bounds, byte[] Payload)
     internal bool IsUnchanged => Payload.Length == 0;
 }
 
-/// <summary>Which caller of the platform GIF codec encodes each image; both give the same bytes.</summary>
+/// <summary>
+/// What chooses the colours of each image and compresses it. The platform codec gives the same
+/// bytes through <see cref="Wic"/> and <see cref="Wpf"/>.
+/// </summary>
 internal enum GifImageEncoder
 {
     /// <summary>
-    /// <see cref="WicGifFrameEncoder"/>: WIC called directly, usable from any thread (default).
-    /// Falls back to <see cref="Wpf"/> for an image whose direct call fails.
+    /// <see cref="GifScreenQuantizer"/> and <see cref="GifLzw"/> (default): flat screen colours
+    /// stay exact. Usable from any thread. Falls back to <see cref="Wic"/> for an image that is
+    /// not opaque or cannot be quantised.
+    /// </summary>
+    Screen,
+
+    /// <summary>
+    /// <see cref="WicGifFrameEncoder"/>: the platform codec called directly, usable from any
+    /// thread. Falls back to <see cref="Wpf"/> for an image whose direct call fails.
     /// </summary>
     Wic,
 
-    /// <summary>WPF's <see cref="GifBitmapEncoder"/> on the writer's thread, as before; kept for comparison.</summary>
+    /// <summary>WPF's <see cref="GifBitmapEncoder"/> on the writer's thread; kept for comparison.</summary>
     Wpf,
 }
 
 /// <summary>
-/// A whole-canvas image encoded ahead of <see cref="AnimatedGifWriter.AddFrame(byte[], int, int, GifEncodedCandidate?)"/>,
-/// possibly on another thread. It depends only on the pixels of <see cref="Source"/>, which
-/// must not change afterwards; the writer uses it only for that exact buffer.
+/// The whole-canvas image of one frame, possibly made ahead of
+/// <see cref="AnimatedGifWriter.AddFrame(byte[], int, int, GifEncodedCandidate?)"/> on another
+/// thread. It depends only on the pixels of <see cref="Source"/>, which must not change
+/// afterwards; the writer uses it only for that exact buffer.
 /// </summary>
 internal sealed class GifEncodedCandidate
 {
+    private (byte[] Payload, AnimatedGifWriter.EncodedGifFrame Parsed)? _image;
+
+    /// <summary>An image the platform codec has encoded, with its colours when they were read.</summary>
     internal GifEncodedCandidate(
         byte[] source,
         int stride,
         int width,
         int height,
+        GifImageEncoder encoder,
         byte[] payload,
         AnimatedGifWriter.EncodedGifFrame parsed,
-        bool decoded,
+        GifBoundedCanvas.Candidate? read)
+        : this(source, stride, width, height, encoder, read)
+    {
+        _image = (payload, parsed);
+    }
+
+    /// <summary>An image given as colours; it is compressed only if the whole of it is written.</summary>
+    internal GifEncodedCandidate(
+        byte[] source,
+        int stride,
+        int width,
+        int height,
+        GifImageEncoder encoder,
+        GifIndexedImage image)
+        : this(source, stride, width, height, encoder, new GifBoundedCanvas.Candidate(image.Palette, image.Indices, UsesTransparentIndex: false, image))
+    {
+    }
+
+    private GifEncodedCandidate(
+        byte[] source,
+        int stride,
+        int width,
+        int height,
+        GifImageEncoder encoder,
         GifBoundedCanvas.Candidate? read)
     {
         Source = source;
         Stride = stride;
         Width = width;
         Height = height;
-        Payload = payload;
-        Parsed = parsed;
-        Decoded = decoded;
+        Encoder = encoder;
         Read = read;
     }
 
@@ -70,16 +106,23 @@ internal sealed class GifEncodedCandidate
 
     internal int Height { get; }
 
-    /// <summary>The single-frame GIF the writer would have encoded for the whole canvas.</summary>
-    internal byte[] Payload { get; }
+    /// <summary>The encoder this was asked of, even when a fallback made it: a writer with the same one would get the same image.</summary>
+    internal GifImageEncoder Encoder { get; }
 
-    internal AnimatedGifWriter.EncodedGifFrame Parsed { get; }
-
-    /// <summary>Whether <see cref="Read"/> holds the error-bounded reading of the payload.</summary>
-    internal bool Decoded { get; }
-
-    /// <summary><see cref="GifBoundedCanvas.ReadCandidate"/> of the payload; null when unreadable.</summary>
+    /// <summary>The image's colours; null when they were not read yet, or cannot be.</summary>
     internal GifBoundedCanvas.Candidate? Read { get; }
+
+    /// <summary>The whole canvas as a single-frame GIF. Not thread-safe: only the writer asks for it.</summary>
+    internal (byte[] Payload, AnimatedGifWriter.EncodedGifFrame Parsed) Image()
+    {
+        if (_image is not { } image)
+        {
+            byte[] payload = GifBoundedCanvas.EncodeWhole(Read!, Width, Height);
+            _image = image = (payload, AnimatedGifWriter.ParseSingleFrame(payload, Width, Height));
+        }
+
+        return image;
+    }
 }
 
 /// <summary>
@@ -87,31 +130,32 @@ internal sealed class GifEncodedCandidate
 /// </summary>
 /// <remarks>
 /// <para>
-/// The platform (WIC) GIF codec provides the palette quantizer and LZW encoder, but it cannot
-/// attach dependable per-frame timing metadata or image offsets. Each image is therefore
-/// encoded as one temporary, single-frame GIF. This writer validates that payload, promotes its
-/// colour table to a local table, and appends the image data behind an explicit Graphic Control
-/// Extension and Image Descriptor.
+/// <see cref="GifScreenQuantizer"/> chooses the colours of each image and <see cref="GifLzw"/>
+/// compresses it. The platform (WIC) GIF codec did both before; it remains the fallback and the
+/// comparison, but it cannot attach dependable per-frame timing metadata or image offsets. Each
+/// image is therefore a temporary, single-frame GIF, whoever encodes it. This writer validates
+/// that payload, promotes its colour table to a local table, and appends the image data behind
+/// an explicit Graphic Control Extension and Image Descriptor.
 /// </para>
 /// <para>
 /// With <see cref="GifFrameDifferencing.ErrorBounded"/> (the default) only the first image
 /// covers the canvas. A frame whose source pixels equal the previous frame's adds its delay to
 /// the image on screen. Any other frame is quantised whole as before, and then only the pixels
-/// that keep the composited frame within that full-frame image's error are repainted, as one
-/// rectangle at its offset with disposal 1 (do not dispose) and the kept pixels transparent; see
-/// <see cref="GifBoundedCanvas"/>. Still areas therefore keep their colours instead of
-/// shimmering with each frame's new palette, the file grows with motion rather than with
-/// length alone, and no frame ends up further from the source than the full-frame output.
+/// that would otherwise end up visibly further from the source than in that full-frame image are
+/// repainted, as one rectangle at its offset with disposal 1 (do not dispose) and the kept
+/// pixels transparent; see <see cref="GifBoundedCanvas"/>. Still areas therefore keep their
+/// colours instead of shimmering with each frame's new palette, and the file grows with motion
+/// rather than with length alone.
 /// </para>
 /// <para>
 /// The newest image is held back until the next different frame (or <see cref="Complete"/>)
 /// fixes its delay, so memory is bounded by one encoded image plus one canvas of source pixels.
-/// Instances are not thread-safe. Images are encoded with <see cref="WicGifFrameEncoder"/>,
-/// which calls WIC exactly as WPF's <see cref="GifBitmapEncoder"/> does and gives the same
-/// bytes; unlike WPF imaging it may also run on other threads, so a caller can encode
-/// whole-canvas candidates ahead of time with <see cref="EncodeCandidate"/> and pass them to
-/// <see cref="AddFrame(byte[], int, int, GifEncodedCandidate?)"/>. The writer's own encodes
-/// (and the WPF fallback) run on the calling thread, which must also obey the
+/// Instances are not thread-safe. Neither <see cref="GifScreenQuantizer"/> nor
+/// <see cref="WicGifFrameEncoder"/> (which calls WIC exactly as WPF's
+/// <see cref="GifBitmapEncoder"/> does and gives the same bytes) is tied to a thread, so a
+/// caller can make whole-canvas candidates ahead of time with <see cref="EncodeCandidate"/> and
+/// pass them to <see cref="AddFrame(byte[], int, int, GifEncodedCandidate?)"/>. The writer's own
+/// encodes (and the WPF fallback) run on the calling thread, which must also obey the
 /// dispatcher-affinity rules of a supplied <see cref="BitmapSource"/>; WPF imaging itself must
 /// stay on one thread (see <see cref="GifExportEngine"/>).
 /// </para>
@@ -163,7 +207,7 @@ internal sealed class AnimatedGifWriter : IDisposable
     /// </param>
     /// <param name="leaveOpen">Whether disposing this writer leaves <paramref name="output"/> open.</param>
     /// <param name="differencing">How consecutive frames become GIF images.</param>
-    /// <param name="encoder">Which caller of the platform codec encodes images; same bytes either way.</param>
+    /// <param name="encoder">What chooses the colours of the images and compresses them.</param>
     internal AnimatedGifWriter(
         Stream output,
         int width,
@@ -172,7 +216,7 @@ internal sealed class AnimatedGifWriter : IDisposable
         int loopCount = 0,
         bool leaveOpen = false,
         GifFrameDifferencing differencing = GifFrameDifferencing.ErrorBounded,
-        GifImageEncoder encoder = GifImageEncoder.Wic)
+        GifImageEncoder encoder = GifImageEncoder.Screen)
     {
         ArgumentNullException.ThrowIfNull(output);
         if (!output.CanWrite)
@@ -216,12 +260,12 @@ internal sealed class AnimatedGifWriter : IDisposable
     internal int PreEncodedImages => _preEncodedImages;
 
     /// <summary>
-    /// Whether <see cref="GifEncodedCandidate"/>s can be used: only with the direct WIC encoder,
-    /// so a <see cref="GifImageEncoder.Wpf"/> writer encodes every image with WPF.
+    /// Whether <see cref="GifEncodedCandidate"/>s of the same encoder can be used: not with
+    /// <see cref="GifImageEncoder.Wpf"/>, whose images are all encoded by WPF on this thread.
     /// </summary>
-    internal bool AcceptsEncodedCandidates => _encoder == GifImageEncoder.Wic;
+    internal bool AcceptsEncodedCandidates => _encoder != GifImageEncoder.Wpf;
 
-    /// <summary>Whether candidates should carry their error-bounded reading (<see cref="GifEncodedCandidate.Decoded"/>).</summary>
+    /// <summary>Whether candidates should carry their colours (<see cref="GifEncodedCandidate.Read"/>) for error-bounded differencing.</summary>
     internal bool ReadsCandidates => _differencing == GifFrameDifferencing.ErrorBounded;
 
     /// <summary>
@@ -293,6 +337,7 @@ internal sealed class AnimatedGifWriter : IDisposable
 
         bool usable = encoded is not null
             && AcceptsEncodedCandidates
+            && encoded.Encoder == _encoder
             && ReferenceEquals(encoded.Source, pixels)
             && encoded.Stride == stride
             && encoded.Width == _width
@@ -301,16 +346,28 @@ internal sealed class AnimatedGifWriter : IDisposable
     }
 
     /// <summary>
-    /// Encodes the whole of a <paramref name="width"/> x <paramref name="height"/> BGRA frame
-    /// as a writer candidate, on any thread, with the direct WIC encoder; and, when
-    /// <paramref name="read"/> is set, reads it for error-bounded differencing. Touches no
-    /// writer state. Returns null when the direct encoder is unavailable or fails, leaving the
-    /// encode to the writer. <paramref name="pixels"/> must not change afterwards.
+    /// Makes the whole-canvas image of a <paramref name="width"/> x <paramref name="height"/>
+    /// BGRA frame as a writer with this <paramref name="encoder"/> would, on any thread; with
+    /// <paramref name="read"/> a platform-encoded image is also read for error-bounded
+    /// differencing. Touches no writer state. Returns null when only WPF could encode it, leaving
+    /// that to the writer. <paramref name="pixels"/> must not change afterwards.
     /// </summary>
-    internal static GifEncodedCandidate? EncodeCandidate(byte[] pixels, int stride, int width, int height, bool read)
+    internal static GifEncodedCandidate? EncodeCandidate(
+        byte[] pixels,
+        int stride,
+        int width,
+        int height,
+        bool read,
+        GifImageEncoder encoder = GifImageEncoder.Screen)
     {
         ArgumentNullException.ThrowIfNull(pixels);
-        if (!WicGifFrameEncoder.IsAvailable)
+        if (encoder == GifImageEncoder.Screen
+            && GifScreenQuantizer.TryQuantize(pixels, stride, width, height) is { } image)
+        {
+            return new GifEncodedCandidate(pixels, stride, width, height, encoder, image);
+        }
+
+        if (encoder == GifImageEncoder.Wpf || !WicGifFrameEncoder.IsAvailable)
         {
             return null;
         }
@@ -340,7 +397,7 @@ internal sealed class AnimatedGifWriter : IDisposable
         GifBoundedCanvas.Candidate? candidate = read
             ? GifBoundedCanvas.ReadCandidate(payload, parsed, checked(width * height))
             : null;
-        return new GifEncodedCandidate(pixels, stride, width, height, payload, parsed, read, candidate);
+        return new GifEncodedCandidate(pixels, stride, width, height, encoder, payload, parsed, candidate);
     }
 
     /// <summary>
@@ -508,30 +565,24 @@ internal sealed class AnimatedGifWriter : IDisposable
             }
         }
 
-        // The platform encoder owns quantisation and LZW compression. Parsing finishes before
-        // the first destination byte of this frame is written, so an invalid or truncated
-        // platform payload cannot leave a half-added GIF frame. A whole-canvas encode of these
-        // exact pixels made ahead of time is the same payload.
-        byte[] payload;
-        EncodedGifFrame parsed;
+        // Parsing finishes before the first destination byte of this frame is written, so an
+        // invalid or truncated platform payload cannot leave a half-added GIF frame. A
+        // whole-canvas image made ahead of time from these exact pixels is the same one.
         if (encoded is not null && bounds == FullCanvas)
         {
-            payload = encoded.Payload;
-            parsed = encoded.Parsed;
             _preEncodedImages++;
         }
         else
         {
-            encoded = null;
-            payload = EncodeRegion(pixels, stride, bounds);
-            parsed = ParseSingleFrame(payload, bounds.Width, bounds.Height);
+            encoded = EncodeRegion(pixels, stride, bounds);
         }
 
         if (mode == GifFrameDifferencing.ErrorBounded)
         {
-            return AddBoundedFrame(pixels, stride, delay, payload, parsed, encoded);
+            return AddBoundedFrame(pixels, stride, delay, encoded);
         }
 
+        (byte[] payload, EncodedGifFrame parsed) = encoded.Image();
         var update = new GifFrameUpdate(bounds, payload);
         Append(update, parsed, delay);
         RememberCanvas(pixels, stride, bounds);
@@ -540,18 +591,16 @@ internal sealed class AnimatedGifWriter : IDisposable
     }
 
     /// <summary>Writes the part of a whole-frame candidate that the error bound requires.</summary>
-    private GifFrameUpdate AddBoundedFrame(
-        byte[] pixels,
-        int stride,
-        ushort delay,
-        byte[] candidatePayload,
-        EncodedGifFrame parsed,
-        GifEncodedCandidate? encoded)
+    private GifFrameUpdate AddBoundedFrame(byte[] pixels, int stride, ushort delay, GifEncodedCandidate encoded)
     {
-        _bounded ??= new GifBoundedCanvas(_width, _height);
-        GifBoundedCanvas.Candidate? candidate = encoded is { Decoded: true }
-            ? encoded.Read
-            : _bounded.Read(candidatePayload, parsed);
+        _bounded ??= new GifBoundedCanvas(_width, _height, screen: _encoder == GifImageEncoder.Screen);
+        GifBoundedCanvas.Candidate? candidate = encoded.Read;
+        if (candidate is null)
+        {
+            (byte[] unread, EncodedGifFrame whole) = encoded.Image();
+            candidate = GifBoundedCanvas.ReadCandidate(unread, whole, checked(_width * _height));
+        }
+
         GifBoundedCanvas.Plan? plan = candidate is not null && _boundedShown
             ? _bounded.Choose(candidate, pixels, stride)
             : null;
@@ -559,7 +608,8 @@ internal sealed class AnimatedGifWriter : IDisposable
         if (plan is null)
         {
             // The first frame, or a candidate that cannot be masked: write it whole.
-            update = new GifFrameUpdate(FullCanvas, candidatePayload);
+            (byte[] payload, EncodedGifFrame parsed) = encoded.Image();
+            update = new GifFrameUpdate(FullCanvas, payload);
             Append(update, parsed, delay);
             if (candidate is null)
             {
@@ -568,7 +618,7 @@ internal sealed class AnimatedGifWriter : IDisposable
             }
             else
             {
-                _bounded.Reset(candidate);
+                _bounded.Reset(candidate, pixels, stride);
                 _boundedShown = true;
             }
         }
@@ -595,7 +645,7 @@ internal sealed class AnimatedGifWriter : IDisposable
     /// colours, so a single input format keeps equal pixels at equal bytes on every path
     /// (including <see cref="EncodeCandidate"/>).
     /// </summary>
-    private byte[] EncodeRegion(byte[] pixels, int stride, GifPixelRect bounds)
+    private GifEncodedCandidate EncodeRegion(byte[] pixels, int stride, GifPixelRect bounds)
     {
         int rowBytes = bounds.Width * 4;
         byte[] region = pixels;
@@ -615,19 +665,13 @@ internal sealed class AnimatedGifWriter : IDisposable
             }
         }
 
-        if (_encoder == GifImageEncoder.Wic && WicGifFrameEncoder.IsAvailable)
+        if (EncodeCandidate(region, regionStride, bounds.Width, bounds.Height, ReadsCandidates, _encoder) is { } image)
         {
-            try
-            {
-                return WicGifFrameEncoder.Encode(region, bounds.Width, bounds.Height, regionStride);
-            }
-            catch (Exception ex) when (WicGifFrameEncoder.IsInteropFailure(ex))
-            {
-                // WPF drives the same codec through the same calls, so the fallback writes the
-                // same bytes; a codec failure it shares surfaces from there.
-            }
+            return image;
         }
 
+        // WPF drives the platform codec through the same calls as WicGifFrameEncoder, so for it
+        // this fallback gives the same bytes; a codec failure they share surfaces from here.
         BitmapSource bitmap = BitmapSource.Create(
             bounds.Width,
             bounds.Height,
@@ -637,7 +681,17 @@ internal sealed class AnimatedGifWriter : IDisposable
             null,
             region,
             regionStride);
-        return EncodeFrame(bitmap).ToArray();
+        byte[] payload = EncodeFrame(bitmap).ToArray();
+        EncodedGifFrame parsed = ParseSingleFrame(payload, bounds.Width, bounds.Height);
+        return new GifEncodedCandidate(
+            region,
+            regionStride,
+            bounds.Width,
+            bounds.Height,
+            _encoder,
+            payload,
+            parsed,
+            ReadsCandidates ? GifBoundedCanvas.ReadCandidate(payload, parsed, checked(bounds.Width * bounds.Height)) : null);
     }
 
     private void RememberCanvas(byte[] pixels, int stride, GifPixelRect bounds)
