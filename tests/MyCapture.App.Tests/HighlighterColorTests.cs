@@ -152,7 +152,7 @@ public sealed class HighlighterColorTests
 
     private static string Hex(ColorRgba colour) => $"{colour.R:X2}{colour.G:X2}{colour.B:X2}";
 
-    private sealed class PreferencesScope : IDisposable
+    internal sealed class PreferencesScope : IDisposable
     {
         private readonly Func<AnnotationDefaults>? _read = AnnotationEditorPreferences.Read;
         private readonly Action<AnnotationDefaults>? _write = AnnotationEditorPreferences.Write;

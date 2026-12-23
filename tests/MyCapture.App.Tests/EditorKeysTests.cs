@@ -312,12 +312,12 @@ public sealed class EditorKeysTests
         public AnnotationEditorControl Editor => Window.Editor;
 
         public static EditorWindowHost Create(BitmapSource? bitmap = null, AnnotationDocument? document = null,
-            Action<AnnotationEditorWindow>? beforeShow = null, IPrivacyRedactionService? privacy = null)
+            Action<AnnotationEditorWindow>? beforeShow = null, IPrivacyRedactionService? privacy = null, double scale = 1)
         {
             bitmap ??= Solid(640, 360, 0x30);
             var region = new RectD(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
-            var window = new AnnotationEditorWindow(new FrozenFrame(bitmap, region, null, 0), region, bitmap, initialDocument: document,
-                privacyRedactionService: privacy,
+            var window = new AnnotationEditorWindow(new FrozenFrame(bitmap, region, null, 0) { SourceScale = scale }, region, bitmap,
+                initialDocument: document, privacyRedactionService: privacy,
                 pointerMonitor: MyCapture.Platform.Display.MonitorEnumerator.GetAll().First(monitor => monitor.IsPrimary))
             {
                 WindowStartupLocation = WindowStartupLocation.Manual,

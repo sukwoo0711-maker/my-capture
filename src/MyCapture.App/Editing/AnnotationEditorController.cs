@@ -1885,7 +1885,7 @@ internal sealed class AnnotationEditorController
     private string? _nextStepPositiveSign;
     private string? _nextStepNegativeSign;
     private int? _manualNextStep;
-    internal double StepSize { get; private set; } = 36;
+    internal double StepSize { get; set; } = AnnotationSizes.StepNumber;
     internal double MaximumStepSize => Math.Min(256, Math.Min(_document.CanvasWidth, _document.CanvasHeight));
     internal bool CanFitStepNumber => MaximumStepSize >= 24;
     internal bool CanAddStepNumber => CanFitStepNumber && NextStepNumber is >= 1 and <= 999;

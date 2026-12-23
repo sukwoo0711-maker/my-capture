@@ -136,7 +136,9 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     private double _annotationFillTransparency = 100;
     private MyCapture.Core.Annotations.ArrowHeadStyle _annotationArrowHeads;
     private string _strokeThickness = string.Empty;
+    private string _loadedStrokeThickness = string.Empty;
     private string _fontSize = string.Empty;
+    private string _loadedFontSize = string.Empty;
     private string _fontFamily = string.Empty;
     private string _mosaicBlockSize = string.Empty;
     private string _highlighterAlpha = string.Empty;
@@ -620,14 +622,21 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
     public string StrokeThickness
     {
         get => _strokeThickness;
-        set { if (Set(ref _strokeThickness, value)) ValidateDouble(value, SettingsRanges.StrokeThickness); }
+        set { if (Set(ref _strokeThickness, value)) ValidateDouble(value, StrokeThicknessRange); }
     }
 
     public string FontSize
     {
         get => _fontSize;
-        set { if (Set(ref _fontSize, value)) ValidateDouble(value, SettingsRanges.FontSize); }
+        set { if (Set(ref _fontSize, value)) ValidateDouble(value, FontSizeRange); }
     }
+
+    // A size the editor stored for a scaled display may be smaller than one to enter here.
+    private Range<double> StrokeThicknessRange =>
+        _strokeThickness == _loadedStrokeThickness ? SettingsRanges.StoredStrokeThickness : SettingsRanges.StrokeThickness;
+
+    private Range<double> FontSizeRange =>
+        _fontSize == _loadedFontSize ? SettingsRanges.StoredFontSize : SettingsRanges.FontSize;
 
     public string FontFamily
     {
@@ -870,8 +879,9 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         _annotationStrokeStyle = s.Annotation.StrokeStyle;
         _annotationArrowHeads = s.Annotation.ArrowHeads;
         _annotationFillTransparency = s.Annotation.FillTransparency;
-        _strokeThickness = Dbl(s.Annotation.StrokeThickness);
-        _fontSize = Dbl(s.Annotation.FontSize);
+        _loadedStrokeThickness = _strokeThickness = Dbl(s.Annotation.StrokeThickness);
+        _loadedFontSize = _fontSize = Dbl(s.Annotation.FontSize);
+        _preservedSizesRevision = s.Annotation.SizesRevision;
         _fontFamily = s.Annotation.FontFamily;
         _mosaicBlockSize = Int(s.Annotation.MosaicBlockSize);
         _highlighterAlpha = Int(s.Annotation.HighlighterAlpha);
@@ -1128,6 +1138,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
                 ArrowHeads = _annotationArrowHeads,
                 FillTransparency = _annotationFillTransparency,
                 StrokeColor = _preservedStrokeColor,
+                SizesRevision = _preservedSizesRevision,
                 StrokeThickness = ParseDouble(_strokeThickness),
                 HighlighterThickness = _preservedHighlighterThickness,
                 HighlighterColor = _preservedHighlighterColor,
@@ -1224,8 +1235,8 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
         ValidateInt(_ctrlClickDebounceMs, SettingsRanges.CtrlClickDebounceMs, nameof(CtrlClickDebounceMs));
         ValidateInt(_closedWindowRestoreLimit, SettingsRanges.ClosedWindowRestoreLimit, nameof(ClosedWindowRestoreLimit));
         ValidateLanguages(_preferredLanguages);
-        ValidateDouble(_strokeThickness, SettingsRanges.StrokeThickness, nameof(StrokeThickness));
-        ValidateDouble(_fontSize, SettingsRanges.FontSize, nameof(FontSize));
+        ValidateDouble(_strokeThickness, StrokeThicknessRange, nameof(StrokeThickness));
+        ValidateDouble(_fontSize, FontSizeRange, nameof(FontSize));
         ValidateNonEmpty(_fontFamily, nameof(FontFamily), UiText.Get("Text_B64CA1BE6711"));
         ValidateInt(_mosaicBlockSize, SettingsRanges.MosaicBlockSize, nameof(MosaicBlockSize));
         ValidateInt(_highlighterAlpha, SettingsRanges.HighlighterAlpha, nameof(HighlighterAlpha));
@@ -1636,6 +1647,7 @@ public sealed class SettingsDraft : INotifyPropertyChanged, INotifyDataErrorInfo
 
     private int _preservedSchemaVersion = 1;
     private Primitives.ColorRgba _preservedStrokeColor;
+    private int _preservedSizesRevision;
     private double _preservedHighlighterThickness = 12;
     private Primitives.ColorRgba _preservedHighlighterColor = AnnotationDefaults.DefaultHighlighterColor;
     private Primitives.ColorRgba _preservedTextColor;

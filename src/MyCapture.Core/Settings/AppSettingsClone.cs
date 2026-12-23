@@ -144,6 +144,7 @@ public static class AppSettingsClone
         ArrowHeads = s.ArrowHeads,
         FillTransparency = s.FillTransparency,
         StrokeColor = s.StrokeColor,
+        SizesRevision = s.SizesRevision,
         StrokeThickness = s.StrokeThickness,
         HighlighterThickness = s.HighlighterThickness,
         HighlighterColor = s.HighlighterColor,

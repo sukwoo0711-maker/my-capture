@@ -5547,6 +5547,7 @@ Turn off: {0}</value></data>
   <data name="LibraryUx_DragOutMixed" xml:space="preserve"><value>Drop outside the window to export PNG and MP4 files</value></data>
   <data name="Settings_DefaultFont" xml:space="preserve"><value>Restore default font</value></data>
   <data name="Settings_FontScope" xml:space="preserve"><value>Applies to new text. Existing text keeps its font.</value></data>
+  <data name="Settings_MarkSizeScope" xml:space="preserve"><value>Stroke width and font size grow with the scale of the captured display.</value></data>
   <data name="Pin_MarkdownSourceView" xml:space="preserve"><value>View source</value></data>
   <data name="Pin_MarkdownRenderedView" xml:space="preserve"><value>View rendered</value></data>
   <data name="Pin_MarkdownContinued" xml:space="preserve"><value>The rest of the content is available with F2.</value></data>

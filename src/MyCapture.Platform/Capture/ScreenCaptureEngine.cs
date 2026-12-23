@@ -50,7 +50,13 @@ public sealed record FrozenFrame(
 
     public int PixelHeight => Bitmap.PixelHeight;
 
-    public double DpiScale => Monitor?.ScaleFactor ?? 1.0;
+    /// <summary>
+    /// The scale of the display the captured part was on, for a frame that spans displays or was put
+    /// together and so has no <see cref="Monitor"/>.
+    /// </summary>
+    public double? SourceScale { get; init; }
+
+    public double DpiScale => Monitor?.ScaleFactor ?? SourceScale ?? 1.0;
 
     /// <summary>
     /// Converts a virtual-desktop point into a pixel offset inside the bitmap.

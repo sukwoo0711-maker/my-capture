@@ -1327,6 +1327,8 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
                 selection = await RetakeAsync(selection);
             }
 
+            MonitorInfo? monitor = CaptureMonitor(selection);
+            selection.TakenOn(monitor);
             if (SelectionPersistRequested is not null)
             {
                 _persistingSelection = true;
@@ -1351,7 +1353,7 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
                 provenance: CaptureSelectionProvenance.Current(selection),
                 pendingProvenance: CaptureSelectionProvenance.Pending(selection));
             _activeEditor = editor;
-            if (CaptureMonitor(selection) is { } monitor) editor.PlaceOnMonitor(monitor);
+            if (monitor is not null) editor.PlaceOnMonitor(monitor);
             // Done leaves the screen once the clipboard holds the result; the save finishes behind
             // it and the session ends when the editor closes, as before.
             editor.FinishesOutOfSight = true;
@@ -1523,23 +1525,24 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
         return elapsed ? DelayOutcome.Elapsed : DelayOutcome.Cancelled;
     }
 
-    /// <summary>Reads the displays when the editor opens. Tests replace it.</summary>
+    /// <summary>Reads the displays when a region has been captured. Tests replace it.</summary>
     internal Func<IReadOnlyList<MonitorInfo>> ReadMonitors { get; set; } = MonitorEnumerator.GetAll;
 
     /// <summary>The monitor the selection was taken on: the one showing most of it.</summary>
-    private MonitorInfo? CaptureMonitor(CaptureSelectionCompletedEventArgs selection)
+    private MonitorInfo? CaptureMonitor(CaptureSelectionCompletedEventArgs selection) =>
+        MonitorShowing(ScreenRegion(selection)) ?? selection.Frame.Monitor;
+
+    /// <summary>The monitor showing most of <paramref name="region"/> (virtual-desktop pixels), or null when the displays cannot be read.</summary>
+    internal MonitorInfo? MonitorShowing(RectD region)
     {
-        RectD frame = selection.Frame.ScreenBounds;
-        var region = new RectD(frame.Left + selection.BitmapRegion.Left, frame.Top + selection.BitmapRegion.Top,
-            selection.BitmapRegion.Width, selection.BitmapRegion.Height);
         try
         {
-            return MonitorWindowPlacement.MonitorFor(ReadMonitors(), region) ?? selection.Frame.Monitor;
+            return MonitorWindowPlacement.MonitorFor(ReadMonitors(), region);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            _log.LogWarning(ex, "Could not read the displays for the editor; it opens on the pointer's monitor");
-            return selection.Frame.Monitor;
+            _log.LogWarning(ex, "Could not read the displays; an editor opens on the pointer's monitor");
+            return null;
         }
     }
 

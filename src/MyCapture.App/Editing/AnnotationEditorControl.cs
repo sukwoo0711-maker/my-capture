@@ -99,6 +99,10 @@ internal sealed partial class AnnotationEditorControl : Grid
     private int _canvasHeight;
     private MonitorInfo? _frameMonitor;
     private double _frameElapsedMilliseconds;
+    // How many times their stored size new marks are on this picture (see AnnotationSizes), and each size as
+    // last remembered.
+    private readonly double _markScale;
+    private (double Pixels, double Stored) _strokeSize, _highlighterSize, _fontSize;
     private RectD _originalCropRegion;
     private int _rotationTurns;
 
@@ -250,19 +254,25 @@ internal sealed partial class AnnotationEditorControl : Grid
         _controller.BaseWidthAtZeroTurns = selectedBitmap.PixelWidth;
         _controller.BaseHeightAtZeroTurns = selectedBitmap.PixelHeight;
         AnnotationDefaults defaults = AnnotationEditorPreferences.Read?.Invoke() ?? new AnnotationDefaults();
+        _markScale = AnnotationSizes.ScaleOf(frame.DpiScale);
         _controller.StrokeColor = defaults.StrokeColor;
         // The settings contract is the editor's range: a width saved in settings is the width drawn.
         _controller.StrokeThickness = double.IsFinite(defaults.StrokeThickness)
-            ? Math.Clamp(defaults.StrokeThickness, SettingsRanges.StrokeThickness.Min, SettingsRanges.StrokeThickness.Max) : 3;
+            ? Math.Clamp(AnnotationSizes.OnCapture(defaults.StrokeThickness, _markScale), SettingsRanges.StrokeThickness.Min, SettingsRanges.StrokeThickness.Max) : 3;
+        // Before the line style, which may ask for a wider one that is then remembered.
+        _strokeSize = (_controller.StrokeThickness, defaults.StrokeThickness);
         // The controller keeps the highlighter's own width within 12 to 64 and reads anything else as 12.
-        _controller.HighlighterThickness = defaults.HighlighterThickness;
+        _controller.HighlighterThickness = AnnotationSizes.OnCapture(defaults.HighlighterThickness, _markScale);
+        _highlighterSize = (_controller.HighlighterThickness, defaults.HighlighterThickness);
         _controller.HighlighterColor = defaults.HighlighterColor;
         _controller.HighlighterAlpha = defaults.HighlighterAlpha;
         _controller.ApplyStrokeStyle(Enum.IsDefined(defaults.StrokeStyle) ? defaults.StrokeStyle : AnnotationStrokeStyle.Solid);
         _controller.ApplyArrowHeads(defaults.ArrowHeads);
         _controller.ApplyFillTransparency(double.IsFinite(defaults.FillTransparency) ? Math.Clamp(defaults.FillTransparency, 0, 100) : 100);
         _controller.DefaultFontSize = double.IsFinite(defaults.FontSize)
-            ? Math.Clamp(defaults.FontSize, SettingsRanges.FontSize.Min, SettingsRanges.FontSize.Max) : new AnnotationDefaults().FontSize;
+            ? Math.Clamp(AnnotationSizes.OnCapture(defaults.FontSize, _markScale), SettingsRanges.FontSize.Min, SettingsRanges.FontSize.Max) : new AnnotationDefaults().FontSize;
+        _fontSize = (_controller.DefaultFontSize, defaults.FontSize);
+        _controller.StepSize = AnnotationSizes.OnCapture(AnnotationSizes.StepNumber, _markScale);
         _controller.DefaultFontFamily = string.IsNullOrWhiteSpace(defaults.FontFamily) ? AnnotationDefaults.DefaultFontFamily : defaults.FontFamily;
         _defaultTextBold = defaults.TextBold;
         _defaultTextBackground = defaults.TextBackground;
@@ -3686,10 +3696,12 @@ internal sealed partial class AnnotationEditorControl : Grid
         AnnotationEditorPreferences.Write(new AnnotationDefaults
         {
             LastTool = _preferredTool.ToString(), StrokeColor = _controller.StrokeColor,
-            StrokeThickness = _controller.StrokeThickness, HighlighterThickness = _controller.HighlighterThickness,
+            SizesRevision = previous.SizesRevision,
+            StrokeThickness = ToStore(ref _strokeSize, _controller.StrokeThickness),
+            HighlighterThickness = ToStore(ref _highlighterSize, _controller.HighlighterThickness),
             HighlighterColor = _controller.HighlighterColor,
             StrokeStyle = _controller.StrokeStyle, ArrowHeads = _controller.ArrowHeads,
-            FillTransparency = _controller.FillTransparency, FontSize = _controller.DefaultFontSize,
+            FillTransparency = _controller.FillTransparency, FontSize = ToStore(ref _fontSize, _controller.DefaultFontSize),
             FontFamily = _controller.DefaultFontFamily, TextColor = previous.TextColor,
             TextBold = _defaultTextBold, TextBackground = _defaultTextBackground, TextOutline = _defaultTextOutline,
             RecentFontFamilies = [.. _recentFontFamilies],
@@ -3697,6 +3709,16 @@ internal sealed partial class AnnotationEditorControl : Grid
             RecentColors = [.. previous.RecentColors], BlurRadius = _controller.BlurRadius,
             Stamp = stamp ?? previous.Stamp.Clone(),
         });
+    }
+
+    /// <summary>
+    /// The size to remember for one that is <paramref name="pixels"/> on this picture. An unchanged one
+    /// keeps the size it was read from: a limit of the editor may have held it back here.
+    /// </summary>
+    private double ToStore(ref (double Pixels, double Stored) size, double pixels)
+    {
+        if (pixels != size.Pixels || !double.IsFinite(size.Stored)) size = (pixels, AnnotationSizes.ToStore(pixels, _markScale));
+        return size.Stored;
     }
 
     private void SyncToolButtons()

@@ -56,6 +56,8 @@ internal sealed class OverlayAdvancedCaptureEnvironment : IAdvancedCaptureEnviro
     public BitmapSource CaptureRegion(RectD screenBounds) =>
         _coordinator.Engine.CaptureRegion(screenBounds, _includeCursor());
 
+    public double? ScaleAt(RectD screenBounds) => _coordinator.MonitorShowing(screenBounds)?.ScaleFactor;
+
     public Dispatcher ScrollDispatcher { get; } = System.Windows.Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
 
     public void CaptureScrollSample(RectD bounds, byte[] pixels, int stride) =>

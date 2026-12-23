@@ -369,10 +369,16 @@ public sealed class AnnotationDefaults
     public double FillTransparency { get; set; } = 100;
     public ColorRgba StrokeColor { get; set; } = ColorRgba.FromRgb(0xEF, 0x44, 0x44);
 
+    /// <summary>
+    /// Zero while <see cref="StrokeThickness"/>, <see cref="HighlighterThickness"/> and <see cref="FontSize"/>
+    /// are still those of an earlier version; see <see cref="AnnotationSizes"/>.
+    /// </summary>
+    public int SizesRevision { get; set; }
+
     public double StrokeThickness { get; set; } = 3;
 
     /// <summary>
-    /// Width of the highlighter, in image pixels. Pen and shapes share <see cref="StrokeThickness"/>;
+    /// Width of the highlighter. Pen and shapes share <see cref="StrokeThickness"/>;
     /// the highlighter keeps its own so setting one never moves the other.
     /// </summary>
     public double HighlighterThickness { get; set; } = 12;

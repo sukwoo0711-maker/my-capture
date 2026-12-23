@@ -56,6 +56,12 @@ public sealed class SettingsStore
     /// <summary>True when the last <see cref="Load"/> assigned the reopen shortcut, which the user never chose.</summary>
     public bool LastLoadAssignedRestoreClosedPin { get; private set; }
 
+    /// <summary>
+    /// The scale of the main display, asked once to take over annotation sizes from an earlier version
+    /// (see <see cref="AnnotationSizes"/>).
+    /// </summary>
+    public Func<double>? MainDisplayScale { get; set; }
+
     /// <summary>Clock for the Store rating first-seen stamp; replaced by tests.</summary>
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
@@ -323,7 +329,7 @@ public sealed class SettingsStore
     /// <summary>
     /// Forces every value into a range the app can actually operate in.
     /// </summary>
-    private static bool Sanitize(AppSettings s, List<string> warnings)
+    private bool Sanitize(AppSettings s, List<string> warnings)
     {
         if (s.SchemaVersion < 3)
         {
@@ -446,12 +452,14 @@ public sealed class SettingsStore
 
         // --- Annotation ---
         s.Annotation.StrokeThickness = ClampWithWarning(
-            s.Annotation.StrokeThickness, SettingsRanges.StrokeThickness.Min, SettingsRanges.StrokeThickness.Max,
+            s.Annotation.StrokeThickness, SettingsRanges.StoredStrokeThickness.Min, SettingsRanges.StoredStrokeThickness.Max,
             nameof(AnnotationDefaults.StrokeThickness), warnings);
 
         s.Annotation.FontSize = ClampWithWarning(
-            s.Annotation.FontSize, SettingsRanges.FontSize.Min, SettingsRanges.FontSize.Max,
+            s.Annotation.FontSize, SettingsRanges.StoredFontSize.Min, SettingsRanges.StoredFontSize.Max,
             nameof(AnnotationDefaults.FontSize), warnings);
+
+        AnnotationSizes.Adopt(s.Annotation, MainDisplayScale);
 
         // The old default was stored as 90 but always painted as 110. A newly
         // entered 35% converts to 89, so it remains distinct from that old default.

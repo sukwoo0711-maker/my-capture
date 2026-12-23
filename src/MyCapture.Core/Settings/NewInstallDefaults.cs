@@ -62,6 +62,7 @@ public static class NewInstallDefaults
         settings.General.AlwaysShowShortcutHints = false;
         settings.General.ShortcutHintsRevision = 1;
         settings.Annotation.HighlighterThickness = HighlighterThickness;
+        settings.Annotation.SizesRevision = AnnotationSizes.Revision;
         ApplyLibraryRetention(settings.Queue);
         CoreShortcuts.Accept(settings.Hotkeys);
     }
