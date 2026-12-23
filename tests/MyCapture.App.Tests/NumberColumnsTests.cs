@@ -11,6 +11,8 @@ public sealed class NumberColumnsTests
     [InlineData(" 1,450,000 ")]
     [InlineData("3.14")]
     [InlineData(".5")]
+    [InlineData("0.5")]
+    [InlineData("1,234,567.89")]
     [InlineData("-12")]
     [InlineData("\u22125.0")]
     [InlineData("+0.8%")]
@@ -23,6 +25,7 @@ public sealed class NumberColumnsTests
     [InlineData("438,000원")]
     [InlineData("1,200만원")]
     [InlineData("(1,234)")]
+    [InlineData("( 1,234 )")]
     [InlineData("△1,234")]
     public void Numbers(string text) => Assert.True(NumberColumns.IsNumber(text));
 
@@ -36,6 +39,9 @@ public sealed class NumberColumnsTests
     [InlineData("010-1234-5678")]
     [InlineData("01012345678")]
     [InlineData("0042")]
+    [InlineData("00.5")]
+    [InlineData("0,123")]
+    [InlineData("1234,567")]
     [InlineData("1,23")]
     [InlineData("12,3456")]
     [InlineData("7.1.0")]
@@ -46,6 +52,10 @@ public sealed class NumberColumnsTests
     [InlineData("1,234)")]
     [InlineData("12-15")]
     [InlineData("#12")]
+    [InlineData("5.")]
+    [InlineData(".")]
+    [InlineData("()")]
+    [InlineData("(")]
     public void OtherText(string text) => Assert.False(NumberColumns.IsNumber(text));
 
     [Theory]

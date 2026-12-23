@@ -1,21 +1,29 @@
-using System.Text.RegularExpressions;
-
 namespace MyCapture.App.Pinning;
 
 /// <summary>Finds the columns of a table that hold numbers, which are read from their last digit and so end at the right.</summary>
 internal static class NumberColumns
 {
-    // Signs, currency, grouped thousands, decimals, percent and the accounting forms (1,234) and △1,234. A
-    // leading zero marks a code or a telephone number, and a date has more than one part; neither is a number.
-    private static readonly Regex Number = new(
-        @"^\(?[+\-\u2212\u2013\u25B3\u25B2\u25BC]?\s?[$\u20A9\uFFE6\u20AC\u00A3\u00A5]?\s?[+\-\u2212]?(?:(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*|0)(?:\.[0-9]+)?|\.[0-9]+)\s?(?:%|[\u20AC]|(?:\uCC9C|\uB9CC|\uC5B5)?\uC6D0)?\)?$",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromMilliseconds(100));
     private const int MaxNumberLength = 32;
 
+    /// <summary>
+    /// Whether <paramref name="text"/> is one number: with a sign, a currency, grouped thousands, decimals or
+    /// percent, also in the accounting forms (1,234) and △1,234. A leading zero marks a code or a telephone
+    /// number, and a date has more than one part; neither is a number.
+    /// </summary>
     internal static bool IsNumber(string text)
     {
-        string value = text.Trim();
-        return value.Length is > 0 and <= MaxNumberLength && value.StartsWith('(') == value.EndsWith(')') && Number.IsMatch(value);
+        // Read by hand: preparing a regular expression for this held up the first table pin by about 25 ms.
+        ReadOnlySpan<char> rest = text.AsSpan().Trim();
+        if (rest.Length is 0 or > MaxNumberLength || (rest[0] == '(') != (rest[^1] == ')')) return false;
+        if (rest[0] == '(') rest = rest[1..^1];
+        SkipOne(ref rest, "+-\u2212\u2013\u25B3\u25B2\u25BC");
+        SkipSpace(ref rest);
+        SkipOne(ref rest, "$\u20A9\uFFE6\u20AC\u00A3\u00A5");
+        SkipSpace(ref rest);
+        SkipOne(ref rest, "+-\u2212");
+        if (!SkipFigures(ref rest)) return false;
+        SkipSpace(ref rest);
+        return rest is "" or "%" or "\u20AC" or "\uC6D0" or "\uCC9C\uC6D0" or "\uB9CC\uC6D0" or "\uC5B5\uC6D0";
     }
 
     /// <summary>
@@ -32,5 +40,35 @@ internal static class NumberColumns
             headingFirst = false;
         }
         return any;
+    }
+
+    private static void SkipOne(ref ReadOnlySpan<char> rest, ReadOnlySpan<char> any)
+    {
+        if (rest.Length > 0 && any.Contains(rest[0])) rest = rest[1..];
+    }
+
+    private static void SkipSpace(ref ReadOnlySpan<char> rest)
+    {
+        if (rest.Length > 0 && char.IsWhiteSpace(rest[0])) rest = rest[1..];
+    }
+
+    // 1,234.5 / 1234 / 0.5 / .5
+    private static bool SkipFigures(ref ReadOnlySpan<char> rest)
+    {
+        int whole = Digits(rest);
+        bool zero = whole > 0 && rest[0] == '0';
+        if (zero && whole > 1) return false;
+        rest = rest[whole..];
+        while (!zero && whole is > 0 and <= 3 && rest.Length > 3 && rest[0] == ',' && Digits(rest[1..]) == 3) rest = rest[4..];
+        int fraction = rest.Length > 0 && rest[0] == '.' ? Digits(rest[1..]) : 0;
+        if (fraction > 0) rest = rest[(fraction + 1)..];
+        return whole > 0 || fraction > 0;
+    }
+
+    private static int Digits(ReadOnlySpan<char> text)
+    {
+        int count = 0;
+        while (count < text.Length && char.IsAsciiDigit(text[count])) count++;
+        return count;
     }
 }

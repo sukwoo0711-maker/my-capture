@@ -22,11 +22,17 @@ internal sealed class PinTableStyle
     {
         ArgumentNullException.ThrowIfNull(rows);
         Brush? headerFill = null;
+        IReadOnlyList<PinTableCellLook> cells = look?.Cells ?? [];
         var looks = new Dictionary<(int Row, int Column), PinTableCellLook>();
+        bool headed = false;
+        foreach (PinTableCellLook cell in cells)
+        {
+            looks[(cell.Row, cell.Column)] = cell;
+            headed |= cell.IsHeader;
+        }
         if (look is null) Stripe = ClipboardTextRenderer.AlternateRowBackground;
         else
         {
-            foreach (PinTableCellLook cell in look.Cells) looks[(cell.Row, cell.Column)] = cell;
             var page = new PinDocumentStyle(ThemeFonts.Ui, ClipboardTextRenderer.TableFontSize,
                 PinRichDocument.TryColor(look.Background) ?? ThemeColor.Rgb(255, 255, 255), PinRichDocument.TryColor(look.Foreground) ?? ThemeColor.Rgb(0, 0, 0));
             headerFill = page.Shade;
@@ -38,21 +44,28 @@ internal sealed class PinTableStyle
             }
         }
 
-        bool headed = looks.Values.Any(static cell => cell.IsHeader);
         _columns = new Cell[columnCount];
         for (int column = 0; column < columnCount; column++)
         {
-            var body = rows.Take(ClipboardTextRenderer.MaxTableRows)
-                .Select((row, index) => (Value: column < row.Count ? row[column] : string.Empty, Look: looks.GetValueOrDefault((index, column))))
-                .Where(static cell => cell.Look?.IsHeader != true).ToList();
+            var values = new List<string>();
+            PinRichAlignment? shared = null;
+            bool same = true;
+            for (int row = 0; row < Math.Min(rows.Count, ClipboardTextRenderer.MaxTableRows); row++)
+            {
+                looks.TryGetValue((row, column), out PinTableCellLook? cell);
+                if (cell?.IsHeader == true) continue;
+                values.Add(column < rows[row].Count ? rows[row][column] : string.Empty);
+                if (values[^1].Length == 0) continue;
+                same &= cell?.Alignment is { } own && (shared ?? own) == own;
+                shared = cell?.Alignment;
+            }
             // The rows after the picture's go on with an alignment the source gave the whole column.
-            TextAlignment alignment = body.Where(static cell => cell.Value.Length > 0).Select(static cell => cell.Look?.Alignment).Distinct().ToArray() is [{ } own]
-                ? AlignmentOf(own)
-                : NumberColumns.IsNumeric(body.Select(static cell => cell.Value), headingFirst: !headed) ? TextAlignment.Right : TextAlignment.Left;
+            TextAlignment alignment = same && shared is { } given ? AlignmentOf(given)
+                : NumberColumns.IsNumeric(values, headingFirst: !headed) ? TextAlignment.Right : TextAlignment.Left;
             _columns[column] = new Cell(alignment, FontWeights.Normal, Ink, null);
         }
         var brushes = new Dictionary<string, Brush>();
-        foreach (PinTableCellLook cell in looks.Values)
+        foreach (PinTableCellLook cell in cells)
         {
             if (cell.Column >= columnCount) continue;
             _cells[(cell.Row, cell.Column)] = new Cell(

@@ -366,7 +366,7 @@ internal static class ClipboardTextRenderer
     internal static int[] MeasureColumnWidths(IReadOnlyList<IReadOnlyList<string>> rows, int columnCount,
         bool fitColumns, PinTableStyle? style = null)
     {
-        var measured = new Dictionary<(string, FontWeight), int>();
+        var measured = new Dictionary<string, int>(StringComparer.Ordinal);
         var widths = Enumerable.Repeat(MinimumColumnWidth, columnCount).ToArray();
         using TextFormatter formatter = TextFormatter.Create(ThemeFonts.Formatting);
         for (int rowIndex = 0; rowIndex < Math.Min(rows.Count, MaxTableRows); rowIndex++)
@@ -382,11 +382,12 @@ internal static class ClipboardTextRenderer
 
                 string value = row[columnIndex];
                 FontWeight weight = style?.At(rowIndex, columnIndex).Weight ?? FontWeights.Normal;
-                if (!measured.TryGetValue((value, weight), out int preferred))
+                bool regular = weight == FontWeights.Normal;
+                if (!regular || !measured.TryGetValue(value, out int preferred))
                 {
                     preferred = (int)Math.Ceiling(Math.Min(MaximumColumnWidth,
                         PinTableCellText.Measure(formatter, value, weight) + (TableHorizontalPadding * 2)));
-                    measured.Add((value, weight), preferred);
+                    if (regular) measured.Add(value, preferred);
                 }
                 widths[columnIndex] = Math.Max(widths[columnIndex], preferred);
             }
