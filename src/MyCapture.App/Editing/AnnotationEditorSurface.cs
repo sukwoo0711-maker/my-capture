@@ -55,11 +55,13 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     private readonly AnnotationEditorController _controller;
     private readonly AnnotationRenderer _renderer;
     private readonly Brush _dimmerBrush;
-    private readonly Brush _selectionBrush;
-    private readonly Brush _handleFillBrush;
-    private readonly Pen _handlePen;
-    private readonly Pen _selectionOutlinePen;
-    private readonly Pen _edgeShadowPen;
+    private readonly Brush _regionBrush;
+    private readonly Brush _handleBrush;
+    private readonly Pen _handleEdgePen;
+    private readonly Pen _ringPen;
+    private readonly Pen _ringEdgePen;
+    private readonly Pen _frameDarkPen;
+    private readonly Pen _frameLightPen;
     private readonly Pen _cropEdgePen;
     private (double Scale, Point Origin) _cachedFrameLayout;
     private Size _cachedRenderSize;
@@ -97,15 +99,20 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
         SetResourceReference(CropFrameShadowProperty, "Crop.FrameShadow");
 
         _dimmerBrush = Resource("Overlay.Dimmer", new SolidColorBrush(Color.FromArgb(115, 0, 0, 0)));
-        _selectionBrush = Resource("Text.Primary", Brushes.White);
-        _handleFillBrush = Resource("Surface.Raised", Brushes.Black);
+        _regionBrush = Translucent("Text.Primary", Colors.White, 0.12);
 
-        // Keep private follower brushes mutable so an open editor follows theme changes.
-        _handlePen = new Pen(_selectionBrush, 2);
-        _selectionOutlinePen = new Pen(_selectionBrush, 2) { DashStyle = new DashStyle([4, 3], 0) };
+        // Keep private follower brushes mutable so an open editor follows theme changes. The marks
+        // lie on the capture, not on a panel, so they take the crop frame's white and black.
         // Drawn on every paint; one follower pen each instead of a new one per paint.
-        _edgeShadowPen = new Pen(_handleFillBrush, 4);
-        _cropEdgePen = new Pen(_selectionBrush, 2);
+        _handleBrush = Resource("Crop.Frame", Brushes.White);
+        Brush shadow = Resource("Crop.FrameShadow", Brushes.Black);
+        _handleEdgePen = new Pen(shadow, 1);
+        _ringPen = new Pen(_handleBrush, 2);
+        _ringEdgePen = new Pen(shadow, 4);
+        _frameDarkPen = new Pen(Translucent("Crop.FrameShadow", Colors.Black, 0.7), 1);
+        _frameLightPen = new Pen(Translucent("Crop.Frame", Colors.White, 0.7), 1);
+        _cropEdgePen = new Pen(Resource("Border.Control", Brushes.Gray), 1);
+        FitLines();
 
         AddVisualChild(_draftLayer);
         AddVisualChild(_previewLayer);
@@ -502,6 +509,7 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     {
         base.OnDpiChanged(oldDpi, newDpi);
         _pixelsPerDip = newDpi.PixelsPerDip;
+        FitLines();
         _frameLayoutValid = false;
         RefreshDeviceOffset(invalidateVisual: false);
         InvalidateVisual();
@@ -729,21 +737,61 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
 
     private void DrawCropEdge(DrawingContext dc)
     {
-        // Opposing neutral edges remain visible on both light and dark image content.
-        Rect shadowBounds = CropRectDip;
-        shadowBounds.Inflate(2, 2);
-        Rect edgeBounds = CropRectDip;
-        edgeBounds.Inflate(1, 1);
-        dc.DrawRectangle(null, _edgeShadowPen, shadowBounds);
-        dc.DrawRectangle(null, _cropEdgePen, edgeBounds);
+        // Where the capture ends, for one as light or as dark as the canvas around it. The line lies
+        // outside the capture and is no heavier than a control's, so it does not pass for a border
+        // the capture itself has.
+        double half = LineDip / 2;
+        dc.DrawRectangle(null, _cropEdgePen, Rect.Inflate(ToDevicePixels(CropRectDip), half, half));
+    }
+
+    /// <summary>One DIP in whole device pixels, so that a line does not blur across two of them.</summary>
+    private double LineDip => Math.Max(1, Math.Round(_pixelsPerDip, MidpointRounding.AwayFromZero)) / _pixelsPerDip;
+
+    private void FitLines() =>
+        _handleEdgePen.Thickness = _frameDarkPen.Thickness = _frameLightPen.Thickness = _cropEdgePen.Thickness = LineDip;
+
+    /// <summary>The smallest rectangle on whole device pixels that holds <paramref name="area"/>.</summary>
+    private Rect ToDevicePixels(Rect area)
+    {
+        double left = Math.Floor((area.Left * _pixelsPerDip) + _deviceOffset.X + 1e-6);
+        double top = Math.Floor((area.Top * _pixelsPerDip) + _deviceOffset.Y + 1e-6);
+        double right = Math.Ceiling((area.Right * _pixelsPerDip) + _deviceOffset.X - 1e-6);
+        double bottom = Math.Ceiling((area.Bottom * _pixelsPerDip) + _deviceOffset.Y - 1e-6);
+        return new Rect((left - _deviceOffset.X) / _pixelsPerDip, (top - _deviceOffset.Y) / _pixelsPerDip,
+            Math.Max(0, right - left) / _pixelsPerDip, Math.Max(0, bottom - top) / _pixelsPerDip);
+    }
+
+    /// <summary>
+    /// A dark line with a light one around it, as the brush preview has: one of the two shows on any
+    /// capture, and the pair is lighter than the marks it surrounds.
+    /// </summary>
+    /// <param name="outside">
+    /// Whether both lines lie outside <paramref name="area"/>, which is then seen whole. Otherwise
+    /// they lie on either side of its edge, where the handles are centred.
+    /// </param>
+    private void DrawFrame(DrawingContext dc, Rect area, bool outside = false)
+    {
+        double line = LineDip, dark = outside ? line / 2 : -line / 2;
+        Rect edge = ToDevicePixels(area);
+        dc.DrawRectangle(null, _frameDarkPen, Rect.Inflate(edge, dark, dark));
+        dc.DrawRectangle(null, _frameLightPen, Rect.Inflate(edge, dark + line, dark + line));
+    }
+
+    /// <summary>A white square with a dark edge, as the crop frame has.</summary>
+    private void DrawHandle(DrawingContext dc, Point center)
+    {
+        double line = LineDip, size = Math.Round((HandlePixels + 1) * _pixelsPerDip) / _pixelsPerDip;
+        double x = (Math.Round(((center.X - (size / 2)) * _pixelsPerDip) + _deviceOffset.X) - _deviceOffset.X) / _pixelsPerDip;
+        double y = (Math.Round(((center.Y - (size / 2)) * _pixelsPerDip) + _deviceOffset.Y) - _deviceOffset.Y) / _pixelsPerDip;
+        dc.DrawRectangle(_handleBrush, _handleEdgePen, new Rect(x + (line / 2), y + (line / 2), size - line, size - line));
     }
 
     private void DrawChrome(DrawingContext dc)
     {
         if (PendingCrop is { } pending) DrawPendingCrop(dc, pending);
         else DrawSelectionAdorner(dc);
-        foreach (RectD region in PendingMosaicRegions) DrawMosaicDraft(dc, region);
-        if (MosaicGestureRegion is { } gesture) DrawMosaicDraft(dc, gesture);
+        foreach (RectD region in PendingMosaicRegions) DrawRegion(dc, region);
+        if (MosaicGestureRegion is { } gesture) DrawRegion(dc, gesture);
     }
 
     private void DrawPointerPreview(DrawingContext dc)
@@ -792,27 +840,25 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
 
     private void DrawItemFrame(DrawingContext dc, AnnotationItem item)
     {
-        Rect bounds = ToSurfaceRect(item.Bounds);
-        Rect frame = item is TextAnnotation { IsStepNumber: false }
-            ? ToSurfaceRect(PointerIntentGeometry.SelectionFrame(item, DipPerPixel))
-            : Rect.Inflate(bounds, 2, 2);
-        bool rotated = item is TextAnnotation { RotationDegrees: not 0 };
-        if (rotated)
-            dc.PushTransform(new RotateTransform(((TextAnnotation)item).RotationDegrees,
-                bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
-        dc.DrawRectangle(null, _edgeShadowPen, frame);
-        dc.DrawRectangle(null, _selectionOutlinePen, frame);
-        if (rotated) dc.Pop();
+        Rect frame = ToSurfaceRect(PointerIntentGeometry.SelectionFrame(item, DipPerPixel));
+        if (item is not TextAnnotation { RotationDegrees: not 0 } text)
+        {
+            DrawFrame(dc, frame);
+            return;
+        }
+
+        Point center = ToSurfacePoint(text.Rect.Center);
+        dc.PushTransform(new RotateTransform(text.RotationDegrees, center.X, center.Y));
+        DrawFrame(dc, frame);
+        dc.Pop();
     }
 
-    private void DrawMosaicDraft(DrawingContext dc, RectD region)
+    /// <summary>An area being dragged out, for a selection or a mosaic.</summary>
+    private void DrawRegion(DrawingContext dc, RectD region)
     {
         Rect bounds = ToSurfaceRect(region);
-        dc.PushOpacity(0.12);
-        dc.DrawRectangle(_selectionBrush, null, bounds);
-        dc.Pop();
-        dc.DrawRectangle(null, _edgeShadowPen, bounds);
-        dc.DrawRectangle(null, _selectionOutlinePen, bounds);
+        dc.DrawRectangle(_regionBrush, null, bounds);
+        DrawFrame(dc, bounds, outside: true);
     }
 
     private void DrawPendingCrop(DrawingContext dc, CropSelection pending)
@@ -880,61 +926,42 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
 
     private void DrawSelectionAdorner(DrawingContext dc)
     {
-        if (_controller.MarqueeBounds is { } marquee)
-        {
-            dc.PushOpacity(0.12);
-            dc.DrawRectangle(_selectionBrush, null, ToSurfaceRect(marquee));
-            dc.Pop();
-            dc.DrawRectangle(null, _edgeShadowPen, ToSurfaceRect(marquee));
-            dc.DrawRectangle(null, _selectionOutlinePen, ToSurfaceRect(marquee));
-        }
+        if (_controller.MarqueeBounds is { } marquee) DrawRegion(dc, marquee);
         AnnotationItem? selected = _controller.Selected;
         if (selected is null || _controller.EditingText is not null)
         {
             return;
         }
 
-        bool multiple = _controller.SelectedItems.Count > 1;
-        Rect bounds = ToSurfaceRect(_controller.SelectionBounds ?? selected.Bounds);
-        bool endpoints = !multiple && selected is PolylineAnnotation { Points.Count: 2 };
-        Rect inflated = !multiple && selected is TextAnnotation { IsStepNumber: false }
-            ? ToSurfaceRect(PointerIntentGeometry.SelectionFrame(selected, DipPerPixel))
-            : Rect.Inflate(bounds, 2, 2);
-        bool rotated = !multiple && selected is TextAnnotation { RotationDegrees: not 0 };
-        if (rotated)
-            dc.PushTransform(new RotateTransform(((TextAnnotation)selected).RotationDegrees,
-                bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
-        if (!endpoints)
+        if (_controller.SelectedItems.Count > 1)
         {
-            dc.DrawRectangle(null, _edgeShadowPen, inflated);
-            dc.DrawRectangle(null, _selectionOutlinePen, inflated);
+            DrawFrame(dc, ToSurfaceRect(_controller.SelectionPaintedBounds!.Value.Inflate(
+                PointerIntentGeometry.FrameOffsetDip / Math.Max(0.0001, DipPerPixel))));
+            return;
         }
-        if (rotated) dc.Pop();
 
-        if (multiple || !selected.SupportsResize)
+        if (selected is not PolylineAnnotation { Points.Count: 2 } line)
         {
+            // Handles show a selection by themselves. A line between them would run through the text
+            // beside the annotation, as if that text were struck out.
+            IReadOnlyList<SelectionHandle> handles = _controller.GetSelectionHandles(DipPerPixel);
+            if (handles.Count == 0) DrawItemFrame(dc, selected);
+            foreach (SelectionHandle handle in handles) DrawHandle(dc, ToSurfacePoint(handle.Position));
             return;
         }
 
         // The rings pass behind an arrow's heads, so a head keeps the pixels it has unselected
         // however small the image scale makes it.
-        Geometry? behindHeads = endpoints ? OutsideArrowHeads((PolylineAnnotation)selected) : null;
+        Geometry? behindHeads = OutsideArrowHeads(line);
         if (behindHeads is not null) dc.PushClip(behindHeads);
         foreach (SelectionHandle handle in _controller.GetSelectionHandles(DipPerPixel))
         {
+            // Only strokes: the line remains visible through each ring.
             Point center = ToSurfacePoint(handle.Position);
-            if (endpoints)
-            {
-                // Only strokes: the line remains visible through each ring.
-                dc.DrawEllipse(null, _edgeShadowPen, center, HandlePixels / 2, HandlePixels / 2);
-                dc.DrawEllipse(null, _handlePen, center, HandlePixels / 2, HandlePixels / 2);
-                continue;
-            }
-            dc.DrawRectangle(
-                _handleFillBrush,
-                _handlePen,
-                new Rect(center.X - (HandlePixels / 2), center.Y - (HandlePixels / 2), HandlePixels, HandlePixels));
+            dc.DrawEllipse(null, _ringEdgePen, center, HandlePixels / 2, HandlePixels / 2);
+            dc.DrawEllipse(null, _ringPen, center, HandlePixels / 2, HandlePixels / 2);
         }
+
         if (behindHeads is not null) dc.Pop();
     }
 
@@ -987,4 +1014,12 @@ internal sealed class AnnotationEditorSurface : FrameworkElement
     }
 
     private static Brush Resource(string key, Brush fallback) => Themes.ThemeBrushes.Follow(key, fallback);
+
+    /// <summary>A private brush that follows a token's colour at an opacity of its own.</summary>
+    private static Brush Translucent(string key, Color fallback, double opacity)
+    {
+        Brush brush = Themes.ThemeBrushes.Follow(key, fallback);
+        if (!brush.IsFrozen) brush.Opacity = opacity;
+        return brush;
+    }
 }

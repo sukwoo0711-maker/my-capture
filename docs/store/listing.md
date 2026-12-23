@@ -124,6 +124,7 @@ MyCapture는 윈도우용 무료 화면 캡처(캡쳐)·화면 고정·이미지
 - 짧은 글과 Markdown은 내용 크기에 맞춰 핀을 띄우고, 표의 숫자 열은 오른쪽으로 맞춥니다.
 - 화살표, 글자, 단계 번호가 밝은 화면과 어두운 화면에서 모두 또렷합니다.
 - 형광펜은 글자를 덮지 않고 바탕만 물들입니다. 색은 연필과 따로 기억합니다.
+- 방금 그린 표시를 선택 점선과 손잡이가 가리지 않습니다.
 - 확대한 화면(125%, 150% 등)을 캡처하면 글자와 선의 기본 크기도 그 배율에 맞춥니다.
 - GIF의 바탕색을 화면과 같은 색으로 저장합니다. 이전에는 바탕에 점 무늬가 보였습니다.
 - 자동 시작을 고르지 않은 PC에서는 캡처 카드에서 한 번만 묻습니다.
@@ -345,6 +346,7 @@ Limit: 1,500 characters. Covers changes since the Store version, 7.0.0. Enter th
 - Short text and Markdown pins fit their content, and number columns in tables align right.
 - Arrows, text and step numbers are clear on both light and dark screens.
 - The highlighter tints the background without covering the text, and keeps its own color.
+- The selection outline and its handles no longer cover what you just drew.
 - On displays scaled to 125%, 150% and so on, new text and lines start at a matching size.
 - GIFs keep the background color of the screen, without the dot pattern of earlier versions.
 - If you have not chosen whether MyCapture starts with Windows, the capture card asks once.

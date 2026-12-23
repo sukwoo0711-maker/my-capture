@@ -57,9 +57,11 @@ public sealed class EditorPointerIntentModelTests
         var c = Controller(scale, out var doc, out _);
         var item = new RectangleAnnotation { Rect = new(100, 100, 120, 50), Fill = ColorRgba.Black };
         doc.Add(item); c.SetSelected(item);
-        var press = new PointD(100 - 7 / scale, 125);
+        double handle = PointerIntentGeometry.SelectionFrame(item, scale).Left;
+        Assert.Equal(100 - (item.StrokeThickness / 2) - (6 / scale), handle, 8);
+        var press = new PointD(handle - 7 / scale, 125);
         Assert.Equal(PointerAction.Resize, c.ResolvePointerIntent(press).Action);
-        Assert.NotEqual(PointerAction.Resize, c.ResolvePointerIntent(new(100 - 8.5 / scale, 125)).Action);
+        Assert.NotEqual(PointerAction.Resize, c.ResolvePointerIntent(new(handle - 8.5 / scale, 125)).Action);
         c.PointerDown(press);
         c.PointerMove(press.Offset(3 / scale, 0));
         Assert.Equal(100 + 3 / scale, item.Rect.X, 8);
@@ -240,7 +242,10 @@ public sealed class EditorPointerIntentModelTests
         c.SelectAll(); Assert.Empty(c.GetSelectionHandles(1));
         c.Tool = EditorTool.Rectangle; c.SetSelected(first);
         Assert.Equal(8, c.GetSelectionHandles(1).Count);
-        Assert.Equal(PointerAction.Resize, c.ResolvePointerIntent(first.Rect.TopLeft).Action);
+        // A drawing tool resizes only from the square itself; next to it, the next shape begins.
+        PointD square = c.GetSelectionHandles(1).Single(handle => handle.Handle == ResizeHandle.TopLeft).Position;
+        Assert.Equal(PointerAction.Resize, c.ResolvePointerIntent(square).Action);
+        Assert.Equal(PointerAction.Create, c.ResolvePointerIntent(first.Rect.TopLeft).Action);
         Assert.Equal(PointerAction.Create, c.ResolvePointerIntent(first.Rect.Center).Action);
     }
 

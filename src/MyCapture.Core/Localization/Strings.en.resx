@@ -2729,7 +2729,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Pinning\PinWindow.cs</comment>
   </data>
   <data name="Text_E414AD855B8D" xml:space="preserve">
-    <value>Pen</value>
+    <value>Pencil</value>
     <comment>src\MyCapture.Core\Annotations\PenAnnotation.cs</comment>
   </data>
   <data name="Text_E485D788C2BE" xml:space="preserve">

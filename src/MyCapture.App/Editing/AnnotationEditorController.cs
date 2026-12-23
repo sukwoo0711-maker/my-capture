@@ -109,23 +109,28 @@ internal sealed class AnnotationEditorController
     internal AnnotationItem? Selected => _selected;
     internal IReadOnlyList<AnnotationItem> SelectedItems => _selection;
     internal RectD? MarqueeBounds { get; private set; }
-    internal RectD? SelectionBounds
+
+    /// <summary>The stored bounds of the whole selection.</summary>
+    internal RectD? SelectionBounds => BoundsOfSelection(static item => item.Bounds);
+
+    /// <summary>The same with the outer half of each stroke, for a frame that covers none of them.</summary>
+    internal RectD? SelectionPaintedBounds => BoundsOfSelection(PointerIntentGeometry.StrokedBounds);
+
+    private RectD? BoundsOfSelection(Func<AnnotationItem, RectD> boundsOf)
     {
-        get
+        if (_selection.Count == 0) return null;
+        RectD first = boundsOf(_selection[0]);
+        double left = first.Left, top = first.Top, right = first.Right, bottom = first.Bottom;
+        for (int i = 1; i < _selection.Count; i++)
         {
-            if (_selection.Count == 0) return null;
-            RectD first = _selection[0].Bounds;
-            double left = first.Left, top = first.Top, right = first.Right, bottom = first.Bottom;
-            for (int i = 1; i < _selection.Count; i++)
-            {
-                RectD bounds = _selection[i].Bounds;
-                left = Math.Min(left, bounds.Left);
-                top = Math.Min(top, bounds.Top);
-                right = Math.Max(right, bounds.Right);
-                bottom = Math.Max(bottom, bounds.Bottom);
-            }
-            return new RectD(left, top, right - left, bottom - top);
+            RectD bounds = boundsOf(_selection[i]);
+            left = Math.Min(left, bounds.Left);
+            top = Math.Min(top, bounds.Top);
+            right = Math.Max(right, bounds.Right);
+            bottom = Math.Max(bottom, bounds.Bottom);
         }
+
+        return new RectD(left, top, right - left, bottom - top);
     }
 
     /// <summary>Current stroke/foreground colour applied to new items, except highlighter strokes.</summary>

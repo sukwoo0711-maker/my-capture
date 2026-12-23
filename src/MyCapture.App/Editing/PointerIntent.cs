@@ -1,3 +1,5 @@
+using System.Windows;
+using System.Windows.Media;
 using MyCapture.Core.Annotations;
 using MyCapture.Core.Primitives;
 
@@ -26,20 +28,57 @@ internal static class PointerIntentGeometry
     internal const double HandleToleranceDip = 8;
     internal const double MinimumFrameDip = 24;
 
-    // The square handle's eight-DIP body and two-DIP pen reach five DIP from its centre.
-    internal const double CaptionFrameOffsetDip = 6;
+    // A handle reaches about four and a half DIP from its centre. Six is the smallest whole offset
+    // that keeps it a device pixel clear of the annotation's paint at every display scale.
+    internal const double FrameOffsetDip = 6;
 
+    /// <summary>
+    /// The frame around a selected annotation, on which its handles lie. It stays outside all that
+    /// the annotation paints: what was just drawn is seen whole while it can still be adjusted.
+    /// </summary>
     internal static RectD SelectionFrame(AnnotationItem item, double dipPerPixel)
     {
         double scale = double.IsFinite(dipPerPixel) && dipPerPixel > 0 ? dipPerPixel : 1;
-        RectD bounds = item is TextAnnotation { IsStepNumber: false } caption
-            ? TextAnnotationLayout.InkBounds(caption).Inflate(CaptionFrameOffsetDip / scale)
-            : item.Bounds;
+        RectD bounds = PaintedBounds(item).Inflate(FrameOffsetDip / scale);
         // Leave an eight-DIP move area between the eight-DIP handle hit areas.
         double width = Math.Max(bounds.Width, MinimumFrameDip / scale);
         double height = Math.Max(bounds.Height, MinimumFrameDip / scale);
         return new RectD(bounds.Center.X - width / 2, bounds.Center.Y - height / 2, width, height);
     }
+
+    /// <summary>
+    /// The area an annotation paints, in image pixels, without its soft shadow. A caption counts its
+    /// glyphs and an arrow its heads, both of which reach outside the stored geometry.
+    /// </summary>
+    internal static RectD PaintedBounds(AnnotationItem item)
+    {
+        if (item is TextAnnotation { IsStepNumber: false } caption) return TextAnnotationLayout.InkBounds(caption);
+        RectD bounds = StrokedBounds(item);
+        if (item is not PolylineAnnotation line) return bounds;
+        foreach (Geometry head in AnnotationRenderer.ArrowHeads(line))
+        {
+            Rect area = head.Bounds;
+            if (!area.IsEmpty) bounds = Union(bounds, new RectD(area.X, area.Y, area.Width, area.Height));
+        }
+
+        return bounds;
+    }
+
+    /// <summary>
+    /// The stored bounds of <paramref name="item"/> with the outer half of its stroke. Unlike
+    /// <see cref="PaintedBounds"/> it measures nothing, so it suits a frame around many items.
+    /// </summary>
+    internal static RectD StrokedBounds(AnnotationItem item) => item switch
+    {
+        ShapeAnnotation { Stroke.A: > 0, StrokeThickness: > 0 } shape => shape.Bounds.Inflate(shape.EffectiveStrokeThickness / 2),
+        PenAnnotation pen => pen.Bounds.Inflate(pen.StrokeThickness / 2),
+        PolylineAnnotation line => line.Bounds.Inflate(line.StrokeThickness / 2),
+        _ => item.Bounds,
+    };
+
+    internal static RectD Union(RectD first, RectD second) => RectD.FromCorners(
+        new PointD(Math.Min(first.Left, second.Left), Math.Min(first.Top, second.Top)),
+        new PointD(Math.Max(first.Right, second.Right), Math.Max(first.Bottom, second.Bottom)));
 
     /// <summary>
     /// The length of a selected two-point line's body, centred on its midpoint, that always moves

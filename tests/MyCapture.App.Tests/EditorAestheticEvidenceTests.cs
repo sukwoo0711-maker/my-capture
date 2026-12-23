@@ -428,7 +428,7 @@ public sealed class EditorAestheticEvidenceTests
 
     private static void VerifyPalette(AnnotationEditorSurface surface, ResourceDictionary resources)
     {
-        foreach ((string field, string key) in new[] { ("_selectionBrush", "Text.Primary"), ("_handleFillBrush", "Surface.Raised"), ("_dimmerBrush", "Overlay.Dimmer") })
+        foreach ((string field, string key) in new[] { ("_handleBrush", "Crop.Frame"), ("_dimmerBrush", "Overlay.Dimmer") })
         {
             var actual = Assert.IsType<SolidColorBrush>(Field<Brush>(surface, field));
             var expected = Assert.IsType<SolidColorBrush>(resources[key]);
@@ -875,7 +875,7 @@ public sealed class EditorAestheticEvidenceTests
 
             var surface = (AnnotationEditorSurface)AField(editor, "_surface")!;
             var brushReadback = new Dictionary<string, object?>();
-            foreach (string name in new[] { "_selectionBrush", "_handleFillBrush", "_dimmerBrush" })
+            foreach (string name in new[] { "_regionBrush", "_handleBrush", "_dimmerBrush" })
             {
                 object? brush = AField(surface, name);
                 brushReadback[name] = brush is Brush value ? new

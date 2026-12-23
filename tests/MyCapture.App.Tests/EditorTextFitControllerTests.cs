@@ -320,7 +320,7 @@ public sealed class EditorTextFitControllerTests
 
         TextAnnotation badge = c.AddStepNumber(new PointD(400, 400));
         Assert.Equal(ResizeHandle.None, c.HandleAt(new PointD(badge.Rect.Center.X, badge.Rect.Top), 4));
-        Assert.Equal(ResizeHandle.TopLeft, c.HandleAt(badge.Rect.TopLeft, 4));
+        Assert.Equal(ResizeHandle.TopLeft, c.HandleAt(Handle(c, ResizeHandle.TopLeft), 4));
     }
 
     [Fact]

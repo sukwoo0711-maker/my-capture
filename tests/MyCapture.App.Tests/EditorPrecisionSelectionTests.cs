@@ -147,13 +147,16 @@ public sealed class EditorPrecisionSelectionTests
     {
         var c = Create();
         var box = new RectangleAnnotation { Rect = new(100, 100, 240, 100) };
-        var line = PolylineAnnotation.CreateLine(new(347, 100), new(347, 200), ColorRgba.Black, 1);
+        // The square reaches about four and a half DIP from its centre, and a press near it eight.
+        double square = PointerIntentGeometry.SelectionFrame(box, c.DipPerPixel).Right, beyond = square + 6.5;
+        var line = PolylineAnnotation.CreateLine(new(beyond, 100), new(beyond, 200), ColorRgba.Black, 1);
         c.Document.Add(box);
-        c.Document.Add(line);
         c.SetSelected(box);
-        Assert.Equal(ResizeHandle.MiddleRight, c.ResolvePointerIntent(new(340, 150)).Handle);
-        Assert.Same(line, c.ResolvePointerIntent(new(347, 150)).Target);
-        Assert.Equal(PointerAction.Move, c.ResolvePointerIntent(new(347, 150)).Action);
+        Assert.Equal(ResizeHandle.MiddleRight, c.ResolvePointerIntent(new(beyond, 150)).Handle);
+        c.Document.Add(line);
+        Assert.Equal(ResizeHandle.MiddleRight, c.ResolvePointerIntent(new(square, 150)).Handle);
+        Assert.Same(line, c.ResolvePointerIntent(new(beyond, 150)).Target);
+        Assert.Equal(PointerAction.Move, c.ResolvePointerIntent(new(beyond, 150)).Action);
     }
 
     [Fact]

@@ -58,14 +58,13 @@ public sealed class AccentChromeEvidenceTests
                 var editor = new AnnotationEditorSurface(new FrozenFrame(image, bounds, null, 0), bounds,
                     controller, new AnnotationRenderer(new AnnotationImageStore())) { Width = 360, Height = 180 };
                 Save(editor, "editor", theme, scale, 400, 220);
-                AssertColor(app.Resources, "Text.Primary", Field<Brush>(editor, "_selectionBrush"));
-                Assert.Equal(2d, Field<Pen>(editor, "_selectionOutlinePen").Thickness);
-                Assert.Equal(2d, Field<Pen>(editor, "_handlePen").Thickness);
-                Assert.False(Field<Pen>(editor, "_selectionOutlinePen").IsFrozen);
+                AssertSelectionColors(app.Resources, editor);
+                foreach (string line in new[] { "_handleEdgePen", "_frameDarkPen", "_frameLightPen", "_cropEdgePen" })
+                    Assert.Equal(1d, Field<Pen>(editor, line).Thickness);
                 Assert.Equal(ColorRgba.FromRgb(0xEF, 0x44, 0x44), rectangle.Stroke);
                 // An existing selected rectangle must follow a live palette replacement.
                 ThemeService.ApplyResources(AppTheme.GlassLight, app.Resources, systemHighContrast: false);
-                AssertColor(app.Resources, "Text.Primary", Field<Pen>(editor, "_selectionOutlinePen").Brush);
+                AssertSelectionColors(app.Resources, editor);
                 ThemeService.ApplyResources(theme, app.Resources, systemHighContrast: false);
 
                 var tile = new ListBoxItem
@@ -210,6 +209,22 @@ public sealed class AccentChromeEvidenceTests
 
     private static T Field<T>(object value, string name) =>
         Assert.IsAssignableFrom<T>(value.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(value));
+
+    /// <summary>The frame, its handles and the capture's edge take neutral tokens, never the accent.</summary>
+    private static void AssertSelectionColors(ResourceDictionary resources, AnnotationEditorSurface editor)
+    {
+        AssertColor(resources, "Text.Primary", Field<Brush>(editor, "_regionBrush"));
+        AssertColor(resources, "Crop.Frame", Field<Brush>(editor, "_handleBrush"));
+        foreach ((string pen, string key) in new[]
+        {
+            ("_handleEdgePen", "Crop.FrameShadow"), ("_ringPen", "Crop.Frame"), ("_ringEdgePen", "Crop.FrameShadow"),
+            ("_frameDarkPen", "Crop.FrameShadow"), ("_frameLightPen", "Crop.Frame"), ("_cropEdgePen", "Border.Control"),
+        })
+        {
+            AssertColor(resources, key, Field<Pen>(editor, pen).Brush);
+            Assert.False(Field<Pen>(editor, pen).IsFrozen);
+        }
+    }
 
     private static void AssertColor(ResourceDictionary resources, string key, Brush actual) =>
         Assert.Equal(Assert.IsType<SolidColorBrush>(resources[key]).Color, Assert.IsType<SolidColorBrush>(actual).Color);
