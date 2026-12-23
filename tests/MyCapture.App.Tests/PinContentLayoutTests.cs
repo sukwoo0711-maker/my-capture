@@ -28,8 +28,8 @@ public sealed class PinContentLayoutTests
         Assert.Equal((width, height), (saved.RenderedAt(1).LayoutWidthDip, saved.RenderedAt(1).LayoutHeightDip));
 
         PinContent current = saved.WithCurrentLayout();
-        PinContent fresh = markdown ? PinContent.FromMarkdown(ClipboardMarkdownRenderer.Render(text, 1.5), text)
-            : PinContent.FromText(ClipboardTextRenderer.Render(text, false, 1.5), text, false);
+        PinContent fresh = (markdown ? PinContent.FromMarkdown(ClipboardMarkdownRenderer.Render(text), text)
+            : PinContent.FromText(ClipboardTextRenderer.Render(text, false), text, false)).RenderedAt(1.5);
         Assert.NotEqual((width, height), (current.LayoutWidthDip, current.LayoutHeightDip));
         Assert.Equal((fresh.LayoutWidthDip, fresh.LayoutHeightDip), (current.LayoutWidthDip, current.LayoutHeightDip));
         PinHistoryTestSupport.EqualPixels(fresh.Image, current.Image);

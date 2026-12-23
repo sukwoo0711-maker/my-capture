@@ -350,14 +350,16 @@ internal sealed record PinContent
         return FromText(image, originalText, isTable: false, provenance) with { RichDocument = document };
     }
 
+    // PNG stores whole pixels per metre: a picture read from one can have .0254 DPI less than it was drawn with.
+    private const double SavedDpiTolerance = .026;
+
     /// <summary>Re-rasterises only locally authored text, retaining no reference to the old bitmap.</summary>
     internal PinContent RenderedAt(double scale)
     {
         if (!CanRerender) return this;
         ClipboardTextRenderer.ValidateScale(scale);
-        // PNG stores whole pixels per metre. Rounding alone can shift either axis by .0127 DPI.
         double dpi = 96 * ClipboardTextRenderer.BoundedScale(LayoutWidthDip, LayoutHeightDip, scale);
-        if (Math.Abs(RasterDpiX - dpi) < .02 && Math.Abs(RasterDpiY - dpi) < .02)
+        if (Math.Abs(RasterDpiX - dpi) < SavedDpiTolerance && Math.Abs(RasterDpiY - dpi) < SavedDpiTolerance)
         {
             return this;
         }
@@ -371,15 +373,19 @@ internal sealed record PinContent
     }
 
     /// <summary>
-    /// A pin from a session an earlier version saved, drawn as this version draws its text and in the size of that.
-    /// One with diagrams gets both when they are drawn again, after it opens.
+    /// Whether an earlier version placed this text. The font and lines of code are its editor's in every version, and
+    /// a page with diagrams is drawn again with them after it opens.
     /// </summary>
+    internal bool HasEarlierLayout => CanRerender && TextLayout != CurrentTextLayout && TextStyle != PinTextStyle.Code
+        && !(IsMarkdown && ClipboardMarkdownRenderer.ExtractMermaidBlocks(OriginalText!).Count > 0);
+
+    /// <summary>A pin of an earlier version as this version pins the same text, at the density of the saved picture.</summary>
     internal PinContent WithCurrentLayout()
     {
-        // The colours, font and lines of code are its editor's in every version.
-        if (!CanRerender || TextLayout == CurrentTextLayout || TextStyle == PinTextStyle.Code
-            || (IsMarkdown && ClipboardMarkdownRenderer.ExtractMermaidBlocks(OriginalText!).Count > 0)) return this;
-        return Drawn(Draw(RasterDpiX / 96), null, null);
+        if (!HasEarlierLayout) return this;
+        // The DPI of a monitor is a whole number.
+        double dpi = Math.Round(RasterDpiX);
+        return Drawn(Draw(1), null, null).RenderedAt((Math.Abs(dpi - RasterDpiX) < SavedDpiTolerance ? dpi : RasterDpiX) / 96);
     }
 
     private BitmapSource Draw(double scale) => TextStyle switch

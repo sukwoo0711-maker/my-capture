@@ -2,6 +2,7 @@
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
+using MyCapture.App.Threading;
 using MyCapture.Core.Capture;
 using MyCapture.Core.Pin;
 using MyCapture.Core.Settings;
@@ -33,6 +34,7 @@ internal sealed class PinSessionService : IDisposable
     private readonly ConditionalWeakTable<PinContent, ContentIdentity> _identities = new();
     private readonly Func<BitmapSource, byte[]> _encode;
     private readonly Func<byte[], BitmapSource?> _decode;
+    private readonly Func<PinContent, PinContent> _drawAgain;
     private readonly object _stateGate = new();
     private Task<PinSessionLoadResult>? _pendingRead;
     private Task _worker = Task.CompletedTask;
@@ -52,7 +54,7 @@ internal sealed class PinSessionService : IDisposable
     internal PinSessionService(
         PinManager pins, PinSessionStore store, Func<PinSettings> settings,
         Dispatcher dispatcher, ILogger log, Func<BitmapSource, byte[]>? encode = null,
-        Func<byte[], BitmapSource?>? decode = null)
+        Func<byte[], BitmapSource?>? decode = null, Func<PinContent, PinContent>? drawAgain = null)
     {
         _pins = pins;
         _store = store;
@@ -61,6 +63,7 @@ internal sealed class PinSessionService : IDisposable
         _log = log;
         _encode = encode ?? ImageCodec.EncodePng;
         _decode = decode ?? ImageCodec.TryDecodePng;
+        _drawAgain = drawAgain ?? (static content => content.WithCurrentLayout());
         _enabled = settings().RestoreOpenPinsOnLaunch;
         if (_enabled)
         {
@@ -150,6 +153,23 @@ internal sealed class PinSessionService : IDisposable
                     continue;
                 }
 
+                // Text saved by an earlier version opens as this one draws it, and in that size: in the old one it
+                // would be cut off or leave a gap as soon as it is drawn again.
+                bool drawnAgain = false;
+                if (content.HasEarlierLayout)
+                {
+                    try
+                    {
+                        PinContent saved = content;
+                        content = await StaThreadTask.RunAsync(() => _drawAgain(saved), "MyCapture saved pin renderer").ConfigureAwait(false);
+                        drawnAgain = true;
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        _log.LogWarning("Could not draw saved pin {PinId} again ({FailureType})", pin.Id, ex.GetType().Name);
+                    }
+                }
+
                 // Reopen bottom to top as soon as a picture is ready, before decoding
                 // another. A save between turns still carries all unopened entries.
                 bool stop = await _dispatcher.InvokeAsync(() =>
@@ -157,9 +177,12 @@ internal sealed class PinSessionService : IDisposable
                     if (!IsGenerationCurrent(generation) || !_enabled) return true;
                     try
                     {
-                        _identities.Add(content, new ContentIdentity(pin.Id) { EncodedLength = length });
-                        restored.Add(_pins.RestoreSessionPin(new PinManager.ClosedPin(content, pin.ImageWidthDip,
-                            pin.ImageHeightDip, pin.Zoom, pin.Opacity, pin.Placement, pin.OpenedOrder,
+                        // Another picture gets a file of its own from the next save; the saved one stays until then.
+                        _identities.Add(content, drawnAgain ? new ContentIdentity(Guid.NewGuid()) : new ContentIdentity(pin.Id) { EncodedLength = length });
+                        if (drawnAgain) _changedDuringRestore = true;
+                        restored.Add(_pins.RestoreSessionPin(new PinManager.ClosedPin(content,
+                            drawnAgain ? content.LayoutWidthDip : pin.ImageWidthDip,
+                            drawnAgain ? content.LayoutHeightDip : pin.ImageHeightDip, pin.Zoom, pin.Opacity, pin.Placement, pin.OpenedOrder,
                             IsCollapsed: pin.IsCollapsed, CollapsedOpacity: pin.CollapsedOpacity,
                             IsClickThrough: pin.IsClickThrough, GroupId: pin.GroupId)));
                         lock (_stateGate) _unrestored = _unrestored.Where(item => item.Pin.Id != pin.Id).ToArray();
@@ -200,6 +223,9 @@ internal sealed class PinSessionService : IDisposable
             CaptureLink = pin.Kind == PinSessionContentKind.Image && pin.CaptureId is Guid id
                 && id != Guid.Empty && pin.CaptureRevision is >= 0
                     ? new PinCaptureLink(id, pin.CaptureRevision.Value) : null,
+            RichDocument = pin.RichDocument,
+            TableLook = pin.TableLook,
+            TextLayout = pin.TextLayout ?? 0,
         };
     }
 
@@ -284,7 +310,8 @@ internal sealed class PinSessionService : IDisposable
                     pin.Content.Provenance.DocumentPath, pin.Content.Provenance.AppName,
                     pin.Content.Provenance.AppExecutablePath, pin.Content.Provenance.WindowTitle,
                     pin.IsCollapsed, pin.CollapsedOpacity, pin.IsClickThrough, link?.Id, link?.Revision, pin.GroupId,
-                    pin.Content.Provenance.DocumentPlace);
+                    pin.Content.Provenance.DocumentPlace, pin.Content.RichDocument, pin.Content.TableLook,
+                    pin.Content.CanRerender ? pin.Content.TextLayout : null);
                 captured.Add(new CapturedPin(record, image, pin.Content, identity));
             }
         }
