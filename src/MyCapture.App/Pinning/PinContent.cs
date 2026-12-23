@@ -279,7 +279,8 @@ internal sealed record PinContent
             : ClosedPinMemory.EstimateTextBytes(CodeDocument.DisplayText)
                 + ClosedPinMemory.EstimateTextBytes(CodeDocument.Background)
                 + ClosedPinMemory.EstimateTextBytes(CodeDocument.Foreground)
-                + CodeDocument.Runs.Sum(static run => 32L + ClosedPinMemory.EstimateTextBytes(run.Color)));
+                + CodeDocument.Runs.Sum(static run => 32L + ClosedPinMemory.EstimateTextBytes(run.Color))
+                + (CodeDocument.Marks?.Sum(static mark => 40L + ClosedPinMemory.EstimateTextBytes(mark.Color)) ?? 0));
 
     private long SourcePixelBytes => ClosedPinMemory.EstimatePixelBytes(_image.PixelWidth, _image.PixelHeight, _image.Format.BitsPerPixel);
 

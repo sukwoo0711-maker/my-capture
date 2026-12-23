@@ -535,6 +535,7 @@ public sealed class PinSessionStoreTests
         Assert.Equal(code.Pin.CodeDocument.Background, restored.Background);
         Assert.Equal(code.Pin.CodeDocument.Foreground, restored.Foreground);
         Assert.Equal(code.Pin.CodeDocument.Runs, restored.Runs);
+        Assert.Equal(code.Pin.CodeDocument.Marks!, restored.Marks!);
         Assert.Equal(code.Pin.OriginalText, loaded[2].Pin.OriginalText);
         Assert.All(loaded, item => Assert.Equal(Png, item.PngBytes));
 
@@ -601,6 +602,9 @@ public sealed class PinSessionStoreTests
     [InlineData("overflow-length")]
     [InlineData("overlapping-runs")]
     [InlineData("oversized-runs")]
+    [InlineData("null-mark")]
+    [InlineData("bad-mark-color")]
+    [InlineData("mark-outside-text")]
     public void Load_InvalidRenderingMetadataSkipsOnlyThatRecord(string corruption)
     {
         using var workspace = new TempWorkspace();
@@ -645,6 +649,9 @@ public sealed class PinSessionStoreTests
             case "oversized-runs":
                 while (runs.Count <= PinCodeDocument.MaxRunCount) runs.Add(runs[0]!.DeepClone());
                 break;
+            case "null-mark": document["marks"]![0] = null; break;
+            case "bad-mark-color": document["marks"]![0]!["color"] = "yellow"; break;
+            case "mark-outside-text": document["marks"]![0]!["length"] = 100; break;
         }
         File.WriteAllText(ManifestPath(workspace), manifest.ToJsonString());
 
@@ -1642,7 +1649,8 @@ public sealed class PinSessionStoreTests
     private static PinSessionSnapshot CodeSnapshot()
     {
         var document = new PinCodeDocument("int x = 1;",
-            [new PinCodeRun(0, 3, "#569CD6"), new PinCodeRun(4, 1, "#9CDCFE")], "#1E1E1E", "#DCDCDC");
+            [new PinCodeRun(0, 3, "#569CD6"), new PinCodeRun(4, 1, "#9CDCFE")], "#1E1E1E", "#DCDCDC")
+        { Marks = [new PinCodeMark(0, 10, "#12261E", true), new PinCodeMark(4, 1, "#1C4428", false)] };
         PinSessionSnapshot snapshot = Snapshot(PinSessionContentKind.Text, "int\tx = 1;\r\n", true);
         return snapshot with { Pin = snapshot.Pin with { TextStyle = PinTextStyle.Code, CodeDocument = document } };
     }

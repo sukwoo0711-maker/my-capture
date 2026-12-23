@@ -210,18 +210,16 @@ public sealed record PinRichDocument(IReadOnlyList<PinRichBlock> Blocks)
         || block.Runs.Any(static run => run.Link?.Contains(run.Text.Trim().TrimEnd('\u2026'), StringComparison.OrdinalIgnoreCase) != true
             && (run.Style != PinRichTextStyle.None || run.Color is not null || run.Background is not null || run.Link is not null || run.Size is not null)));
 
-    /// <summary>
-    /// Nothing but code or text in a typewriter font. A plain text pin aligns it better, and a
-    /// copy from an editor has already become a code pin.
-    /// </summary>
-    private bool IsCodeOnly
+    /// <summary>Nothing but code or text in a typewriter font, which a code pin or a plain text pin aligns better.</summary>
+    public bool IsCodeOnly
     {
         get
         {
             int all = 0, monospace = 0;
             foreach (PinRichBlock block in Blocks)
             {
-                if (block.Kind is not (PinRichBlockKind.Paragraph or PinRichBlockKind.Code) || block.Marker != PinRichMarker.None) return false;
+                // The number before a block of code is that of its first line.
+                if (block.Kind != PinRichBlockKind.Code && (block.Kind != PinRichBlockKind.Paragraph || block.Marker != PinRichMarker.None)) return false;
                 foreach (PinRichRun run in block.Runs)
                 {
                     int length = run.Text.Count(static character => !char.IsWhiteSpace(character));

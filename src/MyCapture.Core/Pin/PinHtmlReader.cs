@@ -441,7 +441,7 @@ public sealed partial class PinHtmlReader
         if (!attributes.Align.IsEmpty && tag is not (Tag.Table or Tag.Img))
             look.Alignment = PinHtmlStyle.ReadAlignment(attributes.Align);
         if (!attributes.BackgroundColor.IsEmpty && PinHtmlColor.Read(attributes.BackgroundColor) is { A: > 0 } background)
-            look.Paper = PinHtmlStyle.Over(background, look.Paper);
+            PinHtmlStyle.SetPaper(ref look, background);
         if (tag == Tag.Font)
         {
             if (PinHtmlColor.Read(attributes.Color) is { } color) look.Color = color;
@@ -608,6 +608,8 @@ public sealed partial class PinHtmlReader
             HasGap = _gap >= 2,
             Alignment = _context.Look.Alignment,
             Paper = _context.Look.Paper,
+            PaperOwner = _context.Look.PaperOwner,
+            LineHeight = _context.Look.LineHeight,
         };
         int position = 0;
         foreach ((int length, RunLook look) in _lineRuns)
@@ -946,6 +948,9 @@ public sealed partial class PinHtmlReader
         internal string? Label;
         internal PinRichAlignment? Alignment;
         internal ThemeColor? Paper;
+        internal HtmlPaper? PaperOwner;
+        /// <summary>As in <see cref="HtmlLook"/>.</summary>
+        internal double LineHeight;
         internal SourceTable? Table;
         /// <summary>Space stands between this block and the one before it, so the two are not lines of one paragraph.</summary>
         internal bool HasGap;

@@ -6,7 +6,7 @@ namespace MyCapture.Core.Pin;
 
 internal enum CssProperty
 {
-    Color, BackgroundColor, Background, FontWeight, FontStyle, FontSize, FontFamily, Font, TextDecoration, TextAlign,
+    Color, BackgroundColor, Background, FontWeight, FontStyle, FontSize, FontFamily, Font, LineHeight, TextDecoration, TextAlign,
     WhiteSpace, Display, Visibility, ListStyle, Margin, MarginTop, MarginBottom, TextTransform, VerticalAlign,
     UserSelect, MsoList, MsoHide, MsoHighlight,
 }
@@ -32,6 +32,7 @@ internal sealed class PinHtmlStyleSheet
             ["font-size"] = CssProperty.FontSize,
             ["font-family"] = CssProperty.FontFamily,
             ["font"] = CssProperty.Font,
+            ["line-height"] = CssProperty.LineHeight,
             ["text-decoration"] = CssProperty.TextDecoration,
             ["text-decoration-line"] = CssProperty.TextDecoration,
             ["text-align"] = CssProperty.TextAlign,
@@ -171,9 +172,13 @@ internal record struct HtmlLook
     public ThemeColor? Highlight;
     /// <summary>The colour of the enclosing block, over everything below it.</summary>
     public ThemeColor? Paper;
+    /// <summary>The block that gave <see cref="Paper"/> its colour, with the coloured blocks around it.</summary>
+    public HtmlPaper? PaperOwner;
     /// <summary>Marked by the author, so it is never taken for the page's own colour.</summary>
     public bool IsMarked;
     public double Size;
+    /// <summary>In DIP; below zero for that many times the font size, which can still change; zero when it is not stated.</summary>
+    public double LineHeight;
     public string? Family;
     public string? Link;
     public bool IsCode;
@@ -186,6 +191,19 @@ internal record struct HtmlLook
     public PinRichAlignment? Alignment;
     public string? ListStyle;
     public char Transform;
+}
+
+internal sealed class HtmlPaper(ThemeColor color, HtmlPaper? outer)
+{
+    internal ThemeColor Color => color;
+    internal HtmlPaper? Outer => outer;
+
+    /// <summary>Whether this block holds the one that <paramref name="inner"/> stands for, or is it.</summary>
+    internal bool Holds(HtmlPaper? inner)
+    {
+        for (; inner is not null; inner = inner.Outer) if (inner == this) return true;
+        return false;
+    }
 }
 
 /// <summary>Element-level results of a style that text does not inherit.</summary>
@@ -214,7 +232,7 @@ internal static class PinHtmlStyle
                 case CssProperty.Background:
                     if (ReadBackground(value) is { A: > 0 } background)
                     {
-                        if (block) { look.Paper = Over(background, look.Paper); look.Highlight = null; }
+                        if (block) { SetPaper(ref look, background); look.Highlight = null; }
                         else look.Highlight = Over(background, look.Highlight ?? look.Paper);
                     }
                     break;
@@ -239,6 +257,9 @@ internal static class PinHtmlStyle
                     break;
                 case CssProperty.Font:
                     ApplyFont(ref look, value, parent.Size);
+                    break;
+                case CssProperty.LineHeight:
+                    look.LineHeight = inherits ? parent.LineHeight : ReadLineHeight(value);
                     break;
                 case CssProperty.TextDecoration:
                     // An ancestor's line runs through its children whatever they say; only the element's own is replaced.
@@ -318,6 +339,13 @@ internal static class PinHtmlStyle
     internal static void Set(ref HtmlLook look, PinRichTextStyle style, bool on) =>
         look.Text = on ? look.Text | style : look.Text & ~style;
 
+    internal static void SetPaper(ref HtmlLook look, ThemeColor color)
+    {
+        color = Over(color, look.Paper);
+        look.Paper = color;
+        look.PaperOwner = new HtmlPaper(color, look.PaperOwner);
+    }
+
     internal static ThemeColor Over(ThemeColor color, ThemeColor? below) =>
         // A translucent colour over an unknown page is worked out once the page's colour is known.
         color.A == 255 || below is not { A: 255 } backdrop ? color : ThemeContrast.Composite(color, backdrop);
@@ -340,6 +368,13 @@ internal static class PinHtmlStyle
             rest = end < rest.Length ? rest[(end + 1)..] : [];
         }
         return null;
+    }
+
+    private static double ReadLineHeight(string value)
+    {
+        if (double.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double times)) return -times;
+        bool isRelative = value.EndsWith('%') || value.EndsWith("em", StringComparison.OrdinalIgnoreCase) && !value.EndsWith("rem", StringComparison.OrdinalIgnoreCase);
+        return isRelative ? -(ReadSize(value, 1) ?? 0) : ReadSize(value, 0) ?? 0;
     }
 
     private static void ReadMargin(string value, double fontSize, ref HtmlBox box)

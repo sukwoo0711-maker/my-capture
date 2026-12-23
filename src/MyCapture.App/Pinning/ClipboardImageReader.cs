@@ -271,9 +271,11 @@ internal static class ClipboardImageReader
             return PinReadAttempt.Success(again with { PendingProvenance = captured.PendingProvenance });
         }
 
+        PinCodeDocument? pageCode = document.Value is { IsCodeOnly: true } ? ReadColoredCode(captured) : null;
+
         // A Markdown pin publishes its exact source alongside its bitmap. Prefer that source
         // when pinning it again, while retaining Excel pictures and editor-specific styling.
-        if (!captured.IsTabularText && !captured.HasCodeHtml && HasSourceText(captured)
+        if (!captured.IsTabularText && !captured.HasCodeHtml && pageCode is null && HasSourceText(captured)
             && ClipboardMarkdownRenderer.IsMarkdown(captured.OriginalText!))
         {
             // Text that its source shows with bold words or colours is not source text, even with dashes before its lines.
@@ -322,7 +324,10 @@ internal static class ClipboardImageReader
 
         if (HasSourceText(captured))
         {
-            PinContent? text = document.Value is { } formatted
+            PinContent? text = pageCode is null ? null : await TryRenderAsync(
+                () => ClipboardCodeRenderer.Render(pageCode),
+                picture => PinContent.FromCode(picture, captured.OriginalText!, pageCode, captured.Provenance)).ConfigureAwait(false);
+            text ??= document.Value is { } formatted
                 ? await TryRenderDocumentAsync(captured, formatted, renderText, renderMarkdown, renderRichText).ConfigureAwait(false)
                 : await TryRenderTextAsync(captured, renderText, renderMarkdown).ConfigureAwait(false);
             if (text is not null)
@@ -350,6 +355,13 @@ internal static class ClipboardImageReader
             return null;
         }
     }
+
+    /// <summary>
+    /// Code whose lines stand in a table, a list or paragraphs, as a review of changes shows them. Null without colours of
+    /// its own, which leaves text in a typewriter font.
+    /// </summary>
+    private static PinCodeDocument? ReadColoredCode(CapturedAttempt captured) =>
+        ClipboardCodeRenderer.ReadPageCode(captured.OriginalText!, captured.Html) is { HasColors: true } code ? code : null;
 
     private static CapturedAttempt CaptureOnce() => CaptureOneCopy(GetClipboardSequenceNumber, CaptureNow);
 

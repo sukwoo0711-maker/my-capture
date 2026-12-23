@@ -394,6 +394,8 @@ public sealed class PinHtmlReaderTests
     [Theory]
     [InlineData("<pre>int x = 1;\nint y = 2;</pre>", "int x = 1;\nint y = 2;")]
     [InlineData("<div style='font-family:Consolas'><div>a = 1</div><div>b = 2</div></div>", "a = 1\nb = 2")]
+    // The numbers of its lines, of which one is before the block.
+    [InlineData("<ol style='font-family:Consolas;white-space:pre'><li>a = 1</li><li>b = 2</li></ol>", "a = 1\nb = 2")]
     [InlineData("<table><tr><td></td><td style='font-family:monospace;white-space:pre'>+ added</td></tr><tr><td></td><td style='font-family:monospace;white-space:pre'>- removed</td></tr></table>", "\t+ added\n\t- removed")]
     public void CodeAlone_StaysWithThePlainTextPin(string html, string text)
     {
@@ -409,6 +411,16 @@ public sealed class PinHtmlReaderTests
         Assert.Equal("제목\n본문", Describe("<table role=presentation><tr><td><p>제목</p></td></tr><tr><td><p>본문</p></td></tr></table>", "제목\n본문"));
         Assert.StartsWith("제목\ntable:", Describe("<table><tr><td>제목</td></tr><tr><td><table><tr><td>가</td><td>나</td></tr></table></td></tr></table>", "제목\n가\t나"), StringComparison.Ordinal);
     }
+
+    [Theory]
+    // A review of changes, without the numbers of its lines.
+    [InlineData("<table><tr><th>이전 줄</th><th>새 줄</th><th>내용</th></tr><tr><td colspan=2></td><td>@@ -1,2 +1,2 @@</td></tr><tr><td>a = 1</td></tr><tr><td>b = 2</td></tr></table>",
+        "이전 줄\t새 줄\t내용\n\t@@ -1,2 +1,2 @@\na = 1\nb = 2", "table:\n | !이전 줄 | !새 줄 | !내용 |\n | [2x1] | @@ -1,2 +1,2 @@ |\n | [3x1]a = 1 | [3x1]b = 2 |")]
+    // A cell beside one that reaches down from the row above it.
+    [InlineData("<table><tr><td rowspan=2>금요일</td><td>견적 확인</td></tr><tr><td>계약서 검토</td></tr></table>",
+        "금요일\t견적 확인\n계약서 검토", "table:\n | [1x2]금요일 | 견적 확인 |\n | 계약서 검토 |")]
+    public void ACellAloneInItsRow_HasTheWholeRow(string html, string text, string expected) =>
+        Assert.Equal(expected.Replace(" | [3x1]b", " |\n | [3x1]b", StringComparison.Ordinal), Describe(html, text));
 
     [Fact]
     public void ParagraphsAlone_HaveNoFormatting()

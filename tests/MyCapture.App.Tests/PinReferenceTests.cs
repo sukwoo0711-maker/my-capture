@@ -20,16 +20,26 @@ public sealed class PinReferenceTests
     [InlineData("RGBA(0, 0, 0, .5)", "#808080")]
     [InlineData("rgb(100% 0% 0% / 50%)", "#FF8080")]
     [InlineData("rgba(10, 20, 30, 0)", "#FFFFFF")]
-    [InlineData("rgba(1, 2, 3, NaN)", "#202020")]
-    [InlineData("rgb(1,2,256)", "#202020")]
-    [InlineData("rgb(-1, 2, 3)", "#202020")]
-    [InlineData("rgba(0, 0, 0, 1.2)", "#202020")]
     public void BrowserColoursAreFlattenedOnTheirOwnBackground(string color, string expected)
     {
         var document = Assert.IsType<PinCodeDocument>(ClipboardCodeRenderer.TryParse("x",
             $"<pre style='background-color:rgb(255,255,255)'><span style='color:{color} !important'>x</span></pre>"));
         Assert.Equal("#FFFFFF", document.Background);
         Assert.Equal("#202020", document.Foreground);
+        Assert.Equal(expected, Assert.Single(document.Runs).Color);
+    }
+
+    [Theory]
+    // A browser brings a value into its range and leaves out what is no colour.
+    [InlineData("rgb(1,2,256)", "#0102FF")]
+    [InlineData("rgb(-1, 2, 3)", "#000203")]
+    [InlineData("rgba(0, 0, 0, 1.2)", "#000000")]
+    [InlineData("rgba(1, 2, 3, NaN)", "#000000")]
+    public void UnusualColoursAreThoseABrowserShows(string color, string expected)
+    {
+        var document = Assert.IsType<PinCodeDocument>(ClipboardCodeRenderer.TryParse("x",
+            $"<pre style='background-color:rgb(255,255,255)'><span style='color:{color}'>x</span></pre>"));
+        Assert.Equal("#FFFFFF", document.Background);
         Assert.Equal(expected, Assert.Single(document.Runs).Color);
     }
 

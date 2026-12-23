@@ -165,6 +165,22 @@ public sealed class PinFormattedTranslationTests
     }
 
     [Fact]
+    public async Task WhatIsBehindALineOfCodeStaysBehindItsTranslation()
+    {
+        const string code = "int one = 1;\n// Open settings\nint two = 2;";
+        var document = new PinCodeDocument(code, [new(13, 16, "#6A737D")], "#FFFFFF", "#24292E")
+        {
+            Marks = [new(13, 16, "#FFEBE9", true), new(30, 12, "#DAFBE1", true), new(34, 3, "#ACEEBB", false)],
+        };
+        PinContent source = await StaThreadTask.RunAsync(() => PinContent.FromCode(ClipboardCodeRenderer.Render(document), code, document));
+        PinContent content = (await new PinTranslationService(new Words(new() { ["Open settings"] = "설정 열기" })).TranslateAsync(source, CancellationToken.None))!.Content;
+        PinCodeDocument shown = Assert.IsType<PinCodeDocument>(content.CodeDocument);
+        Assert.Equal("int one = 1;\n// 설정 열기\nint two = 2;", shown.DisplayText);
+        Assert.Equal([("// 설정 열기", "#FFEBE9", true), ("int two = 2;", "#DAFBE1", true), ("two", "#ACEEBB", false)],
+            shown.Marks!.Select(mark => (shown.DisplayText.Substring(mark.Start, mark.Length), mark.Color, mark.IsLine)));
+    }
+
+    [Fact]
     public async Task ThePaperBesideATextIsThatOfItsPicture()
     {
         const string code = "int one = 1;", table = "Name\tStatus\r\nDocument\tReady";

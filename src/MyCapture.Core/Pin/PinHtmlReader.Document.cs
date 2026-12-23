@@ -12,7 +12,9 @@ public sealed partial class PinHtmlReader
     /// The colours, size and font most of the text has. A copy states them on every element, so
     /// only what differs from them is a look of its own.
     /// </summary>
-    private readonly record struct Page(ThemeColor Background, ThemeColor Foreground, double Size, string? Family)
+    /// <param name="HasPaper">The source states the colour behind the text.</param>
+    /// <param name="Below">What a translucent colour lies on when no block around it has a colour.</param>
+    private readonly record struct Page(ThemeColor Background, bool HasPaper, ThemeColor Below, ThemeColor Foreground, double Size, string? Family)
     {
         internal double PinSize => Math.Round(Math.Clamp(Size, PinRichDocument.MinFontSizeDip, PinRichDocument.MaxFontSizeDip), 2);
     }
@@ -24,7 +26,7 @@ public sealed partial class PinHtmlReader
         if (_root.Count == 0 || _pin is null && !KeepPlainTextOnly(plainText)) return null;
         TrimBlank(_root);
         if (_root.Count == 0) return null;
-        Page page = ReadPage(isFontInstalled);
+        Page page = ReadPage(families => ChooseFamily(families, isFontInstalled), ofCode: false);
         var document = new PinRichDocument(CreateBlocks(_root, page))
         {
             Background = Hex(page.Background),
@@ -137,7 +139,7 @@ public sealed partial class PinHtmlReader
         blocks.RemoveAll(static block => block is { IsBlank: true, Runs.Count: 0 });
     }
 
-    private Page ReadPage(Func<string, bool> isFontInstalled)
+    private Page ReadPage(Func<string?, string?> chooseFamily, bool ofCode)
     {
         var backgrounds = new Dictionary<ThemeColor, int>();
         var colors = new Dictionary<ThemeColor, int>();
@@ -159,30 +161,38 @@ public sealed partial class PinHtmlReader
                     RunLook look = run.Look;
                     if (!look.IsMarked) Add(backgrounds, look.Highlight ?? block.Paper ?? none, length);
                     if (look.Link is null && !look.IsMarked) Add(colors, look.Color ?? none, length);
-                    if (block.Kind != PinRichBlockKind.Paragraph) continue;
+                    if (block.Kind != PinRichBlockKind.Paragraph && !ofCode) continue;
                     if ((look.Text & (PinRichTextStyle.Superscript | PinRichTextStyle.Subscript)) == 0) Add(sizes, Math.Round(look.Size, 2), length);
-                    if ((look.Text & PinRichTextStyle.Monospace) == 0) Add(families, look.Family ?? string.Empty, length);
+                    if (ofCode || (look.Text & PinRichTextStyle.Monospace) == 0) Add(families, look.Family ?? string.Empty, length);
                 }
             }
         }
-        Count(_root, bodyOnly: true);
+        if (!ofCode) Count(_root, bodyOnly: true);
         if (backgrounds.Count == 0) Count(_root, bodyOnly: false);
 
         HtmlLook pin = _pin ?? default;
         ThemeColor paper = _pin is null ? Most(backgrounds, none) : pin.Paper ?? none;
+        // Lines that were added or removed stand on colours of their own; the code around them, on that of the whole.
+        if (ofCode && backgrounds.GetValueOrDefault(paper) < backgrounds.Values.Sum() * 0.9 && CommonPaper() is { } common) paper = common;
         ThemeColor ink = _pin is null ? Most(colors, none) : pin.Color ?? none;
         double size = _pin is null ? Most(sizes, PinRichDocument.DefaultFontSizeDip) : pin.Size;
         string? family = _pin is null ? Most(families, string.Empty) : pin.Family;
         if (ink is { A: > 0 and < 255 }) ink = ThemeContrast.Composite(ink, paper.A == 0 ? White : ThemeContrast.Composite(paper, White));
-        // No colour behind the text: light text was on a dark page.
-        ThemeColor background = paper.A > 0 ? ThemeContrast.Composite(paper, White)
-            : ink.A > 0 && ThemeContrast.Ratio(ink, White) < ReadableContrast && ThemeContrast.RelativeLuminance(ink) > 0.4 ? Named(PinRichDocument.DarkBackground)
-            : White;
+        // No colour behind the text, or no more than a tint of what is below it: light text was on a dark page.
+        ThemeColor dark = Named(PinRichDocument.DarkBackground);
+        bool wasOnDark = ofCode ? CountUnreadable(colors, White) > CountUnreadable(colors, dark)
+            : ink.A > 0 && ThemeContrast.Ratio(ink, White) < ReadableContrast && ThemeContrast.RelativeLuminance(ink) > 0.4;
+        ThemeColor below = paper.A < 255 && wasOnDark ? dark : White;
+        ThemeColor background = paper.A == 0 ? below : ThemeContrast.Composite(paper, below);
         ThemeColor usual = ThemeContrast.Ratio(White, background) > ThemeContrast.Ratio(Black, background)
             ? Named(PinRichDocument.DarkForeground) : Named(PinRichDocument.LightForeground);
         ThemeColor foreground = ink.A > 0 && ThemeContrast.Ratio(ink, background) >= LeastContrast(paper.A > 0, PinRichBlockKind.Paragraph) ? ink : usual;
-        return new Page(background, foreground, size, ChooseFamily(family, isFontInstalled));
+        // The tint that is on all of the page is part of its colour, not a second layer.
+        return new Page(background, paper.A > 0, paper.A is > 0 and < 255 ? below : background, foreground, size, chooseFamily(family));
     }
+
+    private static int CountUnreadable(Dictionary<ThemeColor, int> colors, ThemeColor paper) =>
+        colors.Sum(color => color.Key.A > 0 && ThemeContrast.Ratio(Opaque(color.Key, paper), paper) < ReadableContrast ? color.Value : 0);
 
     private static void Add<T>(Dictionary<T, int> counts, T key, int length) where T : notnull =>
         counts[key] = counts.GetValueOrDefault(key) + length;
@@ -296,11 +306,16 @@ public sealed partial class PinHtmlReader
     {
         var rows = new List<PinRichRow>();
         var runs = new RunWriter();
-        foreach (List<SourceCell> row in source.Table!.Rows)
+        // A copy lacks the cells that cannot be selected, such as line numbers: what is left alone in a row was not below the
+        // first heading.
+        bool hasTallCells = source.Table!.Rows.Exists(static row => row.Exists(static cell => cell.RowSpan > 1));
+        int columns = hasTallCells ? 1 : source.Table.Rows.Select(static row => row.Sum(static cell => cell.ColumnSpan)).DefaultIfEmpty().Max();
+        foreach (List<SourceCell> row in source.Table.Rows)
         {
             var cells = new List<PinRichCell>();
             foreach (SourceCell cell in row)
             {
+                int span = row.Count == 1 ? Math.Max(columns, cell.ColumnSpan) : cell.ColumnSpan;
                 bool first = true;
                 foreach (SourceBlock line in cell.Blocks)
                 {
@@ -315,7 +330,7 @@ public sealed partial class PinHtmlReader
                     IsHeader = cell.IsHeader,
                     Alignment = cell.Alignment,
                     Background = Differing(PaperOf(cell.Paper, page), page.Background),
-                    ColumnSpan = cell.ColumnSpan > 1 ? cell.ColumnSpan : null,
+                    ColumnSpan = span > 1 ? span : null,
                     RowSpan = cell.RowSpan > 1 ? cell.RowSpan : null,
                 });
             }
@@ -355,7 +370,7 @@ public sealed partial class PinHtmlReader
     private static PinRichRun CreateLook(RunLook look, SourceBlock source, ThemeColor paper, Page page, SourceCell? cell)
     {
         // A browser writes the page's own colour on a copied span; behind the text it shows nothing new.
-        ThemeColor? highlight = look.Highlight is { } marked && Opaque(marked, paper) is var opaque && opaque != paper ? opaque : null;
+        ThemeColor? highlight = look.Highlight is not null && Behind(look, source.Paper, page) is var opaque && opaque != paper ? opaque : null;
         if (highlight is null && look.IsCode && source.Kind != PinRichBlockKind.Code) highlight = CodeTint(paper);
         ThemeColor behind = highlight ?? paper;
         ThemeColor? color = look.Color is { } own ? Opaque(own, behind) : null;
@@ -405,7 +420,11 @@ public sealed partial class PinHtmlReader
     public static ThemeColor CodeTint(ThemeColor paper) => ThemeContrast.Composite(
         ThemeContrast.RelativeLuminance(paper) < 0.18 ? ThemeColor.Argb(30, 255, 255, 255) : ThemeColor.Argb(10, 0, 0, 0), paper);
 
-    private static ThemeColor PaperOf(ThemeColor? paper, Page page) => paper is { } own ? Opaque(own, page.Background) : page.Background;
+    private static ThemeColor PaperOf(ThemeColor? paper, Page page) => paper is { } own ? Opaque(own, page.Below) : page.Background;
+
+    /// <summary>The colour right behind the text, on the paper of its block.</summary>
+    private static ThemeColor Behind(in RunLook look, ThemeColor? paper, Page page) =>
+        look.Highlight is { } highlight ? Opaque(highlight, paper is null ? page.Below : PaperOf(paper, page)) : PaperOf(paper, page);
 
     private static ThemeColor Opaque(ThemeColor color, ThemeColor behind) =>
         color.A == 255 ? color : color.A == 0 ? behind : ThemeContrast.Composite(color, behind);
