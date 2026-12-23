@@ -10,7 +10,7 @@ namespace MyCapture.App.Tests;
 public sealed class SupportMailTests
 {
     [Fact]
-    public void TheNewMessageCarriesOnlyTheVersionInItsSubject()
+    public void TheSettingsMessageCarriesOnlyTheVersionInItsSubject()
     {
         using var language = UiText.UseLanguage("en");
         var uri = new Uri(SupportMail.NewMessageUri());
@@ -38,7 +38,7 @@ public sealed class SupportMailTests
     }
 
     [Fact]
-    public void OnlyASubjectedMessageToOurAddressMayBeOpened()
+    public void OnlyASubjectAndABodyMayGoToOurAddress()
     {
         Action<string> previous = SupportDiagnostics.OpenUri;
         var opened = new List<string>();
@@ -46,11 +46,50 @@ public sealed class SupportMailTests
         try
         {
             Assert.True(SupportDiagnostics.TryOpenUri("mailto:support@mimiloaf.com?subject=x"));
-            Assert.False(SupportDiagnostics.TryOpenUri("mailto:support@mimiloaf.com?subject=x&body=secret"));
+            Assert.True(SupportDiagnostics.TryOpenUri("mailto:support@mimiloaf.com?subject=x&body=y"));
+            foreach (string refused in new[] { "&cc=a@example.com", "&bcc=a@example.com", "&attach=c", "&body=y&cc=z", "&body=y&body=z" })
+                Assert.False(SupportDiagnostics.TryOpenUri("mailto:support@mimiloaf.com?subject=x" + refused), refused);
             Assert.False(SupportDiagnostics.TryOpenUri("mailto:someone@example.com?subject=x"));
-            Assert.Single(opened);
+            Assert.Equal(2, opened.Count);
         }
         finally { SupportDiagnostics.OpenUri = previous; }
+    }
+
+    [Fact]
+    public void TheWindowMessageCarriesWhatItShowsAsTextOnly()
+    {
+        using var language = UiText.UseLanguage("en");
+
+        string uri = SupportMail.NewMessageUri(
+            new SupportSubmission("Version: 1\nWindows: 10", "first &cc=a@example.com\nsecond", "Error: X", null), out bool trimmed);
+
+        Assert.False(trimmed);
+        string[] parts = uri.Split('&');
+        Assert.Equal(2, parts.Length);
+        Assert.Equal("Version: 1\r\nWindows: 10\r\n\r\nError: X\r\n\r\nfirst &cc=a@example.com\r\nsecond",
+            Uri.UnescapeDataString(parts[1]["body=".Length..]));
+        Assert.Contains("%0D%0A", parts[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ALongMessageShortensTheDiagnosticsFirstAndTheTypedTextLast()
+    {
+        using var language = UiText.UseLanguage("en");
+        string diagnostics = new('d', 3000);
+
+        string uri = SupportMail.NewMessageUri(new SupportSubmission(diagnostics, "typed text", string.Empty, null), out bool trimmed);
+
+        Assert.True(trimmed);
+        Assert.Equal(SupportMail.MaximumUriLength, uri.Length);
+        Assert.EndsWith("d%0D%0A%0D%0Atyped%20text", uri, StringComparison.Ordinal);
+
+        uri = SupportMail.NewMessageUri(new SupportSubmission(diagnostics, new string('가', 500), string.Empty, null), out trimmed);
+
+        Assert.True(trimmed);
+        Assert.InRange(uri.Length, SupportMail.MaximumUriLength - 9, SupportMail.MaximumUriLength);
+        string body = Uri.UnescapeDataString(uri[(uri.IndexOf("&body=", StringComparison.Ordinal) + 6)..]);
+        Assert.StartsWith("가가", body, StringComparison.Ordinal);
+        Assert.All(body, character => Assert.Equal('가', character));
     }
 
     [Theory]
@@ -69,11 +108,13 @@ public sealed class SupportMailTests
             Assert.Equal("support@mimiloaf.com", window.MailButton.Content);
             Assert.Equal("메일 보내기: support@mimiloaf.com", AutomationProperties.GetName(window.MailButton));
 
+            window.MessageBox.Text = "본문 시험";
             window.MailButton.RaiseEvent(new System.Windows.RoutedEventArgs(ButtonBase.ClickEvent));
 
             Assert.Equal(hasClient ? "메일 작성 창 열림" : "메일 주소 복사됨", window.StatusText);
             Assert.Equal(hasClient ? 1 : 0, actions.Opened.Count);
-            Assert.Equal(hasClient ? 0 : 1, actions.Copied.Count);
+            Assert.Equal(hasClient ? Array.Empty<string>() : ["support@mimiloaf.com"], actions.Copied);
+            if (hasClient) Assert.Contains("%EB%B3%B8%EB%AC%B8", actions.Opened[0], StringComparison.Ordinal);
         }
         finally { window.Close(); }
     });

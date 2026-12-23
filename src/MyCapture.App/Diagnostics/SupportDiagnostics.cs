@@ -28,9 +28,7 @@ internal static class SupportDiagnostics
             || !(destination.Scheme == Uri.UriSchemeHttps && destination.Host == "github.com"
                 && destination.AbsolutePath == "/sukwoo0711-maker/mycapture-support/issues/new")
             && uri != MyCapture.Core.Settings.StoreRatingPolicy.ReviewUri
-            // Our own address with a subject and nothing else.
-            && !(uri.StartsWith($"mailto:{SupportMail.Address}?subject=", StringComparison.Ordinal)
-                && !uri.Contains('&'))) return false;
+            && !IsSupportMail(uri)) return false;
         try
         {
             OpenUri(uri);
@@ -40,6 +38,14 @@ internal static class SupportDiagnostics
         {
             return false;
         }
+    }
+
+    // Our own address with a subject and at most a body: no other recipients, attachments or headers.
+    private static bool IsSupportMail(string uri)
+    {
+        if (!uri.StartsWith($"mailto:{SupportMail.Address}?subject=", StringComparison.Ordinal)) return false;
+        string[] parts = uri.Split('&');
+        return parts.Length == 1 || parts.Length == 2 && parts[1].StartsWith("body=", StringComparison.Ordinal);
     }
 
     internal static string Format(string version, string windowsVersion, bool packaged, double dpiX, double dpiY,

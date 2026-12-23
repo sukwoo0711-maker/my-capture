@@ -4296,6 +4296,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="About_SupportMail" xml:space="preserve"><value>support@mimiloaf.com으로 메일 보내기</value></data>
   <data name="Support_MailSubject" xml:space="preserve"><value>MyCapture {0} 문의</value></data>
   <data name="Support_MailOpened" xml:space="preserve"><value>메일 작성 창 열림</value></data>
+  <data name="Support_MailOpenedTrimmed" xml:space="preserve"><value>메일 작성 창을 열었습니다. 길이 제한으로 일부 내용이 줄었습니다. 전체 내용은 복사하거나 진단 묶음으로 저장할 수 있습니다.</value></data>
   <data name="Support_MailCopied" xml:space="preserve"><value>메일 주소 복사됨</value></data>
   <data name="Support_MailCopyFailed" xml:space="preserve"><value>메일 주소를 복사할 수 없습니다. 주소: {0}</value></data>
   <data name="Support_StoreReview" xml:space="preserve"><value>Microsoft Store에서 평가</value></data>

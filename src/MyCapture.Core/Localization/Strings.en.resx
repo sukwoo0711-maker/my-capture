@@ -4296,6 +4296,7 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="About_SupportMail" xml:space="preserve"><value>Send mail to support@mimiloaf.com</value></data>
   <data name="Support_MailSubject" xml:space="preserve"><value>MyCapture {0} support</value></data>
   <data name="Support_MailOpened" xml:space="preserve"><value>New message opened</value></data>
+  <data name="Support_MailOpenedTrimmed" xml:space="preserve"><value>A new message is open. Some content was shortened to fit its length limit. Copy the full text or save a diagnostics bundle to keep everything.</value></data>
   <data name="Support_MailCopied" xml:space="preserve"><value>Mail address copied</value></data>
   <data name="Support_MailCopyFailed" xml:space="preserve"><value>The address could not be copied. Address: {0}</value></data>
   <data name="Support_StoreReview" xml:space="preserve"><value>Rate in Microsoft Store</value></data>

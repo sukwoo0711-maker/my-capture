@@ -240,8 +240,12 @@ internal sealed class SupportWindow : Window
             ? trimmed ? "Support_GitHubOpenedTrimmed" : "Support_GitHubOpened" : "Support_OpenFailed");
     }
 
-    internal void OpenMail() =>
-        ShowStatusText(SupportMail.Describe(SupportMail.Open(_actions.HasMailClient, _actions.TryOpenUri, _actions.CopyText)));
+    internal void OpenMail()
+    {
+        RefreshDiagnostics();
+        ShowStatusText(SupportMail.Describe(
+            SupportMail.Open(_actions.HasMailClient, _actions.TryOpenUri, _actions.CopyText, Submission())));
+    }
 
     internal SupportSubmission Submission() =>
         new(DiagnosticsBox.Text, MessageBox.Text, ErrorSummaryBox?.Text ?? string.Empty, _report);
