@@ -36,7 +36,7 @@ internal static class ClipboardMarkdownRenderer
     private static readonly Regex SeparatorCell = Pattern(@"^:?-{3,}:?$");
     private static readonly Regex CodeStatement = Pattern(@"^\s*(?:(?:import|using|namespace|class|def|function|const|let|var)\s+|[\w.$]+\([^\r\n]*\)\s*;?\s*$|#!)");
     // Comment markers, block-comment lines, preprocessor lines and lines that end like a statement or block.
-    private static readonly Regex CodeSyntaxLine = Pattern(@"^\s*(?:/{2,3}|/\*|\*/|\*[ \t]+@\w|\*[ \t]*$|#(?:include|define|if|ifdef|pragma|region)\b|@\w+(?:\(.*\))?\s*$|\}[;,)]*\s*$)|;\s*$|\{\s*$");
+    internal static readonly Regex CodeSyntaxLine = Pattern(@"^\s*(?:/{2,3}|/\*|\*/|\*[ \t]+@\w|\*[ \t]*$|#(?:include|define|if|ifdef|pragma|region)\b|@\w+(?:\(.*\))?\s*$|\}[;,)]*\s*$)|;\s*$|\{\s*$");
     private static readonly Regex InlinePattern = Pattern(
         @"(?<escape>\\[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])|(?<code>`[^`\r\n]+`)|(?<strong>\*\*(?:\\[^\r\n]|[^*\\\r\n])+\*\*|__(?:\\[^\r\n]|[^_\\\r\n])+__)|(?<strike>~~(?:\\[^\r\n]|[^~\\\r\n])+~~)|(?<emphasis>\*(?:\\[^\r\n]|[^*\\\r\n])+\*|_(?:\\[^\r\n]|[^_\\\r\n])+_)|(?<link>!?\[(?<label>(?:\\[^\r\n]|[^\]\\\r\n])+)\]\((?<destination>(?:\\[^\r\n]|[^\s)\\\r\n])+)\))");
     private static readonly Regex MermaidDeclaration = Pattern(

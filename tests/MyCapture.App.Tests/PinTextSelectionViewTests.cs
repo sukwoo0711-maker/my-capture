@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Pinning;
+using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
 using MyCapture.Core.Pin;
 using Xunit;
@@ -44,21 +45,24 @@ public sealed partial class PinTextSelectionViewTests
     });
 
     [Theory]
-    [InlineData("plain", "Segoe UI")]
-    [InlineData("one\rtwo", "Consolas")]
-    [InlineData("one\ntwo", "Consolas")]
-    [InlineData("one\ttwo", "Consolas")]
-    public void PlainViewMatchesRendererTypographyAndScalesPadding(string original, string font) => StaTestHost.Run(() =>
+    [InlineData("plain", true)]
+    [InlineData("one\rtwo", true)]
+    [InlineData("one\ntwo", true)]
+    [InlineData("one\ttwo", false)]
+    [InlineData("int one = 1;", false)]
+    public void PlainViewMatchesRendererTypographyAndScalesPadding(string original, bool prose) => StaTestHost.Run(() =>
     {
         using var culture = UiText.UseLanguage("en-US");
         var view = TextView(original);
         TextBox textBox = Assert.IsType<TextBox>(view.TextBox);
-        Assert.Equal(font, textBox.FontFamily.Source);
+        Assert.Equal(prose ? ThemeFonts.Ui.Source : "Consolas", textBox.FontFamily.Source);
+        // Pretendard's glyphs sit lower in the line, so its picture has less padding above them.
+        (double top, double bottom) = prose ? (19, 21) : (20, 20);
         Assert.Equal(16, textBox.FontSize);
         Assert.Equal(24, TextBlock.GetLineHeight(textBox));
         // The TextBox's own inset completes the picture's 24 DIP padding.
         const double inset = TextBoxLayout.ContentInsetDip;
-        Assert.Equal(new Thickness(24 - inset, 20, 24 - inset, 20), textBox.Padding);
+        Assert.Equal(new Thickness(24 - inset, top, 24 - inset, bottom), textBox.Padding);
         Assert.Equal(LineStackingStrategy.BlockLineHeight, TextBlock.GetLineStackingStrategy(textBox));
         Assert.True(textBox.IsReadOnly);
         Assert.Equal(ScrollBarVisibility.Auto, textBox.VerticalScrollBarVisibility);
@@ -67,7 +71,7 @@ public sealed partial class PinTextSelectionViewTests
         view.SetZoom(2);
         Assert.Equal(32, textBox.FontSize);
         Assert.Equal(48, TextBlock.GetLineHeight(textBox));
-        Assert.Equal(new Thickness(48 - inset, 40, 48 - inset, 40), textBox.Padding);
+        Assert.Equal(new Thickness(48 - inset, 2 * top, 48 - inset, 2 * bottom), textBox.Padding);
     });
 
     /// <summary>
@@ -437,7 +441,8 @@ public sealed partial class PinTextSelectionViewTests
                 int i = (y * stride) + (x * 4);
                 int distance = Math.Abs(pixels[i] - pixels[paper]) + Math.Abs(pixels[i + 1] - pixels[paper + 1])
                     + Math.Abs(pixels[i + 2] - pixels[paper + 2]);
-                if (pixels[i + 3] < 255 || distance < 240) continue;
+                // An antialiased edge drawn over opaque paper ends up with alpha 254.
+                if (pixels[i + 3] < 254 || distance < 240) continue;
                 left = Math.Min(left, x);
                 top = Math.Min(top, y);
                 right = Math.Max(right, x);

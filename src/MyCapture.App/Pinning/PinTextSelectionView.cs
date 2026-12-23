@@ -7,6 +7,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -22,6 +23,7 @@ internal sealed class PinTextSelectionView : Grid
 {
     private readonly string _original;
     private readonly bool _isCode;
+    private readonly bool _isProse;
     private readonly PinCodeDocument? _code;
     private readonly int[] _characterStarts = [];
     private readonly int[] _characterEnds = [];
@@ -214,7 +216,13 @@ internal sealed class PinTextSelectionView : Grid
         }
         else
         {
+            _isProse = !_isCode && !PlainTextFont.NeedsFixedWidth(_original);
             (string display, _characterStarts, _characterEnds) = CreateDisplayText(_original);
+            if (!_isCode)
+            {
+                (display, _characterStarts, _characterEnds) = BreakLines(display, _characterStarts, _characterEnds,
+                    _isProse ? PlainTextLayout.ProseLines(display) : PlainTextLayout.FixedWidthLines(display));
+            }
             TextBox = new TextBox
             {
                 Style = null,
@@ -225,16 +233,23 @@ internal sealed class PinTextSelectionView : Grid
                 AcceptsTab = true,
                 TextWrapping = TextWrapping.NoWrap,
                 Background = backgroundBrush,
-                Foreground = foreground,
+                // On the card's own paper the text keeps the picture's colour.
+                Foreground = !_isCode && ClipboardTextRenderer.IsCardBackground(background) ? ClipboardTextRenderer.TextForeground : foreground,
                 BorderThickness = new Thickness(0),
                 FontFamily = _isCode ? ClipboardCodeRenderer.FontFamilyFor(_code)
-                    : new FontFamily(_original.IndexOfAny(['\r', '\n', '\t']) >= 0 ? "Consolas" : "Segoe UI"),
+                    : _isProse ? ThemeFonts.Ui : PlainTextFont.FixedWidth,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 SelectionOpacity = 1,
                 IsUndoEnabled = false,
             };
             FollowSystemSelectionColors(TextBox);
+            if (_isProse)
+            {
+                ThemeFonts.ApplyText(TextBox);
+                // The picture's language picks the fonts of the characters Pretendard lacks.
+                TextBox.Language = XmlLanguage.GetLanguage(PlainTextLayout.Prose.CultureInfo.IetfLanguageTag);
+            }
             // The picture's lines are exactly LineHeight tall, with the baseline placed in
             // proportion; a TextBox otherwise stacks a line from the font's own ascent and its
             // text sat 2 DIP (4 DIP at zoom 2) above the picture's glyphs.
@@ -298,7 +313,10 @@ internal sealed class PinTextSelectionView : Grid
             int start = Math.Min(textBox.SelectionStart, _characterStarts.Length);
             int end = Math.Min(textBox.SelectionStart + textBox.SelectionLength, _characterEnds.Length);
             if (start >= end) return null;
-            return _original[_characterStarts[start].._characterEnds[end - 1]];
+            // The blank lines around prose are not shown, but everything selected is the whole text.
+            if (start == 0 && end == _characterEnds.Length) return _original;
+            string selected = _original[_characterStarts[start].._characterEnds[end - 1]];
+            return selected.Length > 0 ? selected : null;
         }
     }
 
@@ -317,13 +335,14 @@ internal sealed class PinTextSelectionView : Grid
         if (TextBox is not null)
         {
             double paddingX = _isCode ? ClipboardCodeRenderer.HorizontalPaddingDip : 24;
-            double paddingY = _isCode ? ClipboardCodeRenderer.VerticalPaddingDip : 20;
+            (double top, double bottom) = _isCode ? (ClipboardCodeRenderer.VerticalPaddingDip, ClipboardCodeRenderer.VerticalPaddingDip)
+                : _isProse ? (PlainTextLayout.TopPaddingDip, PlainTextLayout.BottomPaddingDip) : (20d, 20d);
             TextBox.FontSize = (_isCode ? ClipboardCodeRenderer.FontSizeFor(_code) : TypeScale.Content.PlainText) * _zoom;
             // The text padding gives back the TextBox's own inset, so the selectable text lands on
             // the picture's glyphs and a line that fits the picture does not scroll.
             double horizontal = Math.Max(0, (paddingX * _zoom) - TextBoxLayout.ContentInsetDip);
-            TextBox.Padding = new Thickness(horizontal, paddingY * _zoom, horizontal, paddingY * _zoom);
-            TextBlock.SetLineHeight(TextBox, (_isCode ? ClipboardCodeRenderer.LineHeightFor(_code) : 24) * _zoom);
+            TextBox.Padding = new Thickness(horizontal, top * _zoom, horizontal, bottom * _zoom);
+            TextBlock.SetLineHeight(TextBox, (_isCode ? ClipboardCodeRenderer.LineHeightFor(_code) : PlainTextLayout.LineHeightDip) * _zoom);
         }
         if (TableGrid is not null)
         {
@@ -689,6 +708,33 @@ internal sealed class PinTextSelectionView : Grid
             starts.Add(start);
             ends.Add(end);
         }
+    }
+
+    /// <summary>
+    /// The display text with a line break where the picture ends each line. The spaces a wrap hides belong to
+    /// its break, so a copy across it still has them, and a break inside a long word adds nothing to a copy.
+    /// </summary>
+    private static (string Display, int[] Starts, int[] Ends) BreakLines(string text, int[] starts, int[] ends, List<PlainTextLayout.Line> lines)
+    {
+        var display = new StringBuilder(text.Length + (2 * lines.Count));
+        var first = new List<int>(text.Length + (2 * lines.Count));
+        var last = new List<int>(text.Length + (2 * lines.Count));
+        for (int index = 0; index < lines.Count; index++)
+        {
+            (int start, int end, int next) = lines[index];
+            display.Append(text, start, end - start);
+            first.AddRange(starts.AsSpan(start, end - start));
+            last.AddRange(ends.AsSpan(start, end - start));
+            // The last line keeps the line break fixed-width text ends with.
+            if (index == lines.Count - 1 && next == end) break;
+            display.Append("\r\n");
+            int from = end < starts.Length ? starts[end] : ends[^1], to = next > end ? ends[next - 1] : from;
+            first.Add(from);
+            last.Add(to);
+            first.Add(to);
+            last.Add(to);
+        }
+        return (display.ToString(), first.ToArray(), last.ToArray());
     }
 
     private static Color SampleBackground(BitmapSource image)

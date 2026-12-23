@@ -5,6 +5,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.TextFormatting;
 
 namespace MyCapture.App.Pinning;
 
@@ -14,9 +15,10 @@ namespace MyCapture.App.Pinning;
 /// <remarks>
 /// The caller continues to own the original string (and can therefore put that exact value
 /// back on the clipboard). This renderer only builds a capped visual preview: plain text is
-/// presented as a readable card, while tab-delimited text is presented as a grid whose empty
-/// cells remain visible. Layout uses fixed DIP typography, while the target DPI controls
-/// rasterisation independently of the current monitor scale.
+/// presented as a readable card in a reading or a fixed-width font (<see cref="PlainTextFont"/>),
+/// while tab-delimited text is presented as a grid whose empty cells remain visible. Layout uses
+/// fixed DIP typography, while the target DPI controls rasterisation independently of the current
+/// monitor scale.
 /// </remarks>
 internal static class ClipboardTextRenderer
 {
@@ -25,7 +27,8 @@ internal static class ClipboardTextRenderer
     private const int MaxBitmapHeight = 900;
 
     private const int PlainMinimumWidth = 240;
-    private const int PlainMinimumHeight = 80;
+    // One line and its padding.
+    private const int PlainMinimumHeight = 64;
     private const int PlainHorizontalPadding = 24;
     private const int PlainVerticalPadding = 20;
     private const double PlainFontSize = TypeScale.Content.PlainText;
@@ -53,12 +56,18 @@ internal static class ClipboardTextRenderer
         FontWeights.Normal,
         FontStretches.Normal);
 
-    private static readonly Brush CardBackground = FrozenBrush(0xFF, 0xFC, 0xFC, 0xFD);
+    // The text formatter takes only a finite line width; a prose line never reaches this one.
+    private const double UnboundedLineWidth = 100_000;
+
+    private static readonly SolidColorBrush CardBackground = FrozenBrush(0xFF, 0xFC, 0xFC, 0xFD);
     internal static readonly Brush TableBackground = FrozenBrush(0xFF, 0xFF, 0xFF, 0xFF);
     internal static readonly Brush AlternateRowBackground = FrozenBrush(0xFF, 0xF8, 0xFA, 0xFC);
     internal static readonly Brush TextForeground = FrozenBrush(0xFF, 0x1F, 0x29, 0x37);
     internal static readonly Pen GridLine = FrozenPen(0xFF, 0xD1, 0xD5, 0xDB);
     internal static readonly Pen GridBorder = FrozenPen(0xFF, 0x9C, 0xA3, 0xAF);
+
+    /// <summary>Whether <paramref name="color"/> is the paper of a text or a translation picture.</summary>
+    internal static bool IsCardBackground(Color color) => color == CardBackground.Color || color == Colors.White;
 
     /// <summary>The colour of the lines between a table picture's cells.</summary>
     internal static Brush TableGridLineBrush => GridLine.Brush;
@@ -92,38 +101,72 @@ internal static class ClipboardTextRenderer
 
     private static BitmapSource RenderPlainText(string sourceText, double scale, bool borderless = false)
     {
-        string preview = CreatePlainPreview(sourceText).Replace("\t", "    ", StringComparison.Ordinal);
-        FormattedText? text = preview.Length == 0
-            ? null
-            : CreateFormattedText(
-                preview,
-                PlainFontSize,
-                MaxBitmapWidth - (PlainHorizontalPadding * 2),
-                MaxBitmapHeight - (PlainVerticalPadding * 2),
-                singleLine: false);
+        Brush background = borderless ? Brushes.White : CardBackground;
+        return PlainTextFont.NeedsFixedWidth(sourceText)
+            ? RenderFixedWidthText(sourceText, background, scale)
+            : RenderProse(sourceText, background, scale);
+    }
 
-        if (text is not null)
+    private static BitmapSource RenderFixedWidthText(string sourceText, Brush background, double scale)
+    {
+        FormattedText text = CreateFormattedText(
+            CreatePlainPreview(sourceText).Replace("\t", "    ", StringComparison.Ordinal),
+            PlainFontSize,
+            MaxBitmapWidth - (PlainHorizontalPadding * 2),
+            MaxBitmapHeight - (PlainVerticalPadding * 2),
+            singleLine: false);
+        text.LineHeight = PlainLineHeight;
+        text.SetFontFamily(PlainTextFont.FixedWidth);
+        return RenderCard(CreateVisual(), text.WidthIncludingTrailingWhitespace, text.Height + (PlainVerticalPadding * 2), background, scale,
+            drawing => drawing.DrawText(text, new Point(PlainHorizontalPadding, PlainVerticalPadding)));
+    }
+
+    /// <summary>Draws the lines <see cref="PlainTextLayout"/> breaks the text into, which the selectable text shows too.</summary>
+    private static BitmapSource RenderProse(string sourceText, Brush background, double scale)
+    {
+        List<PlainTextLayout.Line> lines = PlainTextLayout.ProseLines(sourceText, PlainTextLayout.MaxPictureLines + 1);
+        int count = Math.Min(lines.Count, PlainTextLayout.MaxPictureLines);
+        var drawn = new DrawingGroup();
+        double width = 0;
+        using (TextFormatter formatter = TextFormatter.Create(ThemeFonts.Formatting))
+        using (DrawingContext drawing = drawn.Open())
         {
-            text.LineHeight = PlainLineHeight;
-            if (sourceText.Contains('\t') || sourceText.Contains('\n'))
+            var source = new SingleStyleText(sourceText, PlainTextLayout.Prose);
+            for (int index = 0; index < count; index++)
             {
-                text.SetFontFamily(new FontFamily("Consolas"));
+                (int start, int end, _) = lines[index];
+                bool cut = index == count - 1 && lines.Count > count;
+                if (start == end && !cut) continue;
+                TextLine line = cut
+                    ? LastLine(formatter, sourceText[start..end])
+                    : source.Format(formatter, start, end, UnboundedLineWidth, TextWrapping.NoWrap, PlainTextLayout.LineHeightDip);
+                using (line)
+                {
+                    line.Draw(drawing, new Point(PlainHorizontalPadding, PlainTextLayout.TopPaddingDip + (index * PlainTextLayout.LineHeightDip)), InvertAxes.None);
+                    width = Math.Max(width, line.WidthIncludingTrailingWhitespace);
+                }
             }
         }
+        int height = PlainTextLayout.TopPaddingDip + (count * PlainTextLayout.LineHeightDip) + PlainTextLayout.BottomPaddingDip;
+        return RenderCard(new ThemeTextVisual(), width, height, background, scale, drawing => drawing.DrawDrawing(drawn));
+    }
 
-        double measuredWidth = text?.WidthIncludingTrailingWhitespace ?? 0;
-        double measuredHeight = text?.Height ?? 0;
-        int width = Math.Clamp(
-            (int)Math.Ceiling(measuredWidth + (PlainHorizontalPadding * 2)),
-            PlainMinimumWidth,
-            MaxBitmapWidth);
-        int height = Math.Clamp(
-            (int)Math.Ceiling(measuredHeight + (PlainVerticalPadding * 2)),
-            PlainMinimumHeight,
-            MaxBitmapHeight);
+    /// <summary>The last line of a picture whose text goes on, ending with an ellipsis.</summary>
+    private static TextLine LastLine(TextFormatter formatter, string text)
+    {
+        text += "\u2026";
+        TextLine line = new SingleStyleText(text, PlainTextLayout.Prose)
+            .Format(formatter, 0, text.Length, PlainTextLayout.MaxLineWidth, TextWrapping.NoWrap, PlainTextLayout.LineHeightDip);
+        if (!line.HasOverflowed) return line;
+        using (line) return line.Collapse(new TextTrailingWordEllipsis(PlainTextLayout.MaxLineWidth, PlainTextLayout.Prose));
+    }
 
+    private static BitmapSource RenderCard(DrawingVisual visual, double textWidth, double cardHeight, Brush background, double scale,
+        Action<DrawingContext> drawText)
+    {
+        int width = Math.Clamp((int)Math.Ceiling(textWidth + (PlainHorizontalPadding * 2)), PlainMinimumWidth, MaxBitmapWidth);
+        int height = Math.Clamp((int)Math.Ceiling(cardHeight), PlainMinimumHeight, MaxBitmapHeight);
         scale = BoundedScale(width, height, scale);
-        var visual = CreateVisual();
         using (DrawingContext drawing = visual.RenderOpen())
         {
             // The card fills its whole rectangle, as the table, code, Markdown and translation
@@ -131,13 +174,9 @@ internal static class ClipboardTextRenderer
             // A card with its own rounded border left transparent corners: the desktop showed
             // through them inside a square Windows 10 pin, a second arc appeared inside a Windows 11
             // pin's outline, and they turned black wherever a copied bitmap's alpha is dropped.
-            drawing.DrawRectangle(borderless ? Brushes.White : CardBackground, null, PixelBounds(width, height, scale));
-            if (text is not null)
-            {
-                drawing.DrawText(text, new Point(PlainHorizontalPadding, PlainVerticalPadding));
-            }
+            drawing.DrawRectangle(background, null, PixelBounds(width, height, scale));
+            drawText(drawing);
         }
-
         return RenderFrozen(visual, width, height, scale);
     }
 
@@ -275,7 +314,7 @@ internal static class ClipboardTextRenderer
             TableRowHeight - (TableVerticalPadding * 2), singleLine: true);
 
     // Every character WPF's line formatting breaks at; CRLF becomes one space.
-    private static readonly SearchValues<char> LineBreaks = SearchValues.Create("\r\n\u000B\u000C\u0085\u2028\u2029");
+    internal static readonly SearchValues<char> LineBreaks = SearchValues.Create("\r\n\u000B\u000C\u0085\u2028\u2029");
 
     internal static string SingleLine(string value)
     {
