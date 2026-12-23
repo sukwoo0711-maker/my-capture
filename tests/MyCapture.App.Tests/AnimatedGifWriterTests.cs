@@ -278,6 +278,8 @@ public sealed class AnimatedGifWriterTests
     /// Regression for kept pixels that were quantised under a busier palette: noisy opening
     /// frames, then clean ones over the same still background. Exact source differencing keeps
     /// the noisy quantisation; the error bound repaints wherever the full frame does better.
+    /// That bound is for the platform codec's colours; the default encoder's own colours follow
+    /// <see cref="GifScreenRepaintTests"/>, and here come closer than the codec's full frames.
     /// </summary>
     [Fact]
     public void ErrorBoundedFrames_AreNeverFurtherFromTheSourceThanFullFrames() => RunSta(() =>
@@ -316,13 +318,27 @@ public sealed class AnimatedGifWriterTests
         string root = OwnedTestDirectory.Create("mc-gif-writer-bounded-");
         try
         {
-            var errors = new Dictionary<GifFrameDifferencing, long[]>();
-            var sizes = new Dictionary<GifFrameDifferencing, long>();
-            foreach (GifFrameDifferencing mode in new[] { GifFrameDifferencing.None, GifFrameDifferencing.ErrorBounded })
+            (long[] fullErrors, long fullSize) = Measure(GifFrameDifferencing.None, GifImageEncoder.Wic);
+            (long[] boundedErrors, long boundedSize) = Measure(GifFrameDifferencing.ErrorBounded, GifImageEncoder.Wic);
+            (long[] screenErrors, long screenSize) = Measure(GifFrameDifferencing.ErrorBounded, GifImageEncoder.Screen);
+            for (int index = 0; index < frames.Count; index++)
             {
-                string path = Path.Combine(root, $"{mode}.gif");
+                Assert.True(
+                    boundedErrors[index] <= fullErrors[index],
+                    $"Frame {index}: bounded error {boundedErrors[index]} exceeds full-frame error {fullErrors[index]}.");
+                Assert.True(
+                    screenErrors[index] <= fullErrors[index],
+                    $"Frame {index}: the default encoder's error {screenErrors[index]} exceeds full-frame error {fullErrors[index]}.");
+            }
+
+            Assert.True(boundedSize < fullSize / 2, $"Bounded {boundedSize} B is not well below full-frame {fullSize} B.");
+            Assert.True(screenSize < fullSize / 2, $"The default encoder's {screenSize} B is not well below full-frame {fullSize} B.");
+
+            (long[] Errors, long Bytes) Measure(GifFrameDifferencing mode, GifImageEncoder encoder)
+            {
+                string path = Path.Combine(root, $"{mode}-{encoder}.gif");
                 using (FileStream output = File.Create(path))
-                using (var writer = new AnimatedGifWriter(output, width, height, 10, differencing: mode))
+                using (var writer = new AnimatedGifWriter(output, width, height, 10, differencing: mode, encoder: encoder))
                 {
                     foreach (byte[] frame in frames)
                     {
@@ -332,7 +348,6 @@ public sealed class AnimatedGifWriterTests
                     writer.Complete();
                 }
 
-                sizes[mode] = new FileInfo(path).Length;
                 GifSampleFrames decoded = GifSampleDecoder.Decode(path);
                 Assert.Equal(frames.Count * 10, decoded.DelaysCentiseconds.Sum());
                 var perFrame = new long[frames.Count];
@@ -348,18 +363,8 @@ public sealed class AnimatedGifWriterTests
                     perFrame[index] = SquaredError(frames[index], CopyPixels(decoded.Frames[image]));
                 }
 
-                errors[mode] = perFrame;
+                return (perFrame, new FileInfo(path).Length);
             }
-
-            for (int index = 0; index < frames.Count; index++)
-            {
-                Assert.True(
-                    errors[GifFrameDifferencing.ErrorBounded][index] <= errors[GifFrameDifferencing.None][index],
-                    $"Frame {index}: bounded error {errors[GifFrameDifferencing.ErrorBounded][index]} exceeds full-frame error {errors[GifFrameDifferencing.None][index]}.");
-            }
-
-            Assert.True(sizes[GifFrameDifferencing.ErrorBounded] < sizes[GifFrameDifferencing.None] / 2,
-                $"Bounded {sizes[GifFrameDifferencing.ErrorBounded]} B is not well below full-frame {sizes[GifFrameDifferencing.None]} B.");
         }
         finally
         {
@@ -567,22 +572,25 @@ public sealed class AnimatedGifWriterTests
 
     /// <summary>
     /// Candidates encoded on another thread replace exactly the writer's whole-canvas encodes:
-    /// same bytes, used only for their own buffer, never by a WPF writer.
+    /// same bytes, used only for their own buffer, never by a writer with another encoder.
     /// </summary>
-    [Fact]
-    public void EncodedCandidates_ChangeNoByteAndAreUsedOnlyForTheirOwnBuffer() => RunSta(() =>
+    [Theory]
+    [InlineData((int)GifImageEncoder.Wic)]
+    [InlineData((int)GifImageEncoder.Screen)]
+    public void EncodedCandidates_ChangeNoByteAndAreUsedOnlyForTheirOwnBuffer(int imageEncoder) => RunSta(() =>
     {
         const int width = 120;
         const int height = 68;
+        var encoder = (GifImageEncoder)imageEncoder;
         byte[][] frames = AnimationFrames(width, height);
-        GifEncodedCandidate?[] candidates = EncodeOnMta(frames, width, height, read: true);
+        GifEncodedCandidate?[] candidates = EncodeOnMta(frames, width, height, read: true, encoder);
         Assert.All(candidates, candidate => Assert.NotNull(candidate));
 
         foreach (GifFrameDifferencing mode in Enum.GetValues<GifFrameDifferencing>())
         {
-            byte[] expected = Write(frames, width, height, mode, GifImageEncoder.Wic, candidates: null, out int none);
+            byte[] expected = Write(frames, width, height, mode, encoder, candidates: null, out int none);
             Assert.Equal(0, none);
-            byte[] actual = Write(frames, width, height, mode, GifImageEncoder.Wic, candidates, out int used);
+            byte[] actual = Write(frames, width, height, mode, encoder, candidates, out int used);
             Assert.True(expected.AsSpan().SequenceEqual(actual), $"{mode}: candidates changed the file.");
 
             // Merged frames need no encode, and a changed rectangle is encoded by the writer.
@@ -596,20 +604,30 @@ public sealed class AnimatedGifWriterTests
 
             // A candidate of other pixels (or of an equal copy) is never taken for a buffer.
             GifEncodedCandidate?[] shifted = [.. candidates.Skip(1), candidates[0]];
-            Assert.True(expected.AsSpan().SequenceEqual(Write(frames, width, height, mode, GifImageEncoder.Wic, shifted, out int misused)));
+            Assert.True(expected.AsSpan().SequenceEqual(Write(frames, width, height, mode, encoder, shifted, out int misused)));
             Assert.Equal(0, misused);
             byte[][] copies = frames.Select(frame => (byte[])frame.Clone()).ToArray();
-            Assert.True(expected.AsSpan().SequenceEqual(Write(copies, width, height, mode, GifImageEncoder.Wic, candidates, out int copied)));
+            Assert.True(expected.AsSpan().SequenceEqual(Write(copies, width, height, mode, encoder, candidates, out int copied)));
             Assert.Equal(0, copied);
-            Assert.True(expected.AsSpan().SequenceEqual(Write(frames, width, height, mode, GifImageEncoder.Wpf, candidates, out int wpfUsed)));
+
+            // The platform codec writes the same bytes through WPF, which takes no candidate.
+            byte[] wpf = encoder == GifImageEncoder.Wic
+                ? expected
+                : Write(frames, width, height, mode, GifImageEncoder.Wpf, candidates: null, out _);
+            Assert.True(wpf.AsSpan().SequenceEqual(Write(frames, width, height, mode, GifImageEncoder.Wpf, candidates, out int wpfUsed)));
             Assert.Equal(0, wpfUsed);
+            GifImageEncoder other = encoder == GifImageEncoder.Wic ? GifImageEncoder.Screen : GifImageEncoder.Wic;
+            Assert.True(Write(frames, width, height, mode, other, candidates: null, out _)
+                .AsSpan()
+                .SequenceEqual(Write(frames, width, height, mode, other, candidates, out int foreign)));
+            Assert.Equal(0, foreign);
         }
 
         // Without the error-bounded reading the writer reads the payload itself.
-        GifEncodedCandidate?[] unread = EncodeOnMta(frames, width, height, read: false);
-        Assert.True(Write(frames, width, height, GifFrameDifferencing.ErrorBounded, GifImageEncoder.Wic, candidates: null, out _)
+        GifEncodedCandidate?[] unread = EncodeOnMta(frames, width, height, read: false, encoder);
+        Assert.True(Write(frames, width, height, GifFrameDifferencing.ErrorBounded, encoder, candidates: null, out _)
             .AsSpan()
-            .SequenceEqual(Write(frames, width, height, GifFrameDifferencing.ErrorBounded, GifImageEncoder.Wic, unread, out _)));
+            .SequenceEqual(Write(frames, width, height, GifFrameDifferencing.ErrorBounded, encoder, unread, out _)));
     });
 
     /// <summary>
@@ -642,14 +660,14 @@ public sealed class AnimatedGifWriterTests
         return [first, repeat, patched, moved, recoloured, alpha];
     }
 
-    private static GifEncodedCandidate?[] EncodeOnMta(byte[][] frames, int width, int height, bool read)
+    private static GifEncodedCandidate?[] EncodeOnMta(byte[][] frames, int width, int height, bool read, GifImageEncoder encoder)
     {
         var candidates = new GifEncodedCandidate?[frames.Length];
         var thread = WpfTestThread.Create(() =>
         {
             for (int index = 0; index < frames.Length; index++)
             {
-                candidates[index] = AnimatedGifWriter.EncodeCandidate(frames[index], width * 4, width, height, read);
+                candidates[index] = AnimatedGifWriter.EncodeCandidate(frames[index], width * 4, width, height, read, encoder);
             }
         });
         thread.SetApartmentState(ApartmentState.MTA);

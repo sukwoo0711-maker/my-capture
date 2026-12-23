@@ -39,7 +39,8 @@ internal sealed record GifFrameSchedule(
 }
 
 /// <summary>
-/// Streams a trimmed, text-composited recording to animated GIF using only Windows/WPF codecs.
+/// Streams a trimmed, text-composited recording to animated GIF, decoding it with Windows and
+/// encoding the GIF here (<see cref="AnimatedGifWriter"/>).
 /// There is no hard duration cap: a long GIF is the user's call. Processing cost grows linearly
 /// with frame count, while file size follows how much of the picture changes, because
 /// <see cref="AnimatedGifWriter"/> merges identical frames and repaints only what changed;

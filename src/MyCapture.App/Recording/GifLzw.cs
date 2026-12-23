@@ -3,9 +3,9 @@ using System.IO;
 namespace MyCapture.App.Recording;
 
 /// <summary>
-/// GIF variable-length-code LZW for palette indices (GIF89a appendix F). The platform encoder
-/// still chooses every palette and index; this codec only reads its indices back and writes a
-/// masked copy, so it never changes a colour.
+/// GIF variable-length-code LZW for palette indices (GIF89a appendix F). It compresses the
+/// indices <see cref="GifScreenQuantizer"/> chose and, with the platform encoder, reads that
+/// encoder's indices back; it never changes a colour.
 /// </summary>
 internal static class GifLzw
 {

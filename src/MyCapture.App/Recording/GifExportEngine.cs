@@ -47,17 +47,17 @@ internal sealed record GifEngineOptions
     internal GifFrameDifferencing Differencing { get; init; } = GifFrameDifferencing.ErrorBounded;
 
     /// <summary>
-    /// Which caller of the platform GIF codec encodes images. <see cref="GifImageEncoder.Wic"/>
-    /// (default) and <see cref="GifImageEncoder.Wpf"/> write identical bytes; WPF encodes every
-    /// image on the calling thread and is kept for comparison.
+    /// What chooses the colours of the images: <see cref="GifScreenQuantizer"/> by default. The
+    /// platform codec is kept for comparison: <see cref="GifImageEncoder.Wic"/> and
+    /// <see cref="GifImageEncoder.Wpf"/> write identical bytes, WPF on the calling thread only.
     /// </summary>
-    internal GifImageEncoder Encoder { get; init; } = GifImageEncoder.Wic;
+    internal GifImageEncoder Encoder { get; init; } = GifImageEncoder.Screen;
 
     /// <summary>
-    /// Encode (and read) the whole-canvas image of every frame with nothing drawn over it on the
-    /// pixel workers (default), so the calling thread only differences and appends. When false,
-    /// or with <see cref="GifImageEncoder.Wpf"/>, every image is encoded on the calling thread.
-    /// The output is the same.
+    /// Make the whole-canvas image of every frame with nothing drawn over it on the pixel workers
+    /// (default), so the calling thread only differences and appends. When false, or with
+    /// <see cref="GifImageEncoder.Wpf"/>, every image is made on the calling thread. The output
+    /// is the same.
     /// </summary>
     internal bool EncodeOnWorkers { get; init; } = true;
 
@@ -126,24 +126,24 @@ internal sealed record GifRenderStatistics(
 /// (or reads cached frames) in schedule order. A few pixel workers do the CPU-heavy, WPF-free
 /// middle on plain managed arrays: NV12 conversion to the base size, area-average scaling to the
 /// preset, the opaque copy the encoder needs and, for every frame with nothing drawn over it,
-/// the whole-canvas GIF encode and its LZW reading (<see cref="AnimatedGifWriter.EncodeCandidate"/>,
-/// which calls WIC directly). The calling STA thread does every WPF operation — composition
-/// only for frames with an active text or frame layer — encodes those composed frames itself,
-/// and hands frames to <see cref="AnimatedGifWriter"/> strictly in output order, exactly as the
-/// original single-threaded exporter did, so the writer's frame differencing (which depends on
-/// the previous frame) sees the same sequence and writes the same bytes on every path.
+/// the whole-canvas image in GIF colours (<see cref="AnimatedGifWriter.EncodeCandidate"/>). The
+/// calling STA thread does every WPF operation — composition only for frames with an active text
+/// or frame layer — quantises those composed frames itself, and hands frames to
+/// <see cref="AnimatedGifWriter"/> strictly in output order, exactly as the original
+/// single-threaded exporter did, so the writer's frame differencing (which depends on the
+/// previous frame) sees the same sequence and writes the same bytes on every path.
 /// </para>
 /// <para>
 /// WPF imaging stays on one thread on purpose. Running composition and GifBitmapEncoder on
 /// several STA threads at once corrupted the native heap (0xC0000374) or changed a frame's GIF
 /// palette in roughly one export in 600 under load, with software or hardware decode and with or
 /// without frame layers; the test assembly disables parallel tests for the same reason. The
-/// workers' encodes do not use WPF: <see cref="WicGifFrameEncoder"/> makes the WIC calls WPF
-/// makes, through a free-threaded factory, with every per-image object owned by one call. Its
-/// bytes equal WPF's, and 128,000 concurrent encodes on eight MTA threads beside STA WPF imaging
-/// matched the sequential WPF bytes with no failure (WicGifFrameEncoderTests,
-/// MYCAPTURE_GIF_STRESS=1). A frame equal to the previous output frame is not encoded at all,
-/// since the writer merges it.
+/// workers do not use WPF: <see cref="GifScreenQuantizer"/> is managed code over plain arrays,
+/// and its fallback <see cref="WicGifFrameEncoder"/> makes the WIC calls WPF makes, through a
+/// free-threaded factory, with every per-image object owned by one call. Its bytes equal WPF's,
+/// and 128,000 concurrent encodes on eight MTA threads beside STA WPF imaging matched the
+/// sequential WPF bytes with no failure (WicGifFrameEncoderTests, MYCAPTURE_GIF_STRESS=1). A
+/// frame equal to the previous output frame is not encoded at all, since the writer merges it.
 /// </para>
 /// <para>
 /// Memory is bounded: at most <c>workers + 2</c> frames are in flight between decode and append.
@@ -220,7 +220,7 @@ internal static class GifExportEngine
         IReadOnlyDictionary<Guid, BitmapSource> layerBitmaps =
             FrameEditLayerRenderer.Decode(plan.Request.FrameEditLayers);
         bool[]? encodeOnWorker = null;
-        if (options.EncodeOnWorkers && options.Encoder == GifImageEncoder.Wic && writer.AcceptsEncodedCandidates)
+        if (options.EncodeOnWorkers && options.Encoder != GifImageEncoder.Wpf && writer.AcceptsEncodedCandidates)
         {
             // Frames with nothing drawn over them reach the writer as the workers' own buffers
             // (ComposeOutputFrame bypasses WPF), so their whole-canvas encode can run there.
@@ -537,7 +537,7 @@ internal static class GifExportEngine
 
     /// <summary>
     /// Which output frames the workers encode for the writer. <paramref name="EncodeOutput"/> is
-    /// null when they encode none; <paramref name="Read"/> adds the error-bounded reading;
+    /// null when they encode none; <paramref name="Read"/> asks for the colours of each image;
     /// <paramref name="SkipRepeats"/> skips a frame that will merge with an equal predecessor.
     /// </summary>
     private sealed record CandidatePolicy(bool[]? EncodeOutput, bool Read, bool SkipRepeats);
@@ -829,7 +829,7 @@ internal static class GifExportEngine
             }
 
             GifEncodedCandidate? candidate = AnimatedGifWriter.EncodeCandidate(
-                target.Pixels, target.Stride, width, height, _candidates.Read);
+                target.Pixels, target.Stride, width, height, _candidates.Read, _options.Encoder);
             if (candidate is not null)
             {
                 _ = Interlocked.Increment(ref _workerEncodes);
