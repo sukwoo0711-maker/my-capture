@@ -162,19 +162,52 @@ public sealed class TextAnnotation : AnnotationItem
         Rect = to;
     }
 
+    /// <summary>
+    /// The room the box keeps for the outline of its glyphs, below the text and, when it follows the
+    /// text, to its right.
+    /// </summary>
+    [JsonIgnore]
+    public double OutlineRoom => Math.Max(1, _fontSize / 12);
+
+    /// <summary>
+    /// How far the plate of a caption in the current look reaches past its text, in ems: beside the
+    /// text, and above and below it.
+    /// </summary>
+    public const double PlateMarginX = 0.5, PlateMarginY = 0.22;
+
+    /// <summary>What the caption covers: its box, or the plate around its text when it has one in the current look.</summary>
+    [JsonIgnore]
+    public RectD PlateBox
+    {
+        get
+        {
+            if (!HasCurrentLook || IsStepNumber || Background.A == 0) return _rect;
+            // Without the outline's room, which would leave the text off the plate's centre.
+            double beside = PlateMarginX * _fontSize, above = PlateMarginY * _fontSize;
+            return new RectD(_rect.X - beside, _rect.Y - above,
+                Math.Max(0, _rect.Width - (_autoSize ? OutlineRoom : 0)) + (2 * beside),
+                Math.Max(0, _rect.Height - OutlineRoom) + (2 * above));
+        }
+    }
+
     public override double DistanceTo(PointD point)
     {
+        // A step number in the current look is the disc inscribed in its box.
+        if (IsStepNumber && HasCurrentLook)
+            return Math.Max(0, point.DistanceTo(_rect.Center) - (Math.Min(_rect.Width, _rect.Height) / 2));
+
         // Rotate the probe into the box's own frame instead of rotating the box.
         PointD local = Math.Abs(_rotationDegrees) < 1e-9
             ? point
             : GeometryMath.Rotate(point, _rect.Center, -_rotationDegrees);
 
-        if (_rect.Contains(local))
+        RectD box = PlateBox;
+        if (box.Contains(local))
         {
             return 0;
         }
 
-        return GeometryMath.DistanceToRectOutline(local, _rect);
+        return GeometryMath.DistanceToRectOutline(local, box);
     }
 
     public override AnnotationItem Clone()

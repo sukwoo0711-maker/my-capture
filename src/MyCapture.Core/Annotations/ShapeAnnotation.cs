@@ -153,8 +153,23 @@ public sealed class RectangleAnnotation : ShapeAnnotation
         return Math.Max(0, d - PickBand);
     }
 
+    /// <summary>
+    /// The corner radius drawn. An outline in the current look has corners rounded with its stroke
+    /// width, a small box up to a quarter of its shorter side. A filled box keeps the corners it was
+    /// given: it is used to cover content, and a rounded corner would show what lies under it.
+    /// </summary>
+    [JsonIgnore]
+    public double PaintedCornerRadius
+    {
+        get
+        {
+            if (!HasCurrentLook || HasFill || CornerRadius > 0) return CornerRadius;
+            return Math.Min(EffectiveStrokeThickness * 13 / 6, Math.Min(Rect.Width, Rect.Height) / 4);
+        }
+    }
+
     public override double PaintedDistanceTo(PointD point) =>
-        PaintedShapeDistance(GeometryMath.SignedDistanceToRoundedRect(point, Rect, CornerRadius));
+        PaintedShapeDistance(GeometryMath.SignedDistanceToRoundedRect(point, Rect, PaintedCornerRadius));
 
     public override AnnotationItem Clone()
     {
