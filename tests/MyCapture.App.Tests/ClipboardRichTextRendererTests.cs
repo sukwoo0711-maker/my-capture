@@ -166,6 +166,22 @@ public sealed class ClipboardRichTextRendererTests
     });
 
     [Fact]
+    public void AShortLineOnAColourOfItsOwnIsTheTitleOfTheCodeBelowIt() => StaTestHost.Run(() =>
+    {
+        const string code = "<pre style=\"background-color: #202127\"><code>const a = 1;</code></pre>";
+        Assert.Equal(0, Gap("<div style=\"background-color: #161618\">js</div>" + code));
+        Assert.True(Gap("<div style=\"background-color: #161618\">" + string.Concat(Enumerable.Repeat("설정을 바꾸기 전에 지금 값을 적어 둡니다. ", 3)) + "</div>" + code) > 10);
+        Assert.True(Gap("<div>js</div>" + code) > 0);
+
+        static double Gap(string html)
+        {
+            Block[] blocks = [.. ClipboardRichTextRenderer.CreateDocument(Read("<p>예:</p>" + html)).Blocks];
+            Assert.Equal(3, blocks.Length);
+            return blocks[1].Margin.Bottom + blocks[2].Margin.Top;
+        }
+    });
+
+    [Fact]
     public void ALongTextIsShortenedInItsPictureOnly() => StaTestHost.Run(() =>
     {
         string line = string.Concat(Enumerable.Repeat("the quick brown fox jumps over ", 5))[..128];
@@ -176,6 +192,37 @@ public sealed class ClipboardRichTextRendererTests
         Assert.Equal(whole.PixelHeight + 32, shortened.PixelHeight);
         FlowDocument selectable = ClipboardRichTextRenderer.CreateDocument(Of(129));
         Assert.Contains("the last paragraph", new TextRange(selectable.ContentStart, selectable.ContentEnd).Text, StringComparison.Ordinal);
+    });
+
+    [Fact]
+    public void AHeadingStandsNearerToWhatItNamesThanToWhatCameBefore() => StaTestHost.Run(() =>
+    {
+        const string html = "<h2>첫 제목</h2><p>가나다 글입니다.</p><h2>둘째 제목</h2><p>라마바 글입니다.</p><h3>셋째 제목</h3><p>사아자 글입니다.</p>";
+        const string markdown = "## 첫 제목\n\n가나다 글입니다.\n\n## 둘째 제목\n\n라마바 글입니다.\n\n### 셋째 제목\n\n사아자 글입니다.";
+        foreach (FlowDocument document in new[] { ClipboardRichTextRenderer.CreateDocument(Read(html)), ClipboardMarkdownRenderer.CreateDocument(markdown) })
+        {
+            Paragraph[] blocks = document.Blocks.Cast<Paragraph>().ToArray();
+            Assert.Equal(6, blocks.Length);
+            // The pin's own margin is above the first heading.
+            Assert.Equal(0, blocks[0].Margin.Top);
+            foreach (int heading in new[] { 2, 4 })
+                Assert.True(Gap(blocks[heading - 1], blocks[heading]) > 1.9 * Gap(blocks[heading], blocks[heading + 1]),
+                    $"{Gap(blocks[heading - 1], blocks[heading]):0.0} above heading {heading}, {Gap(blocks[heading], blocks[heading + 1]):0.0} below.");
+        }
+    });
+
+    [Fact]
+    public void AListStandsApartFromWhatFollowsItAndNotFromTheListsInIt() => StaTestHost.Run(() =>
+    {
+        const string html = "<ul><li>하나<ul><li>안쪽 하나</li><li>안쪽 둘</li></ul></li><li>둘</li></ul><p>이어지는 글입니다.</p>";
+        foreach (FlowDocument document in new[] { ClipboardRichTextRenderer.CreateDocument(Read(html)),
+            ClipboardMarkdownRenderer.CreateDocument("- 하나\n  - 안쪽 하나\n  - 안쪽 둘\n- 둘\n\n이어지는 글입니다.") })
+        {
+            List list = Assert.IsType<List>(document.Blocks.FirstBlock);
+            List inner = Assert.Single(list.ListItems.FirstListItem.Blocks.OfType<List>());
+            Assert.Equal(0, inner.Margin.Bottom);
+            Assert.True(list.Margin.Bottom > ((Paragraph)document.Blocks.LastBlock).Margin.Bottom);
+        }
     });
 
     [Theory]
@@ -192,6 +239,9 @@ public sealed class ClipboardRichTextRendererTests
         // The rhythm of a Markdown pin in that size.
         Assert.Equal(Math.Round(expected * 1.52) + Math.Round(7 * expected / 15), lines[1] - lines[0], 1);
     });
+
+    /// <summary>The space between two paragraphs. The larger of their margins is what a document leaves.</summary>
+    private static double Gap(Paragraph above, Paragraph below) => Math.Max(above.Margin.Bottom, below.Margin.Top);
 
     private static PinRichBlock Item(string text, PinRichMarker marker, int indent = 1, string? label = null) =>
         new(PinRichBlockKind.Paragraph, [new PinRichRun(text)]) { Marker = marker, Indent = indent, Number = marker == PinRichMarker.Number ? 1 : 0, Label = label };

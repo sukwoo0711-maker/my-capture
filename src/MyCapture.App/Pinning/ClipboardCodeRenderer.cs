@@ -88,9 +88,20 @@ internal static class ClipboardCodeRenderer
     }
 
     /// <summary>Detaches bounded text and colours from the clipboard HTML exactly once.</summary>
-    internal static PinCodeDocument? TryParse(string originalText, string? html)
+    internal static PinCodeDocument? TryParse(string originalText, string? html) =>
+        IsCodeHtml(html) ? TryParseEditor(originalText, html!) ?? ReadPageCode(originalText, html) : null;
+
+    /// <summary>The code of a web page, which has more ways than an editor to colour, place and name things.</summary>
+    internal static PinCodeDocument? ReadPageCode(string originalText, string? html) =>
+        PinHtmlReader.ReadCode(html, originalText, ReadFontFamilies);
+
+    /// <summary>
+    /// Code as an editor writes it: one block with its colours and font, and coloured words. Null as soon as the HTML
+    /// says something else, so that nothing it says is lost.
+    /// </summary>
+    private static PinCodeDocument? TryParseEditor(string originalText, string html)
     {
-        if (!IsCodeHtml(html) || html!.Length > 65_536 || originalText.Length > 16_384) return null;
+        if (html.Length > 65_536 || originalText.Length > PinCodeDocument.MaxOriginalTextLength) return null;
         try
         {
             int start = html.IndexOf("<!--StartFragment-->", StringComparison.Ordinal);
@@ -109,7 +120,7 @@ internal static class ClipboardCodeRenderer
             string background = "#1E1E1E";
             double? fontSize = null, lineHeight = null;
             string? fontFamily = null;
-            bool metricsRead = false;
+            bool metricsRead = false, hasPaper = false, hasColor = false, isUnread = false;
             int visitedNodes = 0, shown = 0, code = 0;
             void Visit(XNode node, string? inherited, bool isCode, int depth = 0)
             {
@@ -132,15 +143,20 @@ internal static class ClipboardCodeRenderer
                 if (tag is not ("root" or "div" or "span" or "pre" or "code" or "br")) return;
                 if (tag == "br") { text.Append('\n'); return; }
                 string style = (string?)element.Attribute("style") ?? "";
+                isUnread |= ReadDeclaration(style, "background") is not null;
                 if (tag is "div" or "pre" or "code" && ReadColor(style, "background-color", background) is { } fill)
                 {
+                    hasPaper = true;
                     background = fill;
                     // A browser can provide just the paper colour, leaving text to the reader.
                     uint rgb = uint.Parse(fill.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
                     foreground = (rgb >> 16) * 299 + ((rgb >> 8) & 255) * 587 + (rgb & 255) * 114 > 128000
                         ? "#202020" : "#DCDCDC";
                 }
-                string? color = ReadColor(style, "color", background) ?? inherited;
+                string? own = ReadColor(style, "color", background);
+                hasColor |= own is not null;
+                isUnread |= own is null && ReadDeclaration(style, "color") is not null;
+                string? color = own ?? inherited;
                 isCode = isCode || IsCodeElement(element, tag);
                 // The editor's block names its font once, on the outermost element that sets one.
                 if (!metricsRead && tag is ("div" or "pre" or "code") && ReadDeclaration(style, "font-size") is not null)
@@ -152,12 +168,14 @@ internal static class ClipboardCodeRenderer
                 if (tag == "div" && text.Length > 0 && text[^1] != '\n') text.Append('\n');
             }
             Visit(root, null, isCode: false);
-            // A sentence that names a command is not code.
-            if (code * 10 < shown * 9) return null;
+            // A sentence that names a command is not code. Colours say little without the paper they were chosen for.
+            if (code * 10 < shown * 9 || isUnread || hasColor && !hasPaper) return null;
             string preview = text.ToString().TrimEnd('\r', '\n');
             // Markup must describe the Unicode payload. Hidden/script text cannot replace it.
             static string Compact(string value) => string.Concat(value.Where(static c => !char.IsWhiteSpace(c)));
             if (preview.Length == 0 || Compact(preview) != Compact(originalText)) return null;
+            // A page can start its lines with styles, which are not read here.
+            if (CountLines(preview) < CountLines(originalText)) return null;
             var runs = new List<PinCodeRun>(colors.Count);
             foreach (var run in colors)
             {
@@ -176,6 +194,8 @@ internal static class ClipboardCodeRenderer
             return null;
         }
     }
+
+    private static int CountLines(string text) => text.AsSpan().Trim().Count('\n');
 
     internal static BitmapSource Render(PinCodeDocument document, double scale = 1)
     {
@@ -211,7 +231,20 @@ internal static class ClipboardCodeRenderer
         using (DrawingContext drawing = visual.RenderOpen())
         {
             drawing.DrawRectangle(ColorBrush(document.Background), null, ClipboardTextRenderer.PixelBounds(width, height, scale));
-            drawing.DrawText(formatted, new Point(HorizontalPaddingDip, VerticalPaddingDip));
+            var origin = new Point(HorizontalPaddingDip, VerticalPaddingDip);
+            foreach (PinCodeMark mark in document.Marks ?? [])
+            {
+                // Nothing for lines below the cut.
+                if (formatted.BuildHighlightGeometry(origin, mark.Start, mark.Length) is not { } words || words.Bounds.IsEmpty) continue;
+                if (!mark.IsLine)
+                {
+                    drawing.DrawGeometry(ColorBrush(mark.Color), null, words);
+                    continue;
+                }
+                double top = Math.Round(words.Bounds.Top * scale) / scale, bottom = Math.Round(words.Bounds.Bottom * scale) / scale;
+                drawing.DrawRectangle(ColorBrush(mark.Color), null, new Rect(0, top, width, Math.Max(0, bottom - top)));
+            }
+            drawing.DrawText(formatted, origin);
             if (continuation is not null)
                 drawing.DrawText(continuation, new Point(HorizontalPaddingDip, height - VerticalPaddingDip - continuation.Height));
         }

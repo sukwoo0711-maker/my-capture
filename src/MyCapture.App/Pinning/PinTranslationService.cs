@@ -364,6 +364,8 @@ internal sealed partial class PinTranslationService(ITextTranslator translator,
             FontSizeDip = source.FontSizeDip,
             LineHeightDip = source.LineHeightDip,
             FontFamily = source.FontFamily,
+            Marks = source.Marks?.Select(mark => mark with { Start = Map(mark.Start), Length = Map(mark.Start + mark.Length) - Map(mark.Start) })
+                .Where(static mark => mark.Length > 0).ToArray(),
         };
         return document.IsValid() ? document : null;
     }

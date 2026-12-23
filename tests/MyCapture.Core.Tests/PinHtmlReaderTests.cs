@@ -75,7 +75,7 @@ public sealed class PinHtmlReaderTests
 
     [Fact]
     public void Slack_KeepsLinesOfOneMessageTogetherAndGivesItsItemsTheirMarkers() => AssertSample(PinHtmlSamples.SlackMessage, "#F8F8F8", "#1D1C1D", 15, null, """
-        {b|결제 서버} 배포 끝났습니다 :tada:\n재시작은 {m#C01343/#EFEFEFx0.8|systemctl restart pay} 로 해 주세요. {s|로그는 오늘 안에 정리합니다.\n}확인한 것
+        {b|결제 서버} 배포 끝났습니다 {#6F6E6Fx0.85|:tada:}\n재시작은 {m#C01343/#EFEFEFx0.8|systemctl restart pay} 로 해 주세요. {s|로그는 오늘 안에 정리합니다.\n}확인한 것
         * 카드 승인 12건
         * 부분 취소 2건
         """);
@@ -94,6 +94,32 @@ public sealed class PinHtmlReaderTests
          | 압력 | 0.2 MPa 이하 |
          | 온도 | 60 ℃ 이하 |
         """);
+
+    [Theory]
+    // A note and a comment, whose numbers, list and texts are only in the HTML.
+    [InlineData("<p class=MsoNormal>매출은 <b>12%<a style='mso-footnote-id:\r\nftn1' href=\"#_ftn1\" name=\"_ftnref1\" title=\"\"><span class=MsoFootnoteReference><span\r\nstyle='mso-special-character:footnote'><![if !supportFootnotes]><span\r\nclass=MsoFootnoteReference><span lang=EN-US>[1]</span></span><![endif]></span></span></a></b> 늘었습니다.</p>"
+        + "\r\n\r\n<p class=MsoNormal><a style='mso-comment-reference:민지_1;mso-comment-date:20261224T0619'>환율\r\n효과</a><span class=MsoCommentReference><span lang=EN-US><![if !supportAnnotations]><a\r\nclass=msocomanchor id=\"_anchor_1\" href=\"#_msocom_1\"><font face=\"맑은 고딕\">[민지1]</font></a><![endif]><span\r\nstyle='mso-special-character:comment'>&nbsp;</span></span></span>를 빼면 8%입니다.</p>"
+        + "\r\n\r\n<div style='mso-element:footnote-list'><![if !supportFootnotes]><br clear=all>\r\n\r\n<hr align=left size=1 width=\"33%\">\r\n\r\n<![endif]>\r\n\r\n<div style='mso-element:footnote' id=ftn1>\r\n\r\n<p class=MsoFootnoteText>부가세 제외</p>\r\n\r\n</div>\r\n\r\n</div>"
+        + "\r\n\r\n<div style='mso-element:comment-list'><![if !supportAnnotations]>\r\n\r\n<hr class=msocomoff align=left size=1 width=\"33%\">\r\n\r\n<![endif]>\r\n\r\n<div style='mso-element:comment'><![if !supportAnnotations]>\r\n\r\n<div id=\"_com_1\" class=msocomtxt><![endif]>\r\n\r\n<p class=MsoCommentText>근거 자료 확인</p>\r\n\r\n<![if !supportAnnotations]></div>\r\n\r\n<![endif]></div>\r\n\r\n</div>",
+        "매출은 12% 늘었습니다.\r\n환율 효과를 빼면 8%입니다.\r\n", "매출은 {b|12%} 늘었습니다.\n환율 효과를 빼면 8%입니다.")]
+    [InlineData("<p>자세한 수치는 <b>부록<span style='mso-special-character:\r\nfootnote'><![if !supportFootnotes]><span>[i]</span><![endif]></span></b>에 있습니다.</p>"
+        + "<div style='mso-element:endnote-list'><![if !supportEndnotes]><br clear=all><hr><![endif]><div style='mso-element:endnote' id=edn1><p>부록 2쪽</p></div></div>",
+        "자세한 수치는 부록에 있습니다.\r\n", "자세한 수치는 {b|부록}에 있습니다.")]
+    // The row that keeps the columns of merged cells in place.
+    [InlineData("<table><tr><td colspan=2><b>합계</b></td></tr><tr><td>가</td><td>나</td></tr><![if !supportMisalignedColumns]><tr height=0><td width=64></td><td width=80></td></tr><![endif]></table>",
+        "합계\r\n가\t나\r\n", "table:\n | [2x1]{b|합계} |\n | 가 | 나 |")]
+    // A condition that never ends hides nothing.
+    [InlineData("<p>앞 <b>글</b><![if !supportFootnotes]> 뒤 글</p>", "앞 글 뒤 글", "앞 {b|글} 뒤 글")]
+    public void Word_LeavesOutWhatStandsInForItsNotes(string html, string text, string expected) => Assert.Equal(expected, Describe(html, text));
+
+    [Theory]
+    // A line of a table of contents.
+    [InlineData("<p class=MsoToc1 style='tab-stops:right dotted 450.8pt'>개요<span lang=EN-US><span style='mso-tab-count:1 dotted'>....................... </span></span><b>1</b></p>", "개요\t1\r\n", "개요    {b|1}")]
+    [InlineData("<p>이름:<span style='mso-tab-count:1'>\u00A0\u00A0 </span><b>김민지</b></p>", "이름:\t김민지\r\n", "이름:   {b|김민지}")]
+    // A page that shows small capitals keeps its letters as they were typed.
+    [InlineData("<p><span style='font-variant:small-caps'>Chapter</span> <b>one</b></p>", "CHAPTER one\r\n", "CHAPTER {b|one}")]
+    [InlineData("<p><span style='font-variant:small-caps'>Chapter</span> <b>one</b></p>", "Chapter one\r\n", "Chapter {b|one}")]
+    public void Word_ReadsFilledTabsAndSmallCapitalsAsItCopiesThem(string html, string text, string expected) => Assert.Equal(expected, Describe(html, text));
 
     [Fact]
     public void Outlook_KeepsItsLinesAndEmptyLines() => AssertSample(PinHtmlSamples.OutlookMail, "#FFFFFF", "#000000", 14.67, "맑은 고딕", """
@@ -270,7 +296,30 @@ public sealed class PinHtmlReaderTests
         const string html = "<p>축하합니다<img src='https://example.com/party.png' alt='🎉'> 내일 뵙겠습니다</p><p><img src='https://example.com/a.png' alt='회의실 사진'></p><p>끝</p>";
         Assert.Equal("축하합니다🎉 내일 뵙겠습니다\n{#5F5F5Fx0.85|회의실 사진}\n끝", Describe(html, "축하합니다🎉 내일 뵙겠습니다\n\n회의실 사진\n\n끝"));
         Assert.Equal("축하합니다 내일 뵙겠습니다\n끝", Describe(html, "축하합니다 내일 뵙겠습니다\n\n끝"));
+        // An icon beside a link, and the words of a drawing.
+        Assert.Equal("table:\n | {#5F5F5Fx0.85|붙여넣기 아이콘} {u@|고급 붙여넣기} | 켜짐 |", Describe(
+            "<table><tr><td><a href='https://example.com/paste'><img alt='붙여넣기 아이콘'></a> <a href='https://example.com/paste'>고급 붙여넣기</a></td><td>켜짐</td></tr></table>",
+            "붙여넣기 아이콘 고급 붙여넣기\t켜짐").Replace("85@|", "85|", StringComparison.Ordinal));
+        const string drawing = "<p>흐름 <svg><title>주문</title><text>시작</text></svg></p>";
+        Assert.Equal("흐름 {#5F5F5Fx0.85|시작}", Describe(drawing, "흐름 시작"));
+        Assert.Equal("흐름", Describe(drawing, "흐름").TrimEnd());
     }
+
+    [Theory]
+    [InlineData("<details><summary>자세히</summary><p>숨은 글</p></details><p>끝</p>", "자세히\n끝", "자세히\n끝")]
+    [InlineData("<details><summary>자세히</summary><p>숨은 글</p></details><p>끝</p>", "자세히\n숨은 글\n끝", "자세히\n숨은 글\n끝")]
+    [InlineData("<details open><summary>자세히</summary><p>보이는 글</p></details><p>끝</p>", "자세히\n보이는 글\n끝", "자세히\n보이는 글\n끝")]
+    [InlineData("<details><summary>바깥</summary><details open><summary>안쪽</summary>글</details></details><p>끝</p>", "바깥\n끝", "바깥\n끝")]
+    [InlineData("<details><summary>표</summary><table><tr><td>가</td><td>나</td></tr></table><hr></details><p>끝</p>", "표\n끝", "표\n끝")]
+    public void ClosedSections_ShowWhatThePlainTextHas(string html, string text, string expected) => Assert.Equal(expected, Describe(html, text));
+
+    [Theory]
+    [InlineData("<span>Member</span><span>Author</span>", "Member\nAuthor", "Member Author")]
+    [InlineData("<span>Member</span><span>Author</span>", "MemberAuthor", "MemberAuthor")]
+    [InlineData("<a href='https://example.com/1'>하나</a><a href='https://example.com/2'>둘</a>", "하나 둘", "{u@|하나} {u@|둘}")]
+    [InlineData("<p>예:</p><pre><code><span style='display:block'>a = 1;</span><span style='display:block'>b = 2;</span></code></pre>", "예:\n\na = 1;\nb = 2;", "예:\ncode: a = 1;\\nb = 2;")]
+    [InlineData("<p>예:</p><pre><code><span>a</span><span> = 1;\n</span><span>b = 2;</span></code></pre>", "예:\n\na = 1;\nb = 2;", "예:\ncode: a = 1;\\nb = 2;")]
+    public void PartsThatOnlyAStylePlaces_StandApartAsInThePlainText(string html, string text, string expected) => Assert.Equal(expected, Describe(html, text));
 
     [Theory]
     [InlineData("<ul><li>하나<li>둘</ul>", "하나\n둘", "* 하나\n* 둘")]
@@ -293,7 +342,13 @@ public sealed class PinHtmlReaderTests
     [InlineData("<b>굵게</b><i>기울임</i><u>밑줄</u><s>취소</s>", "굵게기울임밑줄취소", "{b|굵게}{i|기울임}{u|밑줄}{s|취소}")]
     [InlineData("<b style='font-weight:normal'>보통</b> <span style='font-weight:700'>굵게</span>", "보통 굵게", "보통 {b|굵게}")]
     [InlineData("<u>밑줄 <span style='text-decoration:none'>그대로</span></u>", "밑줄 그대로", "{u|밑줄 그대로}")]
+    // A browser copies the word as it was typed. Another application can copy the word that is shown.
+    [InlineData("<span style='text-transform:uppercase'>note</span> 글", "note 글", "note 글")]
     [InlineData("<span style='text-transform:uppercase'>note</span> 글", "NOTE 글", "NOTE 글")]
+    [InlineData("<p style='color:#C00000'>글 <a href='https://example.com' style='color:inherit'>링크</a></p>", "글 링크", "글 {u#C00000@|링크}")]
+    [InlineData("<b>굵은 <a href='https://example.com' style='font-weight:inherit;font-size:inherit'>링크</a></b> 글", "굵은 링크 글", "{b|굵은 }{bu@|링크} 글")]
+    [InlineData("<br class=\"Apple-interchange-newline\"><p>앞</p><p>뒤</p>", "앞\n\n뒤", "앞\n뒤")]
+    [InlineData("<p>정의</p><table><tr><td><pre>int x;</pre></td><td>(1)</td></tr></table>", "정의\nint x;\t(1)", "정의\ntable:\n | {m|int x;} | (1) |")]
     [InlineData("<p>앞<br><br>뒤</p>", "앞\n\n뒤", "앞\\n\\n뒤")]
     [InlineData("<div>한 줄</div><div>다음 줄</div>", "한 줄\n다음 줄", "한 줄\\n다음 줄")]
     [InlineData("<div style='margin-bottom:12px'>문단</div><div>다음 문단</div>", "문단\n다음 문단", "문단\n다음 문단")]
@@ -324,6 +379,22 @@ public sealed class PinHtmlReaderTests
         static ThemeColor Color(string value) => PinRichDocument.TryColor(value)!.Value;
     }
 
+    [Fact]
+    public void PaleColors_StayWhereTheSourceShowedThem()
+    {
+        // These greys have 2.8:1 and 1.9:1 on white.
+        PinRichDocument pale = Read("<p style='background:#fff;color:#999'>연한 글입니다</p>", "연한 글입니다")!;
+        Assert.Equal(("#999999", null), (pale.Foreground, pale.AllRuns().Single().Color));
+        Assert.Equal("보통 글이 이어집니다 {#BBBBBB|연한 글}", Describe("<p style='background:#fff'>보통 글이 이어집니다 <span style='color:#bbb'>연한 글</span></p>", "보통 글이 이어집니다 연한 글"));
+        // Without a colour behind it the text may have stood on a dark picture.
+        Assert.Equal("보통 글이 이어집니다 연한 글", Describe("<p>보통 글이 이어집니다 <span style='color:#bbb'>연한 글</span></p>", "보통 글이 이어집니다 연한 글"));
+        Assert.Equal("보통 글이 이어집니다 {u#42B883@|링크}", Describe("<p>보통 글이 이어집니다 <a href='https://example.com' style='color:#42b883'>링크</a></p>", "보통 글이 이어집니다 링크"));
+        Assert.Equal("보통 글이 이어집니다\ncode: x = 1", Describe("<p>보통 글이 이어집니다</p><pre><code><span style='color:#abb2bf'>x</span> = 1</code></pre>", "보통 글이 이어집니다\n\nx = 1"));
+        // A link the page's own style sheet had made white on its green.
+        Assert.Equal("보통 글이 이어집니다\n(#5A8147) {u#FFFFFF@|안정}{#FFFFFF| 단계}", Describe(
+            "<p style='background:#fff'>보통 글이 이어집니다</p><p style='background:#5a8147;color:#fff'><a href='https://example.com' style='color:#3e7a38'>안정</a> 단계</p>", "보통 글이 이어집니다\n\n안정 단계"));
+    }
+
     [Theory]
     [InlineData("'맑은 고딕', sans-serif", "맑은 고딕")]
     [InlineData("-apple-system, BlinkMacSystemFont, 'Segoe UI', Arial", "Segoe UI")]
@@ -349,6 +420,8 @@ public sealed class PinHtmlReaderTests
     [Theory]
     [InlineData("<pre>int x = 1;\nint y = 2;</pre>", "int x = 1;\nint y = 2;")]
     [InlineData("<div style='font-family:Consolas'><div>a = 1</div><div>b = 2</div></div>", "a = 1\nb = 2")]
+    // The numbers of its lines, of which one is before the block.
+    [InlineData("<ol style='font-family:Consolas;white-space:pre'><li>a = 1</li><li>b = 2</li></ol>", "a = 1\nb = 2")]
     [InlineData("<table><tr><td></td><td style='font-family:monospace;white-space:pre'>+ added</td></tr><tr><td></td><td style='font-family:monospace;white-space:pre'>- removed</td></tr></table>", "\t+ added\n\t- removed")]
     public void CodeAlone_StaysWithThePlainTextPin(string html, string text)
     {
@@ -364,6 +437,16 @@ public sealed class PinHtmlReaderTests
         Assert.Equal("제목\n본문", Describe("<table role=presentation><tr><td><p>제목</p></td></tr><tr><td><p>본문</p></td></tr></table>", "제목\n본문"));
         Assert.StartsWith("제목\ntable:", Describe("<table><tr><td>제목</td></tr><tr><td><table><tr><td>가</td><td>나</td></tr></table></td></tr></table>", "제목\n가\t나"), StringComparison.Ordinal);
     }
+
+    [Theory]
+    // A review of changes, without the numbers of its lines.
+    [InlineData("<table><tr><th>이전 줄</th><th>새 줄</th><th>내용</th></tr><tr><td colspan=2></td><td>@@ -1,2 +1,2 @@</td></tr><tr><td>a = 1</td></tr><tr><td>b = 2</td></tr></table>",
+        "이전 줄\t새 줄\t내용\n\t@@ -1,2 +1,2 @@\na = 1\nb = 2", "table:\n | !이전 줄 | !새 줄 | !내용 |\n | [2x1] | @@ -1,2 +1,2 @@ |\n | [3x1]a = 1 | [3x1]b = 2 |")]
+    // A cell beside one that reaches down from the row above it.
+    [InlineData("<table><tr><td rowspan=2>금요일</td><td>견적 확인</td></tr><tr><td>계약서 검토</td></tr></table>",
+        "금요일\t견적 확인\n계약서 검토", "table:\n | [1x2]금요일 | 견적 확인 |\n | 계약서 검토 |")]
+    public void ACellAloneInItsRow_HasTheWholeRow(string html, string text, string expected) =>
+        Assert.Equal(expected.Replace(" | [3x1]b", " |\n | [3x1]b", StringComparison.Ordinal), Describe(html, text));
 
     [Fact]
     public void ParagraphsAlone_HaveNoFormatting()

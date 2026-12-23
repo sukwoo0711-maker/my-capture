@@ -3,6 +3,7 @@ using System.Windows.Media.Imaging;
 using MyCapture.App.Pinning;
 using MyCapture.App.Threading;
 using MyCapture.Core.Pin;
+using MyCapture.Tests;
 using Xunit;
 
 namespace MyCapture.App.Tests;
@@ -153,6 +154,104 @@ public sealed class ClipboardCodeRendererTests
         Assert.All(pictures, picture => Assert.True(picture.PixelWidth >= 240 && picture.PixelHeight >= 80));
         Assert.Equal("D2Coding, Consolas", ClipboardCodeRenderer.FontFamilyFor(guarded).Source);
         Assert.Equal(ClipboardCodeRenderer.FontFamilyName, ClipboardCodeRenderer.FontFamilyFor(null).Source);
+    }
+
+    [Theory]
+    // A part of a block, whose paper is on its pieces; colours with names; a paper that says nothing.
+    [InlineData("<span style=\"color: rgb(207, 34, 46); font-family: Menlo, monospace; font-size: 14px; white-space: pre; background-color: rgb(246, 248, 250);\">var</span>"
+        + "<span style=\"color: rgb(31, 35, 40); font-family: Menlo, monospace; font-size: 14px; white-space: pre; background-color: rgb(246, 248, 250);\"> count = 1;</span>", "#F6F8FA", "#CF222E")]
+    [InlineData("<pre style=\"background: white; color: black\"><span style=\"color: blue\">var</span> count = 1;</pre>", "#FFFFFF", "#0000FF")]
+    [InlineData("<pre style=\"background-color: transparent; color: rgb(36, 41, 46)\"><span style=\"color: rgb(215, 58, 73)\">var</span> count = 1;</pre>", "#FFFFFF", "#D73A49")]
+    [InlineData("<pre style=\"background-color: transparent; color: rgb(225, 228, 232)\"><span style=\"color: rgb(249, 117, 131)\">var</span> count = 1;</pre>", "#1E1E1E", "#F97583")]
+    [InlineData("<pre style=\"background-color: rgb(255, 255, 255); color: rgb(36, 41, 46)\"><a href=\"https://example.com/var\" style=\"color: rgb(215, 58, 73)\">var</a> count = 1;</pre>", "#FFFFFF", "#D73A49")]
+    // The words of the page around it, which a browser leaves in some copies.
+    [InlineData("<pre style=\"background-color: rgb(255, 255, 255); color: rgb(36, 41, 46)\"><button style=\"color: red\">복사</button><span style=\"color: rgb(215, 58, 73)\">var</span> count = 1;</pre>", "#FFFFFF", "#D73A49")]
+    public void TheCodeOfAWebPage_KeepsItsPaperAndColors(string html, string background, string color)
+    {
+        const string text = "var count = 1;";
+        PinCodeDocument code = Assert.IsType<PinCodeDocument>(ClipboardCodeRenderer.TryParse(text, PinHtmlSamples.Clipboard(html)));
+        Assert.Equal(text, code.DisplayText);
+        Assert.Equal(background, code.Background);
+        Assert.Contains(new PinCodeRun(0, 3, color), code.Runs);
+    }
+
+    [Fact]
+    public void TheCodeOfAWebPage_KeepsLinesThatOnlyAStylePlaces()
+    {
+        const string html = "<pre style=\"background-color: rgb(40, 44, 52); color: rgb(171, 178, 191)\"><code><span style=\"display: block\">int x = 1;</span>"
+            + "<span style=\"display: block\">return x;</span></code></pre>";
+        Assert.Equal("int x = 1;\nreturn x;", ClipboardCodeRenderer.TryParse("int x = 1;\r\nreturn x;", html)!.DisplayText);
+    }
+
+    [Fact]
+    public void TheStylesOfALongCopy_DoNotCostItsColors()
+    {
+        // A browser repeats some 400 characters of style on every word: 200 lines take more than an editor's copy may have.
+        const string style = "font-family: Menlo, monospace; font-size: 14px; white-space: pre; background-color: rgb(40, 44, 52); font-style: normal; font-variant-ligatures: normal; "
+            + "font-variant-caps: normal; font-weight: 400; letter-spacing: normal; orphans: 2; text-align: left; text-indent: 0px; text-transform: none; widows: 2; word-spacing: 0px; "
+            + "-webkit-text-stroke-width: 0px; text-decoration-thickness: initial; text-decoration-style: initial; text-decoration-color: initial;";
+        string html = string.Join("<br>", Enumerable.Range(0, 200).Select(static line => "<span style=\"color: rgb(198, 120, 221); " + style + "\">int</span><span style=\"color: rgb(171, 178, 191); "
+            + style + "\"> value" + line + ";</span>"));
+        string text = string.Join("\r\n", Enumerable.Range(0, 200).Select(static line => "int value" + line + ";"));
+        Assert.True(html.Length > 65_536);
+        PinCodeDocument code = Assert.IsType<PinCodeDocument>(ClipboardCodeRenderer.TryParse(text, html));
+        Assert.Equal(("#282C34", "#ABB2BF"), (code.Background, code.Foreground));
+        Assert.Equal(200, code.Runs.Count(static run => run.Color == "#C678DD"));
+        Assert.Equal(200, code.DisplayText.Split('\n').Length);
+    }
+
+    [Fact]
+    public void CodeWithoutAnyColor_StaysInThoseOfThePin()
+    {
+        PinCodeDocument code = ClipboardCodeRenderer.TryParse("int x = 1;", "<pre><code>int x = 1;</code></pre>")!;
+        Assert.Equal(("#1E1E1E", "#DCDCDC"), (code.Background, code.Foreground));
+        Assert.All(code.Runs, static run => Assert.Equal("#DCDCDC", run.Color));
+    }
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    [InlineData(2.0)]
+    public async Task WhatIsBehindALine_ReachesFromEdgeToEdgeWithoutGaps(double scale)
+    {
+        const string text = "a = 1\nb = 2\nc = 3\nd = 4\ne = 5";
+        var document = new PinCodeDocument(text, [], "#FFFFFF", "#24292E")
+        {
+            FontSizeDip = 13, LineHeightDip = 19.5,
+            Marks = [new(6, 11, "#FFEBE9", true), new(18, 5, "#DAFBE1", true), new(28, 1, "#FFFF00", false)],
+        };
+        BitmapSource image = await StaThreadTask.RunAsync(() => ClipboardCodeRenderer.Render(document, scale), "code marks test");
+        var pixels = new byte[image.PixelWidth * image.PixelHeight * 4];
+        image.CopyPixels(pixels, image.PixelWidth * 4, 0);
+        string[] Column(int x) => [.. Enumerable.Range(0, image.PixelHeight).Select(y => (y * image.PixelWidth + x) * 4)
+            .Select(at => $"#{pixels[at + 2]:X2}{pixels[at + 1]:X2}{pixels[at]:X2}")];
+        // Two lines, one line and the paper around them; each colour begins where the one before it ends.
+        string[] left = Column(0);
+        Assert.Equal(["#FFFFFF", "#FFEBE9", "#DAFBE1", "#FFFFFF"], left.Where((color, y) => y == 0 || color != left[y - 1]));
+        Assert.Equal(left, Column(image.PixelWidth - 1));
+        double line = 19.5 * scale;
+        Assert.InRange(left.Count(static color => color == "#FFEBE9"), 2 * line - 1, 2 * line + 1);
+        Assert.InRange(left.Count(static color => color == "#DAFBE1"), line - 1, line + 1);
+        // Behind a word there is no more than the word.
+        Assert.Contains(Enumerable.Range(0, pixels.Length / 4), at => pixels[at * 4] == 0 && pixels[at * 4 + 1] == 255 && pixels[at * 4 + 2] == 255);
+    }
+
+    [Fact]
+    public async Task WhatIsBehindTheLinesBelowTheCut_IsLeftOut()
+    {
+        string text = string.Join('\n', Enumerable.Repeat("a = 1", 200));
+        var document = new PinCodeDocument(text, [], "#FFFFFF", "#24292E") { Marks = [new(text.Length - 5, 5, "#FFEBE9", true), new(text.Length - 1, 1, "#FFFF00", false)] };
+        (BitmapSource marked, BitmapSource plain) = await StaThreadTask.RunAsync(() =>
+            (ClipboardCodeRenderer.Render(document), ClipboardCodeRenderer.Render(document with { Marks = null })), "code marks test");
+        Assert.Equal(Pixels(plain), Pixels(marked));
+
+        static byte[] Pixels(BitmapSource image)
+        {
+            var pixels = new byte[image.PixelWidth * image.PixelHeight * 4];
+            image.CopyPixels(pixels, image.PixelWidth * 4, 0);
+            return pixels;
+        }
     }
 
     [Theory]

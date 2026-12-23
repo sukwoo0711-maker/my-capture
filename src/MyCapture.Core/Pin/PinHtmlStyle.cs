@@ -6,9 +6,9 @@ namespace MyCapture.Core.Pin;
 
 internal enum CssProperty
 {
-    Color, BackgroundColor, Background, FontWeight, FontStyle, FontSize, FontFamily, Font, TextDecoration, TextAlign,
-    WhiteSpace, Display, Visibility, ListStyle, Margin, MarginTop, MarginBottom, TextTransform, VerticalAlign,
-    UserSelect, MsoList, MsoHide, MsoHighlight,
+    Color, BackgroundColor, Background, FontWeight, FontStyle, FontSize, FontFamily, Font, LineHeight, TextDecoration, TextAlign,
+    WhiteSpace, Display, Visibility, ListStyle, Margin, MarginTop, MarginBottom, TextTransform, FontVariant, VerticalAlign,
+    UserSelect, MsoList, MsoHide, MsoHighlight, MsoElement, MsoSpecialCharacter, MsoTabCount,
 }
 
 internal readonly record struct CssDeclaration(CssProperty Property, string Value);
@@ -32,6 +32,7 @@ internal sealed class PinHtmlStyleSheet
             ["font-size"] = CssProperty.FontSize,
             ["font-family"] = CssProperty.FontFamily,
             ["font"] = CssProperty.Font,
+            ["line-height"] = CssProperty.LineHeight,
             ["text-decoration"] = CssProperty.TextDecoration,
             ["text-decoration-line"] = CssProperty.TextDecoration,
             ["text-align"] = CssProperty.TextAlign,
@@ -48,12 +49,16 @@ internal sealed class PinHtmlStyleSheet
             ["margin-bottom"] = CssProperty.MarginBottom,
             ["margin-block-end"] = CssProperty.MarginBottom,
             ["text-transform"] = CssProperty.TextTransform,
+            ["font-variant"] = CssProperty.FontVariant,
             ["vertical-align"] = CssProperty.VerticalAlign,
             ["user-select"] = CssProperty.UserSelect,
             ["-webkit-user-select"] = CssProperty.UserSelect,
             ["mso-list"] = CssProperty.MsoList,
             ["mso-hide"] = CssProperty.MsoHide,
             ["mso-highlight"] = CssProperty.MsoHighlight,
+            ["mso-element"] = CssProperty.MsoElement,
+            ["mso-special-character"] = CssProperty.MsoSpecialCharacter,
+            ["mso-tab-count"] = CssProperty.MsoTabCount,
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();
 
     private readonly Dictionary<string, List<CssDeclaration>> _rules = new(StringComparer.OrdinalIgnoreCase);
@@ -171,9 +176,13 @@ internal record struct HtmlLook
     public ThemeColor? Highlight;
     /// <summary>The colour of the enclosing block, over everything below it.</summary>
     public ThemeColor? Paper;
+    /// <summary>The block that gave <see cref="Paper"/> its colour, with the coloured blocks around it.</summary>
+    public HtmlPaper? PaperOwner;
     /// <summary>Marked by the author, so it is never taken for the page's own colour.</summary>
     public bool IsMarked;
     public double Size;
+    /// <summary>In DIP; below zero for that many times the font size, which can still change; zero when it is not stated.</summary>
+    public double LineHeight;
     public string? Family;
     public string? Link;
     public bool IsCode;
@@ -182,10 +191,25 @@ internal record struct HtmlLook
     public bool IsPicture;
     public bool IsHidden;
     public bool IsSymbol;
+    /// <summary>The dots or the line Word fills a tab with.</summary>
+    public bool IsTabLeader;
     public HtmlWhiteSpace WhiteSpace;
     public PinRichAlignment? Alignment;
     public string? ListStyle;
     public char Transform;
+}
+
+internal sealed class HtmlPaper(ThemeColor color, HtmlPaper? outer)
+{
+    internal ThemeColor Color => color;
+    internal HtmlPaper? Outer => outer;
+
+    /// <summary>Whether this block holds the one that <paramref name="inner"/> stands for, or is it.</summary>
+    internal bool Holds(HtmlPaper? inner)
+    {
+        for (; inner is not null; inner = inner.Outer) if (inner == this) return true;
+        return false;
+    }
 }
 
 /// <summary>Element-level results of a style that text does not inherit.</summary>
@@ -202,37 +226,46 @@ internal static class PinHtmlStyle
         foreach (CssDeclaration declaration in declarations)
         {
             string value = declaration.Value;
+            // Takes back what the element itself has set, such as the colour of a link.
+            bool inherits = value.Equals("inherit", StringComparison.OrdinalIgnoreCase) || value.Equals("unset", StringComparison.OrdinalIgnoreCase);
             switch (declaration.Property)
             {
                 case CssProperty.Color:
-                    if (PinHtmlColor.Read(value) is { A: > 0 } color) look.Color = color;
+                    if (inherits) look.Color = parent.Color;
+                    else if (PinHtmlColor.Read(value) is { A: > 0 } color) look.Color = color;
                     break;
                 case CssProperty.BackgroundColor:
                 case CssProperty.Background:
                     if (ReadBackground(value) is { A: > 0 } background)
                     {
-                        if (block) { look.Paper = Over(background, look.Paper); look.Highlight = null; }
+                        if (block) { SetPaper(ref look, background); look.Highlight = null; }
                         else look.Highlight = Over(background, look.Highlight ?? look.Paper);
                     }
                     break;
                 case CssProperty.FontWeight:
                     // Hancom writes the word in quotation marks.
-                    Set(ref look, PinRichTextStyle.Bold, value.AsSpan().TrimStart('"').StartsWith("bold", StringComparison.OrdinalIgnoreCase)
+                    Set(ref look, PinRichTextStyle.Bold, inherits ? (parent.Text & PinRichTextStyle.Bold) != 0
+                        : value.AsSpan().TrimStart('"').StartsWith("bold", StringComparison.OrdinalIgnoreCase)
                         || int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int weight) && weight >= 600);
                     break;
                 case CssProperty.FontStyle:
-                    Set(ref look, PinRichTextStyle.Italic, value.AsSpan().TrimStart('"').StartsWith("italic", StringComparison.OrdinalIgnoreCase)
+                    Set(ref look, PinRichTextStyle.Italic, inherits ? (parent.Text & PinRichTextStyle.Italic) != 0
+                        : value.AsSpan().TrimStart('"').StartsWith("italic", StringComparison.OrdinalIgnoreCase)
                         || value.StartsWith("oblique", StringComparison.OrdinalIgnoreCase));
                     break;
                 case CssProperty.FontSize:
                     // A size of zero hides the gap between inline blocks; the text inside states its own.
-                    if (ReadSize(value, parent.Size) is { } size && size >= 1) look.Size = size;
+                    if (inherits) look.Size = parent.Size;
+                    else if (ReadSize(value, parent.Size) is { } size && size >= 1) look.Size = size;
                     break;
                 case CssProperty.FontFamily:
                     SetFamily(ref look, value);
                     break;
                 case CssProperty.Font:
                     ApplyFont(ref look, value, parent.Size);
+                    break;
+                case CssProperty.LineHeight:
+                    look.LineHeight = inherits ? parent.LineHeight : ReadLineHeight(value);
                     break;
                 case CssProperty.TextDecoration:
                     // An ancestor's line runs through its children whatever they say; only the element's own is replaced.
@@ -256,7 +289,7 @@ internal static class PinHtmlStyle
                         _ when value.StartsWith("preserve", StringComparison.OrdinalIgnoreCase) =>
                             value.Contains("nowrap", StringComparison.OrdinalIgnoreCase) ? HtmlWhiteSpace.Pre : HtmlWhiteSpace.PreWrap,
                         _ when value.StartsWith("pre", StringComparison.OrdinalIgnoreCase) => HtmlWhiteSpace.Pre,
-                        _ when value.StartsWith("inherit", StringComparison.OrdinalIgnoreCase) => parent.WhiteSpace,
+                        _ when inherits => parent.WhiteSpace,
                         _ => HtmlWhiteSpace.Normal,
                     };
                     break;
@@ -283,6 +316,10 @@ internal static class PinHtmlStyle
                         : value.Equals("lowercase", StringComparison.OrdinalIgnoreCase) ? 'L'
                         : value.Equals("capitalize", StringComparison.OrdinalIgnoreCase) ? 'C' : '\0';
                     break;
+                case CssProperty.FontVariant:
+                    // Word copies small capitals as capitals.
+                    if (value.Contains("small-caps", StringComparison.OrdinalIgnoreCase)) look.Transform = 'U';
+                    break;
                 case CssProperty.VerticalAlign:
                     if (value.Equals("super", StringComparison.OrdinalIgnoreCase)) look.Text = look.Text & ~PinRichTextStyle.Subscript | PinRichTextStyle.Superscript;
                     else if (value.Equals("sub", StringComparison.OrdinalIgnoreCase)) look.Text = look.Text & ~PinRichTextStyle.Superscript | PinRichTextStyle.Subscript;
@@ -299,6 +336,18 @@ internal static class PinHtmlStyle
                 case CssProperty.MsoHighlight:
                     look.IsMarked = true;
                     break;
+                case CssProperty.MsoElement:
+                    // The notes and comments of a passage stand after it, but are not in its plain text.
+                    look.IsHidden |= value.Equals("footnote-list", StringComparison.OrdinalIgnoreCase)
+                        || value.Equals("endnote-list", StringComparison.OrdinalIgnoreCase) || value.Equals("comment-list", StringComparison.OrdinalIgnoreCase);
+                    break;
+                case CssProperty.MsoSpecialCharacter:
+                    look.IsHidden |= value.Equals("comment", StringComparison.OrdinalIgnoreCase);
+                    break;
+                case CssProperty.MsoTabCount:
+                    // "1" for a tab, "1 dotted" for one that is filled.
+                    look.IsTabLeader = value.Contains(' ', StringComparison.Ordinal);
+                    break;
             }
         }
     }
@@ -311,6 +360,13 @@ internal static class PinHtmlStyle
 
     internal static void Set(ref HtmlLook look, PinRichTextStyle style, bool on) =>
         look.Text = on ? look.Text | style : look.Text & ~style;
+
+    internal static void SetPaper(ref HtmlLook look, ThemeColor color)
+    {
+        color = Over(color, look.Paper);
+        look.Paper = color;
+        look.PaperOwner = new HtmlPaper(color, look.PaperOwner);
+    }
 
     internal static ThemeColor Over(ThemeColor color, ThemeColor? below) =>
         // A translucent colour over an unknown page is worked out once the page's colour is known.
@@ -334,6 +390,13 @@ internal static class PinHtmlStyle
             rest = end < rest.Length ? rest[(end + 1)..] : [];
         }
         return null;
+    }
+
+    private static double ReadLineHeight(string value)
+    {
+        if (double.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double times)) return -times;
+        bool isRelative = value.EndsWith('%') || value.EndsWith("em", StringComparison.OrdinalIgnoreCase) && !value.EndsWith("rem", StringComparison.OrdinalIgnoreCase);
+        return isRelative ? -(ReadSize(value, 1) ?? 0) : ReadSize(value, 0) ?? 0;
     }
 
     private static void ReadMargin(string value, double fontSize, ref HtmlBox box)

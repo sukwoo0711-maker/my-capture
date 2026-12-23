@@ -16,12 +16,6 @@ namespace MyCapture.App.Pinning;
 /// </summary>
 internal sealed class PinDocumentStyle
 {
-    /// <summary>
-    /// SteelBlue's hue and saturation at the lightness that keeps a link at WCAG AA on the white
-    /// page (5.3:1) and on a table header's WhiteSmoke (4.9:1); SteelBlue gave 4.1:1 and 3.8:1.
-    /// </summary>
-    internal static readonly SolidColorBrush LightLink = Frozen(ThemeColor.Rgb(0x3C, 0x6F, 0x9A));
-    private static readonly SolidColorBrush DarkLink = Frozen(ThemeColor.Rgb(0x8A, 0xB4, 0xD8));
     internal static readonly FontFamily CodeFont = PlainTextFont.FixedWidth;
     private static readonly FontFamily SymbolFont = new("Segoe UI Symbol");
 
@@ -40,7 +34,7 @@ internal sealed class PinDocumentStyle
         Shade = Frozen(PinHtmlReader.CodeTint(background));
         Line = Frozen(ThemeContrast.Composite(dark ? ThemeColor.Argb(52, 255, 255, 255) : ThemeColor.Argb(44, 0, 0, 0), background));
         Faint = Frozen(ThemeContrast.Composite(ThemeColor.Argb(150, foreground.R, foreground.G, foreground.B), background));
-        Link = dark ? DarkLink : LightLink;
+        Link = Frozen(PinHtmlReader.LinkColor(background));
     }
 
     internal FontFamily Family { get; }
@@ -55,7 +49,7 @@ internal sealed class PinDocumentStyle
     internal Brush Line { get; }
     /// <summary>Quotations and the pin's own notes.</summary>
     internal Brush Faint { get; }
-    internal Brush Link { get; }
+    internal SolidColorBrush Link { get; }
 
     internal FlowDocument CreateDocument()
     {
@@ -104,7 +98,8 @@ internal sealed class PinDocumentStyle
             FontWeight = FontWeights.SemiBold,
             LineHeight = Math.Max(LineHeight, Math.Round(size * 1.3)),
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-            Margin = Space(0, level == 1 ? 0 : 10, 0, 10),
+            // A heading is nearer to what it names than to what came before it.
+            Margin = level switch { 1 or 2 => Space(0, 18, 0, 7), 3 => Space(0, 15, 0, 5), _ => Space(0, 12, 0, 4) },
             KeepWithNext = true,
         };
     }
@@ -136,12 +131,27 @@ internal sealed class PinDocumentStyle
         Margin = Space(0, 5, 0, 12),
     });
 
+    /// <summary>A line that sits on the code below it, as the name of the file or the language.</summary>
+    internal Section CodeTitle(Brush background, IReadOnlyList<Block> blocks) => Enclose(blocks, new Section
+    {
+        Background = background,
+        Padding = Space(12, 6, 12, 6),
+        Margin = Space(0, 5, 0, 0),
+    });
+
     // The section is as tall as the text in it: its own padding takes the place of the last margin.
     private static Section Enclose(IReadOnlyList<Block> blocks, Section section)
     {
         section.Blocks.AddRange(blocks);
+        Begin(section.Blocks);
         foreach (Block last in Ends(section.Blocks)) last.Margin = last.Margin with { Bottom = 0 };
         return section;
+    }
+
+    /// <summary>Takes away the space above a heading that nothing comes before.</summary>
+    internal static void Begin(BlockCollection blocks)
+    {
+        if (blocks.FirstBlock is Paragraph { Tag: int } heading) heading.Margin = heading.Margin with { Top = 0 };
     }
 
     /// <summary>The last of the blocks and, inside it, the last ones of its own blocks.</summary>
@@ -183,11 +193,12 @@ internal sealed class PinDocumentStyle
 
     private const double ListIndent = 23;
 
-    internal List List(TextMarkerStyle marker, int start) => new()
+    /// <param name="nested">A list in an item ends as the item does; what follows the whole list stands apart from it.</param>
+    internal List List(TextMarkerStyle marker, int start, bool nested) => new()
     {
         MarkerStyle = marker,
         StartIndex = start,
-        Margin = Space(0, 0, 0, 8),
+        Margin = Space(0, 0, 0, nested ? 0 : 12),
         Padding = Space(ListIndent, 0, 0, 0),
     };
 

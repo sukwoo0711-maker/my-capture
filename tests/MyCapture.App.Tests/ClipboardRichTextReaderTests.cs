@@ -106,6 +106,25 @@ public sealed class ClipboardRichTextReaderTests
         Assert.Null(content.RichDocument);
     }
 
+    [Theory]
+    // A review of changes, a numbered listing, then paragraphs. The comments of the code are no headings.
+    [InlineData("<table style=\"background-color: rgb(255, 255, 255); color: rgb(31, 35, 40)\">", "<tr><td style=\"{0}\">", "</td></tr>", "</table>")]
+    [InlineData("<ol style=\"color: rgb(31, 35, 40); background-color: rgb(255, 255, 255)\">", "<li style=\"{0}\">", "</li>", "</ol>")]
+    [InlineData("", "<p style=\"color: rgb(31, 35, 40); background-color: rgb(255, 255, 255); margin: 0px; {0}\">", "</p>", "")]
+    public async Task ColoredCodeInRowsItemsOrParagraphsIsACodePin(string start, string lineStart, string lineEnd, string end)
+    {
+        const string source = "# Permissions of the workflow\r\n- issues: write\r\n- pulls: write\r\n# Jobs";
+        string[] lines = source.Split("\r\n");
+        string html = start + string.Concat(lines.Select(line => lineStart.Replace("{0}", "font-family: Menlo, monospace; font-size: 12px; white-space: pre;", StringComparison.Ordinal)
+            + "<span style=\"color: rgb(5, 80, 174)\">" + line[..1] + "</span>" + line[1..] + lineEnd)) + end;
+        Assert.True(ClipboardMarkdownRenderer.IsMarkdown(source));
+        PinContent content = await ReadAsync(source, PinHtmlSamples.Clipboard(html));
+        Assert.Equal((PinContentKind.Text, PinTextStyle.Code), (content.Kind, content.TextStyle));
+        Assert.Equal(source, content.OriginalText);
+        Assert.Equal("#FFFFFF", content.CodeDocument!.Background);
+        Assert.Equal(source.Replace("\r", string.Empty, StringComparison.Ordinal), content.CodeDocument.DisplayText);
+    }
+
     [Fact]
     public async Task ALineBreakInsideACellKeepsTheTableTogether()
     {
@@ -114,6 +133,16 @@ public sealed class ClipboardRichTextReaderTests
             PinHtmlSamples.Clipboard("<table><tr><th>담당</th><th>할 일</th></tr><tr><td>민지</td><td>견적 확인<br>계약서 검토</td></tr><tr><td>수호</td><td>일정 조율</td></tr></table>"));
         Assert.Equal(PinContentKind.Text, content.Kind);
         Assert.NotNull(content.RichDocument!.OnlyTable);
+    }
+
+    [Fact]
+    public async Task MergedCellsStayMergedWhereTheGridWouldLeaveThemEmpty()
+    {
+        PinContent content = await ReadAsync("구분\t1월\r\n장비\t12\r\n\t4\r\n",
+            PinHtmlSamples.Clipboard("<table><tr><td><b>구분</b></td><td><b>1월</b></td></tr><tr><td rowspan=2>장비</td><td>12</td></tr><tr><td>4</td></tr></table>"));
+        Assert.Equal(PinContentKind.Text, content.Kind);
+        Assert.Equal(2, content.RichDocument!.OnlyTable!.Rows[1].Cells[0].RowSpan);
+        Assert.Equal("구분\t1월\r\n장비\t12\r\n\t4\r\n", content.OriginalText);
     }
 
     [Fact]

@@ -22,7 +22,7 @@ internal static class ClipboardMarkdownRenderer
     private const int MinimumHeightDip = 80;
 
     private static readonly PinDocumentStyle Style = PinDocumentStyle.Markdown;
-    internal static SolidColorBrush LinkForeground => PinDocumentStyle.LightLink;
+    internal static SolidColorBrush LinkForeground => PinDocumentStyle.Markdown.Link;
     private static readonly Regex Heading = Pattern(@"^ {0,3}(#{1,6})\s+(\S.*)$");
     private static readonly Regex ClosingHeading = Pattern(@"\s+#+\s*$");
     private static readonly Regex ListItemPattern = Pattern(@"^(?<indent>[ \t]{0,64})(?:(?<bullet>[-+*])|(?<number>\d{1,6})[.)])[ \t]+(?<body>.+)$");
@@ -308,7 +308,7 @@ internal static class ClipboardMarkdownRenderer
             Match item = ListItemPattern.Match(line);
             if (item.Success)
             {
-                document.Blocks.Add(MakeList(lines, ref index));
+                document.Blocks.Add(MakeList(lines, ref index, nested: false));
                 continue;
             }
             if (line.TrimStart().StartsWith(">", StringComparison.Ordinal))
@@ -325,6 +325,7 @@ internal static class ClipboardMarkdownRenderer
             index++;
         }
         if (document.Blocks.Count == 0) document.Blocks.Add(new Paragraph());
+        PinDocumentStyle.Begin(document.Blocks);
         return document;
     }
 
@@ -368,14 +369,14 @@ internal static class ClipboardMarkdownRenderer
         });
     }
 
-    private static System.Windows.Documents.List MakeList(List<SourceLine> lines, ref int index)
+    private static System.Windows.Documents.List MakeList(List<SourceLine> lines, ref int index, bool nested)
     {
         Match first = ListItemPattern.Match(lines[index].Text);
         bool ordered = first.Groups["number"].Success;
         bool tasks = TaskItem.IsMatch(first.Groups["body"].Value);
         int indent = ListIndent(first);
         System.Windows.Documents.List list = Style.List(tasks ? TextMarkerStyle.None : ordered ? TextMarkerStyle.Decimal : TextMarkerStyle.Disc,
-            ordered ? Math.Max(1, int.Parse(first.Groups["number"].Value, CultureInfo.InvariantCulture)) : 1);
+            ordered ? Math.Max(1, int.Parse(first.Groups["number"].Value, CultureInfo.InvariantCulture)) : 1, nested);
         while (index < lines.Count)
         {
             Match match = ListItemPattern.Match(lines[index].Text);
@@ -383,7 +384,7 @@ internal static class ClipboardMarkdownRenderer
             if (ListIndent(match) > indent)
             {
                 if (list.ListItems.LastListItem is null) break;
-                list.ListItems.LastListItem.Blocks.Add(MakeList(lines, ref index));
+                list.ListItems.LastListItem.Blocks.Add(MakeList(lines, ref index, nested: true));
                 continue;
             }
             if (match.Groups["number"].Success != ordered || TaskItem.IsMatch(match.Groups["body"].Value) != tasks) break;
