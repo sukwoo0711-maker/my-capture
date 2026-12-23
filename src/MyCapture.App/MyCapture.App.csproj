@@ -39,7 +39,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="Assets\practice-picture.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Assets\practice-picture.*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Remove="Assets\app.ico" />
     <Resource Include="Assets\app.ico" />
     <!-- Optional capture shutter sound, synthesised by build/tools/Sounds/make_shutter.py. -->

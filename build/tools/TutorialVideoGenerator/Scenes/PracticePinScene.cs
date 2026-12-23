@@ -65,8 +65,9 @@ internal sealed class PracticePinScene : TutorialScene
     {
         _oldKeys = ShortcutHelpWindow.ReadHotkeys;
         ShortcutHelpWindow.ReadHotkeys = () => _keys;
-        _camera = id == "pin-resize" ? 1.6 : id == "practice-image-pin" ? 1.45 : 2;
-        _pinOrigin = id == "practice-image-pin" ? new Point(578, 178) : new Point(170, 148);
+        // The pin opens at the picture's own 480 x 280 pixels; the cameras keep it inside the stage.
+        _camera = id == "pin-resize" ? .8 : id == "practice-image-pin" ? .72 : 1.2;
+        _pinOrigin = id == "practice-image-pin" ? new Point(578, 178) : new Point(170, 100);
         _manager = new PinManager(() => _settings, NullLogger.Instance)
         {
             ReadPlacementMonitorForTest = () => HiddenMonitor,
@@ -158,7 +159,8 @@ internal sealed class PracticePinScene : TutorialScene
         PinWindow pin = RequiredPin;
         pin.UpdateLayout();
         _corner = ToStage(new Point(pin.Width - 1, pin.Height - 1));
-        _cornerEnd = new PointD(_corner.X + 120 * _camera, _corner.Y + 70 * _camera);
+        // Dragging by half the picture makes it half as large again.
+        _cornerEnd = new PointD(_corner.X + _picture.PixelWidth / 2 * _camera, _corner.Y + _picture.PixelHeight / 2 * _camera);
         pin.ShowHoverBar();
         Stage.Pump(35);
         PinHoverBar bar = pin.HoverBarForTest!;
@@ -232,6 +234,9 @@ internal sealed class PracticePinScene : TutorialScene
         {
             RequireGuideActionState();
             var client = new Rect(18, 34, 520, 440);
+            // Each step sizes the guide window for the monitor again; a taller client drawn into
+            // this frame would be squashed.
+            guideHost.Resize(client.Width, client.Height);
             Stage.DrawWindowFrame(dc, client, Ui("Help.Welcome"));
             dc.DrawImage(guideHost.Snapshot(), client);
         }

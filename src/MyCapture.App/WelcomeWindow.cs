@@ -208,14 +208,14 @@ internal sealed partial class WelcomeWindow : Window
         _preview = new WelcomeTutorialPreview(_options, startWithInstructions: true);
         _previewFrame = new Border
         {
-            MinHeight = PreviewHeight, Width = PreviewHeight * 16 / 9, HorizontalAlignment = HorizontalAlignment.Center,
+            MinHeight = PreviewHeight, Width = PreviewHeight * 16 / 9, HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(0, 0, 0, 14),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = _preview,
             SnapsToDevicePixels = true,
         };
         _previewFrame.SetResourceReference(Border.BorderBrushProperty, "Border.Subtle");
         _previewFrame.SetResourceReference(Border.BackgroundProperty, "Surface.Raised");
-        _practiceTable = new Image { Source = PracticePicture.Load(), Height = 120, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 0, 12) };
+        _practiceTable = new Image { Source = PracticePicture.Load(), Height = 120, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 12) };
         AutomationProperties.SetName(_practiceTable, UiText.Get("Journey.PictureName"));
         _trayDiagram = MakeTrayDiagram();
 
