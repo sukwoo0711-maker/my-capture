@@ -20,34 +20,47 @@ public sealed class PinNativeWindowTests
         Assert.Equal(0, NativePinWindow.LiveWindowCount);
         Assert.Equal(0, NativePinWindow.LiveDibCount);
         Assert.Equal(0, NativePinWindow.LiveDcCount);
-        // The count covers the whole process: release what earlier tests left for the finalizer,
-        // or it falls while this pin is open.
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
         using Process process = Process.GetCurrentProcess();
-        uint before = GetGuiResources(process.Handle, 0);
-        IntPtr handle;
-        using (var pin = new NativePinWindow(picture, -20000, -20000))
+        uint before, after;
+        int attempt = 0;
+        do
         {
-            handle = pin.Handle;
-            Assert.NotEqual(IntPtr.Zero, handle);
-            Assert.True(IsWindow(handle));
-            Assert.Equal(1, NativePinWindow.LiveWindowCount);
-            Assert.Equal(1, NativePinWindow.LiveDibCount);
-            Assert.Equal(1, NativePinWindow.LiveDcCount);
-            Assert.Equal(80L * 60 * 4, pin.DisplayBytes);
-            Assert.False(pin.IsVisible);
-            pin.Close();
-            pin.Close();
-            Assert.True(pin.IsClosed);
-            Assert.Null(pin.Source);
+            // The count covers the whole process: release what earlier tests left for the finalizer.
+            // What they left on a thread that is still ending can go while this pin is open, and
+            // then the count falls and says nothing about the pin: count again.
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            before = GetGuiResources(process.Handle, 0);
+            OpenAndClose();
+            after = GetGuiResources(process.Handle, 0);
         }
-        Assert.False(IsWindow(handle));
-        Assert.Equal(0, NativePinWindow.LiveWindowCount);
-        Assert.Equal(0, NativePinWindow.LiveDibCount);
-        Assert.Equal(0, NativePinWindow.LiveDcCount);
-        Assert.Equal(before, GetGuiResources(process.Handle, 0));
+        while (after < before && ++attempt < 5);
+        Assert.Equal(before, after);
+
+        void OpenAndClose()
+        {
+            IntPtr handle;
+            using (var pin = new NativePinWindow(picture, -20000, -20000))
+            {
+                handle = pin.Handle;
+                Assert.NotEqual(IntPtr.Zero, handle);
+                Assert.True(IsWindow(handle));
+                Assert.Equal(1, NativePinWindow.LiveWindowCount);
+                Assert.Equal(1, NativePinWindow.LiveDibCount);
+                Assert.Equal(1, NativePinWindow.LiveDcCount);
+                Assert.Equal(80L * 60 * 4, pin.DisplayBytes);
+                Assert.False(pin.IsVisible);
+                pin.Close();
+                pin.Close();
+                Assert.True(pin.IsClosed);
+                Assert.Null(pin.Source);
+            }
+            Assert.False(IsWindow(handle));
+            Assert.Equal(0, NativePinWindow.LiveWindowCount);
+            Assert.Equal(0, NativePinWindow.LiveDibCount);
+            Assert.Equal(0, NativePinWindow.LiveDcCount);
+        }
     });
 
     [Fact]
