@@ -12,6 +12,8 @@ Partner Center의 Store 목록과 제출 옵션에 붙여 넣을 문구입니다
 
 2026-12-22 7.0.0에서 시스템 소리 녹음을 넣으면서 녹화에 소리가 없다는 문장을 설명, 기능 줄, 9번 캡션에서 모두 뺐습니다. 개인정보처리방침에도 같은 내용을 더해야 합니다.
 
+2026-12-24 7.1.0에서 웹 페이지와 Word의 서식을 살린 글 핀을 넣으면서 설명의 핀 항목과 기능 목록에 글 핀을 더했습니다.
+
 ## 공통 항목
 
 - **제품 이름**: 두 언어 모두 `MyCapture`. 패키지 DisplayName과 같습니다.
@@ -44,7 +46,7 @@ MyCapture는 윈도우용 무료 화면 캡처(캡쳐)·화면 고정·이미지
 핀:
 
 - 엑셀 범위는 엑셀이 클립보드에 넣는 그림을 그대로 써서 글꼴·채우기·테두리가 시트와 같게 보입니다. 셀 값은 탭 구분 원문으로 함께 보관합니다.
-- 색 정보를 함께 복사하는 에디터에서 가져온 코드는 에디터 색과 들여쓰기를 유지합니다. 그 밖의 텍스트는 글자 그대로 그립니다.
+- 색 정보를 함께 복사하는 에디터에서 가져온 코드는 에디터 색과 들여쓰기를 유지합니다. 웹 페이지나 Word에서 복사한 글은 제목·굵게·목록을 살려 표시하고, 그 밖의 텍스트는 글자 그대로 그립니다.
 - 핀의 원문을 다시 복사해 에디터나 시트에 그대로 붙여 넣습니다. 캡처한 화면을 띄운 이미지 핀에서는 이 PC에서 인식한 한국어·영어 글자를 복사합니다.
 - 반투명(20–100%)으로 두거나 뒤 창 클릭을 허용하면 핀 아래 창에서 계속 입력합니다. 확대·축소는 10–800%입니다.
 - 앱을 끄고 다시 실행하면 열려 있던 핀이 다시 뜹니다. 닫은 핀은 최근 20개까지 내용·배율·불투명도·위치 그대로 다시 엽니다.
@@ -85,6 +87,7 @@ MyCapture는 윈도우용 무료 화면 캡처(캡쳐)·화면 고정·이미지
 - 복사한 표·코드와 캡처한 화면을 다른 창 위에 핀으로 띄우기(F3)
 - 엑셀 범위 핀: 시트에서 보던 모양 그대로 표시, 셀 값은 탭 구분 원문으로 보관
 - 코드 핀: 에디터 색과 들여쓰기 유지, 원문 그대로 다시 복사
+- 글 핀: 웹·Word에서 복사한 제목·굵게·목록·표 유지
 - 핀 불투명도 20–100%, 뒤 창 클릭 허용, 확대·축소 10–800%
 - 다음 실행 때 열린 핀 다시 띄우기, 최근 닫은 핀 20개까지 다시 열기
 - 캡처와 이미지 핀의 한국어·영어 글자 복사, 표는 CSV·Markdown·탭 구분으로 복사
@@ -109,6 +112,21 @@ MyCapture는 윈도우용 무료 화면 캡처(캡쳐)·화면 고정·이미지
 7. 이미지 속 오류 문구와 창 제목으로 라이브러리를 검색합니다.
 8. 공유하기 전에 단계 번호와 화살표를 넣고, 이메일·토큰·카드번호를 Ctrl+Shift+R로 가린 화면입니다.
 9. 영역·창·전체 화면 캡처, 클립보드 복사, 이미지 속 글자 복사는 Windows 캡처 도구와 같습니다. 영역 녹화에는 시스템 소리도 담을 수 있습니다. 여기에 원문을 보관하는 표·코드 핀, 반투명·클릭 허용 핀, 닫은 핀 다시 열기, 스크롤 캡처가 더해집니다.
+
+### 이 버전의 새로운 기능 (7.1.0)
+
+입력 한도는 1,500자입니다. Store의 7.0.0에서 바뀐 내용을 담았습니다. 아래 항목을 Store에 입력합니다.
+
+- 웹 페이지, Word, 메신저에서 복사한 글이 제목, 굵게, 글자색, 목록, 표를 살린 핀이 됩니다. 어두운 화면에서 복사한 글은 어두운 핀이 됩니다.
+- 서식이 있는 핀을 Ctrl+C로 복사해 Word나 메일에 붙여 넣으면 서식이 남습니다.
+- 글 핀은 읽기 좋은 글꼴로, 코드와 터미널 출력은 고정폭 글꼴로 표시합니다. 한글 낱말이 줄 끝에서 끊기지 않습니다.
+- 짧은 글과 Markdown은 내용 크기에 맞춰 핀을 띄우고, 표의 숫자 열은 오른쪽으로 맞춥니다.
+- 화살표, 글자, 단계 번호가 밝은 화면과 어두운 화면에서 모두 또렷합니다.
+- 형광펜은 글자를 덮지 않고 바탕만 물들입니다. 색은 연필과 따로 기억합니다.
+- 확대한 화면(125%, 150% 등)을 캡처하면 글자와 선의 기본 크기도 그 배율에 맞춥니다.
+- GIF의 바탕색을 화면과 같은 색으로 저장합니다. 이전에는 바탕에 점 무늬가 보였습니다.
+- 자동 시작을 고르지 않은 PC에서는 캡처 카드에서 한 번만 묻습니다.
+- 문의 창과 설정에서 메일로 문의할 수 있습니다.
 
 ### 이 버전의 새로운 기능 (7.0.0)
 
@@ -248,7 +266,7 @@ MyCapture is a free Windows screenshot, pin-to-screen and image translation tool
 Pins:
 
 - Excel ranges use the picture Excel puts on the clipboard, so fonts, fills and borders look as they do in the sheet. Cell values are kept as tab-separated text.
-- Code copied from an editor that includes colors keeps the editor's colors and indentation. Other text is drawn as plain text.
+- Code copied from an editor that includes colors keeps the editor's colors and indentation. Text copied from a web page or Word keeps its headings, bold text and lists. Other text is drawn as plain text.
 - Copy a pin's original text back into the editor or the sheet. Image pins copy Korean and English text recognized on this PC.
 - Translucent (20–100%) and click-through pins let you keep typing in the window underneath. Zoom from 10 to 800%.
 - Pins open when you quit come back at the next launch. Up to 20 recently closed pins reopen with their content, zoom, opacity and position.
@@ -289,6 +307,7 @@ Requirements: Windows 11 or Windows 10 version 22H2 (x64). ARM64 PCs need Window
 - Pin copied tables, code and captures above other windows (F3)
 - Excel range pins: shown as they look in the sheet, cell values kept as tab-separated text
 - Code pins: the editor's colors and indentation, original text copied back
+- Text pins: headings, bold text, lists and tables copied from web pages and Word
 - Pin opacity from 20 to 100%, click-through, zoom from 10 to 800%
 - Open pins return at the next launch; reopen up to 20 recently closed pins
 - Copy Korean and English text from captures and image pins; copy tables as CSV, Markdown or tab-separated text
@@ -313,6 +332,21 @@ Enter them in screenshot order. Each caption is 200 characters or fewer.
 7. Library search finds an error message inside an image. Window titles are searchable too.
 8. Step numbers and an arrow added before sharing, with an email address, token and card number covered by Ctrl+Shift+R.
 9. Like Snipping Tool, MyCapture captures, copies to the clipboard, extracts text and records with system audio. It adds table and code pins with original text, click-through pins and scrolling capture.
+
+### What's new in this version (7.1.0)
+
+Limit: 1,500 characters. Covers changes since the Store version, 7.0.0. Enter the lines below in the Store.
+
+- Text copied from a web page, Word or a messenger becomes a pin with its headings, bold text, colors, lists and tables. Text copied from a dark page gets a dark pin.
+- Press Ctrl+C on a formatted pin and paste it into Word or a mail, and the formatting stays.
+- Text pins use a font made for reading, while code and terminal output keep a fixed-width font.
+- Short text and Markdown pins fit their content, and number columns in tables align right.
+- Arrows, text and step numbers are clear on both light and dark screens.
+- The highlighter tints the background without covering the text, and keeps its own color.
+- On displays scaled to 125%, 150% and so on, new text and lines start at a matching size.
+- GIFs keep the background color of the screen, without the dot pattern of earlier versions.
+- If you have not chosen whether MyCapture starts with Windows, the capture card asks once.
+- Send questions by mail from the Contact support window or from Settings.
 
 ### What's new in this version (7.0.0)
 
