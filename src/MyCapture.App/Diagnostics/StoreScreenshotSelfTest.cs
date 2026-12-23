@@ -24,6 +24,7 @@ using MyCapture.Core.Recording;
 using MyCapture.Core.Settings;
 using MyCapture.Core.Storage;
 using MyCapture.Core.Themes;
+using MyCapture.Core.Undo;
 using MyCapture.Ocr;
 using MyCapture.Platform.Capture;
 using MyCapture.Platform.Imaging;
@@ -188,14 +189,15 @@ internal static partial class StoreScreenshotSelfTest
         ThemeService.Apply(AppTheme.Midnight);
         BitmapSource image = samples.Dashboard;
         var document = AnnotationDocument.CreateFor(image.PixelWidth, image.PixelHeight);
-        var iris = ColorRgba.FromRgb(124, 108, 255);
-        var coral = ColorRgba.FromRgb(255, 92, 102);
-        document.Add(Rectangle(new RectD(248, 128, 592, 164), coral, 5));
-        document.Add(Step(new RectD(214, 96, 56, 56), "1", iris));
-        document.Add(Label(new RectD(1104, 318, 214, 56), english ? " Q3 peak" : " 3분기 최고", coral));
-        document.Add(Arrow(new PointD(1150, 378), new PointD(1052, 410), coral, 6));
-        document.Add(Highlight(new RectD(276, 756, 560, 44)));
-        document.Add(Step(new RectD(214, 750, 56, 56), "2", iris));
+        ColorRgba ink = new AnnotationDefaults().StrokeColor;
+        document.Add(Rectangle(new RectD(248, 128, 592, 164), ink, 5));
+        document.Add(Caption(new RectD(1112, 316, 260, 50), english ? "Q3 peak" : "3분기 최고", ink, 34));
+        document.Add(Arrow(new PointD(1138, 372), new PointD(1052, 408), ink, 6));
+        document.Add(Highlight(new PointD(286, 775), new PointD(836, 775), 40));
+        // The numbers come from the editor, which sizes the figure to its badge.
+        var numbers = new AnnotationEditorController(document, new UndoStack()) { StepSize = 52 };
+        numbers.AddStepNumber(new PointD(248, 128));
+        numbers.AddStepNumber(new PointD(248, 775));
         var region = new RectD(0, 0, image.PixelWidth, image.PixelHeight);
         var window = new AnnotationEditorWindow(new FrozenFrame(image, region, null, 0), region, image, initialDocument: document)
         {
@@ -358,18 +360,20 @@ internal static partial class StoreScreenshotSelfTest
 
     private static RectangleAnnotation Rectangle(RectD rect, ColorRgba stroke, double thickness) => new()
     {
+        Look = AnnotationLook.Current,
         Rect = rect,
         Stroke = stroke,
         StrokeThickness = thickness,
         Fill = new ColorRgba(0, stroke.R, stroke.G, stroke.B),
     };
 
-    private static RectangleAnnotation Highlight(RectD rect) => new()
+    private static PenAnnotation Highlight(PointD from, PointD to, double thickness) => new()
     {
-        Rect = rect,
-        Stroke = new ColorRgba(0, 255, 214, 10),
-        StrokeThickness = 1,
-        Fill = new ColorRgba(90, 255, 214, 10),
+        Look = AnnotationLook.Current,
+        IsHighlighter = true,
+        Points = [from, to],
+        Stroke = AnnotationDefaults.DefaultHighlighterColor.WithAlpha(new AnnotationDefaults().HighlighterAlpha),
+        StrokeThickness = thickness,
     };
 
     private static RectangleAnnotation Cover(RectD rect) => new()
@@ -382,33 +386,23 @@ internal static partial class StoreScreenshotSelfTest
 
     private static PolylineAnnotation Arrow(PointD from, PointD to, ColorRgba stroke, double thickness) => new()
     {
+        Look = AnnotationLook.Current,
         Points = [from, to],
         Stroke = stroke,
         StrokeThickness = thickness,
         HeadAtEnd = true,
     };
 
-    private static TextAnnotation Label(RectD rect, string text, ColorRgba background) => new()
+    private static TextAnnotation Caption(RectD rect, string text, ColorRgba ink, double size) => new()
     {
+        Look = AnnotationLook.Current,
         Rect = rect,
         Text = text,
-        Foreground = ColorRgba.FromRgb(255, 255, 255),
-        Background = background,
-        FontSize = 34,
+        Foreground = ink,
+        FontSize = size,
+        FontFamily = AnnotationDefaults.DefaultFontFamily,
         Bold = true,
-        // The filled box already sets the words off from the picture.
-        HasOutline = false,
-    };
-
-    private static TextAnnotation Step(RectD rect, string text, ColorRgba background) => new()
-    {
-        Rect = rect,
-        Text = text,
-        Foreground = ColorRgba.FromRgb(255, 255, 255),
-        Background = background,
-        FontSize = 30,
-        Bold = true,
-        IsStepNumber = true,
+        AutoSize = true,
     };
 
     // ----- Rendering and composition -----
