@@ -136,6 +136,16 @@ public sealed class ClipboardRichTextReaderTests
     }
 
     [Fact]
+    public async Task MergedCellsStayMergedWhereTheGridWouldLeaveThemEmpty()
+    {
+        PinContent content = await ReadAsync("구분\t1월\r\n장비\t12\r\n\t4\r\n",
+            PinHtmlSamples.Clipboard("<table><tr><td><b>구분</b></td><td><b>1월</b></td></tr><tr><td rowspan=2>장비</td><td>12</td></tr><tr><td>4</td></tr></table>"));
+        Assert.Equal(PinContentKind.Text, content.Kind);
+        Assert.Equal(2, content.RichDocument!.OnlyTable!.Rows[1].Cells[0].RowSpan);
+        Assert.Equal("구분\t1월\r\n장비\t12\r\n\t4\r\n", content.OriginalText);
+    }
+
+    [Fact]
     public async Task APinCopiedAndPinnedAgainKeepsItsFormattingBesideItsPicture()
     {
         PinHtmlSample sample = PinHtmlSamples.ConfluencePage;

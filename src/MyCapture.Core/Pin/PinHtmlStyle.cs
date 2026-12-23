@@ -7,8 +7,8 @@ namespace MyCapture.Core.Pin;
 internal enum CssProperty
 {
     Color, BackgroundColor, Background, FontWeight, FontStyle, FontSize, FontFamily, Font, LineHeight, TextDecoration, TextAlign,
-    WhiteSpace, Display, Visibility, ListStyle, Margin, MarginTop, MarginBottom, TextTransform, VerticalAlign,
-    UserSelect, MsoList, MsoHide, MsoHighlight,
+    WhiteSpace, Display, Visibility, ListStyle, Margin, MarginTop, MarginBottom, TextTransform, FontVariant, VerticalAlign,
+    UserSelect, MsoList, MsoHide, MsoHighlight, MsoElement, MsoSpecialCharacter, MsoTabCount,
 }
 
 internal readonly record struct CssDeclaration(CssProperty Property, string Value);
@@ -49,12 +49,16 @@ internal sealed class PinHtmlStyleSheet
             ["margin-bottom"] = CssProperty.MarginBottom,
             ["margin-block-end"] = CssProperty.MarginBottom,
             ["text-transform"] = CssProperty.TextTransform,
+            ["font-variant"] = CssProperty.FontVariant,
             ["vertical-align"] = CssProperty.VerticalAlign,
             ["user-select"] = CssProperty.UserSelect,
             ["-webkit-user-select"] = CssProperty.UserSelect,
             ["mso-list"] = CssProperty.MsoList,
             ["mso-hide"] = CssProperty.MsoHide,
             ["mso-highlight"] = CssProperty.MsoHighlight,
+            ["mso-element"] = CssProperty.MsoElement,
+            ["mso-special-character"] = CssProperty.MsoSpecialCharacter,
+            ["mso-tab-count"] = CssProperty.MsoTabCount,
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();
 
     private readonly Dictionary<string, List<CssDeclaration>> _rules = new(StringComparer.OrdinalIgnoreCase);
@@ -187,6 +191,8 @@ internal record struct HtmlLook
     public bool IsPicture;
     public bool IsHidden;
     public bool IsSymbol;
+    /// <summary>The dots or the line Word fills a tab with.</summary>
+    public bool IsTabLeader;
     public HtmlWhiteSpace WhiteSpace;
     public PinRichAlignment? Alignment;
     public string? ListStyle;
@@ -310,6 +316,10 @@ internal static class PinHtmlStyle
                         : value.Equals("lowercase", StringComparison.OrdinalIgnoreCase) ? 'L'
                         : value.Equals("capitalize", StringComparison.OrdinalIgnoreCase) ? 'C' : '\0';
                     break;
+                case CssProperty.FontVariant:
+                    // Word copies small capitals as capitals.
+                    if (value.Contains("small-caps", StringComparison.OrdinalIgnoreCase)) look.Transform = 'U';
+                    break;
                 case CssProperty.VerticalAlign:
                     if (value.Equals("super", StringComparison.OrdinalIgnoreCase)) look.Text = look.Text & ~PinRichTextStyle.Subscript | PinRichTextStyle.Superscript;
                     else if (value.Equals("sub", StringComparison.OrdinalIgnoreCase)) look.Text = look.Text & ~PinRichTextStyle.Superscript | PinRichTextStyle.Subscript;
@@ -325,6 +335,18 @@ internal static class PinHtmlStyle
                     break;
                 case CssProperty.MsoHighlight:
                     look.IsMarked = true;
+                    break;
+                case CssProperty.MsoElement:
+                    // The notes and comments of a passage stand after it, but are not in its plain text.
+                    look.IsHidden |= value.Equals("footnote-list", StringComparison.OrdinalIgnoreCase)
+                        || value.Equals("endnote-list", StringComparison.OrdinalIgnoreCase) || value.Equals("comment-list", StringComparison.OrdinalIgnoreCase);
+                    break;
+                case CssProperty.MsoSpecialCharacter:
+                    look.IsHidden |= value.Equals("comment", StringComparison.OrdinalIgnoreCase);
+                    break;
+                case CssProperty.MsoTabCount:
+                    // "1" for a tab, "1 dotted" for one that is filled.
+                    look.IsTabLeader = value.Contains(' ', StringComparison.Ordinal);
                     break;
             }
         }

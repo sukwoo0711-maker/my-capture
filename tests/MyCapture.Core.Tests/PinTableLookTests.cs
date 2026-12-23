@@ -38,11 +38,14 @@ public sealed class PinTableLookTests
     [Theory]
     [InlineData("<tr><td colspan=2>합계</td><td>3</td></tr><tr><td>가</td><td>나</td><td>4</td></tr>", "합계\t3\n가\t나\t4")]
     [InlineData("<tr><td rowspan=2>가</td><td>나</td></tr><tr><td>다</td></tr>", "가\t나\n다")]
+    // Merged cells whose places the plain text keeps empty.
+    [InlineData("<tr><td colspan=2>합계</td><td>3</td></tr><tr><td>가</td><td>나</td><td>4</td></tr>", "합계\t\t3\n가\t나\t4")]
+    [InlineData("<tr><td rowspan=2>가</td><td>나</td></tr><tr><td>다</td></tr>", "가\t나\n\t다")]
     [InlineData("<tr><td>가</td><td>나</td></tr>", "가\t다")]
     [InlineData("<tr><td>가</td><td>나</td></tr>", "가\t나\n다\t라")]
     [InlineData("<tr><td>가</td><td>나</td></tr>", "가\t나 더")]
     [InlineData("<tr><td>가</td><td>나</td></tr><tr><td>다</td></tr>", "가\t나\n다\t라")]
-    public void ATableWithItsCellsInOtherPlacesHasNoLook(string html, string text)
+    public void ATableAGridCannotShowHasNoLook(string html, string text)
     {
         PinRichDocument document = PinHtmlReader.Read($"<table>{html}</table>", string.Concat(html.Split('<', '>').Where((_, index) => index % 2 == 0)),
             PinHtmlSamples.IsInstalled)!;

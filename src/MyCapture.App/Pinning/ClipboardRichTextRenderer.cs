@@ -104,6 +104,7 @@ internal static class ClipboardRichTextRenderer
             FlowDocument document = style.CreateDocument();
             document.Blocks.AddRange(Blocks(0, _blocks.Count, 0, 0, null));
             if (document.Blocks.Count == 0) document.Blocks.Add(new Paragraph());
+            PinDocumentStyle.Begin(document.Blocks);
             return document;
         }
 
@@ -172,7 +173,7 @@ internal static class ClipboardRichTextRenderer
                 {
                     // The parts of one list keep together.
                     if (list is not null) list.Margin = new Thickness(0);
-                    list = style.List(MarkerOf(marker, depth), counted ? Math.Max(1, first.Number) : 1);
+                    list = style.List(MarkerOf(marker, depth), counted ? Math.Max(1, first.Number) : 1, depth > 1);
                     blocks.Add(list);
                     current = marker;
                 }

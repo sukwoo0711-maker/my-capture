@@ -50,6 +50,8 @@ public sealed partial class PinHtmlReader
     private int _runCount;
     private bool _inFragment;
     private bool _canReadAgain;
+    /// <summary>No condition ends in the rest of the markup, so there is no need to look for the end of another.</summary>
+    private bool _hasOpenCondition;
     private bool _failed;
 
     private PinHtmlReader(string html, bool isSecondReading)
@@ -124,7 +126,7 @@ public sealed partial class PinHtmlReader
         if (rest[1] is '!' or '?')
         {
             int end = _html.IndexOf('>', start);
-            return end < 0 ? _html.Length : end + 1;
+            return end < 0 ? _html.Length : SkipSubstitute(rest, end + 1);
         }
         bool closing = rest[1] == '/';
         int name = start + (closing ? 2 : 1), position = name;
@@ -155,6 +157,23 @@ public sealed partial class PinHtmlReader
         }
         Open(tag, name, tagName, attributes);
         return position;
+    }
+
+    /// <summary>
+    /// Word writes the numbers of its notes and comments, and the row that keeps merged cells in place, for programs without
+    /// them. The text it copies has none of these.
+    /// </summary>
+    private int SkipSubstitute(ReadOnlySpan<char> declaration, int next)
+    {
+        const string Condition = "<![if !support", End = "<![endif]>";
+        if (_hasOpenCondition || !declaration.StartsWith(Condition, StringComparison.OrdinalIgnoreCase)) return next;
+        ReadOnlySpan<char> feature = declaration[Condition.Length..];
+        if (!feature.StartsWith("Footnotes", StringComparison.OrdinalIgnoreCase) && !feature.StartsWith("Endnotes", StringComparison.OrdinalIgnoreCase)
+            && !feature.StartsWith("Annotations", StringComparison.OrdinalIgnoreCase)
+            && !feature.StartsWith("Misaligned", StringComparison.OrdinalIgnoreCase)) return next;
+        int end = _html.IndexOf(End, next, StringComparison.OrdinalIgnoreCase);
+        _hasOpenCondition = end < 0;
+        return end < 0 ? next : end + End.Length;
     }
 
     private Attributes ReadAttributes(ref int position)
@@ -466,6 +485,7 @@ public sealed partial class PinHtmlReader
         if (IsLeftOut) return;
         if (markup.Contains('&')) markup = WebUtility.HtmlDecode(markup.ToString());
         if (_context.IsOfficeMarker) { _officeMarker.Append(markup); return; }
+        if (_context.Look.IsTabLeader) markup = "\u00A0\u00A0\u00A0\u00A0";
         HtmlWhiteSpace mode = _context.Look.WhiteSpace;
         char transform = _context.Look.Transform;
         if (transform != default && !_isSecondReading)

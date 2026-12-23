@@ -95,6 +95,32 @@ public sealed class PinHtmlReaderTests
          | 온도 | 60 ℃ 이하 |
         """);
 
+    [Theory]
+    // A note and a comment, whose numbers, list and texts are only in the HTML.
+    [InlineData("<p class=MsoNormal>매출은 <b>12%<a style='mso-footnote-id:\r\nftn1' href=\"#_ftn1\" name=\"_ftnref1\" title=\"\"><span class=MsoFootnoteReference><span\r\nstyle='mso-special-character:footnote'><![if !supportFootnotes]><span\r\nclass=MsoFootnoteReference><span lang=EN-US>[1]</span></span><![endif]></span></span></a></b> 늘었습니다.</p>"
+        + "\r\n\r\n<p class=MsoNormal><a style='mso-comment-reference:민지_1;mso-comment-date:20261224T0619'>환율\r\n효과</a><span class=MsoCommentReference><span lang=EN-US><![if !supportAnnotations]><a\r\nclass=msocomanchor id=\"_anchor_1\" href=\"#_msocom_1\"><font face=\"맑은 고딕\">[민지1]</font></a><![endif]><span\r\nstyle='mso-special-character:comment'>&nbsp;</span></span></span>를 빼면 8%입니다.</p>"
+        + "\r\n\r\n<div style='mso-element:footnote-list'><![if !supportFootnotes]><br clear=all>\r\n\r\n<hr align=left size=1 width=\"33%\">\r\n\r\n<![endif]>\r\n\r\n<div style='mso-element:footnote' id=ftn1>\r\n\r\n<p class=MsoFootnoteText>부가세 제외</p>\r\n\r\n</div>\r\n\r\n</div>"
+        + "\r\n\r\n<div style='mso-element:comment-list'><![if !supportAnnotations]>\r\n\r\n<hr class=msocomoff align=left size=1 width=\"33%\">\r\n\r\n<![endif]>\r\n\r\n<div style='mso-element:comment'><![if !supportAnnotations]>\r\n\r\n<div id=\"_com_1\" class=msocomtxt><![endif]>\r\n\r\n<p class=MsoCommentText>근거 자료 확인</p>\r\n\r\n<![if !supportAnnotations]></div>\r\n\r\n<![endif]></div>\r\n\r\n</div>",
+        "매출은 12% 늘었습니다.\r\n환율 효과를 빼면 8%입니다.\r\n", "매출은 {b|12%} 늘었습니다.\n환율 효과를 빼면 8%입니다.")]
+    [InlineData("<p>자세한 수치는 <b>부록<span style='mso-special-character:\r\nfootnote'><![if !supportFootnotes]><span>[i]</span><![endif]></span></b>에 있습니다.</p>"
+        + "<div style='mso-element:endnote-list'><![if !supportEndnotes]><br clear=all><hr><![endif]><div style='mso-element:endnote' id=edn1><p>부록 2쪽</p></div></div>",
+        "자세한 수치는 부록에 있습니다.\r\n", "자세한 수치는 {b|부록}에 있습니다.")]
+    // The row that keeps the columns of merged cells in place.
+    [InlineData("<table><tr><td colspan=2><b>합계</b></td></tr><tr><td>가</td><td>나</td></tr><![if !supportMisalignedColumns]><tr height=0><td width=64></td><td width=80></td></tr><![endif]></table>",
+        "합계\r\n가\t나\r\n", "table:\n | [2x1]{b|합계} |\n | 가 | 나 |")]
+    // A condition that never ends hides nothing.
+    [InlineData("<p>앞 <b>글</b><![if !supportFootnotes]> 뒤 글</p>", "앞 글 뒤 글", "앞 {b|글} 뒤 글")]
+    public void Word_LeavesOutWhatStandsInForItsNotes(string html, string text, string expected) => Assert.Equal(expected, Describe(html, text));
+
+    [Theory]
+    // A line of a table of contents.
+    [InlineData("<p class=MsoToc1 style='tab-stops:right dotted 450.8pt'>개요<span lang=EN-US><span style='mso-tab-count:1 dotted'>....................... </span></span><b>1</b></p>", "개요\t1\r\n", "개요    {b|1}")]
+    [InlineData("<p>이름:<span style='mso-tab-count:1'>\u00A0\u00A0 </span><b>김민지</b></p>", "이름:\t김민지\r\n", "이름:   {b|김민지}")]
+    // A page that shows small capitals keeps its letters as they were typed.
+    [InlineData("<p><span style='font-variant:small-caps'>Chapter</span> <b>one</b></p>", "CHAPTER one\r\n", "CHAPTER {b|one}")]
+    [InlineData("<p><span style='font-variant:small-caps'>Chapter</span> <b>one</b></p>", "Chapter one\r\n", "Chapter {b|one}")]
+    public void Word_ReadsFilledTabsAndSmallCapitalsAsItCopiesThem(string html, string text, string expected) => Assert.Equal(expected, Describe(html, text));
+
     [Fact]
     public void Outlook_KeepsItsLinesAndEmptyLines() => AssertSample(PinHtmlSamples.OutlookMail, "#FFFFFF", "#000000", 14.67, "맑은 고딕", """
         안녕하세요, 구매팀 정민재입니다.\n\n요청하신 견적을 첨부합니다. 금액은 {b|부가세 별도}이며, {b#FF0000|1월 9일까지} 유효합니다.\n\n{b|확인하실 내용\n}- 수량 변경 시 단가가 달라집니다\n- 납품은 발주 후 10일입니다\n\n문의: {u@|https://example.com/quote\n\n}감사합니다.\n정민재 드림

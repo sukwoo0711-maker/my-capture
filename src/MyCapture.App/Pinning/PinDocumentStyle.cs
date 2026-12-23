@@ -98,7 +98,8 @@ internal sealed class PinDocumentStyle
             FontWeight = FontWeights.SemiBold,
             LineHeight = Math.Max(LineHeight, Math.Round(size * 1.3)),
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-            Margin = Space(0, level == 1 ? 0 : 10, 0, 10),
+            // A heading is nearer to what it names than to what came before it.
+            Margin = level switch { 1 or 2 => Space(0, 18, 0, 7), 3 => Space(0, 15, 0, 5), _ => Space(0, 12, 0, 4) },
             KeepWithNext = true,
         };
     }
@@ -142,8 +143,15 @@ internal sealed class PinDocumentStyle
     private static Section Enclose(IReadOnlyList<Block> blocks, Section section)
     {
         section.Blocks.AddRange(blocks);
+        Begin(section.Blocks);
         foreach (Block last in Ends(section.Blocks)) last.Margin = last.Margin with { Bottom = 0 };
         return section;
+    }
+
+    /// <summary>Takes away the space above a heading that nothing comes before.</summary>
+    internal static void Begin(BlockCollection blocks)
+    {
+        if (blocks.FirstBlock is Paragraph { Tag: int } heading) heading.Margin = heading.Margin with { Top = 0 };
     }
 
     /// <summary>The last of the blocks and, inside it, the last ones of its own blocks.</summary>
@@ -185,11 +193,12 @@ internal sealed class PinDocumentStyle
 
     private const double ListIndent = 23;
 
-    internal List List(TextMarkerStyle marker, int start) => new()
+    /// <param name="nested">A list in an item ends as the item does; what follows the whole list stands apart from it.</param>
+    internal List List(TextMarkerStyle marker, int start, bool nested) => new()
     {
         MarkerStyle = marker,
         StartIndex = start,
-        Margin = Space(0, 0, 0, 8),
+        Margin = Space(0, 0, 0, nested ? 0 : 12),
         Padding = Space(ListIndent, 0, 0, 0),
     };
 

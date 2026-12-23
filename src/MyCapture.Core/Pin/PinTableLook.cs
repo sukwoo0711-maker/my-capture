@@ -47,8 +47,8 @@ public sealed record PinTableLook(IReadOnlyList<PinTableCellLook> Cells)
     public long EstimatedBytes => 64 + (Cells.Count * 96L);
 
     /// <summary>
-    /// The look of a document that is one table, or null when <paramref name="rows"/>, the first rows of the plain text,
-    /// are not the rows and cells of that table: line breaks inside its cells or merged cells move them.
+    /// The look of a document that is one table, or null when a grid cannot show it: <paramref name="rows"/>, the first rows
+    /// of the plain text, are not its rows, as with line breaks inside its cells, or it has merged cells.
     /// </summary>
     /// <param name="continued">The plain text has more rows, columns or characters than <paramref name="rows"/>.</param>
     public static PinTableLook? Of(PinRichDocument document, IReadOnlyList<IReadOnlyList<string>> rows, bool continued)
@@ -62,6 +62,7 @@ public sealed record PinTableLook(IReadOnlyList<PinTableCellLook> Cells)
         {
             if (row >= rows.Count) break;
             if (column >= MaxColumns) continue;
+            if (cell.RowSpan > 1 || cell.ColumnSpan > 1) return null;
             if (!IsSame(column < rows[row].Count ? rows[row][column] : string.Empty, cell)) return null;
             filled.Add((row, column));
             if (LookOf(cell, row, column) is { } look) cells.Add(look);
