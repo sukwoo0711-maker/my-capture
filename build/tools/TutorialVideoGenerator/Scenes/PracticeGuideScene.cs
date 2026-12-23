@@ -98,7 +98,7 @@ internal sealed class PracticeGuideScene : TutorialScene
 
     internal override string Provenance =>
         "Current WelcomeWindow, CaptureOverlayView, AnnotationEditorWindow, GalleryWindow and GalleryEditorWindow, "
-        + "all rendered offscreen with RenderTargetBitmap.Render; every workflow uses Assets/practice-picture.png. "
+        + "all rendered offscreen with RenderTargetBitmap.Render; every workflow uses Assets/practice-picture.{ko,en}.png. "
         + "Guide buttons, selector gestures, editor tool gestures and Ctrl+C use product handlers. "
         + "Clipboard/save completion is a fixture callback, gallery records live below the output folder. "
         + "The library double-click is storyboarded; its editor uses the same loader/constructor as OpenReedit without ShowDialog. "
@@ -247,7 +247,7 @@ internal sealed class PracticeGuideScene : TutorialScene
         var editor = _editor!.Editor;
         editor.ToolButton(EditorTool.Arrow).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Stage.Pump(20);
-        Point start = editor.ViewportPointOf(new PointD(52, 110)), end = editor.ViewportPointOf(new PointD(182, 40));
+        Point start = editor.ViewportPointOf(new PointD(200, 245)), end = editor.ViewportPointOf(new PointD(372, 145));
         editor.SimulatePointerDown(start);
         editor.SimulatePointerMove(end, leftPressed: true);
         editor.SimulatePointerUp(end);
@@ -262,7 +262,7 @@ internal sealed class PracticeGuideScene : TutorialScene
         {
             PointD tool = EditorControl(_editor!.Editor.ToolButton(EditorTool.Arrow));
             // Canvas coordinates are resolved again after tool selection changes the property row.
-            _dragStart = new PointD(52, 110); _dragEnd = new PointD(182, 40);
+            _dragStart = new PointD(200, 245); _dragEnd = new PointD(372, 145);
             story.Move("tool-move", tool, 20).Click("tool", 8).Hold("tool-ready", .65)
                 .Move("arrow-approach", EditorPoint(_dragStart.X, _dragStart.Y), 16)
                 .Motion("arrow-drag", 38, _dragStart, _dragEnd, pressed: true)

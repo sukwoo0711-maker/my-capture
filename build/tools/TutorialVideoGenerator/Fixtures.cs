@@ -160,6 +160,57 @@ internal static class Fixtures
         return bitmap;
     }
 
+    /// <summary>
+    /// The product's practice picture (Assets/practice-picture.{ko,en}.png): the head of
+    /// <see cref="PurchaseSheet"/>, small enough for the guide, drawn at twice its 240 x 140
+    /// layout so it stays sharp on a scaled display. Written by the practice-picture verb.
+    /// </summary>
+    internal static BitmapSource PracticeSheet(bool korean)
+    {
+        const int width = 240, height = 140, row = 28, scale = 2;
+        double[] lefts = [0, 130, 168], rights = [130, 168, width];
+        string[][] cells = korean
+            ?
+            [
+                ["품목", "수량", "금액"],
+                ["27형 모니터", "4", "1,556,000"],
+                ["무선 키보드", "6", "354,000"],
+                ["USB-C 도크", "4", "856,000"],
+            ]
+            :
+            [
+                ["Item", "Qty", "Amount"],
+                ["27-inch monitor", "4", "1,156"],
+                ["Wireless keyboard", "6", "270"],
+                ["USB-C dock", "4", "636"],
+            ];
+        Typeface face = SheetFace(korean, bold: false), boldFace = SheetFace(korean, bold: true);
+        var visual = new DrawingVisual();
+        using (DrawingContext dc = visual.RenderOpen())
+        {
+            dc.PushTransform(new ScaleTransform(scale, scale));
+            dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, width, height));
+            dc.DrawRectangle(TitleRowFill, null, new Rect(0, row, width, row));
+            Cell(dc, SheetTitle(korean), new Rect(0, 0, width, row), boldFace, 14, SheetInk, TextAlignment.Left);
+            for (int r = 1; r <= 4; r++)
+                dc.DrawLine(r == 1 ? TitleRule : Grid, new Point(0, (r * row) - 0.5), new Point(width, (r * row) - 0.5));
+            foreach (double right in rights[..^1])
+                dc.DrawLine(Grid, new Point(right - 0.5, row), new Point(right - 0.5, height));
+            for (int r = 0; r < cells.Length; r++)
+                for (int c = 0; c < lefts.Length; c++)
+                    Cell(dc, cells[r][c], new Rect(lefts[c], (r + 1) * row, rights[c] - lefts[c], row),
+                        r == 0 ? boldFace : face, 13, SheetInk,
+                        r == 0 ? TextAlignment.Center : c == 0 ? TextAlignment.Left : TextAlignment.Right);
+            // The outline keeps the white sheet apart from a white page or a light theme.
+            dc.DrawRectangle(null, HeaderLine, new Rect(0.5, 0.5, width - 1, height - 1));
+        }
+
+        var bitmap = new RenderTargetBitmap(width * scale, height * scale, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
     /// <summary>Image-pixel rectangles of notable parts of <see cref="PurchaseSheet"/>.</summary>
     internal static class PurchaseSheetParts
     {

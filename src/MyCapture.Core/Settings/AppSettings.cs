@@ -55,6 +55,9 @@ public sealed class AppSettings : IJsonOnDeserializing
     /// <summary>Local state for the one-time Microsoft Store rating request. An explicit null reads as new.</summary>
     public StoreRatingState StoreRating { get; set => field = value ?? new(); } = new();
 
+    /// <summary>The one-time start-at-sign-in question on the capture card.</summary>
+    public StartAtSignInQuestionState StartAtSignInQuestion { get; set => field = value ?? new(); } = new();
+
     public StoreUpdateState StoreUpdate { get; set => field = value ?? new(); } = new();
 
     public UpdateSettings Updates { get; set => field = value ?? new(); } = new();

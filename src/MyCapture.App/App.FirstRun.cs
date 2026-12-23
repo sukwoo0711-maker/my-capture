@@ -249,6 +249,8 @@ public partial class App
     private StartAtSignInOutcome? ApplyWelcomeStartAtSignIn(bool requested)
     {
         if (_settings is null || _services is null) return null;
+        // The welcome showed the choice, so the capture card never asks it again.
+        _settings.StartAtSignInQuestion.AnsweredUtc ??= DateTimeOffset.UtcNow;
         try
         {
             IStartupRegistration registration = _startupService ?? _services.GetRequiredService<IStartupRegistration>();

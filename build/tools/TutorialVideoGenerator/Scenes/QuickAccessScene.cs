@@ -206,7 +206,7 @@ internal sealed class QuickAccessScene : TutorialScene
 
     private (string Caption, string Key) Caption(string segment) => segment switch
     {
-        "appear" => (L($"캡처하면 {Ui("QuickAccess.Title")} 카드가 나타남", "After a capture, the quick access card appears"), ""),
+        "appear" => (L($"캡처하면 {Ui("QuickAccess.Title")}가 나타남", "After a capture, the quick access card appears"), ""),
         "alt-q" => (L($"{Hint(ShortcutScope.QuickAccess, "Activate")}: 키보드로 카드 사용", $"{Hint(ShortcutScope.QuickAccess, "Activate")}: control the card from the keyboard"),
             Hint(ShortcutScope.QuickAccess, "Activate")),
         "keep-move" or "keep-on" or "kept" or "keep-off" => (Ui("QuickAccess.KeepName"), ""),

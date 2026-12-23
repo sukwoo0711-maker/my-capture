@@ -58,7 +58,9 @@ public partial class App
     /// unanswered; the next showing replaces it.
     /// </summary>
     private bool IsStoreInvitationVisible() =>
-        _storeRatingCard is { IsOpen: true, ShowsRatingInvitation: true }
+        // A day that asked the start-at-sign-in question is taken: the two never share a day.
+        _startAtSignInQuestion?.ShownToday == true
+        || _storeRatingCard is { IsOpen: true, ShowsRatingInvitation: true }
         || _engagementNotices.Any(pair => pair.Key.IsVisible && pair.Value.IsShown && pair.Value.Kind == EngagementNoticeKind.Rating);
 
     /// <summary>
@@ -133,6 +135,7 @@ public partial class App
     private void RecordStoreRatingOutcome(bool? succeeded)
     {
         if (succeeded is { } outcome) _storeRating?.RecordCapture(outcome);
+        if (succeeded == true) _startAtSignInQuestion?.RecordUse();
     }
 
     /// <summary>A still capture that was saved and copied, or failed (<see cref="StoreRatingOutcomes.FromStillCapture"/>).</summary>
@@ -151,6 +154,7 @@ public partial class App
     {
         if (StoreRatingOutcomes.IsPracticePin(_onboardingWindow?.Session)) return;
         _storeRating?.RecordCapture(succeeded: true);
+        _startAtSignInQuestion?.RecordUse();
     }
 
     /// <summary>Anything on screen that a Store dialog must not interrupt, the capture card and a capture still being saved included.</summary>

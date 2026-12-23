@@ -4292,6 +4292,13 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Support_Diagnostics" xml:space="preserve"><value>진단 정보</value></data>
   <data name="Support_Message" xml:space="preserve"><value>문의 내용</value></data>
   <data name="Support_GitHub" xml:space="preserve"><value>GitHub 이슈로 보내기</value></data>
+  <data name="Support_Mail" xml:space="preserve"><value>메일 보내기: {0}</value></data>
+  <data name="About_SupportMail" xml:space="preserve"><value>support@mimiloaf.com으로 메일 보내기</value></data>
+  <data name="Support_MailSubject" xml:space="preserve"><value>MyCapture {0} 문의</value></data>
+  <data name="Support_MailOpened" xml:space="preserve"><value>메일 작성 창 열림</value></data>
+  <data name="Support_MailOpenedTrimmed" xml:space="preserve"><value>메일 작성 창을 열었습니다. 길이 제한으로 일부 내용이 줄었습니다. 전체 내용은 복사하거나 진단 묶음으로 저장할 수 있습니다.</value></data>
+  <data name="Support_MailCopied" xml:space="preserve"><value>메일 주소 복사됨</value></data>
+  <data name="Support_MailCopyFailed" xml:space="preserve"><value>메일 주소를 복사할 수 없습니다. 주소: {0}</value></data>
   <data name="Support_StoreReview" xml:space="preserve"><value>Microsoft Store에서 평가</value></data>
   <data name="Support_Accounts" xml:space="preserve"><value>GitHub 이슈는 GitHub 계정이 필요하며 Store 리뷰는 Microsoft 계정을 사용합니다.</value></data>
   <data name="Support_GitHubAccount" xml:space="preserve"><value>GitHub 이슈를 보내려면 GitHub 계정이 필요합니다.</value></data>
@@ -4882,6 +4889,11 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Onboard_StartAtSignIn" xml:space="preserve"><value>Windows에 로그인하면 MyCapture 실행</value></data>
   <data name="Onboard_StartAtSignInHelp" xml:space="preserve"><value>끄면 Windows에 다시 로그인한 뒤 MyCapture를 직접 실행해야 단축키가 동작합니다.</value></data>
   <data name="Onboard_StartAtSignInTitle" xml:space="preserve"><value>로그인 시 실행</value></data>
+  <data name="StartupQuestion.Message" xml:space="preserve"><value>PC를 켤 때 MyCapture를 함께 시작하면 {0} 키를 바로 쓸 수 있습니다.</value></data>
+  <data name="StartupQuestion.MessageNoKey" xml:space="preserve"><value>PC를 켤 때 MyCapture를 함께 시작하면 단축키를 바로 쓸 수 있습니다.</value></data>
+  <data name="StartupQuestion.Enable" xml:space="preserve"><value>자동 시작 켜기</value></data>
+  <data name="StartupQuestion.CloseName" xml:space="preserve"><value>자동 시작 질문 닫기</value></data>
+  <data name="StartupQuestion.Enabled" xml:space="preserve"><value>자동 시작 켜짐</value></data>
   <data name="Tray_PinClipboard" xml:space="preserve"><value>클립보드를 핀으로 띄우기</value></data>
   <data name="Tray_ClipboardEmpty" xml:space="preserve"><value>클립보드가 비어 있습니다</value></data>
   <data name="Tray_LastCaptureCard" xml:space="preserve"><value>마지막 캡처 카드</value></data>
