@@ -146,6 +146,7 @@ public static class AppSettingsClone
         StrokeColor = s.StrokeColor,
         StrokeThickness = s.StrokeThickness,
         HighlighterThickness = s.HighlighterThickness,
+        HighlighterColor = s.HighlighterColor,
         TextColor = s.TextColor,
         FontSize = s.FontSize,
         FontFamily = s.FontFamily,

@@ -360,6 +360,9 @@ public sealed class AnnotationDefaults
 {
     public const string DefaultFontFamily = "Pretendard";
 
+    /// <summary>The highlighter's colour until another is chosen for it.</summary>
+    public static readonly ColorRgba DefaultHighlighterColor = ColorRgba.FromRgb(0xFF, 0xE0, 0x1B);
+
     public string LastTool { get; set; } = "Rectangle";
     public MyCapture.Core.Annotations.AnnotationStrokeStyle StrokeStyle { get; set; }
     public MyCapture.Core.Annotations.ArrowHeadStyle ArrowHeads { get; set; }
@@ -373,6 +376,12 @@ public sealed class AnnotationDefaults
     /// the highlighter keeps its own so setting one never moves the other.
     /// </summary>
     public double HighlighterThickness { get; set; } = 12;
+
+    /// <summary>
+    /// Colour of the highlighter. Apart from <see cref="StrokeColor"/> for the same reason: a colour that
+    /// stands out as a line or a caption is seldom one to read text through.
+    /// </summary>
+    public ColorRgba HighlighterColor { get; set; } = DefaultHighlighterColor;
 
     public ColorRgba TextColor { get; set; } = ColorRgba.FromRgb(0xEF, 0x44, 0x44);
 
