@@ -39,6 +39,19 @@ public sealed class PinRichTextMapTests
         Assert.Equal(["Install the tool", "Open the page.", "Note:|Save first.", "code npm install/npm start", "cell Step", "cell Time", "cell Read the file", "cell 0.4 s"], Parts(document, text));
     }
 
+    [Theory]
+    [InlineData("a.\tOpen the valve\r\nb.\tRead the gauge")]
+    [InlineData("Open the valve\r\nRead the gauge")]
+    public void AListInACell_IsLinesOfTheirOwnThatKeepTheirMarkers(string list)
+    {
+        string text = "Step\tWork\r\nFirst\t" + list + "\r\n";
+        PinRichDocument document = ReadHtml("<table><tr><td>Step</td><td>Work</td></tr><tr><td>First</td><td><ol type=a><li>Open the valve</li><li>Read the gauge</li></ol></td></tr></table>", text);
+        Assert.Equal(["cell Step", "cell Work", "cell First", "cell Open the valve", "cell Read the gauge"], Parts(document, text));
+        PinRichDocument translated = Replace(document, text, ("Open the valve", "밸브 열기"), ("Read the gauge", "압력계 읽기"))!;
+        Assert.Equal("a. 밸브 열기\nb. 압력계 읽기", string.Concat(translated.OnlyTable!.Rows[1].Cells[1].Runs.Select(static run => run.Text)));
+        Assert.True(translated.MatchesOriginalText(text.Replace("Open the valve", "밸브 열기", StringComparison.Ordinal).Replace("Read the gauge", "압력계 읽기", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public void Lines_AreApartOnlyWhereTheirLookChanges()
     {

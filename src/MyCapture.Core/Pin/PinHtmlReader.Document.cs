@@ -22,7 +22,7 @@ public sealed partial class PinHtmlReader
     private PinRichDocument? CreateDocument(string plainText, Func<string, bool> isFontInstalled)
     {
         TrimBlank(_root);
-        // A pin's own text has been checked already, and its table cells hold their markers as text.
+        // A copied pin has nothing left to remove.
         if (_root.Count == 0 || _pin is null && !KeepPlainTextOnly(plainText)) return null;
         TrimBlank(_root);
         if (_root.Count == 0) return null;
@@ -34,7 +34,8 @@ public sealed partial class PinHtmlReader
             FontSizeDip = page.PinSize,
             FontFamily = page.Family,
         };
-        return _pin is null || document.MatchesOriginalText(plainText) ? document : null;
+        // The session opens a pin by this same check, so none is made that would look different after a restart.
+        return document.MatchesOriginalText(plainText) ? document : null;
     }
 
     /// <summary>Checks the text against the plain text and removes the optional parts the plain text does not have.</summary>
@@ -42,9 +43,9 @@ public sealed partial class PinHtmlReader
     {
         var pieces = new List<PinRichText.Piece>();
         var runs = new List<SourceRun?>();
-        void Add(PinRichText.PieceKind kind, SourceRun? run = null)
+        void Add(PinRichText.Piece piece, SourceRun? run = null)
         {
-            pieces.Add(new(kind, run?.Text ?? string.Empty));
+            pieces.Add(piece);
             runs.Add(run);
         }
         void AddBlocks(List<SourceBlock> blocks)
@@ -52,16 +53,16 @@ public sealed partial class PinHtmlReader
             foreach (SourceBlock block in blocks)
             {
                 if (block.IsBlank) continue;
-                if (block.Kind == PinRichBlockKind.Rule) { Add(PinRichText.PieceKind.Rule); continue; }
+                if (block.Kind == PinRichBlockKind.Rule) { Add(new(PinRichText.PieceKind.Rule)); continue; }
                 if (block.Table is not null)
                 {
                     foreach (List<SourceCell> row in block.Table.Rows)
                         foreach (SourceCell cell in row) AddBlocks(cell.Blocks);
                     continue;
                 }
-                Add(block.Marker == PinRichMarker.None ? PinRichText.PieceKind.Block : PinRichText.PieceKind.Item);
+                Add(PinRichText.StartOf(block.Marker, block.Number, block.Label));
                 foreach (SourceRun run in block.Runs)
-                    Add(run.Look.IsOptional ? PinRichText.PieceKind.Optional : PinRichText.PieceKind.Text, run);
+                    Add(new(run.Look.IsOptional ? PinRichText.PieceKind.Optional : PinRichText.PieceKind.Text, run.Text), run);
             }
         }
         AddBlocks(_root);
@@ -125,19 +126,15 @@ public sealed partial class PinHtmlReader
         }
     }
 
-    private static void RemoveDropped(List<SourceBlock> blocks)
+    private static void RemoveDropped(List<SourceBlock> blocks) => blocks.RemoveAll(static block =>
     {
-        foreach (SourceBlock block in blocks)
-        {
-            if (block.Runs.RemoveAll(static run => run.IsDropped) > 0)
-                block.IsBlank = block.Runs.TrueForAll(static run => string.IsNullOrWhiteSpace(run.Text));
-            if (block.Table is null) continue;
+        if (block.Table is not null)
             foreach (List<SourceCell> row in block.Table.Rows)
-                foreach (SourceCell cell in row) RemoveDropped(cell.Blocks);
-        }
-        // A picture alone on its line leaves no empty line behind.
-        blocks.RemoveAll(static block => block is { IsBlank: true, Runs.Count: 0 });
-    }
+                foreach (SourceCell cell in row) { RemoveDropped(cell.Blocks); TrimBlank(cell.Blocks); }
+        if (block.Runs.RemoveAll(static run => run.IsDropped) == 0) return false;
+        // A picture alone on its line leaves no empty line behind. The empty lines of the source stay.
+        return block.Runs.TrueForAll(static run => string.IsNullOrWhiteSpace(run.Text));
+    });
 
     private Page ReadPage(Func<string?, string?> chooseFamily, bool ofCode)
     {
@@ -322,7 +319,9 @@ public sealed partial class PinHtmlReader
                     if (!first) runs.AddBreak();
                     first = false;
                     if (line.IsBlank) continue;
-                    if (MarkerText(line) is { } marker) runs.Add(marker, new PinRichRun(string.Empty));
+                    // A table cell holds lines, so a list in it keeps its markers as text.
+                    if (line.Marker != PinRichMarker.None)
+                        runs.Add(PinRichText.MarkerText(line.Marker, line.Number, line.Label), new PinRichRun(string.Empty) { IsMarker = true });
                     AddRuns(runs, line, page, cell);
                 }
                 cells.Add(new PinRichCell(runs.Take())
@@ -338,16 +337,6 @@ public sealed partial class PinHtmlReader
         }
         return new PinRichBlock(PinRichBlockKind.Table, []) { Quote = source.Quote, Indent = source.Indent, Marker = source.Marker, Number = source.Number, Label = source.Label, Table = new PinRichTable(rows) };
     }
-
-    /// <summary>A table cell holds lines, so a list in it keeps its markers as text.</summary>
-    private static string? MarkerText(SourceBlock line) => line.Marker switch
-    {
-        PinRichMarker.None => null,
-        PinRichMarker.Checked => PinRichText.CheckedBox,
-        PinRichMarker.Unchecked => PinRichText.UncheckedBox,
-        PinRichMarker.Bullet or PinRichMarker.Label => PinRichText.CellBullet,
-        _ => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{line.Number}. "),
-    };
 
     private static void AddRuns(RunWriter runs, SourceBlock source, Page page, SourceCell? cell = null)
     {
@@ -400,6 +389,7 @@ public sealed partial class PinHtmlReader
             Background = highlight is { } fill ? Hex(fill) : null,
             Link = look.Link,
             Size = usual ? null : Math.Round(Math.Clamp(ratio, PinRichDocument.MinRunSize, PinRichDocument.MaxRunSize), 2),
+            IsMarker = look.IsMarker && cell is not null,
         };
     }
 
@@ -489,7 +479,7 @@ public sealed partial class PinHtmlReader
             return runs;
         }
 
-        private static bool CarriesSpace(PinRichRun look) => look.Background is null && look.Size is null
+        private static bool CarriesSpace(PinRichRun look) => !look.IsMarker && look.Background is null && look.Size is null
             && (look.Style & ~(PinRichTextStyle.Bold | PinRichTextStyle.Italic)) == 0 && look.Link is null;
 
         private void Flush()

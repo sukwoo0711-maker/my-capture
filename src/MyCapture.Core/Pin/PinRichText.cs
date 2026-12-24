@@ -11,21 +11,20 @@ internal static class PinRichText
     {
         /// <summary>Starts a block.</summary>
         Block,
-        /// <summary>Starts a list item, which the plain text may begin with a marker.</summary>
+        /// <summary>Starts a list item. Its text is the marker, which the plain text may have, write in another way or lack.</summary>
         Item,
         /// <summary>A line across the page, which the plain text may write as dashes.</summary>
         Rule,
+        /// <summary>An <see cref="Item"/> that is a line of the cell before it.</summary>
+        CellItem,
         /// <summary>Text both sides have.</summary>
         Text,
         /// <summary>Text shown only when the plain text has it too, such as a picture's description.</summary>
         Optional,
-        /// <summary>Text the plain text may lack, such as a marker written into a table cell.</summary>
-        Marker,
     }
 
     internal readonly record struct Piece(PieceKind Kind, string Text = "");
 
-    internal const string CellBullet = "• ";
     internal const string CheckedBox = "☑ ";
     internal const string UncheckedBox = "☐ ";
 
@@ -37,7 +36,7 @@ internal static class PinRichText
             if (block.Kind == PinRichBlockKind.Rule) { pieces.Add(new(PieceKind.Rule)); continue; }
             if (block.Table is null)
             {
-                pieces.Add(new(block.Marker == PinRichMarker.None ? PieceKind.Block : PieceKind.Item));
+                pieces.Add(StartOf(block.Marker, block.Number, block.Label));
                 foreach (PinRichRun run in block.Runs) pieces.Add(new(PieceKind.Text, run.Text));
                 continue;
             }
@@ -45,39 +44,48 @@ internal static class PinRichText
             foreach (PinRichCell cell in row.Cells)
             {
                 pieces.Add(new(PieceKind.Block));
-                bool lineStart = true;
-                foreach (PinRichRun run in cell.Runs)
-                {
-                    AddCellText(pieces, run.Text, lineStart);
-                    lineStart = run.Text.EndsWith('\n');
-                }
+                foreach (PinRichRun run in cell.Runs) pieces.Add(new(run.IsMarker ? PieceKind.CellItem : PieceKind.Text, run.Text));
             }
         }
         return pieces;
     }
 
-    /// <summary>A list inside a table cell is lines of text whose markers the plain text may not have.</summary>
-    private static void AddCellText(List<Piece> pieces, string text, bool lineStart)
+    internal static Piece StartOf(PinRichMarker marker, int number, string? label) =>
+        marker == PinRichMarker.None ? new(PieceKind.Block) : new(PieceKind.Item, MarkerText(marker, number, label));
+
+    /// <summary>The marker of a list item as its source shows it, except for the shape of a bullet.</summary>
+    internal static string MarkerText(PinRichMarker marker, int number, string? label) => marker switch
     {
-        int start = 0;
-        while (start < text.Length)
-        {
-            int end = text.IndexOf('\n', start);
-            end = end < 0 ? text.Length : end + 1;
-            int marker = lineStart ? CellMarkerLength(text.AsSpan(start, end - start)) : 0;
-            if (marker > 0) pieces.Add(new(PieceKind.Marker, text.Substring(start, marker)));
-            if (end - start > marker) pieces.Add(new(PieceKind.Text, text[(start + marker)..end]));
-            start = end;
-            lineStart = true;
-        }
+        PinRichMarker.Bullet => "• ",
+        PinRichMarker.Checked => CheckedBox,
+        PinRichMarker.Unchecked => UncheckedBox,
+        PinRichMarker.Label => label + " ",
+        PinRichMarker.LowerLetter => Letters(number).ToLowerInvariant() + ". ",
+        PinRichMarker.UpperLetter => Letters(number) + ". ",
+        PinRichMarker.LowerRoman => Roman(number).ToLowerInvariant() + ". ",
+        PinRichMarker.UpperRoman => Roman(number) + ". ",
+        _ => Digits(number) + ". ",
+    };
+
+    private static string Digits(int number) => number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>A to Z, then AA. A number no letters stand for is written as it is, as in Roman numerals.</summary>
+    private static string Letters(int number)
+    {
+        if (number < 1) return Digits(number);
+        string letters = string.Empty;
+        for (int left = number; left > 0; left = (left - 1) / 26) letters = (char)('A' + (left - 1) % 26) + letters;
+        return letters;
     }
 
-    private static int CellMarkerLength(ReadOnlySpan<char> line)
+    private static string Roman(int number)
     {
-        if (line.StartsWith(CellBullet) || line.StartsWith(CheckedBox) || line.StartsWith(UncheckedBox)) return CellBullet.Length;
-        int digits = 0;
-        while (digits < line.Length && char.IsAsciiDigit(line[digits])) digits++;
-        return digits is > 0 and <= 7 && line[digits..].StartsWith(". ") ? digits + 2 : 0;
+        if (number is < 1 or > 3999) return Digits(number);
+        var roman = new System.Text.StringBuilder();
+        foreach ((int value, string numeral) in (ReadOnlySpan<(int, string)>)[(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"),
+            (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")])
+            for (; number >= value; number -= value) roman.Append(numeral);
+        return roman.ToString();
     }
 
     /// <summary>
@@ -87,48 +95,63 @@ internal static class PinRichText
     /// <param name="starts">Receives the place in the plain text each piece is read from, or -1 for one it does not have.</param>
     internal static bool Align(string plain, List<Piece> pieces, HashSet<int>? dropped, int[]? starts = null)
     {
-        int position = 0;
+        int position = 0, skipped = 0;
         for (int start = 0; start < pieces.Count;)
         {
             int end = start + 1;
             while (end < pieces.Count && pieces[end].Kind >= PieceKind.Text) end++;
-            switch (pieces[start].Kind)
-            {
-                case PieceKind.Rule:
-                    position = SkipRule(plain, position);
-                    break;
-                case PieceKind.Item:
-                    position = AlignItem(plain, position, pieces, start + 1, end, dropped, starts);
-                    break;
-                default:
-                    position = AlignBlock(plain, position, pieces, start + 1, end, dropped, starts);
-                    break;
-            }
-            if (position < 0) return false;
+            int next;
+            while ((next = AlignPart(plain, position, pieces, start, end, dropped, starts)) < 0)
+                if (!SkipEmptyItem(plain, ref position, ref skipped)) return false;
+            position = next;
             start = end;
         }
-        return Skip(plain, position) == plain.Length;
+        while ((position = Skip(plain, position)) < plain.Length)
+            if (!SkipEmptyItem(plain, ref position, ref skipped)) return false;
+        return true;
+    }
+
+    /// <summary>The place after the block, list item or line across the page of pieces [start, end), or -1 when the text there is another.</summary>
+    private static int AlignPart(string plain, int position, List<Piece> pieces, int start, int end, HashSet<int>? dropped, int[]? starts) => pieces[start].Kind switch
+    {
+        PieceKind.Rule => SkipRule(plain, position),
+        PieceKind.Item or PieceKind.CellItem => AlignItem(plain, position, pieces, start + 1, end, dropped, starts),
+        _ => AlignBlock(plain, position, pieces, start + 1, end, dropped, starts),
+    };
+
+    /// <summary>How many list items without text the plain text may have. After each one, the text to come is read from a new place.</summary>
+    private const int MaxEmptyItems = 64;
+
+    /// <summary>Goes past the number of a list item without text, which Word has in the plain text and a pin does not show.</summary>
+    private static bool SkipEmptyItem(string plain, ref int position, ref int skipped)
+    {
+        int start = Skip(plain, position);
+        position = SkipLoneMarker(plain, start);
+        return position > start && ++skipped <= MaxEmptyItems;
     }
 
     private static int AlignItem(string plain, int position, List<Piece> pieces, int start, int end, HashSet<int>? dropped, int[]? starts)
     {
         position = Skip(plain, position);
-        // The words after an empty item are not its marker.
-        if (pieces.GetRange(start, end - start).TrueForAll(static piece => piece.Text.All(IsIgnored)))
-            return AlignBlock(plain, SkipLoneMarker(plain, position), pieces, start, end, dropped, starts);
-        int token = SkipToken(plain, position), afterToken = Skip(plain, token);
+        bool isEmpty = true;
+        for (int index = start; index < end && isEmpty; index++) isEmpty = pieces[index].Kind == PieceKind.Optional || pieces[index].Text.All(IsIgnored);
+        int marker = Match(plain, position, pieces[start - 1].Text), token = SkipToken(plain, position), afterToken = Skip(plain, token);
         int matched = -1, from = -1;
-        // The text itself first, then after a marker, then after a bullet and a check box.
-        foreach (int candidate in (ReadOnlySpan<int>)[position, token, SkipMarker(plain, position), SkipCheckBox(plain, afterToken), SkipToken(plain, afterToken)])
+        // The text itself first, then after the marker its source gives it, then after another marker, then after a bullet and a check box.
+        foreach (int candidate in (ReadOnlySpan<int>)[position, marker < 0 ? plain.Length + 1 : marker, token, SkipMarker(plain, position),
+            SkipCheckBox(plain, afterToken), SkipToken(plain, afterToken)])
         {
             int next = AlignBlock(plain, candidate, pieces, start, end, dropped, starts);
-            if (next < 0) continue;
+            if (next < 0 || isEmpty && next == candidate) continue;
             // "1" also begins "1. 1": prefer the reading that ends where the item does.
             if (next >= plain.Length || IsIgnored(plain[next])) return next;
             if (next > matched) (matched, from) = (next, candidate);
         }
+        if (matched < 0 && !isEmpty) return -1;
+        // The words after an item of nothing, or of a picture the plain text does not describe, are not its marker.
+        if (matched < 0) from = position;
         // Once more, for the pieces the readings after this one have moved.
-        return matched < 0 ? matched : AlignBlock(plain, from, pieces, start, end, dropped, starts);
+        return AlignBlock(plain, from, pieces, start, end, dropped, starts);
     }
 
     private static int AlignBlock(string plain, int position, List<Piece> pieces, int start, int end, HashSet<int>? dropped, int[]? starts)
@@ -145,12 +168,10 @@ internal static class PinRichText
                 int after = piece.Kind == PieceKind.Optional && attempt == 1 ? -1 : Match(plain, next, piece.Text);
                 if (starts is not null) starts[index] = after < 0 ? -1 : next;
                 if (piece.Kind == PieceKind.Text) { next = after; continue; }
-                if (piece.Kind == PieceKind.Optional)
-                {
-                    optional = true;
-                    if (after < 0) dropped?.Add(index); else dropped?.Remove(index);
-                }
-                if (after >= 0) next = after;
+                optional = true;
+                if (after < 0) { dropped?.Add(index); continue; }
+                dropped?.Remove(index);
+                next = after;
             }
             if (next >= 0 || !optional) return next;
         }
@@ -220,6 +241,8 @@ internal static class PinRichText
     private static int SkipLoneMarker(string plain, int position)
     {
         int end = SkipMarker(plain, position);
+        // "①", or a bullet of Wingdings.
+        if (end > plain.Length && position < plain.Length && !char.IsLetterOrDigit(plain[position])) end = position + 1;
         if (end > plain.Length || end - position > 2 && char.IsLetter(plain[position])) return position;
         while (end < plain.Length && plain[end] is not ('\r' or '\n') && IsIgnored(plain[end])) end++;
         return end == plain.Length || plain[end] is '\r' or '\n' ? end : position;

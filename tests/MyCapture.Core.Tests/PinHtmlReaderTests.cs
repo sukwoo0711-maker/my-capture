@@ -306,6 +306,14 @@ public sealed class PinHtmlReaderTests
     }
 
     [Theory]
+    [InlineData("<div>가</div><div><br></div><div>나</div><div><img alt='로고'></div><div>다</div>", "가\n\n나\n다", "가\\n\\n나\\n다")]
+    [InlineData("<div>가</div><div>&nbsp;</div><div><img alt='로고'> <img alt='상표'></div><div>나</div>", "가\n\n나", "가\\n\\n나")]
+    [InlineData("<div><img alt='로고'></div><div>가</div><div>나</div>", "가\n나", "가\\n나")]
+    [InlineData("<table><tr><td><div>가</div><div><br></div><div>나</div><img alt='로고'></td><td>다</td></tr></table>", "가\n\n나\t다", "table:\n | 가\\n\\n나 | 다 |")]
+    [InlineData("<table><tr><td><img alt='로고'><div><br></div><div>가</div><div><br></div><img alt='상표'></td><td>나</td></tr></table>", "가\t나", "table:\n | 가 | 나 |")]
+    public void APictureThatIsLeftOut_TakesOnlyItsOwnLine(string html, string text, string expected) => Assert.Equal(expected, Describe(html, text));
+
+    [Theory]
     [InlineData("<details><summary>자세히</summary><p>숨은 글</p></details><p>끝</p>", "자세히\n끝", "자세히\n끝")]
     [InlineData("<details><summary>자세히</summary><p>숨은 글</p></details><p>끝</p>", "자세히\n숨은 글\n끝", "자세히\n숨은 글\n끝")]
     [InlineData("<details open><summary>자세히</summary><p>보이는 글</p></details><p>끝</p>", "자세히\n보이는 글\n끝", "자세히\n보이는 글\n끝")]
@@ -502,6 +510,93 @@ public sealed class PinHtmlReaderTests
         PinRichRow row = new([.. cells[..10].Select(static cell => new PinRichCell([new(cell)]) { ColumnSpan = 3 })]);
         Assert.False(new PinRichDocument([new(PinRichBlockKind.Table, []) { Table = new([row]) }]).IsValid());
         Assert.True(new PinRichDocument([new(PinRichBlockKind.Table, []) { Table = new([row with { Cells = [.. row.Cells.Take(8)] }]) }]).IsValid());
+    }
+
+    /// <summary>A paragraph Word numbers by itself: the number is only in a part that other programs are told to leave out.</summary>
+    private static string WordItem(string marker, string text) => "<p class=MsoListParagraph style='margin-left:20.0pt;text-indent:-20.0pt;mso-list:l0 level1 lfo1'>"
+        + "<![if !supportLists]><span lang=EN-US style='mso-fareast-font-family:\"맑은 고딕\"'><span style='mso-list:Ignore'>" + marker
+        + "<span style='font:7.0pt \"Times New Roman\"'>&nbsp;&nbsp;&nbsp; </span></span></span><![endif]>" + text + "</p>";
+
+    [Theory]
+    [InlineData("제 1 조")]
+    [InlineData("제 12 조")]
+    [InlineData("Article 1. A")]
+    [InlineData("제 1 장 1 절")]
+    [InlineData("가.")]
+    [InlineData("1.1.")]
+    public void ANumberOfSeveralWords_IsTheMarkerItIs(string marker)
+    {
+        string html = "<p class=MsoNormal><b>계약서</b></p>" + WordItem(marker, "이 계약은 두 회사의 <b>거래</b>를 정합니다.") + WordItem(marker, "");
+        foreach (string text in new[] { "계약서\r\n" + marker + "\t이 계약은 두 회사의 거래를 정합니다.\r\n", "계약서\r\n이 계약은 두 회사의 거래를 정합니다.\r\n" })
+        {
+            PinRichDocument document = Read(html, text)!;
+            Assert.Equal("{b|계약서}\n" + marker + " 이 계약은 두 회사의 {b|거래}를 정합니다.", PinHtmlSamples.Describe(document).TrimEnd('\n'));
+            Assert.True(document.MatchesOriginalText(text));
+        }
+        // Words that only look like the marker are not it.
+        Assert.Null(Read(html, "계약서\r\n제 9 조 갑 을\t이 계약은 두 회사의 거래를 정합니다.\r\n"));
+    }
+
+    [Theory]
+    // Word gives a numbered paragraph its number in the plain text even when there is nothing or only a picture in it.
+    [InlineData("<span lang=EN-US><o:p>&nbsp;</o:p></span>")]
+    [InlineData("<img width=601 height=628 src='data:image/png;base64,AA==' alt='설정 화면의 첫 번째 탭'>")]
+    public void ANumberWithoutText_DoesNotMakeThePinPlain(string nothing)
+    {
+        string first = WordItem("1.", "전원을 <b>끕니다</b>."), text = "1.\t전원을 끕니다.\r\n2.\t\r\n3.\t밸브를 잠급니다.\r\n4.\t \r\n이상이 있으면 알립니다.\r\n";
+        PinRichDocument document = Read(first + WordItem("2.", nothing) + WordItem("3.", "밸브를 잠급니다.") + WordItem("4.", nothing) + "<p class=MsoNormal>이상이 있으면 알립니다.</p>", text)!;
+        Assert.Equal("1. 전원을 {b|끕니다}.\n3. 밸브를 잠급니다.\n이상이 있으면 알립니다.", PinHtmlSamples.Describe(document).TrimEnd('\n'));
+        Assert.True(document.MatchesOriginalText(text));
+        Assert.Equal("1. 전원을 {b|끕니다}.", Describe(first + WordItem("②", nothing) + WordItem("③", nothing), "1.\t전원을 끕니다.\r\n②\t\r\n③\t"));
+        // A line of the plain text that says something is still needed.
+        Assert.Null(Read(first + WordItem("2.", nothing), "1.\t전원을 끕니다.\r\n2.\t잠시 기다립니다.\r\n"));
+    }
+
+    [Theory]
+    [InlineData("<ul><li><img alt='배너'></li><li>배송 안내</li></ul><p>주문 <b>확인</b></p>", "배송 안내\n주문 확인", "* 배송 안내\n주문 {b|확인}")]
+    [InlineData("<ul><li><img alt='배너'></li></ul><p>주문 <b>확인</b></p>", "주문 확인", "주문 {b|확인}")]
+    // The text of an item can be the sign other sources mark it with.
+    [InlineData("<ul><li>•</li></ul><p>•</p><p><b>확인</b></p>", "•\n•\n확인", "* •\n•\n{b|확인}")]
+    public void TheWordsAfterAnItemWithoutText_AreNotItsMarker(string html, string text, string expected) => Assert.Equal(expected, Describe(html, text));
+
+    public static TheoryData<string, string> CellMarkers => new()
+    {
+        { WordItem("1)", "하나") + WordItem("2)", "<b>둘</b>"), "1) 하나\\n2) {b|둘}" },
+        { WordItem("가.", "하나") + WordItem("나.", "둘"), "가. 하나\\n나. 둘" },
+        { WordItem("①", "하나") + WordItem("②", "둘"), "① 하나\\n② 둘" },
+        { WordItem("a.", "하나") + WordItem("b.", "둘"), "a. 하나\\nb. 둘" },
+        { WordItem("i.", "하나") + WordItem("ii.", "둘"), "i. 하나\\nii. 둘" },
+        { WordItem("제 1 조", "하나") + WordItem("제 2 조", "둘"), "제 1 조 하나\\n제 2 조 둘" },
+        { WordItem("*", "하나") + WordItem("-", "둘"), "* 하나\\n- 둘" },
+        { WordItem("l", "하나") + WordItem("·", "둘"), "• 하나\\n• 둘" },
+        { WordItem("3.", "하나") + WordItem("4.", "둘"), "3. 하나\\n4. 둘" },
+        { "<ol type=a start=26><li>하나<li>둘</ol>", "z. 하나\\naa. 둘" },
+        { "<ol type=A><li>하나<li>둘</ol>", "A. 하나\\nB. 둘" },
+        { "<ol type=i start=3><li>하나<li>둘</ol>", "iii. 하나\\niv. 둘" },
+        { "<ol type=I start=48><li>하나<li>둘</ol>", "XLVIII. 하나\\nXLIX. 둘" },
+        { "<ol style='list-style-type:lower-roman' start=0><li>하나<li>둘</ol>", "0. 하나\\ni. 둘" },
+        { "<ul><li>하나<li>둘</ul>", "• 하나\\n• 둘" },
+    };
+
+    [Theory]
+    [MemberData(nameof(CellMarkers))]
+    public void AListInATableCell_KeepsTheMarkersOfItsSource(string list, string expected)
+    {
+        string html = "<table><tr><td>순서</td><td>" + list + "</td></tr><tr><td>끝</td><td>1) 셋</td></tr></table>";
+        string marked = "순서\t" + expected.Replace("{b|", string.Empty, StringComparison.Ordinal).Replace("}", string.Empty, StringComparison.Ordinal)
+            .Replace(" 하나\\n", "\t하나\r\n", StringComparison.Ordinal).Replace(" 둘", "\t둘", StringComparison.Ordinal) + "\r\n끝\t1) 셋\r\n";
+        foreach (string text in new[] { marked, "순서\t하나\r\n둘\r\n끝\t1) 셋\r\n" })
+        {
+            PinRichDocument document = Read(html, text)!;
+            Assert.Equal("table:\n | 순서 | " + expected + " |\n | 끝 | 1) 셋 |", PinHtmlSamples.Describe(document).TrimEnd('\n'));
+            // The session opens a pin by the same rule, and a copy of the pin is the same pin.
+            Assert.True(document.MatchesOriginalText(text));
+            Assert.Equal(PinHtmlSamples.Json(document), PinHtmlSamples.Json(System.Text.Json.JsonSerializer.Deserialize<PinRichDocument>(PinHtmlSamples.Json(document))));
+            Assert.Equal(PinHtmlSamples.Json(document), PinHtmlSamples.Json(Read(PinHtmlWriter.WriteClipboard(document), text)));
+        }
+        Assert.Null(Read(html, marked.Replace("하나", "다른 말 하나", StringComparison.Ordinal)));
+        // What the source wrote itself is its text, not a marker.
+        Assert.Null(Read(html, marked.Replace("1) 셋", "셋", StringComparison.Ordinal)));
     }
 
     [Fact]

@@ -189,6 +189,8 @@ internal record struct HtmlLook
     /// <summary>Text the plain text may not have, such as a button that cannot be selected.</summary>
     public bool IsOptional;
     public bool IsPicture;
+    /// <summary>As in <see cref="PinRichRun"/>; only a copied pin says so.</summary>
+    public bool IsMarker;
     public bool IsHidden;
     public bool IsSymbol;
     /// <summary>The dots or the line Word fills a tab with.</summary>

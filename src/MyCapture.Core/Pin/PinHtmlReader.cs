@@ -17,6 +17,9 @@ public sealed partial class PinHtmlReader
     /// <summary>Marks the HTML a rich pin writes, so pinning a copied pin gives the same pin.</summary>
     internal const string PinAttribute = "data-mycapture-pin";
 
+    /// <summary>Marks the text of a rich pin that is the marker of a list in a table cell.</summary>
+    internal const string MarkerAttribute = "data-mycapture-marker";
+
     private const int MaxOpenElements = 512;
     private const int MaxSourceRuns = 32_768;
     /// <summary>The most columns a browser takes for one cell.</summary>
@@ -264,6 +267,7 @@ public sealed partial class PinHtmlReader
         }
         PinHtmlStyle.Apply(ref look, ref box, inline, outer.Look, block);
         if (attributes.IsHidden) look.IsHidden = true;
+        look.IsMarker |= attributes.IsMarker && _pin is not null;
 
         if (block) EndLine();
         _open.Add(new Element(tag, name, tagName.Length, block, box.MarginBottom, outer));
@@ -888,7 +892,7 @@ public sealed partial class PinHtmlReader
     private ref struct Attributes
     {
         public ReadOnlySpan<char> Style, Class, Address, Type, Start, Value, Align, BackgroundColor, Color, Size, Face, ColumnSpan, RowSpan, Description, Title, Role, Level, ListDepth;
-        public bool IsChecked, IsHidden, IsOpen, IsPin;
+        public bool IsChecked, IsHidden, IsOpen, IsPin, IsMarker;
 
         internal void Set(ReadOnlySpan<char> name, ReadOnlySpan<char> value)
         {
@@ -919,6 +923,7 @@ public sealed partial class PinHtmlReader
                 case "hidden": IsHidden = !value.Equals("until-found", StringComparison.OrdinalIgnoreCase); break;
                 case "open": IsOpen = true; break;
                 case PinAttribute: IsPin = true; break;
+                case MarkerAttribute: IsMarker = true; break;
             }
         }
     }
@@ -990,10 +995,10 @@ public sealed partial class PinHtmlReader
 
     /// <summary>The part of a look that text keeps.</summary>
     private readonly record struct RunLook(PinRichTextStyle Text, ThemeColor? Color, ThemeColor? Highlight, bool IsMarked, double Size,
-        string? Family, string? Link, bool IsCode, bool IsOptional, bool IsPicture)
+        string? Family, string? Link, bool IsCode, bool IsOptional, bool IsPicture, bool IsMarker)
     {
         internal RunLook(in HtmlLook look) : this(look.Text, look.Color, look.Highlight, look.IsMarked, look.Size,
-            look.Family, look.Link, look.IsCode, look.IsOptional, look.IsPicture) { }
+            look.Family, look.Link, look.IsCode, look.IsOptional, look.IsPicture, look.IsMarker) { }
     }
 
     private sealed record SourceRun(string Text, RunLook Look)

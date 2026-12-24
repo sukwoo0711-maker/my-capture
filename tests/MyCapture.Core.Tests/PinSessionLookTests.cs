@@ -30,6 +30,27 @@ public sealed class PinSessionLookTests
         Assert.Equal([formatted.Pin.OriginalText, table.Pin.OriginalText], loaded.Select(static item => item.Pin.OriginalText));
     }
 
+    /// <summary>A formatted pin is never made in a look that the session would not give back.</summary>
+    [Theory]
+    [InlineData("<ol><li>전원 차단</li><li>밸브 잠금</li></ol>", "1.\t전원 차단\r\n2.\t밸브 잠금")]
+    [InlineData("<ol type=a><li>전원 차단</li><li>밸브 잠금</li></ol>", "a. 전원 차단\n  b. 밸브 잠금")]
+    [InlineData("<ol style=\"list-style-type:'1) '\"><li>전원 차단</li><li>밸브 잠금</li></ol>", "전원 차단\n밸브 잠금")]
+    [InlineData("<p style='mso-list:l0 level1 lfo1'><span style='mso-list:Ignore'>가.&nbsp;</span>전원 차단</p><p style='mso-list:l0 level1 lfo1'><span style='mso-list:Ignore'>나.&nbsp;</span>밸브 잠금</p>", "가.\t전원 차단\r\n나.\t밸브 잠금")]
+    [InlineData("<p style='mso-list:l1 level1 lfo2'><span style='mso-list:Ignore'>제 1 조&nbsp;</span>전원 차단</p><p style='mso-list:l1 level1 lfo2'><span style='mso-list:Ignore'>제 2 조&nbsp;</span>밸브 잠금</p>", "제 1 조\t전원 차단\r\n제 2 조\t밸브 잠금")]
+    public void AListInACellAndOutsideItReadBack(string list, string text)
+    {
+        using var workspace = new TempWorkspace();
+        text = "점검 순서\r\n" + text + "\r\n담당\t" + text + "\r\n";
+        PinRichDocument document = PinHtmlReader.Read(PinHtmlSamples.Clipboard("<p><b>점검 순서</b></p>" + list + "<table><tr><td>담당</td><td>" + list + "</td></tr></table>"), text, PinHtmlSamples.IsInstalled)!;
+        Assert.NotNull(document);
+        PinSessionSnapshot pin = new(new PinSessionPin(Guid.NewGuid(), PinSessionContentKind.Text, text, "", true, 640, 380, 1, 1, null,
+            TextStyle: PinTextStyle.PlainText, RichDocument: document, TextLayout: 1), Png);
+        Assert.True(Store(workspace).SaveDetailed([pin]).IsComplete);
+        PinSessionPin loaded = Assert.Single(Store(workspace).Load()).Pin;
+        Assert.Equal(PinHtmlSamples.Json(document), PinHtmlSamples.Json(loaded.RichDocument));
+        Assert.Equal(1, loaded.TextLayout);
+    }
+
     /// <summary>7.0.0 skips a record it cannot read, so the kinds and styles it knows are all a pin may name.</summary>
     [Fact]
     public void AnEarlierVersionReadsTheSamePinsAsPlainTextAndGrid()

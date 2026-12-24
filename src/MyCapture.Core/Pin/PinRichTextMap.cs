@@ -49,8 +49,9 @@ public sealed class PinRichTextMap
         void Add(IReadOnlyList<PinRichRun> runs, bool isCode, bool isCell)
         {
             var places = new List<int>();
-            for (piece++; piece < pieces.Count && pieces[piece].Kind >= PinRichText.PieceKind.Text; piece++)
-                PinRichText.AddPlaces(places, originalText, starts[piece], pieces[piece].Text);
+            // A marker in a cell is not of its text, even where the plain text has it.
+            for (piece++; piece < pieces.Count && pieces[piece].Kind >= PinRichText.PieceKind.CellItem; piece++)
+                PinRichText.AddPlaces(places, originalText, pieces[piece].Kind == PinRichText.PieceKind.CellItem ? -1 : starts[piece], pieces[piece].Text);
             map._places.Add([.. places]);
             int from = 0;
             foreach (int end in isCode ? [places.Count] : LookChanges(runs).Append(places.Count))
