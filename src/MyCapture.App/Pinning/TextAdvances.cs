@@ -69,6 +69,9 @@ internal sealed class TextAdvances
         }
     }
 
+    /// <summary>Whether the font itself draws the character, and no other one stands in for it.</summary>
+    internal bool Has(char character) => _font.Value?.Glyphs.ContainsKey(character) == true;
+
     /// <summary>The width of the character at <paramref name="index"/>, which takes <paramref name="length"/> code units.</summary>
     internal double At(string text, int index, out int length)
     {

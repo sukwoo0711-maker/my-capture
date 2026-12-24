@@ -74,7 +74,11 @@ internal static class PinDocumentLayout
         Fit(document.Blocks, pageWidth - (2 * SidePadding), ref left);
         Run[] marked = Marked();
         if (marked.Length == 0) return;
-        foreach (Run run in marked) BoxKeys(run);
+        foreach (Run run in marked) SetApart(run, Keycaps.In(run.Text), Keycaps.Font);
+        var widths = new Dictionary<(Typeface Font, string Text), double>();
+        // The fonts of the app draw every mark in its place.
+        foreach (Run run in Marked().Where(static run => run.FontFamily != ThemeFonts.Ui && run.FontFamily != Keycaps.Font))
+            SetApart(run, LooseMarks(run, widths), ThemeFonts.Ui);
         ChooseFonts(document, Marked());
 
         Run[] Marked() => [.. Runs(document.Blocks).Where(static run => HasMarks(run.Text))];
@@ -96,13 +100,51 @@ internal static class PinDocumentLayout
         _ => [],
     });
 
-    /// <summary>Whether a character belongs to the one before it, as an accent or the box of a key does.</summary>
     private static bool HasMarks(string text)
     {
         for (int index = 0; index < text.Length; index++)
-            if (text[index] >= '\u0300' && char.GetUnicodeCategory(text, index) is UnicodeCategory.NonSpacingMark
-                or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format) return true;
+            if (IsMark(text, index)) return true;
         return false;
+    }
+
+    /// <summary>Whether a character belongs to the one before it, as an accent or the box of a key does.</summary>
+    private static bool IsMark(string text, int index) => text[index] >= '\u0300'
+        && (char.GetUnicodeCategory(text, index) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format
+            // To WPF, these do as well.
+            || text[index] is '\u05C6' or '\u06DE' or '\u06EE' or '\u06EF' or >= '\u0D54' and <= '\u0D56' or '\u0F0C' or '\u0F8C' or '\u103F');
+
+    /// <summary>The marks that are on no letter of the run's own font, where the font steps back at them as Consolas does.</summary>
+    /// <remarks>
+    /// The text after such a mark covers the text before it. A line of little else is less than nothing wide, and WPF ends
+    /// the process at that. In a narrow cell it even breaks a line before a mark, when the letter is of another font.
+    /// </remarks>
+    private static IEnumerable<(int Start, int Length)> LooseMarks(Run run, Dictionary<(Typeface Font, string Text), double> widths)
+    {
+        string text = run.Text;
+        var font = new Typeface(run.FontFamily, run.FontStyle, run.FontWeight, run.FontStretch);
+        TextAdvances own = TextAdvances.For(run.FontFamily, run.FontWeight, run.FontStyle);
+        for (int index = 0, length; index < text.Length; index += length)
+        {
+            length = StringInfo.GetNextTextElementLength(text, index);
+            int letter = 0;
+            while (letter < length && !IsMark(text, index + letter)) letter++;
+            if (letter == length) continue;
+            string whole = text.Substring(index, length);
+            if (whole.Skip(letter).Any(mark => StepsBack(" " + mark, 1)) && (letter == 0 || !whole.All(own.Has) || StepsBack(whole, letter)))
+                yield return (index + letter, length - letter);
+        }
+
+        bool StepsBack(string whole, int letter) => Width(whole) < Width(whole[..letter]) - 0.2;
+
+        // In ems, whatever the size of the text on the pin.
+        double Width(string letters)
+        {
+            const double em = 100;
+            if (!widths.TryGetValue((font, letters), out double width))
+                widths[(font, letters)] = width = new FormattedText(letters, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, font, em, Brushes.Black, 1)
+                    .WidthIncludingTrailingWhitespace / em;
+            return width;
+        }
     }
 
     /// <remarks>
@@ -133,18 +175,19 @@ internal static class PinDocumentLayout
         first.ClearValue(Block.BreakPageBeforeProperty);
     }
 
-    private static void BoxKeys(Run run)
+    /// <summary>Gives the parts of the run a font of their own.</summary>
+    private static void SetApart(Run run, IEnumerable<(int Start, int Length)> parts, FontFamily font)
     {
         // From the last one to the first, so that the others keep their places.
-        foreach ((int start, int length) in Keycaps.In(run.Text).Reverse())
+        foreach ((int start, int length) in parts.Reverse())
         {
             string text = run.Text;
             if (start + length < text.Length) run.SiblingInlines.InsertAfter(run, Copy(run, text[(start + length)..]));
-            Run box = start == 0 ? run : Copy(run, string.Empty);
-            if (box != run) run.SiblingInlines.InsertAfter(run, box);
+            Run part = start == 0 ? run : Copy(run, string.Empty);
+            if (part != run) run.SiblingInlines.InsertAfter(run, part);
             run.Text = text[..start];
-            box.Text = text.Substring(start, length);
-            box.FontFamily = Keycaps.Font;
+            part.Text = text.Substring(start, length);
+            part.FontFamily = font;
         }
     }
 

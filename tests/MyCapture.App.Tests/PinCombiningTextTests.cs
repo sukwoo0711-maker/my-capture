@@ -113,15 +113,36 @@ public sealed class PinCombiningTextTests
         Assert.Equal(letters, view.SelectedOriginalText);
     });
 
+    /// <summary>Consolas steps back at a mark that it has no place for: one alone, on a digit, or on a letter it leaves to another font.</summary>
+    [Theory]
+    [InlineData("\u0301", "\u0301")]
+    [InlineData("a\u0301 e\u0327\u0301 1\u0301b", "\u0301")]
+    [InlineData("가\u0301", "\u0301")]
+    [InlineData("ก\u0308\u0308", "\u0308\u0308")]
+    [InlineData("😀\u0327", "\u0327")]
+    [InlineData("i\u1161\u11A8\u1DC4", "\u1DC4")]
+    [InlineData("กิ हिन्दी مَرْحَبًا ガ", "")]
+    public void AMarkTheCodeFontHasNoPlaceForIsDrawnByTheAppFont(string code, string expected) => StaTestHost.Run(() =>
+    {
+        FlowDocument document = ClipboardMarkdownRenderer.CreateDocument("글 `" + code + "` 끝");
+        PinDocumentLayout.Fit(document, 640);
+        Assert.Equal("글 " + code + " 끝", Text(document).TrimEnd());
+        Run[] inCode = [.. Runs(document).Where(static run => run.Text is not ("글 " or " 끝"))];
+        Assert.Equal(expected, string.Concat(inCode.Where(static run => run.FontFamily == ThemeFonts.Ui).Select(static run => run.Text)));
+    });
+
     /// <summary>
     /// With a document that has not chosen the fonts of its marks, WPF finds other characters on a line when it draws it than
-    /// when it laid it out, and ends the process: this test would then take the others of its run with it.
+    /// when it laid it out. In the last ones, a line of marks alone is less than nothing wide. WPF ends the process at both:
+    /// this test would then take the others of its run with it.
     /// </summary>
     [Theory]
     [InlineData("```\nmead(path)=value은\u0301기다리는(value 시간입니다은\u0301\"return, 기다리는(value 서버")]
     [InlineData("```\n응답하지 -1, 적용합니다결과를은\u20E3(않을 때은\u20E3(바꾸면은\u20E3 -1 터(MyCaMyCapture/기다")]
     [InlineData("eurn은\u20E3\"lopth)= 은\u20E3=결과를은\u20E3/기다리는(적용합니다은\u20E3/l(a-1다바")]
     [InlineData("ue 니다(-1 value 확때/결과를=확인합니다 MyCapturereturn은\u302E 적용합니다은\u302E, 서버가")]
+    [InlineData("```\nabc\n\u0301\nabc\n```")]
+    [InlineData("| 이름 | 값 |\n| --- | --- |\n| 악센트 | `\u0301` |\n| 태국 글자 | `ก\u0308\u0308` |")]
     public async Task ADocumentWithMarksIsDrawnAndSelected(string source)
     {
         // A new thread, as for a pin: the documents of one thread can take over what an earlier one found.
