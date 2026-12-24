@@ -89,12 +89,13 @@ internal static class PinRichText
     }
 
     /// <summary>
-    /// Whether <paramref name="pieces"/> read as <paramref name="plain"/>. The indexes of the
+    /// Whether <paramref name="pieces"/> read as <paramref name="plainText"/>. The indexes of the
     /// optional pieces the plain text does not have are added to <paramref name="dropped"/>.
     /// </summary>
     /// <param name="starts">Receives the place in the plain text each piece is read from, or -1 for one it does not have.</param>
-    internal static bool Align(string plain, List<Piece> pieces, HashSet<int>? dropped, int[]? starts = null)
+    internal static bool Align(string plainText, List<Piece> pieces, HashSet<int>? dropped, int[]? starts = null)
     {
+        var plain = new PlainText(plainText);
         int position = 0, skipped = 0;
         for (int start = 0; start < pieces.Count;)
         {
@@ -106,13 +107,35 @@ internal static class PinRichText
             position = next;
             start = end;
         }
-        while ((position = Skip(plain, position)) < plain.Length)
+        while ((position = plain.Skip(position)) < plain.Length)
             if (!SkipEmptyItem(plain, ref position, ref skipped)) return false;
         return true;
     }
 
+    /// <summary>
+    /// A text and, for each place in it, the next character that is not ignored. Many pictures the text does not describe can
+    /// be looked for in one place, each past the same white space.
+    /// </summary>
+    private readonly struct PlainText
+    {
+        private readonly string _text;
+        private readonly int[] _shown;
+
+        internal PlainText(string text)
+        {
+            _text = text;
+            _shown = new int[text.Length + 1];
+            _shown[text.Length] = text.Length;
+            for (int index = text.Length - 1; index >= 0; index--) _shown[index] = IsIgnored(text[index]) ? _shown[index + 1] : index;
+        }
+
+        internal int Length => _text.Length;
+        internal char this[int index] => _text[index];
+        internal int Skip(int position) => position < _shown.Length ? _shown[position] : position;
+    }
+
     /// <summary>The place after the block, list item or line across the page of pieces [start, end), or -1 when the text there is another.</summary>
-    private static int AlignPart(string plain, int position, List<Piece> pieces, int start, int end, HashSet<int>? dropped, int[]? starts) => pieces[start].Kind switch
+    private static int AlignPart(PlainText plain, int position, List<Piece> pieces, int start, int end, HashSet<int>? dropped, int[]? starts) => pieces[start].Kind switch
     {
         PieceKind.Rule => SkipRule(plain, position),
         PieceKind.Item or PieceKind.CellItem => AlignItem(plain, position, pieces, start + 1, end, dropped, starts),
@@ -123,19 +146,19 @@ internal static class PinRichText
     private const int MaxEmptyItems = 64;
 
     /// <summary>Goes past the number of a list item without text, which Word has in the plain text and a pin does not show.</summary>
-    private static bool SkipEmptyItem(string plain, ref int position, ref int skipped)
+    private static bool SkipEmptyItem(PlainText plain, ref int position, ref int skipped)
     {
-        int start = Skip(plain, position);
+        int start = plain.Skip(position);
         position = SkipLoneMarker(plain, start);
         return position > start && ++skipped <= MaxEmptyItems;
     }
 
-    private static int AlignItem(string plain, int position, List<Piece> pieces, int start, int end, HashSet<int>? dropped, int[]? starts)
+    private static int AlignItem(PlainText plain, int position, List<Piece> pieces, int start, int end, HashSet<int>? dropped, int[]? starts)
     {
-        position = Skip(plain, position);
+        position = plain.Skip(position);
         bool isEmpty = true;
         for (int index = start; index < end && isEmpty; index++) isEmpty = pieces[index].Kind == PieceKind.Optional || pieces[index].Text.All(IsIgnored);
-        int marker = Match(plain, position, pieces[start - 1].Text), token = SkipToken(plain, position), afterToken = Skip(plain, token);
+        int marker = Match(plain, position, pieces[start - 1].Text), token = SkipToken(plain, position), afterToken = plain.Skip(token);
         int matched = -1, from = -1;
         // The text itself first, then after the marker its source gives it, then after another marker, then after a bullet and a check box.
         foreach (int candidate in (ReadOnlySpan<int>)[position, marker < 0 ? plain.Length + 1 : marker, token, SkipMarker(plain, position),
@@ -154,7 +177,7 @@ internal static class PinRichText
         return AlignBlock(plain, from, pieces, start, end, dropped, starts);
     }
 
-    private static int AlignBlock(string plain, int position, List<Piece> pieces, int start, int end, HashSet<int>? dropped, int[]? starts)
+    private static int AlignBlock(PlainText plain, int position, List<Piece> pieces, int start, int end, HashSet<int>? dropped, int[]? starts)
     {
         if (position > plain.Length) return -1;
         // A description that repeats the words after it could take their place, so a failed block is read again without any.
@@ -178,12 +201,12 @@ internal static class PinRichText
         return -1;
     }
 
-    private static int Match(string plain, int position, string text)
+    private static int Match(PlainText plain, int position, string text)
     {
         foreach (char expected in text)
         {
             if (IsIgnored(expected)) continue;
-            position = Skip(plain, position);
+            position = plain.Skip(position);
             if (position == plain.Length || !IsSame(plain[position], expected)) return -1;
             position++;
         }
@@ -219,15 +242,15 @@ internal static class PinRichText
     private static bool IsSame(char plain, char shown) => plain == shown || Symbol(plain) == shown;
 
     /// <summary>A marker of at most twelve characters followed by white space.</summary>
-    private static int SkipToken(string plain, int position)
+    private static int SkipToken(PlainText plain, int position)
     {
         int end = position;
-        while (end < plain.Length && !IsIgnored(plain[end])) end++;
+        while (end < plain.Length && end - position <= 12 && !IsIgnored(plain[end])) end++;
         return end > position && end - position <= 12 && end < plain.Length ? end : plain.Length + 1;
     }
 
     /// <summary>A marker written against its text: "1.Text", "(가)Text", "•Text".</summary>
-    private static int SkipMarker(string plain, int position)
+    private static int SkipMarker(PlainText plain, int position)
     {
         if (position >= plain.Length) return plain.Length + 1;
         if (plain[position] is '•' or '◦' or '▪' or '■' or '●' or '○' or '·' or '-' or '*' or '–' or '§') return position + 1;
@@ -238,7 +261,7 @@ internal static class PinRichText
     }
 
     /// <summary>A marker with nothing after it on its line. A short word and a full stop is a sentence.</summary>
-    private static int SkipLoneMarker(string plain, int position)
+    private static int SkipLoneMarker(PlainText plain, int position)
     {
         int end = SkipMarker(plain, position);
         // "①", or a bullet of Wingdings.
@@ -249,13 +272,16 @@ internal static class PinRichText
     }
 
     /// <summary>A check box written as "[ ]" or "[x]".</summary>
-    private static int SkipCheckBox(string plain, int position) =>
+    private static int SkipCheckBox(PlainText plain, int position) =>
         position + 2 < plain.Length && plain[position] == '[' && plain[position + 1] is ' ' or 'x' or 'X' && plain[position + 2] == ']' ? position + 3 : plain.Length + 1;
 
-    private static int SkipRule(string plain, int position)
+    /// <summary>More than any program writes for a line across the page.</summary>
+    private const int MaxRuleLength = 1024;
+
+    private static int SkipRule(PlainText plain, int position)
     {
-        int start = Skip(plain, position), end = start;
-        while (end < plain.Length && plain[end] is '-' or '_' or '=' or '*' or '–' or '—' or '─') end++;
+        int start = plain.Skip(position), end = start;
+        while (end < plain.Length && end - start < MaxRuleLength && plain[end] is '-' or '_' or '=' or '*' or '–' or '—' or '─') end++;
         return end - start >= 3 && (end == plain.Length || plain[end] is '\r' or '\n') ? end : position;
     }
 

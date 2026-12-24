@@ -261,6 +261,91 @@ public sealed class PinHtmlReaderTests
         Assert.Null(Read(Sheet(900), text + "\r\n나"));
     }
 
+    private static string Times(string part, int count) => new System.Text.StringBuilder(part.Length * count).Insert(0, part, count).ToString();
+
+    /// <summary>What reading takes in memory. A test of time would depend on the computer.</summary>
+    private static (PinRichDocument? Document, double Megabytes) Measure(string html, string text)
+    {
+        Assert.InRange(html.Length, 1, PinRichDocument.MaxHtmlLength);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        PinRichDocument? document = Read(html, text);
+        return (document, (GC.GetAllocatedBytesForCurrentThread() - before) / 1048576.0);
+    }
+
+    [Fact]
+    public void TheSelectorsOfARule_ShareItsDeclarations()
+    {
+        // Each of them had its own copy of the whole rule.
+        string selectors = string.Join(',', Enumerable.Range(0, 2000).Select(static index => ".a" + index)) + ",p";
+        (PinRichDocument? document, double megabytes) = Measure("<style>" + selectors + "{" + Times("font-weight:bold;", 4000) + "}</style><p>가</p><div class=a1999>나</div><div>다</div>", "가\n나\n다");
+        Assert.Equal("{b|가}\n{b|나\\n}다", PinHtmlSamples.Describe(document!).TrimEnd('\n'));
+        Assert.InRange(megabytes, 0, 16);
+    }
+
+    /// <summary>Styles that would take gigabytes or minutes. The number is the most megabytes that finding that out may take.</summary>
+    [Theory]
+    [InlineData("many selectors of many declarations", 32)]
+    [InlineData("one selector many times", 32)]
+    [InlineData("many rules for many elements", 32)]
+    [InlineData("a long rule for many elements", 128)]
+    [InlineData("one class many times", 128)]
+    [InlineData("a color behind each element", 256)]
+    [InlineData("long values", 512)]
+    public void StylesNoCopyHas_GiveNoDocument(string styles, int most)
+    {
+        string html = "<style>" + styles switch
+        {
+            "many selectors of many declarations" => string.Join(',', Enumerable.Range(0, 100_000).Select(static index => index.ToString("x"))) + ",p{" + Times("font:a;", 60_000) + "}</style><p>가 <b>나</b></p>",
+            "one selector many times" => Times("p,", 200_000) + "p{" + Times("font:a;", 60_000) + "}</style><p>가 <b>나</b></p>",
+            "many rules for many elements" => Times("p{color:red}", 40_000) + "</style><b>가 나</b>" + Times("<p>", 160_000),
+            "a long rule for many elements" => "p{" + Times("color:red;", 40_000) + "}</style><b>가 나</b>" + Times("<p>", 160_000),
+            "one class many times" => ".a{" + Times("color:red;", 30_000) + "}</style><b>가 나</b><p class='" + Times("a ", 300_000) + "'>",
+            "a color behind each element" => "div{" + Times("background:red;", 40_000) + "}</style>" + Times("<div>", 500) + "<b>가 나</b>" + Times("<div></div>", 30_000),
+            _ => "p{" + Times("background:" + Times("a ", 511) + ";", 400) + "}</style><b>가 나</b>" + Times("<p>", 160_000),
+        };
+        (PinRichDocument? document, double megabytes) = Measure(html, "가 나");
+        Assert.Null(document);
+        Assert.InRange(megabytes, 0, most);
+    }
+
+    [Fact]
+    public void ALongElementName_IsNotCopiedForEachClass()
+    {
+        (PinRichDocument? document, double megabytes) = Measure("<style>p{color:red}</style><b>가 나</b><" + Times("a", 100_000) + " class='" + Times("b ", 20_000) + "'>", "가 나");
+        Assert.NotNull(document);
+        Assert.InRange(megabytes, 0, 16);
+    }
+
+    /// <summary>Each part was looked for past the same white space, word or line again, which took up to half a minute.</summary>
+    [Theory]
+    [InlineData("<img alt=나>", 32_000, " ", 2)]
+    [InlineData("<p><img alt=나></p>", 32_000, "\r\n", 2)]
+    [InlineData("<ul><li><img alt=나></ul>", 32_000, "\t", 2)]
+    [InlineData("<ul><li><img alt=나></ul>", 32_000, "a", 2)]
+    [InlineData("<hr>", 4000, "-", 4002)]
+    public void PartsTheTextDoesNotHave_AreLookedForOnce(string part, int count, string filler, int blocks)
+    {
+        bool isShown = !string.IsNullOrWhiteSpace(filler);
+        string last = (isShown ? Times(filler, 260_000) : string.Empty) + "끝";
+        PinRichDocument? document = Read("<b>가</b>" + Times(part, count) + "<p>" + last + "</p>", "가\r\n" + (isShown ? string.Empty : Times(filler, 260_000 / filler.Length)) + last);
+        Assert.Equal(blocks, document?.Blocks.Count);
+    }
+
+    /// <summary>As many paragraphs and cells as a pin can have, with more styles than Word and Excel write for them.</summary>
+    [Fact]
+    public void TheStylesOfALargeCopy_StayWellBelowTheLimits()
+    {
+        const string Declarations = "margin-top:0cm;margin-right:0cm;margin-bottom:8.0pt;margin-left:0cm;text-align:justify;line-height:107%;font-size:11.0pt;font-family:\"맑은 고딕\",sans-serif;"
+            + "color:black;font-weight:400;font-style:normal;text-decoration:none;vertical-align:baseline;white-space:normal;background:white;";
+        string styles = "<style>" + string.Concat(Enumerable.Range(0, 1000).Select(index => $"p.S{index}, li.S{index}, div.S{index}\r\n\t{{{Declarations}}}\r\n")) + "</style>";
+        string text = string.Join("\r\n", Enumerable.Repeat("가", 4000));
+        PinRichDocument? document = Read(styles + string.Concat(Enumerable.Range(0, 4000).Select(static index => $"<p class=S{index % 1000}>가</p>")), text);
+        Assert.Equal(4000, document?.Blocks.Count);
+        styles = "<style>td{" + Declarations + "}" + string.Concat(Enumerable.Range(0, 2000).Select(index => $".xl{index}{{{Declarations}}}")) + "</style>";
+        document = Read(styles + "<table>" + string.Concat(Enumerable.Range(0, 2000).Select(static index => $"<tr><td class=xl{index}>가</td><td class=xl{index}>가</td></tr>")) + "</table>", text);
+        Assert.Equal(2000, document?.OnlyTable?.Rows.Count);
+    }
+
     [Fact]
     public void DeepListsAndQuotes_StopAtTheLimit()
     {

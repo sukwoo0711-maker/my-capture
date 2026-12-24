@@ -156,7 +156,11 @@ public sealed partial class PinHtmlReader
                 if (_html.AsSpan(end + 2).StartsWith(tagName, StringComparison.OrdinalIgnoreCase)) break;
                 end += 2;
             }
-            if (tag == Tag.Style) _styles.AddRules(_html.AsSpan(position, end - position));
+            if (tag == Tag.Style)
+            {
+                _styles.AddRules(_html.AsSpan(position, end - position));
+                _failed |= _styles.IsTooLarge;
+            }
             int close = _html.IndexOf('>', end);
             return close < 0 ? _html.Length : close + 1;
         }
@@ -256,14 +260,15 @@ public sealed partial class PinHtmlReader
         }
         if (_styles.HasRules)
         {
-            PinHtmlStyle.Apply(ref look, ref box, _styles.Rule(tagName, []), outer.Look, block);
+            _styles.Apply(ref look, ref box, tagName, [], outer.Look, block);
             foreach (Range range in attributes.Class.Split(' '))
             {
                 ReadOnlySpan<char> className = attributes.Class[range].Trim();
                 if (className.IsEmpty) continue;
-                PinHtmlStyle.Apply(ref look, ref box, _styles.Rule([], className), outer.Look, block);
-                PinHtmlStyle.Apply(ref look, ref box, _styles.Rule(tagName, className), outer.Look, block);
+                _styles.Apply(ref look, ref box, [], className, outer.Look, block);
+                _styles.Apply(ref look, ref box, tagName, className, outer.Look, block);
             }
+            if (_styles.IsTooLarge) { _failed = true; return; }
         }
         PinHtmlStyle.Apply(ref look, ref box, inline, outer.Look, block);
         if (attributes.IsHidden) look.IsHidden = true;
@@ -467,7 +472,7 @@ public sealed partial class PinHtmlReader
         if (!attributes.Align.IsEmpty && tag is not (Tag.Table or Tag.Img))
             look.Alignment = PinHtmlStyle.ReadAlignment(attributes.Align);
         if (!attributes.BackgroundColor.IsEmpty && PinHtmlColor.Read(attributes.BackgroundColor) is { A: > 0 } background)
-            PinHtmlStyle.SetPaper(ref look, background);
+            PinHtmlStyle.SetPaper(ref look, background, look.PaperOwner);
         if (tag == Tag.Font)
         {
             if (PinHtmlColor.Read(attributes.Color) is { } color) look.Color = color;
@@ -770,7 +775,7 @@ public sealed partial class PinHtmlReader
     private static bool FitColumns(List<List<SourceCell>> rows)
     {
         // The row in which each column is free again, as in PinRichTable.PlacedCells.
-        var free = new int[MaxSourceColumns];
+        Span<int> free = stackalloc int[MaxSourceColumns];
         var places = new List<(SourceCell Cell, int Start, int End)>();
         var starts = new SortedSet<int>();
         int width = 0;
