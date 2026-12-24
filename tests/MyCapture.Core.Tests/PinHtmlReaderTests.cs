@@ -448,6 +448,62 @@ public sealed class PinHtmlReaderTests
     public void ACellAloneInItsRow_HasTheWholeRow(string html, string text, string expected) =>
         Assert.Equal(expected.Replace(" | [3x1]b", " |\n | [3x1]b", StringComparison.Ordinal), Describe(html, text));
 
+    [Theory]
+    // Excel writes a heading merged over two rows with a second row of no cells.
+    [InlineData("<table><tr><td colspan=3 rowspan=2>실적</td></tr><tr height=22 style='height:16.5pt'>\r\n </tr><tr><td>구분</td><td>1월</td><td>2월</td></tr><tr><td>매출</td><td>10</td><td>12</td></tr></table>",
+        "실적\t\t\r\n\t\t\r\n구분\t1월\t2월\r\n매출\t10\t12\r\n", "table:\n | [3x1]실적 |\n | 구분 | 1월 | 2월 |\n | 매출 | 10 | 12 |")]
+    [InlineData("<table><tr><td rowspan=4>가</td><td>1</td></tr><tr></tr><tr></tr><tr><td>2</td></tr><tr></tr><tr><td>나</td><td>3</td></tr></table>",
+        "가\t1\n2\n나\t3", "table:\n | [1x2]가 | 1 |\n | 2 |\n | 나 | 3 |")]
+    // A hidden row is no row: the cell beside it reaches down to the next one.
+    [InlineData("<table><tr><td rowspan=2>가</td><td>1</td></tr><tr style='display:none'><td>숨김</td></tr><tr><td>2</td></tr></table>",
+        "가\t1\n2", "table:\n | [1x2]가 | 1 |\n | 2 |")]
+    public void ATallCell_ReachesOverTheRowsThatAreLeft(string html, string text, string expected) => Assert.Equal(expected, Describe(html, text));
+
+    [Fact]
+    public void ColumnsInWhichNoCellBegins_TakeNoPlace()
+    {
+        static string Row(int span, params ReadOnlySpan<string> cells)
+        {
+            var row = new System.Text.StringBuilder("<tr>");
+            foreach (string cell in cells) row.Append(System.Globalization.CultureInfo.InvariantCulture, $"<td colspan={span}>{cell}</td>");
+            return row.Append("</tr>").ToString();
+        }
+        string[] months = [.. Enumerable.Range(1, 10).Select(static month => month + "월")];
+        // Ten cells of three columns each are ten columns.
+        PinRichTable table = Read("<table>" + Row(3, months) + Row(3, months) + "</table>", string.Join('\t', months) + "\n" + string.Join('\t', months))!.OnlyTable!;
+        Assert.Equal(20, table.PlacedCells().Count());
+        Assert.All(table.PlacedCells(), static cell => Assert.Null(cell.Cell.ColumnSpan));
+        Assert.Equal(9, table.PlacedCells().Max(static cell => cell.Column));
+
+        // Cells that begin in different places keep them: 0, 3, 6 and so on above, and 0, 2, 4 and so on below.
+        string[] weeks = [.. Enumerable.Range(1, 15).Select(static week => week + "주")];
+        table = Read("<table>" + Row(3, months) + Row(2, weeks) + "</table>", string.Join('\t', months) + "\n" + string.Join('\t', weeks))!.OnlyTable!;
+        Assert.Equal([0, 2, 4, 6, 8, 10, 12, 14, 16, 18], table.PlacedCells().Where(static cell => cell.Row == 0).Select(static cell => cell.Column));
+        Assert.Equal(25, table.PlacedCells().Count());
+
+        // A heading that names more columns than there are is as wide as the table.
+        table = Read("<table>" + Row(100, "실적") + Row(1, months[..5]) + "</table>", "실적\n" + string.Join('\t', months[..5]))!.OnlyTable!;
+        Assert.Equal([5, null, null, null, null, null], table.PlacedCells().Select(static cell => cell.Cell.ColumnSpan));
+
+        // A cell that reaches down keeps its place among the merged columns.
+        table = Read("<table><tr><td rowspan=2 colspan=4>가</td>" + Row(3, months[..8])[4..] + Row(3, months[..8]) + "</table>",
+            "가\t" + string.Join('\t', months[..8]) + "\n" + string.Join('\t', months[..8]))!.OnlyTable!;
+        Assert.Equal(Enumerable.Range(1, 8), table.PlacedCells().Where(static cell => cell.Row == 1).Select(static cell => cell.Column));
+    }
+
+    [Fact]
+    public void ATableWiderThanAPin_GivesNoDocument()
+    {
+        // Every one of these columns has a cell that begins in it, and none may be left out unsaid.
+        string[] cells = [.. Enumerable.Range(1, 14).Select(static number => "값" + number)];
+        string html = "<table><tr>" + string.Concat(cells.Select(static cell => "<td colspan=2>" + cell + "</td>")) + "</tr><tr><td></td>"
+            + string.Concat(cells.Select(static cell => "<td colspan=2>" + cell + "</td>")) + "</tr></table>";
+        Assert.Null(Read(html, string.Join('\t', cells) + "\n\t" + string.Join('\t', cells)));
+        PinRichRow row = new([.. cells[..10].Select(static cell => new PinRichCell([new(cell)]) { ColumnSpan = 3 })]);
+        Assert.False(new PinRichDocument([new(PinRichBlockKind.Table, []) { Table = new([row]) }]).IsValid());
+        Assert.True(new PinRichDocument([new(PinRichBlockKind.Table, []) { Table = new([row with { Cells = [.. row.Cells.Take(8)] }]) }]).IsValid());
+    }
+
     [Fact]
     public void ParagraphsAlone_HaveNoFormatting()
     {

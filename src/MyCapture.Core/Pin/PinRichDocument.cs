@@ -291,7 +291,7 @@ public sealed record PinRichDocument(IReadOnlyList<PinRichBlock> Blocks)
                         || cell.ColumnSpan is < 1 or > MaxTableColumns || cell.RowSpan is < 1 or > MaxBlockCount
                         || !AreValid(cell.Runs, ref runs, ref characters)) return false;
             }
-            if (cells == others) return false;
+            if (cells == others || block.Table.PlacedCells().Count() != cells - others) return false;
         }
         return characters > 0;
     }

@@ -19,6 +19,8 @@ public sealed partial class PinHtmlReader
 
     private const int MaxOpenElements = 512;
     private const int MaxSourceRuns = 32_768;
+    /// <summary>The most columns a browser takes for one cell.</summary>
+    private const int MaxSourceColumns = 1000;
     private const double BodyMargin = 16;
 
     private enum Tag
@@ -308,7 +310,8 @@ public sealed partial class PinHtmlReader
                 _context.InTableHead = true;
                 break;
             case Tag.Tr:
-                _context.Table?.Rows.Add([]);
+                // A cell that reaches down passes over a row that does not show.
+                if (_context is { Look.IsHidden: false, IsClosed: false }) _context.Table?.Rows.Add([]);
                 break;
             case Tag.Td or Tag.Th:
                 if (_context.Table is not { } table) break;
@@ -316,7 +319,7 @@ public sealed partial class PinHtmlReader
                 var cell = new SourceCell
                 {
                     IsHeader = tag == Tag.Th || _context.InTableHead,
-                    ColumnSpan = Math.Clamp(ReadInteger(attributes.ColumnSpan) ?? 1, 1, PinRichDocument.MaxTableColumns),
+                    ColumnSpan = Math.Clamp(ReadInteger(attributes.ColumnSpan) ?? 1, 1, MaxSourceColumns),
                     RowSpan = Math.Clamp(ReadInteger(attributes.RowSpan) ?? 1, 1, PinRichDocument.MaxBlockCount),
                     Paper = _context.Look.Highlight ?? _context.Look.Paper,
                     Alignment = _context.Look.Alignment,
@@ -713,7 +716,8 @@ public sealed partial class PinHtmlReader
                 TrimBlank(cell.Blocks);
                 cell.Alignment ??= cell.Blocks.FirstOrDefault()?.Alignment;
             }
-        table.Rows.RemoveAll(static row => row.Count == 0);
+        RemoveEmptyRows(table.Rows);
+        bool fits = FitColumns(table.Rows);
         int columns = CountUsedColumns(table);
         if (columns == 0) return;
         bool nested = table.Rows.Any(static row => row.Any(static cell => cell.Blocks.Any(static block => block.Table is not null)));
@@ -736,10 +740,52 @@ public sealed partial class PinHtmlReader
             _gap = BodyMargin;
             return;
         }
+        // A pin never leaves a cell out unsaid: the plain text has them all.
+        if (!fits) _failed = true;
         var result = new SourceBlock { Kind = PinRichBlockKind.Table, Table = table, HasGap = true, Quote = _context.Quote };
         PlaceInList(result);
         _context.Sink.Add(result);
         _gap = BodyMargin;
+    }
+
+    /// <summary>Removes the rows without cells. A cell that reaches down over one of them covers a row less.</summary>
+    private static void RemoveEmptyRows(List<List<SourceCell>> rows)
+    {
+        var removed = new int[rows.Count + 1];
+        for (int row = 0; row < rows.Count; row++) removed[row + 1] = removed[row] + (rows[row].Count == 0 ? 1 : 0);
+        if (removed[^1] == 0) return;
+        for (int row = 0; row < rows.Count; row++)
+            foreach (SourceCell cell in rows[row]) cell.RowSpan -= removed[Math.Min(rows.Count, row + cell.RowSpan)] - removed[row];
+        rows.RemoveAll(static row => row.Count == 0);
+    }
+
+    /// <summary>
+    /// Leaves out the columns in which no cell begins, to which a browser gives no width, when a table has more columns than a
+    /// pin shows: a page can give every cell three. Returns whether the ones that are left fit.
+    /// </summary>
+    private static bool FitColumns(List<List<SourceCell>> rows)
+    {
+        // The row in which each column is free again, as in PinRichTable.PlacedCells.
+        var free = new int[MaxSourceColumns];
+        var places = new List<(SourceCell Cell, int Start, int End)>();
+        var starts = new SortedSet<int>();
+        int width = 0;
+        for (int row = 0; row < rows.Count; row++)
+        {
+            int column = 0;
+            foreach (SourceCell cell in rows[row])
+            {
+                while (column < free.Length && free[column] > row) column++;
+                if (column == free.Length || starts.Add(column) && starts.Count > PinRichDocument.MaxTableColumns) return false;
+                int start = column;
+                for (int end = Math.Min(free.Length, column + cell.ColumnSpan); column < end; column++) free[column] = row + cell.RowSpan;
+                places.Add((cell, start, column));
+                width = Math.Max(width, column);
+            }
+        }
+        if (width <= PinRichDocument.MaxTableColumns) return true;
+        foreach ((SourceCell cell, int start, int end) in places) cell.ColumnSpan = starts.Count(column => column >= start && column < end);
+        return true;
     }
 
     /// <summary>The columns that hold any text; a column of line numbers or spacers can be empty.</summary>
