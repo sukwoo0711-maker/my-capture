@@ -205,16 +205,12 @@ internal static class ClipboardCodeRenderer
         {
             throw new ArgumentException("The code document is invalid.", nameof(document));
         }
-        // Ideal DIP metrics preserve the original wrapping and trimming at every target DPI.
-        // The drawing retains vector glyphs until RenderTargetBitmap rasterises them.
-        var formatted = new FormattedText(document.DisplayText, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            new Typeface(FontFamilyFor(document), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), FontSizeFor(document), ColorBrush(document.Foreground), 1)
-        { MaxTextWidth = 1152, MaxTextHeight = 852 + LineHeightFor(document), LineHeight = LineHeightFor(document), Trimming = TextTrimming.CharacterEllipsis };
-        foreach (PinCodeRun run in document.Runs)
-        {
-            formatted.SetForegroundBrush(ColorBrush(run.Color), run.Start, run.Length);
-        }
+        var typeface = new Typeface(FontFamilyFor(document), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+        // No picture is tall enough for more lines than these.
+        int length = EndOfLines(document.DisplayText, 0, (int)Math.Ceiling(852 / LineHeightFor(document)) + 2);
+        FormattedText formatted = Format(document, typeface, 0, length);
         // Measure one extra line because wrapping and editor line height decide the actual cut.
+        formatted.MaxTextHeight = 852 + LineHeightFor(document);
         FormattedText? continuation = null;
         if (formatted.Height > 852)
         {
@@ -232,23 +228,84 @@ internal static class ClipboardCodeRenderer
         {
             drawing.DrawRectangle(ColorBrush(document.Background), null, ClipboardTextRenderer.PixelBounds(width, height, scale));
             var origin = new Point(HorizontalPaddingDip, VerticalPaddingDip);
-            foreach (PinCodeMark mark in document.Marks ?? [])
+            if (document.Marks is { Count: > 0 } marks)
             {
-                // Nothing for lines below the cut.
-                if (formatted.BuildHighlightGeometry(origin, mark.Start, mark.Length) is not { } words || words.Bounds.IsEmpty) continue;
-                if (!mark.IsLine)
-                {
-                    drawing.DrawGeometry(ColorBrush(mark.Color), null, words);
-                    continue;
-                }
-                double top = Math.Round(words.Bounds.Top * scale) / scale, bottom = Math.Round(words.Bounds.Bottom * scale) / scale;
-                drawing.DrawRectangle(ColorBrush(mark.Color), null, new Rect(0, top, width, Math.Max(0, bottom - top)));
+                List<Line> lines = Lines(document, typeface, origin, formatted.Height);
+                foreach (PinCodeMark mark in marks) DrawMark(drawing, mark, lines, width, scale);
             }
             drawing.DrawText(formatted, origin);
             if (continuation is not null)
                 drawing.DrawText(continuation, new Point(HorizontalPaddingDip, height - VerticalPaddingDip - continuation.Height));
         }
         return ClipboardTextRenderer.RenderFrozen(visual, width, height, scale);
+    }
+
+    /// <summary>The characters of the code from <paramref name="start"/> to <paramref name="end"/> in their colours.</summary>
+    /// <remarks>
+    /// Ideal DIP metrics preserve the original wrapping and trimming at every target DPI.
+    /// The drawing retains vector glyphs until RenderTargetBitmap rasterises them.
+    /// </remarks>
+    private static FormattedText Format(PinCodeDocument document, Typeface typeface, int start, int end)
+    {
+        var text = new FormattedText(document.DisplayText[start..end], CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+            typeface, FontSizeFor(document), ColorBrush(document.Foreground), 1)
+        { MaxTextWidth = 1152, LineHeight = LineHeightFor(document), Trimming = TextTrimming.CharacterEllipsis };
+        foreach (PinCodeRun run in document.Runs)
+        {
+            if (run.Start >= end) break;
+            int from = Math.Max(start, run.Start), to = Math.Min(end, run.Start + run.Length);
+            if (from < to) text.SetForegroundBrush(ColorBrush(run.Color), from - start, to - from);
+        }
+        return text;
+    }
+
+    private static int EndOfLines(string text, int start, int count)
+    {
+        for (; count > 0 && start < text.Length; count--)
+            start = text.IndexOf('\n', start) is >= 0 and var end ? end + 1 : text.Length;
+        return start;
+    }
+
+    /// <summary>A line of the code, which can be more than one line of the picture.</summary>
+    private readonly record struct Line(int Start, int End, Point Origin, FormattedText Text);
+
+    /// <summary>The lines in the first <paramref name="height"/> of the text.</summary>
+    /// <remarks>A FormattedText lays out all of its lines for each shape it is asked for, so here each line is a text of its own.</remarks>
+    private static List<Line> Lines(PinCodeDocument document, Typeface typeface, Point origin, double height)
+    {
+        // The sums of the line heights can differ in their last digit.
+        double bottom = origin.Y + height + 0.01;
+        var lines = new List<Line>();
+        for (int start = 0; start < document.DisplayText.Length && bottom - origin.Y > 0.02;)
+        {
+            int end = EndOfLines(document.DisplayText, start, 1);
+            FormattedText text = Format(document, typeface, start, end);
+            text.MaxTextHeight = bottom - origin.Y;
+            lines.Add(new Line(start, end, origin, text));
+            origin.Y += text.Height;
+            start = end;
+        }
+        return lines;
+    }
+
+    private static void DrawMark(DrawingContext drawing, PinCodeMark mark, List<Line> lines, int width, double scale)
+    {
+        Geometry? words = null;
+        foreach (Line line in lines)
+        {
+            int start = Math.Max(mark.Start, line.Start), end = Math.Min(mark.Start + mark.Length, line.End);
+            if (start >= end || line.Text.BuildHighlightGeometry(line.Origin, start - line.Start, end - start) is not { } part) continue;
+            words = words is null ? part : Geometry.Combine(words, part, GeometryCombineMode.Union, null);
+        }
+        // Nothing for lines below the cut.
+        if (words is null || words.Bounds.IsEmpty) return;
+        if (!mark.IsLine)
+        {
+            drawing.DrawGeometry(ColorBrush(mark.Color), null, words);
+            return;
+        }
+        double top = Math.Round(words.Bounds.Top * scale) / scale, bottom = Math.Round(words.Bounds.Bottom * scale) / scale;
+        drawing.DrawRectangle(ColorBrush(mark.Color), null, new Rect(0, top, width, Math.Max(0, bottom - top)));
     }
 
     private static Brush ColorBrush(string value)

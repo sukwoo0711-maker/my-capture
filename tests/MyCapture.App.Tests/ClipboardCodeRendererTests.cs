@@ -1,3 +1,4 @@
+using System.Text;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Pinning;
@@ -252,6 +253,48 @@ public sealed class ClipboardCodeRendererTests
             image.CopyPixels(pixels, image.PixelWidth * 4, 0);
             return pixels;
         }
+    }
+
+    [Fact]
+    public async Task TheMarksOfALongReview_TakeTheWorkOfTheLinesThatShow()
+    {
+        var text = new StringBuilder();
+        var marks = new List<PinCodeMark>();
+        for (int line = 0; line < 400; line++)
+        {
+            int start = text.Length;
+            // The third line takes more than one of the picture's.
+            text.Append(line == 2 ? string.Concat(Enumerable.Repeat("long 한글 줄 ", 30)) : $"value{line} = {line};").Append('\n');
+            marks.Add(new PinCodeMark(start, text.Length - start, line % 2 == 0 ? "#FFEBE9" : "#DAFBE1", IsLine: true));
+            marks.Add(new PinCodeMark(start, 4, "#FFFF00", IsLine: false));
+        }
+        var document = new PinCodeDocument(text.ToString(), [], "#FFFFFF", "#24292E") { Marks = marks };
+        (BitmapSource image, long allocated) = await StaThreadTask.RunAsync(() =>
+        {
+            ClipboardCodeRenderer.Render(document);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            return (ClipboardCodeRenderer.Render(document), GC.GetAllocatedBytesForCurrentThread() - before);
+        }, "code marks test");
+        // Counted in memory rather than time: a layout of all the lines for each mark takes 170 MB.
+        Assert.InRange(allocated, 0, 30_000_000);
+
+        var column = new byte[image.PixelHeight * 4];
+        image.CopyPixels(new System.Windows.Int32Rect(0, 0, 1, image.PixelHeight), column, 4, 0);
+        var bands = new List<(int Blue, int Height)>();
+        for (int y = 0; y < image.PixelHeight; y++)
+        {
+            if (bands.Count > 0 && bands[^1].Blue == column[y * 4]) bands[^1] = (bands[^1].Blue, bands[^1].Height + 1);
+            else bands.Add((column[y * 4], 1));
+        }
+        // The paper, then the colours in turn to the line above the note, and the paper again.
+        Assert.Equal((0xFF, ClipboardCodeRenderer.VerticalPaddingDip), bands[0]);
+        Assert.Equal(0xFF, bands[^1].Blue);
+        (int Blue, int Height)[] lines = [.. bands.Skip(1).SkipLast(1)];
+        Assert.All(lines.Index(), line => Assert.Equal(line.Index % 2 == 0 ? 0xE9 : 0xE1, line.Item.Blue));
+        Assert.All(lines.Index().Where(static line => line.Index != 2), line => Assert.Equal(23, line.Item.Height));
+        Assert.InRange(lines[2].Height, 2 * 23, 5 * 23);
+        Assert.Equal(0, lines[2].Height % 23);
+        Assert.Equal(35 * 23, lines.Sum(static line => line.Height));
     }
 
     [Theory]
