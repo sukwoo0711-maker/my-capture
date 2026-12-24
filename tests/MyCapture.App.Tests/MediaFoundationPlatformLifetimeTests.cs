@@ -339,26 +339,32 @@ public sealed class MediaFoundationPlatformLifetimeTests
         byte[] pixels = new byte[Width * 4 * Height];
         var handles = new List<long>();
         var clips = new List<ClipCheck>();
-        for (int cycle = 0; cycle < WarmupCycles + MeasuredCycles; cycle++)
+        const int half = MeasuredCycles / 2;
+        int cycles = WarmupCycles + MeasuredCycles;
+        for (int cycle = 0; cycle < cycles; cycle++)
         {
             string path = Path.Combine(work, $"clip-{cycle:D2}.mp4");
             Encode(path, pixels, FramesPerClip, complete: true);
             clips.Add(ReadBack(path));
             if (cycle >= WarmupCycles) handles.Add(HandleCount());
+            // One half can lie above the other because of the two levels below. A leak goes on, so it shows in another half too.
+            if (cycle == WarmupCycles + MeasuredCycles - 1 && Mean(0) - Mean(1) > half) cycles += half;
         }
 
+        double Mean(int halvesBack) => handles.SkipLast(halvesBack * half).TakeLast(half).Average();
+
         census["afterCycles"] = HandleCensus.Take();
-        // The count alternates between two levels about 20 apart from one sample to the next, so the
-        // halves are compared by their means. A cycle used to start Media Foundation four times, and
-        // on Windows 10 each start leaked 2.5 to 3.8 handles: 200 or more between these halves.
-        const int half = MeasuredCycles / 2;
-        double firstHalf = handles.Take(half).Average(), lastHalf = handles.Skip(half).Average();
+        // The count alternates between two levels about 20 apart from one sample to the next, as Windows
+        // keeps 20 wait packets or lets them go, so the halves are compared by their means. A cycle used
+        // to start Media Foundation four times, and on Windows 10 each start leaked 2.5 to 3.8 handles:
+        // 200 or more between these halves.
+        double firstHalf = Mean(1), lastHalf = Mean(0);
         int queueBetweenUses = AllocateWorkQueue();
         Expect(life.StartupCount == 1 && life.ShutdownCount == 0 && life.IsStarted && life.ActiveLeases == 0 && queueBetweenUses == 0,
-            $"{WarmupCycles + MeasuredCycles} encodes and read-backs: startups {life.StartupCount}, shutdowns {life.ShutdownCount}, "
+            $"{cycles} encodes and read-backs: startups {life.StartupCount}, shutdowns {life.ShutdownCount}, "
             + $"leases {life.ActiveLeases}, work queue 0x{queueBetweenUses:X8}.");
         Expect(lastHalf - firstHalf <= half,
-            $"Handles grew from a mean of {firstHalf:F1} over the first {half} encode and read-back cycles to {lastHalf:F1} over the last {half}.");
+            $"Handles grew from a mean of {firstHalf:F1} over {half} encode and read-back cycles to {lastHalf:F1} over the next {half}.");
 
         ClipCheck reference = clips[0];
         foreach (ClipCheck clip in clips)

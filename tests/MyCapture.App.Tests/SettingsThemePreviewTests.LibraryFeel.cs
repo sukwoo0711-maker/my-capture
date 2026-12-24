@@ -119,6 +119,8 @@ public sealed partial class SettingsThemePreviewTests
             // Delete: the card leaves while its capture moves away; the grid closes up once it has faded.
             window.ConfirmDelete = (_, _) => true;
             Guid deleted = library.Records[1].Id, follower = library.Records[2].Id, leader = library.Records[0].Id;
+            SettleFeelLibrary(window);
+            HashSet<Guid> decoded = [.. window.RealizedCards().Select(static card => ((GalleryItemViewModel)card.DataContext).Id)];
             ListBoxItem leaving = FeelCard(window, deleted);
             Task delete = StartUiTask(window, () => window.DeleteCapturesAsync([deleted]));
             Assert.True(leaving.HasAnimatedProperties);
@@ -127,24 +129,37 @@ public sealed partial class SettingsThemePreviewTests
             Assert.NotNull(FeelPicture(leaving).Source); // the picture stays while it fades
             Assert.NotEqual("1개를 휴지통으로 옮김", KoreanWordWrap.Strip(status.Text));
 
-            (string Status, bool Rising, Guid[] Moving, bool Fading, int Count, bool UndoReady)? end = null;
+            // The grid does not wait for the move to close up, so after a slow move the cards are already at rest.
+            HashSet<Guid> moved = [], faded = [];
+            void Watch(object? sender, DispatcherHookEventArgs args)
+            {
+                foreach (ListBoxItem card in window.RealizedCards())
+                {
+                    Guid id = ((GalleryItemViewModel)card.DataContext).Id;
+                    if (GalleryDeleteMotion.IsMoving(card)) moved.Add(id);
+                    if (Descendants(card).OfType<GalleryThumbnailImage>().Any(image => image.IsFading)) faded.Add(id);
+                }
+            }
+
+            window.Dispatcher.Hooks.OperationCompleted += Watch;
+            (string Status, bool Rising, int Count, bool UndoReady)? end = null;
             delete.ContinueWith(_ => end = (KoreanWordWrap.Strip(status.Text), GalleryDeleteMotion.IsMoving(status),
-                    window.RealizedCards().Where(GalleryDeleteMotion.IsMoving).Select(card => ((GalleryItemViewModel)card.DataContext).Id).ToArray(),
-                    window.RealizedCards().Any(card => Descendants(card).OfType<GalleryThumbnailImage>().Any(image => image.IsFading)),
                     library.Queue.Count, library.Queue.LibraryUndo.CanUndo),
                 TaskContinuationOptions.ExecuteSynchronously);
             PumpLibraryUntil(window, () => delete.IsCompleted, "feel: delete");
+            window.Dispatcher.Hooks.OperationCompleted -= Watch;
             Assert.True(delete.IsCompletedSuccessfully, delete.Exception?.ToString());
             Assert.NotNull(end);
             Assert.Equal("1개를 휴지통으로 옮김", end.Value.Status);
             Assert.True(end.Value.Rising, "the result line rises in");
             Assert.Equal(8, end.Value.Count);
             Assert.True(end.Value.UndoReady);
-            Assert.Contains(follower, end.Value.Moving);
-            Assert.DoesNotContain(leader, end.Value.Moving);
-            Assert.DoesNotContain(deleted, end.Value.Moving);
-            // Cards already decoded keep their pictures through the rebuild: no shimmer.
-            Assert.False(end.Value.Fading);
+            Assert.Contains(follower, moved);
+            Assert.DoesNotContain(leader, moved);
+            Assert.DoesNotContain(deleted, moved);
+            // Cards already decoded keep their pictures through the rebuild: no shimmer. In a small window, one from the row
+            // below comes into the gap, and its picture arrives as usual.
+            Assert.Empty(faded.Intersect(decoded));
             Assert.DoesNotContain(window.RealizedCards(), card => ((GalleryItemViewModel)card.DataContext).Id == deleted);
             Assert.Equal(UiText.Get("LibraryUndo_Action"), window.StatusActionLabelForTest);
 
