@@ -117,7 +117,7 @@ internal static class PinDocumentLayout
         if (!text.Text.Any(PlainTextLayout.IsHangul) || Roomy(text.Width()) <= width) return text.Text.Length;
         var lines = new List<PlainTextLayout.Line>();
         PlainTextLayout.Break(lines, text.Text, 0, text.Text.Length, (width - 1) / 1.004, int.MaxValue, text);
-        for (int index = lines.Count - 2; index >= 0; index--) text.BreakLine(lines[index].End, lines[index].Next);
+        text.BreakLines(lines);
         return text.Text.Length;
     }
 
@@ -397,22 +397,36 @@ internal static class PinDocumentLayout
             return widest;
         }
 
-        /// <summary>Ends a line at <paramref name="end"/> and starts the next one at <paramref name="next"/>, unless the text does so itself.</summary>
-        internal void BreakLine(int end, int next)
+        /// <summary>Ends each of <paramref name="lines"/> where the text does not do so itself.</summary>
+        internal void BreakLines(List<PlainTextLayout.Line> lines)
         {
-            string hidden = Text[end..next];
-            if (hidden.AsSpan().IndexOfAny(ClipboardTextRenderer.LineBreaks) >= 0) return;
-            int first = PieceAt(Math.Max(0, end - 1));
-            if (_pieces[first].Run is not { } run) return;
-            // The spaces between the lines may continue in the runs after this one.
-            for (int index = first + 1; index < _pieces.Count && _pieces[index].Start < next; index++)
-                if (_pieces[index].Run is { } other) other.Text = other.Text[Math.Min(other.Text.Length, next - _pieces[index].Start)..];
-            string value = run.Text;
-            int at = end - _pieces[first].Start, rest = Math.Min(value.Length, next - _pieces[first].Start);
-            run.Text = value[..at];
-            var wrap = new LineBreak { Tag = hidden };
-            run.SiblingInlines.InsertAfter(run, wrap);
-            if (rest < value.Length) run.SiblingInlines.InsertAfter(wrap, Copy(run, value[rest..]));
+            // From the last line to the first, so the pieces keep their places. A run gets its text once, after all of its
+            // lines: that takes longer the longer the text is.
+            Run? broken = null;
+            string value = string.Empty;
+            int length = 0;
+            for (int line = lines.Count - 2; line >= 0; line--)
+            {
+                (int end, int next) = (lines[line].End, lines[line].Next);
+                string hidden = Text[end..next];
+                if (hidden.AsSpan().IndexOfAny(ClipboardTextRenderer.LineBreaks) >= 0) continue;
+                int first = PieceAt(Math.Max(0, end - 1));
+                if (_pieces[first].Run is not { } run) continue;
+                if (run != broken)
+                {
+                    if (broken is not null) broken.Text = value[..length];
+                    (broken, value, length) = (run, run.Text, run.Text.Length);
+                }
+                // The spaces between the lines may continue in the runs after this one.
+                for (int index = first + 1; index < _pieces.Count && _pieces[index].Start < next; index++)
+                    if (_pieces[index].Run is { } other) other.Text = other.Text[Math.Min(other.Text.Length, next - _pieces[index].Start)..];
+                int rest = Math.Min(length, next - _pieces[first].Start);
+                var wrap = new LineBreak { Tag = hidden };
+                run.SiblingInlines.InsertAfter(run, wrap);
+                if (rest < length) run.SiblingInlines.InsertAfter(wrap, Copy(run, value[rest..length]));
+                length = end - _pieces[first].Start;
+            }
+            if (broken is not null) broken.Text = value[..length];
         }
 
         private static Run Copy(Run run, string text)

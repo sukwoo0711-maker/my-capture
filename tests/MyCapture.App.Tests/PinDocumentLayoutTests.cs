@@ -50,6 +50,20 @@ public sealed class PinDocumentLayoutTests
     });
 
     [Fact]
+    public void ALongParagraphIsBrokenOnce() => StaTestHost.Run(() =>
+    {
+        string text = string.Concat(Enumerable.Repeat("고객이 결제를 마치면 재고가 부족한 상품을 담당자에게 알립니다. ", 600)).TrimEnd();
+        FlowDocument document = ClipboardRichTextRenderer.CreateDocument(new PinRichDocument([
+            new(PinRichBlockKind.Paragraph, [new PinRichRun(text[..9_000]) { Style = PinRichTextStyle.Bold }, new PinRichRun(text[9_000..])])]));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        PinDocumentLayout.Fit(document, 640);
+        // Counted in memory rather than time: setting the text of the runs again for each line takes 36 MB.
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 8_000_000);
+        Assert.InRange(Descendants(document).OfType<LineBreak>().Count(), 400, 600);
+        Assert.Equal(text + Environment.NewLine, PinDocumentLayout.TextOf(new TextRange(document.ContentStart, document.ContentEnd)));
+    });
+
+    [Fact]
     public void ACopyAcrossAWrapHasTheSpaceItHides() => StaTestHost.Run(() =>
     {
         FlowDocument document = ClipboardMarkdownRenderer.CreateDocument(Korean);
