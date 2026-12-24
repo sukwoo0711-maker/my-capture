@@ -1,7 +1,9 @@
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using MyCapture.App.Pinning;
+using MyCapture.Core.Pin;
 using Xunit;
 
 namespace MyCapture.App.Tests;
@@ -48,6 +50,20 @@ public sealed class PinDocumentLayoutTests
     });
 
     [Fact]
+    public void ALongParagraphIsBrokenOnce() => StaTestHost.Run(() =>
+    {
+        string text = string.Concat(Enumerable.Repeat("고객이 결제를 마치면 재고가 부족한 상품을 담당자에게 알립니다. ", 600)).TrimEnd();
+        FlowDocument document = ClipboardRichTextRenderer.CreateDocument(new PinRichDocument([
+            new(PinRichBlockKind.Paragraph, [new PinRichRun(text[..9_000]) { Style = PinRichTextStyle.Bold }, new PinRichRun(text[9_000..])])]));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        PinDocumentLayout.Fit(document, 640);
+        // Counted in memory rather than time: setting the text of the runs again for each line takes 36 MB.
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 8_000_000);
+        Assert.InRange(Descendants(document).OfType<LineBreak>().Count(), 400, 600);
+        Assert.Equal(text + Environment.NewLine, PinDocumentLayout.TextOf(new TextRange(document.ContentStart, document.ContentEnd)));
+    });
+
+    [Fact]
     public void ACopyAcrossAWrapHasTheSpaceItHides() => StaTestHost.Run(() =>
     {
         FlowDocument document = ClipboardMarkdownRenderer.CreateDocument(Korean);
@@ -75,6 +91,78 @@ public sealed class PinDocumentLayoutTests
         Assert.Empty(Descendants(cells[0]).OfType<LineBreak>());
         Assert.NotEmpty(Descendants(cells[1]).OfType<LineBreak>());
         Assert.Empty(Descendants(cells[2]).OfType<LineBreak>());
+    });
+
+    [Theory]
+    // The words of the last column leave less than the others want.
+    [InlineData("| 항목 | 하는 일 | 위치 |\n| --- | --- | --- |\n| 캡처 저장 위치 | 캡처한 그림을 저장하는 폴더 | `C:\\Users\\Public\\Pictures\\MyCapture\\captures` |", true)]
+    [InlineData("| 이름 | 하는 일을 짧게 적은 말 | 위치 |\n| --- | --- | --- |\n| MYCAPTURE_TEST_DESKTOP | 작은 화면을 흉내 냅니다 | src/MyCapture.App/Diagnostics |", true)]
+    // Not even the longest words fit beside each other.
+    [InlineData("| 번호 | 이름 | 주소 |\n| --- | --- | --- |\n| 1 | 안내 문서 | https://example.com/redirect?target=aHR0cHM6Ly9leGFtcGxlLmNvbS8aHR0cHM6Ly9leGFtcGxlLmNvbS8aHR0cHM6Ly9leGFtcGxlLmNvbS8aHR0cHM6Ly9leGFtcGxlLmNvbS8aHR0cHM6Ly9leGFtcGxlLmNvbS8 |", false)]
+    [InlineData("| 시험 | 까닭 |\n| --- | --- |\n| MyCapture.App.Tests.PinDocumentLayoutTests.AWideTableKeepsItsShortColumnsAndWordsWhole | MyCapture.App.Pinning.PinDocumentLayout.ShareWidth.IndexOutOfRangeException |", false)]
+    public void ATableWithLongWordsEndsInsideThePage(string source, bool wordsStayWhole) => StaTestHost.Run(() =>
+    {
+        foreach (string quoted in new[] { "", "인용한 표입니다." })
+        {
+            FlowDocument document = ClipboardMarkdownRenderer.CreateDocument(source);
+            double inside = 592;
+            if (quoted.Length > 0)
+            {
+                Table inner = Assert.IsType<Table>(document.Blocks.FirstBlock);
+                document.Blocks.Remove(inner);
+                document.Blocks.Add(PinDocumentStyle.Markdown.Quote([new Paragraph(new Run(quoted)), inner]));
+                inside -= 15;
+            }
+            PinDocumentLayout.Fit(document, 640);
+            Table table = Descendants(document).OfType<Table>().Single();
+            double[] widths = table.Columns.Select(static column => column.Width.Value).ToArray();
+            Assert.InRange(widths.Sum(), inside - 12, inside);
+            // Each column has its cells' own margins and a word of two syllables.
+            Assert.All(widths, width => Assert.True(width >= 45, string.Join(" ", widths)));
+            if (!wordsStayWhole || quoted.Length > 0) continue;
+            // As many lines as spaces: no word goes on in the next line.
+            Assert.All(Descendants(table).OfType<LineBreak>(), static wrap => Assert.Equal(" ", wrap.Tag));
+        }
+        foreach (double scale in new[] { 1, 1.5, 2 })
+        {
+            BitmapSource picture = ClipboardMarkdownRenderer.Render(source, scale);
+            var row = new byte[picture.PixelWidth * 4];
+            // Through the first row: paper, the line at the left, and the line at the right with the paper after it.
+            picture.CopyPixels(new Int32Rect(0, (int)(36 * scale), picture.PixelWidth, 1), row, row.Length, 0);
+            int last = Enumerable.Range(0, picture.PixelWidth).Last(x => row[x * 4] != row[0]);
+            Assert.InRange(last / scale, 24 + 580 - 2, 24 + 592 + 1);
+        }
+    });
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void EverythingInAListItemEndsInsideThePage(int depth) => StaTestHost.Run(() =>
+    {
+        const string text = "캡처한 그림을 저장하는 폴더이며 바꾸면 다음 캡처부터 새 폴더에 저장하고 이미 저장한 그림은 옮기지 않습니다", path = "C:\\Users\\Public\\Pictures\\MyCapture\\captures";
+        PinRichDocument source = ItemOfEverything(depth, text, [["항목", "하는 일", "위치"], ["캡처 저장 위치", text, path]]);
+        FlowDocument document = ClipboardRichTextRenderer.CreateDocument(source);
+        Assert.Equal(640, PinDocumentLayout.PageWidth(document));
+        PinDocumentLayout.Fit(document, 640);
+        // The text of a list begins 25 after what is around it, and the text of a quotation 15.
+        double inside = 592 - (25 * depth);
+        double[] tables = [.. Descendants(document).OfType<Table>().Select(static table => table.Columns.Sum(static column => column.Width.Value))];
+        Assert.Equal(2, tables.Length);
+        Assert.InRange(tables[0], inside - 3, inside);
+        Assert.InRange(tables[1], inside - 15 - 3, inside - 15);
+        // Every line ends where it was made to.
+        LineBreak[] wraps = Descendants(document).OfType<LineBreak>().ToArray();
+        Assert.All(wraps, static wrap => Assert.Equal(" ", wrap.Tag));
+        document.Background = null;
+        DocumentPaginator paginator = ((IDocumentPaginatorSource)document).DocumentPaginator;
+        paginator.PageSize = new Size(640, 8_192);
+        using DocumentPage page = paginator.GetPage(0);
+        Assert.Equal(Descendants(document).OfType<Paragraph>().Count() + wraps.Length, Lines(page.Visual));
+        // Nothing is drawn on the pin's own margin.
+        BitmapSource picture = ClipboardRichTextRenderer.Render(source, 1);
+        var margin = new byte[23 * picture.PixelHeight * 4];
+        picture.CopyPixels(new Int32Rect(617, 0, 23, picture.PixelHeight), margin, 23 * 4, 0);
+        Assert.All(margin, static value => Assert.Equal(255, value));
     });
 
     [Fact]
@@ -112,6 +200,29 @@ public sealed class PinDocumentLayoutTests
         view.SelectAll();
         Assert.Equal(original, view.SelectedOriginalText);
     });
+
+    /// <summary>
+    /// A list item <paramref name="depth"/> lists deep with a second paragraph, code, a table, a quotation that has text,
+    /// a table and a list of its own, and an inner list.
+    /// </summary>
+    internal static PinRichDocument ItemOfEverything(int depth, string text, string[][] rows)
+    {
+        var table = new PinRichTable([.. rows.Select(static row => new PinRichRow([.. row.Select(static cell => new PinRichCell([new PinRichRun(cell)]))]))]);
+        return new PinRichDocument([
+            Text("앞말", 0),
+            .. Enumerable.Range(1, depth - 1).Select(level => Text("바깥", level, PinRichMarker.Bullet)),
+            Text(text, depth, PinRichMarker.Number), Text("둘째 " + text, depth),
+            new(PinRichBlockKind.Code, [new PinRichRun("git push")]) { Indent = depth },
+            new(PinRichBlockKind.Table, []) { Indent = depth, Table = table },
+            Text("인용 " + text, depth, quote: 1),
+            new(PinRichBlockKind.Table, []) { Indent = depth, Quote = 1, Table = table },
+            Text("점 " + text, depth + 1, PinRichMarker.Bullet, quote: 1),
+            Text("안쪽 " + text, depth + 1, PinRichMarker.Bullet),
+            Text("다음", depth, PinRichMarker.Number, number: 2), Text("끝말", 0)]);
+
+        static PinRichBlock Text(string text, int indent, PinRichMarker marker = PinRichMarker.None, int quote = 0, int number = 1) =>
+            new(PinRichBlockKind.Paragraph, [new PinRichRun(text)]) { Indent = indent, Quote = quote, Marker = marker, Number = marker == PinRichMarker.Number ? number : 0 };
+    }
 
     private static double Width(string source) => PinDocumentLayout.PageWidth(ClipboardMarkdownRenderer.CreateDocument(source));
 

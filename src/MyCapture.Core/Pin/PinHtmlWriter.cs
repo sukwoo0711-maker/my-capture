@@ -202,11 +202,12 @@ public static class PinHtmlWriter
             Append(style, "color", run.Color);
             Append(style, "background-color", run.Background);
             if (run.Link is not null && !run.Style.HasFlag(PinRichTextStyle.Underline)) Append(style, "text-decoration", "none");
-            string? tag = run.Link is not null ? "a" : monospace && run.Background is not null ? "code" : style.Length > 0 ? "span" : null;
+            string? tag = run.Link is not null ? "a" : monospace && run.Background is not null ? "code" : style.Length > 0 || run.IsMarker ? "span" : null;
             if (tag is not null)
             {
                 _html.Append('<').Append(tag);
                 if (run.Link is not null) _html.Append(" href=\"").Append(Encode(run.Link)).Append('"');
+                if (run.IsMarker) _html.Append(' ').Append(PinHtmlReader.MarkerAttribute).Append("=\"1\"");
                 AppendStyle(style);
                 _html.Append('>');
             }

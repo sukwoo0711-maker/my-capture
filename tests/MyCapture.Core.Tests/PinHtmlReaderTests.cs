@@ -261,6 +261,91 @@ public sealed class PinHtmlReaderTests
         Assert.Null(Read(Sheet(900), text + "\r\n나"));
     }
 
+    private static string Times(string part, int count) => new System.Text.StringBuilder(part.Length * count).Insert(0, part, count).ToString();
+
+    /// <summary>What reading takes in memory. A test of time would depend on the computer.</summary>
+    private static (PinRichDocument? Document, double Megabytes) Measure(string html, string text)
+    {
+        Assert.InRange(html.Length, 1, PinRichDocument.MaxHtmlLength);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        PinRichDocument? document = Read(html, text);
+        return (document, (GC.GetAllocatedBytesForCurrentThread() - before) / 1048576.0);
+    }
+
+    [Fact]
+    public void TheSelectorsOfARule_ShareItsDeclarations()
+    {
+        // Each of them had its own copy of the whole rule.
+        string selectors = string.Join(',', Enumerable.Range(0, 2000).Select(static index => ".a" + index)) + ",p";
+        (PinRichDocument? document, double megabytes) = Measure("<style>" + selectors + "{" + Times("font-weight:bold;", 4000) + "}</style><p>가</p><div class=a1999>나</div><div>다</div>", "가\n나\n다");
+        Assert.Equal("{b|가}\n{b|나\\n}다", PinHtmlSamples.Describe(document!).TrimEnd('\n'));
+        Assert.InRange(megabytes, 0, 16);
+    }
+
+    /// <summary>Styles that would take gigabytes or minutes. The number is the most megabytes that finding that out may take.</summary>
+    [Theory]
+    [InlineData("many selectors of many declarations", 32)]
+    [InlineData("one selector many times", 32)]
+    [InlineData("many rules for many elements", 32)]
+    [InlineData("a long rule for many elements", 128)]
+    [InlineData("one class many times", 128)]
+    [InlineData("a color behind each element", 256)]
+    [InlineData("long values", 512)]
+    public void StylesNoCopyHas_GiveNoDocument(string styles, int most)
+    {
+        string html = "<style>" + styles switch
+        {
+            "many selectors of many declarations" => string.Join(',', Enumerable.Range(0, 100_000).Select(static index => index.ToString("x"))) + ",p{" + Times("font:a;", 60_000) + "}</style><p>가 <b>나</b></p>",
+            "one selector many times" => Times("p,", 200_000) + "p{" + Times("font:a;", 60_000) + "}</style><p>가 <b>나</b></p>",
+            "many rules for many elements" => Times("p{color:red}", 40_000) + "</style><b>가 나</b>" + Times("<p>", 160_000),
+            "a long rule for many elements" => "p{" + Times("color:red;", 40_000) + "}</style><b>가 나</b>" + Times("<p>", 160_000),
+            "one class many times" => ".a{" + Times("color:red;", 30_000) + "}</style><b>가 나</b><p class='" + Times("a ", 300_000) + "'>",
+            "a color behind each element" => "div{" + Times("background:red;", 40_000) + "}</style>" + Times("<div>", 500) + "<b>가 나</b>" + Times("<div></div>", 30_000),
+            _ => "p{" + Times("background:" + Times("a ", 511) + ";", 400) + "}</style><b>가 나</b>" + Times("<p>", 160_000),
+        };
+        (PinRichDocument? document, double megabytes) = Measure(html, "가 나");
+        Assert.Null(document);
+        Assert.InRange(megabytes, 0, most);
+    }
+
+    [Fact]
+    public void ALongElementName_IsNotCopiedForEachClass()
+    {
+        (PinRichDocument? document, double megabytes) = Measure("<style>p{color:red}</style><b>가 나</b><" + Times("a", 100_000) + " class='" + Times("b ", 20_000) + "'>", "가 나");
+        Assert.NotNull(document);
+        Assert.InRange(megabytes, 0, 16);
+    }
+
+    /// <summary>Each part was looked for past the same white space, word or line again, which took up to half a minute.</summary>
+    [Theory]
+    [InlineData("<img alt=나>", 32_000, " ", 2)]
+    [InlineData("<p><img alt=나></p>", 32_000, "\r\n", 2)]
+    [InlineData("<ul><li><img alt=나></ul>", 32_000, "\t", 2)]
+    [InlineData("<ul><li><img alt=나></ul>", 32_000, "a", 2)]
+    [InlineData("<hr>", 4000, "-", 4002)]
+    public void PartsTheTextDoesNotHave_AreLookedForOnce(string part, int count, string filler, int blocks)
+    {
+        bool isShown = !string.IsNullOrWhiteSpace(filler);
+        string last = (isShown ? Times(filler, 260_000) : string.Empty) + "끝";
+        PinRichDocument? document = Read("<b>가</b>" + Times(part, count) + "<p>" + last + "</p>", "가\r\n" + (isShown ? string.Empty : Times(filler, 260_000 / filler.Length)) + last);
+        Assert.Equal(blocks, document?.Blocks.Count);
+    }
+
+    /// <summary>As many paragraphs and cells as a pin can have, with more styles than Word and Excel write for them.</summary>
+    [Fact]
+    public void TheStylesOfALargeCopy_StayWellBelowTheLimits()
+    {
+        const string Declarations = "margin-top:0cm;margin-right:0cm;margin-bottom:8.0pt;margin-left:0cm;text-align:justify;line-height:107%;font-size:11.0pt;font-family:\"맑은 고딕\",sans-serif;"
+            + "color:black;font-weight:400;font-style:normal;text-decoration:none;vertical-align:baseline;white-space:normal;background:white;";
+        string styles = "<style>" + string.Concat(Enumerable.Range(0, 1000).Select(index => $"p.S{index}, li.S{index}, div.S{index}\r\n\t{{{Declarations}}}\r\n")) + "</style>";
+        string text = string.Join("\r\n", Enumerable.Repeat("가", 4000));
+        PinRichDocument? document = Read(styles + string.Concat(Enumerable.Range(0, 4000).Select(static index => $"<p class=S{index % 1000}>가</p>")), text);
+        Assert.Equal(4000, document?.Blocks.Count);
+        styles = "<style>td{" + Declarations + "}" + string.Concat(Enumerable.Range(0, 2000).Select(index => $".xl{index}{{{Declarations}}}")) + "</style>";
+        document = Read(styles + "<table>" + string.Concat(Enumerable.Range(0, 2000).Select(static index => $"<tr><td class=xl{index}>가</td><td class=xl{index}>가</td></tr>")) + "</table>", text);
+        Assert.Equal(2000, document?.OnlyTable?.Rows.Count);
+    }
+
     [Fact]
     public void DeepListsAndQuotes_StopAtTheLimit()
     {
@@ -304,6 +389,14 @@ public sealed class PinHtmlReaderTests
         Assert.Equal("흐름 {#5F5F5Fx0.85|시작}", Describe(drawing, "흐름 시작"));
         Assert.Equal("흐름", Describe(drawing, "흐름").TrimEnd());
     }
+
+    [Theory]
+    [InlineData("<div>가</div><div><br></div><div>나</div><div><img alt='로고'></div><div>다</div>", "가\n\n나\n다", "가\\n\\n나\\n다")]
+    [InlineData("<div>가</div><div>&nbsp;</div><div><img alt='로고'> <img alt='상표'></div><div>나</div>", "가\n\n나", "가\\n\\n나")]
+    [InlineData("<div><img alt='로고'></div><div>가</div><div>나</div>", "가\n나", "가\\n나")]
+    [InlineData("<table><tr><td><div>가</div><div><br></div><div>나</div><img alt='로고'></td><td>다</td></tr></table>", "가\n\n나\t다", "table:\n | 가\\n\\n나 | 다 |")]
+    [InlineData("<table><tr><td><img alt='로고'><div><br></div><div>가</div><div><br></div><img alt='상표'></td><td>나</td></tr></table>", "가\t나", "table:\n | 가 | 나 |")]
+    public void APictureThatIsLeftOut_TakesOnlyItsOwnLine(string html, string text, string expected) => Assert.Equal(expected, Describe(html, text));
 
     [Theory]
     [InlineData("<details><summary>자세히</summary><p>숨은 글</p></details><p>끝</p>", "자세히\n끝", "자세히\n끝")]
@@ -447,6 +540,149 @@ public sealed class PinHtmlReaderTests
         "금요일\t견적 확인\n계약서 검토", "table:\n | [1x2]금요일 | 견적 확인 |\n | 계약서 검토 |")]
     public void ACellAloneInItsRow_HasTheWholeRow(string html, string text, string expected) =>
         Assert.Equal(expected.Replace(" | [3x1]b", " |\n | [3x1]b", StringComparison.Ordinal), Describe(html, text));
+
+    [Theory]
+    // Excel writes a heading merged over two rows with a second row of no cells.
+    [InlineData("<table><tr><td colspan=3 rowspan=2>실적</td></tr><tr height=22 style='height:16.5pt'>\r\n </tr><tr><td>구분</td><td>1월</td><td>2월</td></tr><tr><td>매출</td><td>10</td><td>12</td></tr></table>",
+        "실적\t\t\r\n\t\t\r\n구분\t1월\t2월\r\n매출\t10\t12\r\n", "table:\n | [3x1]실적 |\n | 구분 | 1월 | 2월 |\n | 매출 | 10 | 12 |")]
+    [InlineData("<table><tr><td rowspan=4>가</td><td>1</td></tr><tr></tr><tr></tr><tr><td>2</td></tr><tr></tr><tr><td>나</td><td>3</td></tr></table>",
+        "가\t1\n2\n나\t3", "table:\n | [1x2]가 | 1 |\n | 2 |\n | 나 | 3 |")]
+    // A hidden row is no row: the cell beside it reaches down to the next one.
+    [InlineData("<table><tr><td rowspan=2>가</td><td>1</td></tr><tr style='display:none'><td>숨김</td></tr><tr><td>2</td></tr></table>",
+        "가\t1\n2", "table:\n | [1x2]가 | 1 |\n | 2 |")]
+    public void ATallCell_ReachesOverTheRowsThatAreLeft(string html, string text, string expected) => Assert.Equal(expected, Describe(html, text));
+
+    [Fact]
+    public void ColumnsInWhichNoCellBegins_TakeNoPlace()
+    {
+        static string Row(int span, params ReadOnlySpan<string> cells)
+        {
+            var row = new System.Text.StringBuilder("<tr>");
+            foreach (string cell in cells) row.Append(System.Globalization.CultureInfo.InvariantCulture, $"<td colspan={span}>{cell}</td>");
+            return row.Append("</tr>").ToString();
+        }
+        string[] months = [.. Enumerable.Range(1, 10).Select(static month => month + "월")];
+        // Ten cells of three columns each are ten columns.
+        PinRichTable table = Read("<table>" + Row(3, months) + Row(3, months) + "</table>", string.Join('\t', months) + "\n" + string.Join('\t', months))!.OnlyTable!;
+        Assert.Equal(20, table.PlacedCells().Count());
+        Assert.All(table.PlacedCells(), static cell => Assert.Null(cell.Cell.ColumnSpan));
+        Assert.Equal(9, table.PlacedCells().Max(static cell => cell.Column));
+
+        // Cells that begin in different places keep them: 0, 3, 6 and so on above, and 0, 2, 4 and so on below.
+        string[] weeks = [.. Enumerable.Range(1, 15).Select(static week => week + "주")];
+        table = Read("<table>" + Row(3, months) + Row(2, weeks) + "</table>", string.Join('\t', months) + "\n" + string.Join('\t', weeks))!.OnlyTable!;
+        Assert.Equal([0, 2, 4, 6, 8, 10, 12, 14, 16, 18], table.PlacedCells().Where(static cell => cell.Row == 0).Select(static cell => cell.Column));
+        Assert.Equal(25, table.PlacedCells().Count());
+
+        // A heading that names more columns than there are is as wide as the table.
+        table = Read("<table>" + Row(100, "실적") + Row(1, months[..5]) + "</table>", "실적\n" + string.Join('\t', months[..5]))!.OnlyTable!;
+        Assert.Equal([5, null, null, null, null, null], table.PlacedCells().Select(static cell => cell.Cell.ColumnSpan));
+
+        // A cell that reaches down keeps its place among the merged columns.
+        table = Read("<table><tr><td rowspan=2 colspan=4>가</td>" + Row(3, months[..8])[4..] + Row(3, months[..8]) + "</table>",
+            "가\t" + string.Join('\t', months[..8]) + "\n" + string.Join('\t', months[..8]))!.OnlyTable!;
+        Assert.Equal(Enumerable.Range(1, 8), table.PlacedCells().Where(static cell => cell.Row == 1).Select(static cell => cell.Column));
+    }
+
+    [Fact]
+    public void ATableWiderThanAPin_GivesNoDocument()
+    {
+        // Every one of these columns has a cell that begins in it, and none may be left out unsaid.
+        string[] cells = [.. Enumerable.Range(1, 14).Select(static number => "값" + number)];
+        string html = "<table><tr>" + string.Concat(cells.Select(static cell => "<td colspan=2>" + cell + "</td>")) + "</tr><tr><td></td>"
+            + string.Concat(cells.Select(static cell => "<td colspan=2>" + cell + "</td>")) + "</tr></table>";
+        Assert.Null(Read(html, string.Join('\t', cells) + "\n\t" + string.Join('\t', cells)));
+        PinRichRow row = new([.. cells[..10].Select(static cell => new PinRichCell([new(cell)]) { ColumnSpan = 3 })]);
+        Assert.False(new PinRichDocument([new(PinRichBlockKind.Table, []) { Table = new([row]) }]).IsValid());
+        Assert.True(new PinRichDocument([new(PinRichBlockKind.Table, []) { Table = new([row with { Cells = [.. row.Cells.Take(8)] }]) }]).IsValid());
+    }
+
+    /// <summary>A paragraph Word numbers by itself: the number is only in a part that other programs are told to leave out.</summary>
+    private static string WordItem(string marker, string text) => "<p class=MsoListParagraph style='margin-left:20.0pt;text-indent:-20.0pt;mso-list:l0 level1 lfo1'>"
+        + "<![if !supportLists]><span lang=EN-US style='mso-fareast-font-family:\"맑은 고딕\"'><span style='mso-list:Ignore'>" + marker
+        + "<span style='font:7.0pt \"Times New Roman\"'>&nbsp;&nbsp;&nbsp; </span></span></span><![endif]>" + text + "</p>";
+
+    [Theory]
+    [InlineData("제 1 조")]
+    [InlineData("제 12 조")]
+    [InlineData("Article 1. A")]
+    [InlineData("제 1 장 1 절")]
+    [InlineData("가.")]
+    [InlineData("1.1.")]
+    public void ANumberOfSeveralWords_IsTheMarkerItIs(string marker)
+    {
+        string html = "<p class=MsoNormal><b>계약서</b></p>" + WordItem(marker, "이 계약은 두 회사의 <b>거래</b>를 정합니다.") + WordItem(marker, "");
+        foreach (string text in new[] { "계약서\r\n" + marker + "\t이 계약은 두 회사의 거래를 정합니다.\r\n", "계약서\r\n이 계약은 두 회사의 거래를 정합니다.\r\n" })
+        {
+            PinRichDocument document = Read(html, text)!;
+            Assert.Equal("{b|계약서}\n" + marker + " 이 계약은 두 회사의 {b|거래}를 정합니다.", PinHtmlSamples.Describe(document).TrimEnd('\n'));
+            Assert.True(document.MatchesOriginalText(text));
+        }
+        // Words that only look like the marker are not it.
+        Assert.Null(Read(html, "계약서\r\n제 9 조 갑 을\t이 계약은 두 회사의 거래를 정합니다.\r\n"));
+    }
+
+    [Theory]
+    // Word gives a numbered paragraph its number in the plain text even when there is nothing or only a picture in it.
+    [InlineData("<span lang=EN-US><o:p>&nbsp;</o:p></span>")]
+    [InlineData("<img width=601 height=628 src='data:image/png;base64,AA==' alt='설정 화면의 첫 번째 탭'>")]
+    public void ANumberWithoutText_DoesNotMakeThePinPlain(string nothing)
+    {
+        string first = WordItem("1.", "전원을 <b>끕니다</b>."), text = "1.\t전원을 끕니다.\r\n2.\t\r\n3.\t밸브를 잠급니다.\r\n4.\t \r\n이상이 있으면 알립니다.\r\n";
+        PinRichDocument document = Read(first + WordItem("2.", nothing) + WordItem("3.", "밸브를 잠급니다.") + WordItem("4.", nothing) + "<p class=MsoNormal>이상이 있으면 알립니다.</p>", text)!;
+        Assert.Equal("1. 전원을 {b|끕니다}.\n3. 밸브를 잠급니다.\n이상이 있으면 알립니다.", PinHtmlSamples.Describe(document).TrimEnd('\n'));
+        Assert.True(document.MatchesOriginalText(text));
+        Assert.Equal("1. 전원을 {b|끕니다}.", Describe(first + WordItem("②", nothing) + WordItem("③", nothing), "1.\t전원을 끕니다.\r\n②\t\r\n③\t"));
+        // A line of the plain text that says something is still needed.
+        Assert.Null(Read(first + WordItem("2.", nothing), "1.\t전원을 끕니다.\r\n2.\t잠시 기다립니다.\r\n"));
+    }
+
+    [Theory]
+    [InlineData("<ul><li><img alt='배너'></li><li>배송 안내</li></ul><p>주문 <b>확인</b></p>", "배송 안내\n주문 확인", "* 배송 안내\n주문 {b|확인}")]
+    [InlineData("<ul><li><img alt='배너'></li></ul><p>주문 <b>확인</b></p>", "주문 확인", "주문 {b|확인}")]
+    // The text of an item can be the sign other sources mark it with.
+    [InlineData("<ul><li>•</li></ul><p>•</p><p><b>확인</b></p>", "•\n•\n확인", "* •\n•\n{b|확인}")]
+    public void TheWordsAfterAnItemWithoutText_AreNotItsMarker(string html, string text, string expected) => Assert.Equal(expected, Describe(html, text));
+
+    public static TheoryData<string, string> CellMarkers => new()
+    {
+        { WordItem("1)", "하나") + WordItem("2)", "<b>둘</b>"), "1) 하나\\n2) {b|둘}" },
+        { WordItem("가.", "하나") + WordItem("나.", "둘"), "가. 하나\\n나. 둘" },
+        { WordItem("①", "하나") + WordItem("②", "둘"), "① 하나\\n② 둘" },
+        { WordItem("a.", "하나") + WordItem("b.", "둘"), "a. 하나\\nb. 둘" },
+        { WordItem("i.", "하나") + WordItem("ii.", "둘"), "i. 하나\\nii. 둘" },
+        { WordItem("제 1 조", "하나") + WordItem("제 2 조", "둘"), "제 1 조 하나\\n제 2 조 둘" },
+        { WordItem("*", "하나") + WordItem("-", "둘"), "* 하나\\n- 둘" },
+        { WordItem("l", "하나") + WordItem("·", "둘"), "• 하나\\n• 둘" },
+        { WordItem("3.", "하나") + WordItem("4.", "둘"), "3. 하나\\n4. 둘" },
+        { "<ol type=a start=26><li>하나<li>둘</ol>", "z. 하나\\naa. 둘" },
+        { "<ol type=A><li>하나<li>둘</ol>", "A. 하나\\nB. 둘" },
+        { "<ol type=i start=3><li>하나<li>둘</ol>", "iii. 하나\\niv. 둘" },
+        { "<ol type=I start=48><li>하나<li>둘</ol>", "XLVIII. 하나\\nXLIX. 둘" },
+        { "<ol style='list-style-type:lower-roman' start=0><li>하나<li>둘</ol>", "0. 하나\\ni. 둘" },
+        { "<ul><li>하나<li>둘</ul>", "• 하나\\n• 둘" },
+    };
+
+    [Theory]
+    [MemberData(nameof(CellMarkers))]
+    public void AListInATableCell_KeepsTheMarkersOfItsSource(string list, string expected)
+    {
+        string html = "<table><tr><td>순서</td><td>" + list + "</td></tr><tr><td>끝</td><td>1) 셋</td></tr></table>";
+        string marked = "순서\t" + expected.Replace("{b|", string.Empty, StringComparison.Ordinal).Replace("}", string.Empty, StringComparison.Ordinal)
+            .Replace(" 하나\\n", "\t하나\r\n", StringComparison.Ordinal).Replace(" 둘", "\t둘", StringComparison.Ordinal) + "\r\n끝\t1) 셋\r\n";
+        foreach (string text in new[] { marked, "순서\t하나\r\n둘\r\n끝\t1) 셋\r\n" })
+        {
+            PinRichDocument document = Read(html, text)!;
+            Assert.Equal("table:\n | 순서 | " + expected + " |\n | 끝 | 1) 셋 |", PinHtmlSamples.Describe(document).TrimEnd('\n'));
+            // The session opens a pin by the same rule, and a copy of the pin is the same pin.
+            Assert.True(document.MatchesOriginalText(text));
+            Assert.Equal(PinHtmlSamples.Json(document), PinHtmlSamples.Json(System.Text.Json.JsonSerializer.Deserialize<PinRichDocument>(PinHtmlSamples.Json(document))));
+            Assert.Equal(PinHtmlSamples.Json(document), PinHtmlSamples.Json(Read(PinHtmlWriter.WriteClipboard(document), text)));
+        }
+        Assert.Null(Read(html, marked.Replace("하나", "다른 말 하나", StringComparison.Ordinal)));
+        // What the source wrote itself is its text, not a marker.
+        Assert.Null(Read(html, marked.Replace("1) 셋", "셋", StringComparison.Ordinal)));
+    }
 
     [Fact]
     public void ParagraphsAlone_HaveNoFormatting()

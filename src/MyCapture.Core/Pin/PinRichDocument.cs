@@ -40,6 +40,9 @@ public sealed record PinRichRun(string Text)
 
     /// <summary>The font size as a multiple of the document's, or null for the block's usual size.</summary>
     public double? Size { get; init; }
+
+    /// <summary>The marker of a line of a list in a table cell. The plain text may have it in another form, or lack it.</summary>
+    public bool IsMarker { get; init; }
 }
 
 /// <summary>One block of a rich pin. Nesting is a depth rather than a tree, so a document stays a bounded, flat list.</summary>
@@ -291,7 +294,7 @@ public sealed record PinRichDocument(IReadOnlyList<PinRichBlock> Blocks)
                         || cell.ColumnSpan is < 1 or > MaxTableColumns || cell.RowSpan is < 1 or > MaxBlockCount
                         || !AreValid(cell.Runs, ref runs, ref characters)) return false;
             }
-            if (cells == others) return false;
+            if (cells == others || block.Table.PlacedCells().Count() != cells - others) return false;
         }
         return characters > 0;
     }
@@ -306,6 +309,7 @@ public sealed record PinRichDocument(IReadOnlyList<PinRichBlock> Blocks)
                 || run.Color is not null && TryColor(run.Color) is null
                 || run.Background is not null && TryColor(run.Background) is null
                 || run.Size is { } size && !(size >= MinRunSize && size <= MaxRunSize)
+                || run.IsMarker && run.Text.Length > MaxLabelLength + 1
                 || run.Link is not null && !IsLink(run.Link)) return false;
         }
         return true;

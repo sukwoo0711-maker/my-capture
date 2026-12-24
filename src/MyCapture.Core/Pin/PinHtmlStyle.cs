@@ -19,7 +19,12 @@ internal readonly record struct CssDeclaration(CssProperty Property, string Valu
 /// </summary>
 internal sealed class PinHtmlStyleSheet
 {
-    private const int MaxRules = 4096;
+    // Each element can use every rule, so a small text can ask for any amount of work. What fits in a pin needs less than
+    // a tenth of each.
+    private const int MaxSelectors = 16_384;
+    private const int MaxDeclarations = 65_536;
+    private const int MaxSteps = 2_097_152;
+    private const int MaxSelectorLength = 80;
 
     private static readonly FrozenDictionary<string, CssProperty>.AlternateLookup<ReadOnlySpan<char>> Properties =
         new Dictionary<string, CssProperty>
@@ -61,7 +66,8 @@ internal sealed class PinHtmlStyleSheet
             ["mso-tab-count"] = CssProperty.MsoTabCount,
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();
 
-    private readonly Dictionary<string, List<CssDeclaration>> _rules = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<Rule>> _rules = new(StringComparer.OrdinalIgnoreCase);
+    private int _selectors, _declarations, _steps;
 
     // A browser writes the same long style on every paragraph, cell and token.
     private readonly Dictionary<string, CssDeclaration[]> _inline = new(StringComparer.Ordinal);
@@ -79,21 +85,37 @@ internal sealed class PinHtmlStyleSheet
         return result;
     }
 
-    /// <summary>The declarations of the rules for an element, a class or both, in that order of strength.</summary>
-    internal ReadOnlySpan<CssDeclaration> Rule(ReadOnlySpan<char> element, ReadOnlySpan<char> className)
+    /// <summary>Applies the rules for an element, a class or both, which are stronger in that order.</summary>
+    internal void Apply(ref HtmlLook look, ref HtmlBox box, ReadOnlySpan<char> element, ReadOnlySpan<char> className, in HtmlLook parent, bool block)
     {
-        if (_rules.Count == 0) return [];
-        string selector = className.IsEmpty ? element.ToString() : string.Concat(element, ".", className);
-        return _rules.TryGetValue(selector, out List<CssDeclaration>? declarations) ? System.Runtime.InteropServices.CollectionsMarshal.AsSpan(declarations) : [];
+        int length = element.Length + (className.IsEmpty ? 0 : 1 + className.Length);
+        if (length > MaxSelectorLength) return;
+        Span<char> selector = stackalloc char[MaxSelectorLength];
+        element.CopyTo(selector);
+        if (!className.IsEmpty)
+        {
+            selector[element.Length] = '.';
+            className.CopyTo(selector[(element.Length + 1)..]);
+        }
+        if (!_rules.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(selector[..length], out List<Rule>? rules)) return;
+        foreach (Rule rule in rules)
+        {
+            if (IsTooLarge) return;
+            _steps += rule.Steps;
+            PinHtmlStyle.Apply(ref look, ref box, rule.Declarations, parent, block);
+        }
     }
 
     internal bool HasRules => _rules.Count > 0;
+
+    /// <summary>Whether the rules are more, or are used more, than those of a copy that fits in a pin. The rest is not read.</summary>
+    internal bool IsTooLarge => _selectors > MaxSelectors || _declarations > MaxDeclarations || _steps > MaxSteps;
 
     /// <summary>Reads rules for an element, a class, or both; other selectors and nested rules are skipped.</summary>
     internal void AddRules(ReadOnlySpan<char> css)
     {
         int position = 0;
-        while (position < css.Length && _rules.Count < MaxRules)
+        while (position < css.Length && !IsTooLarge)
         {
             int open = css[position..].IndexOf('{');
             if (open < 0) return;
@@ -110,23 +132,30 @@ internal sealed class PinHtmlStyleSheet
             if (comment >= 0) selectors = selectors[(comment + (selectors[comment] == '*' ? 2 : 4))..];
             selectors = selectors.Trim();
             if (selectors.IsEmpty || selectors[0] == '@') continue;
-            List<CssDeclaration>? declarations = null;
+            Rule? rule = null;
             foreach (Range range in selectors.Split(','))
             {
                 ReadOnlySpan<char> selector = selectors[range].Trim();
                 if (!IsSimple(selector)) continue;
-                if (declarations is null) ReadDeclarations(css[body..Math.Min(end, css.Length)], declarations = []);
-                if (declarations.Count == 0) break;
+                if (rule is null)
+                {
+                    var declarations = new List<CssDeclaration>();
+                    ReadDeclarations(css[body..Math.Min(end, css.Length)], declarations);
+                    _declarations += declarations.Count;
+                    rule = new Rule([.. declarations]);
+                }
+                if (rule.Declarations.Length == 0) break;
+                if (++_selectors > MaxSelectors) return;
                 string key = selector.ToString();
-                if (_rules.TryGetValue(key, out List<CssDeclaration>? existing)) existing.AddRange(declarations);
-                else _rules[key] = [.. declarations];
+                if (_rules.TryGetValue(key, out List<Rule>? existing)) existing.Add(rule);
+                else _rules[key] = [rule];
             }
         }
     }
 
     private static bool IsSimple(ReadOnlySpan<char> selector)
     {
-        if (selector.IsEmpty || selector.Length > 80 || selector.Count('.') > 1) return false;
+        if (selector.IsEmpty || selector.Length > MaxSelectorLength || selector.Count('.') > 1) return false;
         foreach (char c in selector)
             if (!char.IsLetterOrDigit(c) && c is not ('.' or '-' or '_')) return false;
         return true;
@@ -163,6 +192,15 @@ internal sealed class PinHtmlStyleSheet
         }
         return css.Length;
     }
+
+    /// <summary>What a rule declares, for all of its selectors.</summary>
+    private sealed class Rule(CssDeclaration[] declarations)
+    {
+        internal CssDeclaration[] Declarations => declarations;
+
+        /// <summary>What it takes to apply it once. A long value has more to read.</summary>
+        internal int Steps { get; } = declarations.Sum(static declaration => 1 + declaration.Value.Length / 16);
+    }
 }
 
 internal enum HtmlWhiteSpace { Normal, Pre, PreWrap, PreLine }
@@ -189,6 +227,8 @@ internal record struct HtmlLook
     /// <summary>Text the plain text may not have, such as a button that cannot be selected.</summary>
     public bool IsOptional;
     public bool IsPicture;
+    /// <summary>As in <see cref="PinRichRun"/>; only a copied pin says so.</summary>
+    public bool IsMarker;
     public bool IsHidden;
     public bool IsSymbol;
     /// <summary>The dots or the line Word fills a tab with.</summary>
@@ -238,7 +278,7 @@ internal static class PinHtmlStyle
                 case CssProperty.Background:
                     if (ReadBackground(value) is { A: > 0 } background)
                     {
-                        if (block) { SetPaper(ref look, background); look.Highlight = null; }
+                        if (block) { SetPaper(ref look, background, parent.PaperOwner); look.Highlight = null; }
                         else look.Highlight = Over(background, look.Highlight ?? look.Paper);
                     }
                     break;
@@ -361,11 +401,11 @@ internal static class PinHtmlStyle
     internal static void Set(ref HtmlLook look, PinRichTextStyle style, bool on) =>
         look.Text = on ? look.Text | style : look.Text & ~style;
 
-    internal static void SetPaper(ref HtmlLook look, ThemeColor color)
+    internal static void SetPaper(ref HtmlLook look, ThemeColor color, HtmlPaper? outer)
     {
         color = Over(color, look.Paper);
         look.Paper = color;
-        look.PaperOwner = new HtmlPaper(color, look.PaperOwner);
+        look.PaperOwner = new HtmlPaper(color, outer);
     }
 
     internal static ThemeColor Over(ThemeColor color, ThemeColor? below) =>

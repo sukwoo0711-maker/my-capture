@@ -117,7 +117,7 @@ internal static class PinDocumentLayout
         if (!text.Text.Any(PlainTextLayout.IsHangul) || Roomy(text.Width()) <= width) return text.Text.Length;
         var lines = new List<PlainTextLayout.Line>();
         PlainTextLayout.Break(lines, text.Text, 0, text.Text.Length, (width - 1) / 1.004, int.MaxValue, text);
-        for (int index = lines.Count - 2; index >= 0; index--) text.BreakLine(lines[index].End, lines[index].Next);
+        text.BreakLines(lines);
         return text.Text.Length;
     }
 
@@ -125,18 +125,69 @@ internal static class PinDocumentLayout
     /// The text of a selection as the document has it: without the line breaks that only end a line here,
     /// and with the spaces they hide.
     /// </summary>
+    /// <remarks>
+    /// WPF widens a range that ends in a table to whole cells or whole rows. The parts between the line breaks are
+    /// therefore taken from one cell, or from what is between two tables.
+    /// </remarks>
     internal static string TextOf(TextRange selection)
     {
         var text = new StringBuilder();
-        TextPointer from = selection.Start;
-        for (TextPointer? at = from; at is not null && at.CompareTo(selection.End) < 0; at = at.GetNextContextPosition(LogicalDirection.Forward))
+        TextPointer from = selection.Start, end = selection.End;
+        if (from.Paragraph?.Parent is not TableCell cell || end.Paragraph?.Parent != cell)
+        {
+            foreach (Table table in Tables(((FlowDocument)from.DocumentStart.Parent).Blocks))
+            {
+                if (table.ElementEnd.CompareTo(from) <= 0) continue;
+                if (table.ElementStart.CompareTo(end) >= 0) break;
+                if (from.GetInsertionPosition(LogicalDirection.Forward).CompareTo(table.ElementStart) < 0)
+                {
+                    AddText(text, from, table.ElementStart);
+                    text.AppendLine();
+                }
+                AddRows(text, table, selection);
+                from = table.ElementEnd;
+            }
+        }
+        if (from.CompareTo(end) < 0) AddText(text, from, end);
+        return text.ToString();
+    }
+
+    private static IEnumerable<Table> Tables(BlockCollection blocks) => blocks.SelectMany(static block => block switch
+    {
+        Table table => [table],
+        Section section => Tables(section.Blocks),
+        List list => list.ListItems.SelectMany(static item => Tables(item.Blocks)),
+        _ => [],
+    });
+
+    /// <summary>The selected cells, as a spreadsheet copies them. The end of the last row belongs to a selection that reaches it.</summary>
+    private static void AddRows(StringBuilder text, Table table, TextRange selection)
+    {
+        foreach (TableRow row in table.RowGroups.SelectMany(static group => group.Rows))
+        {
+            TableCell[] selected = row.Cells.Where(cell => selection.Contains(cell.ContentEnd)).ToArray();
+            for (int index = 0; index < selected.Length; index++)
+            {
+                if (index > 0) text.Append('\t');
+                // From inside a cell to the end of its row, the selection stays as it is.
+                TextPointer start = selected[index].ContentStart;
+                AddText(text, start.CompareTo(selection.Start) < 0 ? selection.Start : start, selected[index].ContentEnd);
+            }
+            if (selected.Length > 0) text.AppendLine();
+        }
+        if (selection.End.Paragraph?.Parent is TableCell && selection.End.CompareTo(table.ElementEnd) < 0) text.Length -= Environment.NewLine.Length;
+    }
+
+    private static void AddText(StringBuilder text, TextPointer from, TextPointer end)
+    {
+        for (TextPointer? at = from; at is not null && at.CompareTo(end) < 0; at = at.GetNextContextPosition(LogicalDirection.Forward))
         {
             if (at.GetPointerContext(LogicalDirection.Forward) != TextPointerContext.ElementStart
                 || at.GetAdjacentElement(LogicalDirection.Forward) is not LineBreak { Tag: string hidden } wrap) continue;
             text.Append(new TextRange(from, at).Text).Append(hidden);
             from = wrap.ElementEnd;
         }
-        return text.Append(new TextRange(from, selection.End).Text).ToString();
+        text.Append(new TextRange(from, end).Text);
     }
 
     private readonly record struct Column(double Natural, double Minimum);
@@ -208,12 +259,24 @@ internal static class PinDocumentLayout
     {
         double[] widths = columns.Select(static column => column.Natural).ToArray();
         if (widths.Sum() <= width) return widths;
-        double minimum = columns.Sum(static column => column.Minimum);
-        if (minimum >= width) return columns.Select(column => Math.Floor(column.Minimum * width / minimum)).ToArray();
+        // The longest words do not fit beside each other: those that need more than an even share are broken, and one
+        // very long address leaves the other columns theirs.
+        if (columns.Sum(static column => column.Minimum) > width)
+            return ShareWidth(columns.Select(column => new Column(column.Minimum, Math.Min(column.Minimum, Math.Floor(width / columns.Length)))).ToArray(), width);
         var open = Enumerable.Range(0, columns.Length).ToList();
         double left = width;
         // The narrow columns first, then the ones whose longest word needs more than their part.
         while (open.FindIndex(index => columns[index].Natural <= left / open.Count) is >= 0 and var narrow) Settle(narrow, columns[open[narrow]].Natural);
+        double words = open.Sum(index => columns[index].Minimum);
+        if (words > left)
+        {
+            // The longest words of the others need a part of what the narrow columns took.
+            foreach (int index in open) widths[index] = columns[index].Minimum;
+            int[] settled = Enumerable.Range(0, columns.Length).Except(open).ToArray();
+            double[] shared = ShareWidth(settled.Select(index => columns[index]).ToArray(), width - words);
+            for (int index = 0; index < settled.Length; index++) widths[settled[index]] = shared[index];
+            return widths;
+        }
         while (true)
         {
             double natural = open.Sum(index => columns[index].Natural);
@@ -334,22 +397,36 @@ internal static class PinDocumentLayout
             return widest;
         }
 
-        /// <summary>Ends a line at <paramref name="end"/> and starts the next one at <paramref name="next"/>, unless the text does so itself.</summary>
-        internal void BreakLine(int end, int next)
+        /// <summary>Ends each of <paramref name="lines"/> where the text does not do so itself.</summary>
+        internal void BreakLines(List<PlainTextLayout.Line> lines)
         {
-            string hidden = Text[end..next];
-            if (hidden.AsSpan().IndexOfAny(ClipboardTextRenderer.LineBreaks) >= 0) return;
-            int first = PieceAt(Math.Max(0, end - 1));
-            if (_pieces[first].Run is not { } run) return;
-            // The spaces between the lines may continue in the runs after this one.
-            for (int index = first + 1; index < _pieces.Count && _pieces[index].Start < next; index++)
-                if (_pieces[index].Run is { } other) other.Text = other.Text[Math.Min(other.Text.Length, next - _pieces[index].Start)..];
-            string value = run.Text;
-            int at = end - _pieces[first].Start, rest = Math.Min(value.Length, next - _pieces[first].Start);
-            run.Text = value[..at];
-            var wrap = new LineBreak { Tag = hidden };
-            run.SiblingInlines.InsertAfter(run, wrap);
-            if (rest < value.Length) run.SiblingInlines.InsertAfter(wrap, Copy(run, value[rest..]));
+            // From the last line to the first, so the pieces keep their places. A run gets its text once, after all of its
+            // lines: that takes longer the longer the text is.
+            Run? broken = null;
+            string value = string.Empty;
+            int length = 0;
+            for (int line = lines.Count - 2; line >= 0; line--)
+            {
+                (int end, int next) = (lines[line].End, lines[line].Next);
+                string hidden = Text[end..next];
+                if (hidden.AsSpan().IndexOfAny(ClipboardTextRenderer.LineBreaks) >= 0) continue;
+                int first = PieceAt(Math.Max(0, end - 1));
+                if (_pieces[first].Run is not { } run) continue;
+                if (run != broken)
+                {
+                    if (broken is not null) broken.Text = value[..length];
+                    (broken, value, length) = (run, run.Text, run.Text.Length);
+                }
+                // The spaces between the lines may continue in the runs after this one.
+                for (int index = first + 1; index < _pieces.Count && _pieces[index].Start < next; index++)
+                    if (_pieces[index].Run is { } other) other.Text = other.Text[Math.Min(other.Text.Length, next - _pieces[index].Start)..];
+                int rest = Math.Min(length, next - _pieces[first].Start);
+                var wrap = new LineBreak { Tag = hidden };
+                run.SiblingInlines.InsertAfter(run, wrap);
+                if (rest < length) run.SiblingInlines.InsertAfter(wrap, Copy(run, value[rest..length]));
+                length = end - _pieces[first].Start;
+            }
+            if (broken is not null) broken.Text = value[..length];
         }
 
         private static Run Copy(Run run, string text)

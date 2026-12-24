@@ -17,8 +17,13 @@ public sealed partial class PinHtmlReader
     /// <summary>Marks the HTML a rich pin writes, so pinning a copied pin gives the same pin.</summary>
     internal const string PinAttribute = "data-mycapture-pin";
 
+    /// <summary>Marks the text of a rich pin that is the marker of a list in a table cell.</summary>
+    internal const string MarkerAttribute = "data-mycapture-marker";
+
     private const int MaxOpenElements = 512;
     private const int MaxSourceRuns = 32_768;
+    /// <summary>The most columns a browser takes for one cell.</summary>
+    private const int MaxSourceColumns = 1000;
     private const double BodyMargin = 16;
 
     private enum Tag
@@ -151,7 +156,11 @@ public sealed partial class PinHtmlReader
                 if (_html.AsSpan(end + 2).StartsWith(tagName, StringComparison.OrdinalIgnoreCase)) break;
                 end += 2;
             }
-            if (tag == Tag.Style) _styles.AddRules(_html.AsSpan(position, end - position));
+            if (tag == Tag.Style)
+            {
+                _styles.AddRules(_html.AsSpan(position, end - position));
+                _failed |= _styles.IsTooLarge;
+            }
             int close = _html.IndexOf('>', end);
             return close < 0 ? _html.Length : close + 1;
         }
@@ -251,17 +260,19 @@ public sealed partial class PinHtmlReader
         }
         if (_styles.HasRules)
         {
-            PinHtmlStyle.Apply(ref look, ref box, _styles.Rule(tagName, []), outer.Look, block);
+            _styles.Apply(ref look, ref box, tagName, [], outer.Look, block);
             foreach (Range range in attributes.Class.Split(' '))
             {
                 ReadOnlySpan<char> className = attributes.Class[range].Trim();
                 if (className.IsEmpty) continue;
-                PinHtmlStyle.Apply(ref look, ref box, _styles.Rule([], className), outer.Look, block);
-                PinHtmlStyle.Apply(ref look, ref box, _styles.Rule(tagName, className), outer.Look, block);
+                _styles.Apply(ref look, ref box, [], className, outer.Look, block);
+                _styles.Apply(ref look, ref box, tagName, className, outer.Look, block);
             }
+            if (_styles.IsTooLarge) { _failed = true; return; }
         }
         PinHtmlStyle.Apply(ref look, ref box, inline, outer.Look, block);
         if (attributes.IsHidden) look.IsHidden = true;
+        look.IsMarker |= attributes.IsMarker && _pin is not null;
 
         if (block) EndLine();
         _open.Add(new Element(tag, name, tagName.Length, block, box.MarginBottom, outer));
@@ -308,7 +319,8 @@ public sealed partial class PinHtmlReader
                 _context.InTableHead = true;
                 break;
             case Tag.Tr:
-                _context.Table?.Rows.Add([]);
+                // A cell that reaches down passes over a row that does not show.
+                if (_context is { Look.IsHidden: false, IsClosed: false }) _context.Table?.Rows.Add([]);
                 break;
             case Tag.Td or Tag.Th:
                 if (_context.Table is not { } table) break;
@@ -316,7 +328,7 @@ public sealed partial class PinHtmlReader
                 var cell = new SourceCell
                 {
                     IsHeader = tag == Tag.Th || _context.InTableHead,
-                    ColumnSpan = Math.Clamp(ReadInteger(attributes.ColumnSpan) ?? 1, 1, PinRichDocument.MaxTableColumns),
+                    ColumnSpan = Math.Clamp(ReadInteger(attributes.ColumnSpan) ?? 1, 1, MaxSourceColumns),
                     RowSpan = Math.Clamp(ReadInteger(attributes.RowSpan) ?? 1, 1, PinRichDocument.MaxBlockCount),
                     Paper = _context.Look.Highlight ?? _context.Look.Paper,
                     Alignment = _context.Look.Alignment,
@@ -460,7 +472,7 @@ public sealed partial class PinHtmlReader
         if (!attributes.Align.IsEmpty && tag is not (Tag.Table or Tag.Img))
             look.Alignment = PinHtmlStyle.ReadAlignment(attributes.Align);
         if (!attributes.BackgroundColor.IsEmpty && PinHtmlColor.Read(attributes.BackgroundColor) is { A: > 0 } background)
-            PinHtmlStyle.SetPaper(ref look, background);
+            PinHtmlStyle.SetPaper(ref look, background, look.PaperOwner);
         if (tag == Tag.Font)
         {
             if (PinHtmlColor.Read(attributes.Color) is { } color) look.Color = color;
@@ -713,7 +725,8 @@ public sealed partial class PinHtmlReader
                 TrimBlank(cell.Blocks);
                 cell.Alignment ??= cell.Blocks.FirstOrDefault()?.Alignment;
             }
-        table.Rows.RemoveAll(static row => row.Count == 0);
+        RemoveEmptyRows(table.Rows);
+        bool fits = FitColumns(table.Rows);
         int columns = CountUsedColumns(table);
         if (columns == 0) return;
         bool nested = table.Rows.Any(static row => row.Any(static cell => cell.Blocks.Any(static block => block.Table is not null)));
@@ -736,10 +749,52 @@ public sealed partial class PinHtmlReader
             _gap = BodyMargin;
             return;
         }
+        // A pin never leaves a cell out unsaid: the plain text has them all.
+        if (!fits) _failed = true;
         var result = new SourceBlock { Kind = PinRichBlockKind.Table, Table = table, HasGap = true, Quote = _context.Quote };
         PlaceInList(result);
         _context.Sink.Add(result);
         _gap = BodyMargin;
+    }
+
+    /// <summary>Removes the rows without cells. A cell that reaches down over one of them covers a row less.</summary>
+    private static void RemoveEmptyRows(List<List<SourceCell>> rows)
+    {
+        var removed = new int[rows.Count + 1];
+        for (int row = 0; row < rows.Count; row++) removed[row + 1] = removed[row] + (rows[row].Count == 0 ? 1 : 0);
+        if (removed[^1] == 0) return;
+        for (int row = 0; row < rows.Count; row++)
+            foreach (SourceCell cell in rows[row]) cell.RowSpan -= removed[Math.Min(rows.Count, row + cell.RowSpan)] - removed[row];
+        rows.RemoveAll(static row => row.Count == 0);
+    }
+
+    /// <summary>
+    /// Leaves out the columns in which no cell begins, to which a browser gives no width, when a table has more columns than a
+    /// pin shows: a page can give every cell three. Returns whether the ones that are left fit.
+    /// </summary>
+    private static bool FitColumns(List<List<SourceCell>> rows)
+    {
+        // The row in which each column is free again, as in PinRichTable.PlacedCells.
+        Span<int> free = stackalloc int[MaxSourceColumns];
+        var places = new List<(SourceCell Cell, int Start, int End)>();
+        var starts = new SortedSet<int>();
+        int width = 0;
+        for (int row = 0; row < rows.Count; row++)
+        {
+            int column = 0;
+            foreach (SourceCell cell in rows[row])
+            {
+                while (column < free.Length && free[column] > row) column++;
+                if (column == free.Length || starts.Add(column) && starts.Count > PinRichDocument.MaxTableColumns) return false;
+                int start = column;
+                for (int end = Math.Min(free.Length, column + cell.ColumnSpan); column < end; column++) free[column] = row + cell.RowSpan;
+                places.Add((cell, start, column));
+                width = Math.Max(width, column);
+            }
+        }
+        if (width <= PinRichDocument.MaxTableColumns) return true;
+        foreach ((SourceCell cell, int start, int end) in places) cell.ColumnSpan = starts.Count(column => column >= start && column < end);
+        return true;
     }
 
     /// <summary>The columns that hold any text; a column of line numbers or spacers can be empty.</summary>
@@ -842,7 +897,7 @@ public sealed partial class PinHtmlReader
     private ref struct Attributes
     {
         public ReadOnlySpan<char> Style, Class, Address, Type, Start, Value, Align, BackgroundColor, Color, Size, Face, ColumnSpan, RowSpan, Description, Title, Role, Level, ListDepth;
-        public bool IsChecked, IsHidden, IsOpen, IsPin;
+        public bool IsChecked, IsHidden, IsOpen, IsPin, IsMarker;
 
         internal void Set(ReadOnlySpan<char> name, ReadOnlySpan<char> value)
         {
@@ -873,6 +928,7 @@ public sealed partial class PinHtmlReader
                 case "hidden": IsHidden = !value.Equals("until-found", StringComparison.OrdinalIgnoreCase); break;
                 case "open": IsOpen = true; break;
                 case PinAttribute: IsPin = true; break;
+                case MarkerAttribute: IsMarker = true; break;
             }
         }
     }
@@ -944,10 +1000,10 @@ public sealed partial class PinHtmlReader
 
     /// <summary>The part of a look that text keeps.</summary>
     private readonly record struct RunLook(PinRichTextStyle Text, ThemeColor? Color, ThemeColor? Highlight, bool IsMarked, double Size,
-        string? Family, string? Link, bool IsCode, bool IsOptional, bool IsPicture)
+        string? Family, string? Link, bool IsCode, bool IsOptional, bool IsPicture, bool IsMarker)
     {
         internal RunLook(in HtmlLook look) : this(look.Text, look.Color, look.Highlight, look.IsMarked, look.Size,
-            look.Family, look.Link, look.IsCode, look.IsOptional, look.IsPicture) { }
+            look.Family, look.Link, look.IsCode, look.IsOptional, look.IsPicture, look.IsMarker) { }
     }
 
     private sealed record SourceRun(string Text, RunLook Look)

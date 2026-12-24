@@ -112,6 +112,21 @@ public sealed class ClipboardRichTextRendererTests
     });
 
     [Theory]
+    [InlineData("<ol start=\"0\">", "0.", "1.", "2.")]
+    [InlineData("<ol type=\"a\" start=\"0\">", "0.", "a.", "b.")]
+    [InlineData("<ol start=\"3\">", "3.", "4.", "5.")]
+    public void AListShowsTheNumbersOfItsSource(string list, params string[] numbers) => StaTestHost.Run(() =>
+    {
+        List<(string Text, Point At)> glyphs = Glyphs(Read(list + "<li>가</li><li>나</li><li>다</li></ol>"));
+        // The number, the space after it and the item.
+        (string Text, Point At)[][] lines = [.. glyphs.GroupBy(static run => Math.Round(run.At.Y)).OrderBy(static line => line.Key).Select(static line => line.OrderBy(static run => run.At.X).ToArray())];
+        Assert.Equal(numbers.Zip(["가", "나", "다"], static (number, item) => number + " " + item), lines.Select(static line => line[0].Text + " " + line[2].Text));
+        // The numbers end in one place, and the items begin in one.
+        foreach (int part in new[] { 1, 2 })
+            Assert.All(lines, line => Assert.True(Math.Abs(line[part].At.X - lines[1][part].At.X) < 0.6, $"Part {part} of {line[0].Text} is at {line[part].At.X:0.00}, of {lines[1][0].Text} at {lines[1][part].At.X:0.00}."));
+    });
+
+    [Theory]
     [InlineData(PinRichMarker.Bullet, null)]
     [InlineData(PinRichMarker.Checked, null)]
     [InlineData(PinRichMarker.Label, "제12조의3.")]
