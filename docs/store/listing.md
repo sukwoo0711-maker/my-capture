@@ -127,7 +127,7 @@ MyCapture는 윈도우용 무료 화면 캡처(캡쳐)·화면 고정·이미지
 - 방금 그린 표시를 선택 점선과 손잡이가 가리지 않습니다.
 - 확대한 화면(125%, 150% 등)을 캡처하면 글자와 선의 기본 크기도 그 배율에 맞춥니다.
 - GIF의 바탕색을 화면과 같은 색으로 저장합니다. 이전에는 바탕에 점 무늬가 보였습니다.
-- 자동 시작을 고르지 않은 PC에서는 캡처 카드에서 한 번만 묻습니다.
+- 자동 시작이 꺼져 있으면 캡처 카드에서 한 번만 묻습니다. Windows 설정에서 켠 자동 시작이 앱 설정을 바꿀 때 꺼지던 문제를 고쳤습니다.
 - 문의 창과 설정에서 메일로 문의할 수 있습니다.
 
 ### 이 버전의 새로운 기능 (7.0.0)
@@ -349,7 +349,7 @@ Limit: 1,500 characters. Covers changes since the Store version, 7.0.0. Enter th
 - The selection outline and its handles no longer cover what you just drew.
 - On displays scaled to 125%, 150% and so on, new text and lines start at a matching size.
 - GIFs keep the background color of the screen, without the dot pattern of earlier versions.
-- If you have not chosen whether MyCapture starts with Windows, the capture card asks once.
+- If MyCapture does not start with Windows, the capture card asks once. Changing a setting no longer turns off startup that you turned on in Windows.
 - Send questions by mail from the Contact support window or from Settings.
 
 ### What's new in this version (7.0.0)

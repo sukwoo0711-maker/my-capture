@@ -4,15 +4,25 @@ namespace MyCapture.App.Settings;
 
 internal sealed partial class SettingsWindow
 {
-    /// <summary>The capture card turned sign-in start on while this window was open; show what is live.</summary>
+    /// <summary>
+    /// Sign-in start changed outside this window, on the capture card or in the Windows startup apps; show what
+    /// is live. A note that Windows refused it is then out of date.
+    /// </summary>
     internal void RefreshLaunchAtLogin()
     {
+        bool live = _currentSettings().General.LaunchAtLogin;
+        bool refused = _draft.GetErrors(nameof(SettingsDraft.LaunchAtLogin)).Cast<string>().Any();
         _draft.PropertyChanged -= OnDraftPropertyChanged;
         try
         {
-            _draft.LaunchAtLogin = _currentSettings().General.LaunchAtLogin;
-            _acceptedValues[nameof(SettingsDraft.LaunchAtLogin)] = _draft.LaunchAtLogin;
+            // The draft drops the note under a field when the field changes.
+            if (refused) _draft.LaunchAtLogin = !live;
+            _draft.LaunchAtLogin = live;
+            _acceptedValues[nameof(SettingsDraft.LaunchAtLogin)] = live;
         }
         finally { _draft.PropertyChanged += OnDraftPropertyChanged; }
+        if (!refused) return;
+        RefreshErrorSummary();
+        SetStatusMessage(_restartNotice);
     }
 }

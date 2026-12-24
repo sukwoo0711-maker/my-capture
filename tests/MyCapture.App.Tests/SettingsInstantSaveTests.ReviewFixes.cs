@@ -7,6 +7,7 @@ using System.Windows.Media;
 using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Diagnostics;
 using MyCapture.App.Settings;
+using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
 using MyCapture.Core.Primitives;
 using MyCapture.Core.Settings;
@@ -100,6 +101,42 @@ public sealed partial class SettingsInstantSaveTests
             draft.CaptureGuideColorMode = "custom";
             Pump();
             Assert.Equal("#13579B", saved.General.CaptureGuideColor);
+        }
+        finally { window.CloseForExit(); app.Shutdown(); }
+    });
+
+    [Fact]
+    public Task StartupTurnedOnInWindowsReplacesTheRefusalUnderTheBox() => Isolated(nameof(StartupTurnedOnInWindowsReplacesTheRefusalUnderTheBox), () =>
+    {
+        Application app = CreateApplication();
+        AppSettings saved = NewInstallDefaults.Create();
+        saved.General.LaunchAtLogin = false;
+        int saves = 0;
+        var window = new SettingsWindow(() => saved, candidate =>
+        {
+            saves++;
+            bool refused = candidate.General.LaunchAtLogin;
+            candidate.General.LaunchAtLogin = false;
+            saved = candidate;
+            return new SettingsApplyResult(true, true, !refused, false, refused ? ["Off in Windows"] : []);
+        }, NullLogger.Instance);
+        try
+        {
+            var draft = (SettingsDraft)window.DataContext;
+            draft.LaunchAtLogin = true;
+            Pump();
+            Assert.Equal(1, saves);
+            Assert.Equal(["Off in Windows"], draft.GetErrors(nameof(SettingsDraft.LaunchAtLogin)).Cast<string>());
+            Assert.Equal("Off in Windows", KoreanWordWrap.Strip(((TextBlock)window.FindName("SettingsStatus")).Text));
+
+            // The user turned it on in the Windows startup apps and came back to this window.
+            saved.General.LaunchAtLogin = true;
+            window.RefreshLaunchAtLogin();
+            Pump();
+            Assert.True(draft.LaunchAtLogin);
+            Assert.False(draft.HasErrors);
+            Assert.Equal(string.Empty, KoreanWordWrap.Strip(((TextBlock)window.FindName("SettingsStatus")).Text));
+            Assert.Equal(1, saves);
         }
         finally { window.CloseForExit(); app.Shutdown(); }
     });

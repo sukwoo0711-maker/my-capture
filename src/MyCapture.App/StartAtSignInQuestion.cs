@@ -8,7 +8,8 @@ namespace MyCapture.App;
 /// app is used, decides when the question is due (<see cref="StartAtSignInQuestionPolicy"/>) and records
 /// that it was shown or answered. Writes go to the background saver, so the card path waits on nothing.
 /// </summary>
-internal sealed class StartAtSignInQuestion(Func<AppSettings> settings, Action<AppSettings> saveInBackground,
+/// <param name="mayAsk">Whether there is anything to ask on this PC (<see cref="CanBeAsked"/>). Otherwise nothing is counted either.</param>
+internal sealed class StartAtSignInQuestion(bool mayAsk, Func<AppSettings> settings, Action<AppSettings> saveInBackground,
     Action<Action> deferWrite, ILogger log, TimeProvider? clock = null)
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -19,11 +20,18 @@ internal sealed class StartAtSignInQuestion(Func<AppSettings> settings, Action<A
 
     private DateOnly Today => DateOnly.FromDateTime(_clock.GetLocalNow().DateTime);
 
+    /// <summary>
+    /// Only the Store build starts out without sign-in start. Everywhere else it is on until someone turns it
+    /// off, and that answer stands.
+    /// </summary>
+    internal static bool CanBeAsked(IStartupRegistration? registration) =>
+        registration is PackagedStartupRegistration store && store.CanTurnOn();
+
     /// <summary>One successful use today. Nothing is counted during the first run.</summary>
     internal void RecordUse()
     {
         AppSettings current = settings();
-        if (!current.General.IsFirstRun && StartAtSignInQuestionPolicy.RecordUse(current.StartAtSignInQuestion, Today))
+        if (mayAsk && !current.General.IsFirstRun && StartAtSignInQuestionPolicy.RecordUse(current.StartAtSignInQuestion, Today))
             QueueWrite();
     }
 
@@ -36,7 +44,7 @@ internal sealed class StartAtSignInQuestion(Func<AppSettings> settings, Action<A
     {
         RecordUse();
         AppSettings current = settings();
-        if (current.General.IsFirstRun
+        if (!mayAsk || current.General.IsFirstRun
             || !StartAtSignInQuestionPolicy.ShouldAsk(current.StartAtSignInQuestion, current.General.LaunchAtLogin)
             || current.StoreRating.InvitationShownUtc is { } rated && LocalDay(rated) == Today) return false;
         current.StartAtSignInQuestion.ShownUtc = _clock.GetUtcNow();

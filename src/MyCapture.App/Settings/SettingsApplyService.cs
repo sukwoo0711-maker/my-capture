@@ -188,7 +188,12 @@ public sealed class SettingsApplyService
         }
 
         // 3) Launch-at-login, transactionally. Never persist a value the system rejects.
-        StartupApplyResult? startupResult = applyStartup ? _startup.Apply(next.General.LaunchAtLogin) : null;
+        //    Windows owns the Store build's startup task and the user may have changed it there since it
+        //    was read, so only a change of this very setting touches it.
+        bool followsWindows = applyStartup && _startup is PackagedStartupRegistration
+            && next.General.LaunchAtLogin == previous.General.LaunchAtLogin;
+        if (followsWindows) next.General.LaunchAtLogin = startupWasEnabled == true;
+        StartupApplyResult? startupResult = applyStartup && !followsWindows ? _startup.Apply(next.General.LaunchAtLogin) : null;
         if (startupResult is { Succeeded: false })
         {
             next.General.LaunchAtLogin = _startup.IsEnabled();

@@ -49,6 +49,12 @@ public sealed class PackagedStartupRegistration : IStartupRegistration
 
     public bool IsEnabled() => IsOn(_task.GetState());
 
+    /// <summary>
+    /// Whether the task is off as it ships, so that <see cref="Apply"/> can turn it on. Windows does not let
+    /// an app undo what the user turned off there or an organization fixed.
+    /// </summary>
+    public bool CanTurnOn() => _task.GetState() == PackagedStartupState.Disabled;
+
     public StartupApplyResult Apply(bool desiredEnabled)
     {
         try

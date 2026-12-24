@@ -18,7 +18,11 @@ public partial class App
         // A diagnostic or isolated run has its own data root; it never asks to change how Windows starts.
         if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MYCAPTURE_DATA_ROOT"))) return;
         ServiceProvider services = _services;
+        bool mayAsk = false;
+        try { mayAsk = StartAtSignInQuestion.CanBeAsked(_startupService); }
+        catch (Exception ex) { _log?.LogWarning(ex, "Could not read the startup task"); }
         _startAtSignInQuestion = new StartAtSignInQuestion(
+            mayAsk,
             () => _settings!,
             settings => services.GetRequiredService<SettingsStore>()
                 .SaveInBackground(settings.DeepClone(), "Could not save the start-at-sign-in question state"),
@@ -40,6 +44,27 @@ public partial class App
             enable: () => EnableStartAtSignInFromCard(card),
             close: question.Answer,
             withdraw: question.Withdraw);
+    }
+
+    /// <summary>
+    /// Windows owns the Store build's startup task, and Settings sends people there to turn it back on: the
+    /// setting follows what they did when they return to the window.
+    /// </summary>
+    private void FollowWindowsStartup()
+    {
+        if (_settings is null || _startupService is not PackagedStartupRegistration store) return;
+        try
+        {
+            bool enabled = store.IsEnabled();
+            if (_settings.General.LaunchAtLogin == enabled) return;
+            _settings.General.LaunchAtLogin = enabled;
+        }
+        catch (Exception ex)
+        {
+            _log?.LogWarning(ex, "Could not read the startup task");
+            return;
+        }
+        _settingsWindow?.RefreshLaunchAtLogin();
     }
 
     /// <summary>

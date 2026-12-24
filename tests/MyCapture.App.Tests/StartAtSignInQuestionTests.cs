@@ -44,6 +44,21 @@ public sealed class StartAtSignInQuestionTests
         public bool ReconcileOnStartup(bool settingEnabled) => throw new InvalidOperationException("The card never reconciles.");
     }
 
+    private sealed class StartupTask(PackagedStartupState state) : IPackagedStartupTask
+    {
+        internal PackagedStartupState State = state;
+        public PackagedStartupState GetState() => State;
+        public PackagedStartupState RequestEnable() => State = PackagedStartupState.Enabled;
+        public void Disable() => State = PackagedStartupState.Disabled;
+    }
+
+    private sealed class RunKeys : IRunKeyStore
+    {
+        public string? GetValue(string name) => null;
+        public void SetValue(string name, string value) { }
+        public void DeleteValue(string name) { }
+    }
+
     private static AppSettings Due(Clock clock)
     {
         var settings = new AppSettings();
@@ -59,7 +74,7 @@ public sealed class StartAtSignInQuestionTests
         var clock = new Clock();
         AppSettings settings = Due(clock);
         int saves = 0;
-        var question = new StartAtSignInQuestion(() => settings, _ => saves++, write => write(), NullLogger.Instance, clock);
+        var question = new StartAtSignInQuestion(true, () => settings, _ => saves++, write => write(), NullLogger.Instance, clock);
 
         settings.StoreRating.InvitationShownUtc = clock.Now.AddHours(-1);
         Assert.False(question.TryOffer());
@@ -79,7 +94,7 @@ public sealed class StartAtSignInQuestionTests
     {
         var clock = new Clock();
         AppSettings settings = Due(clock);
-        var question = new StartAtSignInQuestion(() => settings, _ => { }, write => write(), NullLogger.Instance, clock);
+        var question = new StartAtSignInQuestion(true, () => settings, _ => { }, write => write(), NullLogger.Instance, clock);
 
         settings.General.LaunchAtLogin = true;
         Assert.False(question.TryOffer());
@@ -90,13 +105,43 @@ public sealed class StartAtSignInQuestionTests
     }
 
     [Fact]
+    public void OnlyAStoreBuildThatNobodyTurnedOffInWindowsIsAsked()
+    {
+        Assert.True(StartAtSignInQuestion.CanBeAsked(new PackagedStartupRegistration(new StartupTask(PackagedStartupState.Disabled))));
+        Assert.False(StartAtSignInQuestion.CanBeAsked(new PackagedStartupRegistration(new StartupTask(PackagedStartupState.DisabledByUser))));
+        Assert.False(StartAtSignInQuestion.CanBeAsked(new PackagedStartupRegistration(new StartupTask(PackagedStartupState.DisabledByPolicy))));
+        // Installed and portable builds start with Windows until someone turns that off.
+        Assert.False(StartAtSignInQuestion.CanBeAsked(new StartupRegistrationService(new RunKeys(), @"C:\Apps\MyCapture.exe")));
+        Assert.False(StartAtSignInQuestion.CanBeAsked(null));
+    }
+
+    [Fact]
+    public void ABuildThatIsNotAskedCountsNothingAndStillKnowsTheQuestionsDay()
+    {
+        var clock = new Clock();
+        AppSettings settings = Due(clock);
+        int saves = 0;
+        var question = new StartAtSignInQuestion(false, () => settings, _ => saves++, write => write(), NullLogger.Instance, clock);
+
+        question.RecordUse();
+        Assert.False(question.TryOffer());
+        Assert.Equal(2, settings.StartAtSignInQuestion.UseDays);
+        Assert.Null(settings.StartAtSignInQuestion.ShownUtc);
+        Assert.Equal(0, saves);
+
+        // Turned on from the card and started again the same day: the rating invitation still waits.
+        settings.StartAtSignInQuestion.ShownUtc = clock.Now.AddHours(-1);
+        Assert.True(question.ShownToday);
+    }
+
+    [Fact]
     public void AWithdrawnQuestionIsAskedAgainAndAWaitingWriteIsFlushedOnce()
     {
         var clock = new Clock();
         AppSettings settings = Due(clock);
         var deferred = new List<Action>();
         int saves = 0;
-        var question = new StartAtSignInQuestion(() => settings, _ => saves++, deferred.Add, NullLogger.Instance, clock);
+        var question = new StartAtSignInQuestion(true, () => settings, _ => saves++, deferred.Add, NullLogger.Instance, clock);
 
         Assert.True(question.TryOffer());
         question.Withdraw();
@@ -125,7 +170,7 @@ public sealed class StartAtSignInQuestionTests
             shell.Settings.StartAtSignInQuestion.LastUseDay = DateOnly.FromDateTime(clock.Now.UtcDateTime).AddDays(-1);
             shell.StoreRating.RecordCapture(true);
             shell.StoreRating.RecordCapture(true);
-            var question = new StartAtSignInQuestion(() => shell.Settings, _ => { }, write => write(), NullLogger.Instance, clock);
+            var question = new StartAtSignInQuestion(true, () => shell.Settings, _ => { }, write => write(), NullLogger.Instance, clock);
             Set(shell.App, "_startAtSignInQuestion", question);
             Set(shell.App, "_startupService", registration);
 
@@ -179,6 +224,42 @@ public sealed class StartAtSignInQuestionTests
             changed.General.LaunchAtLogin = true;
             Assert.True(apply.Apply(changed).Saved);
             Assert.NotNull(live.StartAtSignInQuestion.AnsweredUtc);
+        }
+        finally { OwnedTestDirectory.Delete(root); }
+    });
+
+    [Fact]
+    public void SavingAnotherSettingKeepsWhatWindowsDoesWithTheStoreBuild() => StaTestHost.Run(() =>
+    {
+        string root = OwnedTestDirectory.Create("startup-windows-");
+        try
+        {
+            AppPaths paths = AppPaths.CreateForRoot(root);
+            paths.EnsureCreated();
+            var store = new SettingsStore(paths, NullLogger<SettingsStore>.Instance);
+            var live = new AppSettings { General = { LaunchAtLogin = false } };
+            var task = new StartupTask(PackagedStartupState.DisabledByUser);
+            using var window = new NativeMessageWindow();
+            using var hotkeys = new GlobalHotkeyService(window, new FreeHotkeys(), NullLogger<GlobalHotkeyService>.Instance, new NoOverride());
+            hotkeys.Initialize(live.Hotkeys);
+            var apply = new SettingsApplyService(store, () => live, next => live = next, null, hotkeys,
+                new PackagedStartupRegistration(task), NullLogger.Instance);
+
+            // Turned on in the Windows startup apps, as Settings suggests, while the app runs.
+            task.State = PackagedStartupState.Enabled;
+            AppSettings other = live.DeepClone();
+            other.General.PlayCaptureSound = !other.General.PlayCaptureSound;
+            Assert.True(apply.Apply(other).Saved);
+            Assert.Equal(PackagedStartupState.Enabled, task.State);
+            Assert.True(live.General.LaunchAtLogin);
+            Assert.True(store.Load().General.LaunchAtLogin);
+
+            // The box itself still turns it off.
+            AppSettings off = live.DeepClone();
+            off.General.LaunchAtLogin = false;
+            Assert.True(apply.Apply(off).Saved);
+            Assert.Equal(PackagedStartupState.Disabled, task.State);
+            Assert.False(live.General.LaunchAtLogin);
         }
         finally { OwnedTestDirectory.Delete(root); }
     });

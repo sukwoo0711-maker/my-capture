@@ -2407,6 +2407,7 @@ public partial class App : Application
         // Keep the tray state in sync after an apply (a hotkey collision flips it to Error).
         window.Applied += (_, _) => RestoreTrayAfterCapture();
         window.Applied += OnPinSessionSettingsApplied;
+        window.Activated += (_, _) => FollowWindowsStartup();
         OcrQuality lastOcrQuality = _settings.Ocr.Quality;
         window.Applied += (_, _) =>
         {
