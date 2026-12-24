@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using MyCapture.App.Pinning;
 using Xunit;
 
@@ -75,6 +76,47 @@ public sealed class PinDocumentLayoutTests
         Assert.Empty(Descendants(cells[0]).OfType<LineBreak>());
         Assert.NotEmpty(Descendants(cells[1]).OfType<LineBreak>());
         Assert.Empty(Descendants(cells[2]).OfType<LineBreak>());
+    });
+
+    [Theory]
+    // The words of the last column leave less than the others want.
+    [InlineData("| 항목 | 하는 일 | 위치 |\n| --- | --- | --- |\n| 캡처 저장 위치 | 캡처한 그림을 저장하는 폴더 | `C:\\Users\\Public\\Pictures\\MyCapture\\captures` |", true)]
+    [InlineData("| 이름 | 하는 일을 짧게 적은 말 | 위치 |\n| --- | --- | --- |\n| MYCAPTURE_TEST_DESKTOP | 작은 화면을 흉내 냅니다 | src/MyCapture.App/Diagnostics |", true)]
+    // Not even the longest words fit beside each other.
+    [InlineData("| 번호 | 이름 | 주소 |\n| --- | --- | --- |\n| 1 | 안내 문서 | https://example.com/redirect?target=aHR0cHM6Ly9leGFtcGxlLmNvbS8aHR0cHM6Ly9leGFtcGxlLmNvbS8aHR0cHM6Ly9leGFtcGxlLmNvbS8aHR0cHM6Ly9leGFtcGxlLmNvbS8aHR0cHM6Ly9leGFtcGxlLmNvbS8 |", false)]
+    [InlineData("| 시험 | 까닭 |\n| --- | --- |\n| MyCapture.App.Tests.PinDocumentLayoutTests.AWideTableKeepsItsShortColumnsAndWordsWhole | MyCapture.App.Pinning.PinDocumentLayout.ShareWidth.IndexOutOfRangeException |", false)]
+    public void ATableWithLongWordsEndsInsideThePage(string source, bool wordsStayWhole) => StaTestHost.Run(() =>
+    {
+        foreach (string quoted in new[] { "", "인용한 표입니다." })
+        {
+            FlowDocument document = ClipboardMarkdownRenderer.CreateDocument(source);
+            double inside = 592;
+            if (quoted.Length > 0)
+            {
+                Table inner = Assert.IsType<Table>(document.Blocks.FirstBlock);
+                document.Blocks.Remove(inner);
+                document.Blocks.Add(PinDocumentStyle.Markdown.Quote([new Paragraph(new Run(quoted)), inner]));
+                inside -= 15;
+            }
+            PinDocumentLayout.Fit(document, 640);
+            Table table = Descendants(document).OfType<Table>().Single();
+            double[] widths = table.Columns.Select(static column => column.Width.Value).ToArray();
+            Assert.InRange(widths.Sum(), inside - 12, inside);
+            // Each column has its cells' own margins and a word of two syllables.
+            Assert.All(widths, width => Assert.True(width >= 45, string.Join(" ", widths)));
+            if (!wordsStayWhole || quoted.Length > 0) continue;
+            // As many lines as spaces: no word goes on in the next line.
+            Assert.All(Descendants(table).OfType<LineBreak>(), static wrap => Assert.Equal(" ", wrap.Tag));
+        }
+        foreach (double scale in new[] { 1, 1.5, 2 })
+        {
+            BitmapSource picture = ClipboardMarkdownRenderer.Render(source, scale);
+            var row = new byte[picture.PixelWidth * 4];
+            // Through the first row: paper, the line at the left, and the line at the right with the paper after it.
+            picture.CopyPixels(new Int32Rect(0, (int)(36 * scale), picture.PixelWidth, 1), row, row.Length, 0);
+            int last = Enumerable.Range(0, picture.PixelWidth).Last(x => row[x * 4] != row[0]);
+            Assert.InRange(last / scale, 24 + 580 - 2, 24 + 592 + 1);
+        }
     });
 
     [Fact]
