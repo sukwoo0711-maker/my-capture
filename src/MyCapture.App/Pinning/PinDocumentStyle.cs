@@ -203,7 +203,16 @@ internal sealed class PinDocumentStyle
     };
 
     /// <remarks>A text glyph remains selectable and has no interactive checkbox state.</remarks>
-    internal void AddCheckBox(Paragraph item, bool isChecked) => AddMarker(item, new Run(isChecked ? "☑ " : "☐ ") { FontFamily = SymbolFont });
+    /// <param name="hangs">Whether it takes the place of the bullet, and not that of the first letter after a number.</param>
+    internal void AddCheckBox(Paragraph item, bool isChecked, bool hangs = true)
+    {
+        var box = new Run(isChecked ? "☑ " : "☐ ") { FontFamily = SymbolFont };
+        if (hangs) AddMarker(item, box);
+        else Insert(item, box);
+    }
+
+    /// <summary>The bullet of a list at a depth that counts from 1; None where <see cref="AddRing"/> draws it.</summary>
+    internal static TextMarkerStyle BulletOf(int depth) => (depth % 3) switch { 1 => TextMarkerStyle.Disc, 2 => TextMarkerStyle.None, _ => TextMarkerStyle.Box };
 
     /// <summary>The ring of a list inside a list; WPF's own is as tall as a letter.</summary>
     internal void AddRing(Paragraph item)

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Windows.Media;
+using MyCapture.Core.Pin;
 
 namespace MyCapture.App.Pinning;
 
@@ -78,19 +79,21 @@ internal static class PlainTextFont
     {
         ArgumentNullException.ThrowIfNull(text);
         ReadOnlySpan<char> sample = text.AsSpan(0, Math.Min(text.Length, MaxInspectedCharacters));
-        if (sample.Contains('\t')) return true;
-        int lines = 0, indented = 0, columns = 0, code = 0, hints = 0, paths = 0;
+        if (sample.Contains('\t') || IsDiff(sample)) return true;
+        int lines = 0, indented = 0, columns = 0, code = 0, hints = 0, paths = 0, marks = 0;
         foreach (ReadOnlySpan<char> raw in sample.EnumerateLines())
         {
             ReadOnlySpan<char> line = raw.Trim();
             // A rule between two parts of a notice says nothing about the text around it.
             if (line.IsEmpty || IsDivider(line)) continue;
-            if (HasBoxDrawing(line)) return true;
+            if (HasBoxDrawing(line) || IsToolOutput(line)) return true;
             lines++;
             // A chat window copies "  2:10 PM" under or beside a name; that is not a column.
             if (raw.Length > 2 && raw[0] == ' ' && raw[1] == ' ' && !IsClockTime(line)) indented++;
             if (HasColumnGap(line)) columns++;
-            if (IsPath(line)) paths++;
+            if (IsPath(line) || IsChangedFile(line)) paths++;
+            // A comment, a prompt or a commit, where Markdown has a heading, a quotation or an item.
+            if (line.Length > 1 && line[1] == ' ' && line[0] is '#' or '>' or '*' or '+' or '-') marks++;
             switch (Inspect(line))
             {
                 case Evidence.Code: code++; break;
@@ -101,8 +104,143 @@ internal static class PlainTextFont
         return indented >= 2 || columns >= 2
             || (code > 0 && (code + hints) * 5 >= lines)
             || (hints >= 2 && hints * 10 >= lines * 3)
-            || (paths >= 2 && paths * 2 >= lines);
+            || (paths >= 2 && paths * 2 >= lines)
+            || (marks > 0 && IsSource(text));
     }
+
+    /// <summary>
+    /// Whether the signs at the start of lines belong to a script, a settings file, a diff or the output of a tool and not to
+    /// Markdown. A block of commands that is copied without its fence has comments for headings.
+    /// </summary>
+    internal static bool IsSource(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ReadOnlySpan<char> sample = text.AsSpan(0, Math.Min(text.Length, MaxInspectedCharacters));
+        if (IsDiff(sample)) return true;
+        int lines = 0, code = 0, items = 0, comments = 0, stacked = 0, described = 0, above = 0;
+        foreach (ReadOnlySpan<char> raw in sample.EnumerateLines())
+        {
+            ReadOnlySpan<char> line = raw.Trim();
+            // A block of code or a table: the text around it is Markdown.
+            if (line.StartsWith("```", StringComparison.Ordinal) || line.StartsWith("~~~", StringComparison.Ordinal) || line is ['|', .., '|']) return false;
+            if (!line.IsEmpty && IsDivider(line)) continue;
+            if (!line.IsEmpty && IsToolOutput(line)) return true;
+            // The number signs of a comment or a heading.
+            int signs = line.Length - line.TrimStart('#').Length;
+            if (signs > 0 && signs < line.Length && !char.IsWhiteSpace(line[signs])) signs = 0;
+            if (signs > 0)
+            {
+                comments++;
+                // No heading has another one of its kind right below it.
+                if (signs == above) stacked++;
+            }
+            else if (!line.IsEmpty)
+            {
+                lines++;
+                if (IsCommitLine(raw) || IsSourceLine(line))
+                {
+                    if (line.StartsWith("- ", StringComparison.Ordinal)) items++;
+                    else code++;
+                    if (above > 0) described++;
+                }
+            }
+            above = signs;
+        }
+        if (stacked > 0 && stacked * 2 >= comments && lines > 0) return true;
+        // Without another setting, "- name: value" is an item of a list.
+        return code > 0 && ((code + items) * 2 >= lines || (comments > 0 && described * 2 >= comments && (code + items) * 4 >= lines));
+    }
+
+    /// <summary>
+    /// The changed lines of a file and those around them, or the branches of a repository: every line starts with a sign or a
+    /// space, and '+' is one of the signs. The first line can have been selected from its middle.
+    /// </summary>
+    private static bool IsDiff(ReadOnlySpan<char> text)
+    {
+        int lines = 0, added = 0, others = 0;
+        foreach (ReadOnlySpan<char> line in text.EnumerateLines())
+        {
+            if (line.IsWhiteSpace()) continue;
+            // +82 10, -5 %
+            bool signed = line[0] is '+' or '-' or '*' && (line.Length == 1 || !char.IsAsciiDigit(line[1]));
+            if (signed && line[0] == '+') added++;
+            // "+ text" can be an item of a list.
+            if (signed && (line[0] != '+' || (line.Length > 2 && (line[1] != ' ' || line[2] == ' ')))) others++;
+            if (lines++ > 0 && line[0] is not ('+' or '-' or '*' or ' ' or '\\')) return false;
+        }
+        return lines > 1 && added > 0 && others > 0;
+    }
+
+    /// <summary>A line only a tool writes: git, npm, Gradle, PowerShell's errors, "ls -l" and "tree".</summary>
+    private static bool IsToolOutput(ReadOnlySpan<char> line)
+    {
+        switch (line[0])
+        {
+            case 'd' when line.StartsWith("diff --git ", StringComparison.Ordinal):
+            case '@' when line.StartsWith("@@ -", StringComparison.Ordinal):
+            case '*' when line is "* What went wrong:" or "* Try:":
+                return true;
+            case 'c' when line.StartsWith("commit ", StringComparison.Ordinal):
+                return HashLength(line[7..]) is > 0 and var length && (length + 7 == line.Length || line[(length + 7)..].StartsWith(" (", StringComparison.Ordinal));
+            case '>' when line.StartsWith("> ", StringComparison.Ordinal):
+                // > Task :app:compileKotlin, > my-app@1.4.2 build
+                ReadOnlySpan<char> name = line[2..];
+                if (name.StartsWith("Task :", StringComparison.Ordinal)) return true;
+                name = name[..Math.Max(0, name.IndexOf(' '))];
+                return name.LastIndexOf('@') is > 0 and var version && (version + 1 == name.Length || char.IsAsciiDigit(name[version + 1]));
+            case '+':
+                ReadOnlySpan<char> detail = line[1..].TrimStart();
+                return detail.StartsWith("CategoryInfo ", StringComparison.Ordinal) || detail.StartsWith("FullyQualifiedErrorId ", StringComparison.Ordinal)
+                    || (detail.StartsWith('~') && detail.TrimEnd('~').IsEmpty) || line.StartsWith("+---", StringComparison.Ordinal);
+            case '\\':
+                return line.StartsWith("\\---", StringComparison.Ordinal);
+            case '-' or 'd' or 'l':
+                // drwxr-xr-x
+                return line.Length > 10 && line[1] is 'r' or '-' && !line[1..10].ContainsAnyExcept("-rwxsStT") && line[1..10].Contains('r') && line[10] is ' ' or '+' or '.' or '@';
+        }
+        return false;
+    }
+
+    /// <summary>The length of the commit id at the start of <paramref name="text"/>, or 0.</summary>
+    private static int HashLength(ReadOnlySpan<char> text)
+    {
+        int length = text.IndexOfAnyExcept(HexDigits);
+        if (length < 0) length = text.Length;
+        return length is >= 7 and <= 40 && text[..length].ContainsAnyInRange('0', '9') && text[..length].ContainsAnyInRange('a', 'f') ? length : 0;
+    }
+
+    /// <summary>"* | 3c2883c1e Merge branch 'main'" and "* main  3c2883c1e [origin/main] Merge", as git lists commits and branches.</summary>
+    private static bool IsCommitLine(ReadOnlySpan<char> line)
+    {
+        ReadOnlySpan<char> entry = line.TrimStart("*+|/\\_ ");
+        // The lines between commits, and not a dividing line of asterisks
+        if (entry.IsEmpty) return line.Contains('|');
+        int length = HashLength(entry);
+        if (length == 0 && (line[0] is '*' or '+' || line.StartsWith("  ", StringComparison.Ordinal)) && entry.IndexOf(' ') is > 0 and var name)
+        {
+            entry = entry[name..].TrimStart();
+            length = HashLength(entry);
+        }
+        return length > 0 && length < entry.Length && entry[length] == ' ';
+    }
+
+    private static bool IsSourceLine(ReadOnlySpan<char> line)
+    {
+        // A command after the prompt of its shell
+        if (line.StartsWith("> ", StringComparison.Ordinal) && line[2..].Trim() is { IsEmpty: false } command) return Inspect(command) == Evidence.Code;
+        // An item, a tag, a link, a picture, bold text or code in a sentence
+        if (line[0] == '<' || line.StartsWith("* ", StringComparison.Ordinal) || line.Contains("](", StringComparison.Ordinal)
+            || line.Contains("][", StringComparison.Ordinal) || line.Contains("![", StringComparison.Ordinal) || HasPair(line, "**") || HasPair(line, "`")) return false;
+        if (line.IndexOf(" #", StringComparison.Ordinal) is > 0 and var comment) line = line[..comment].TrimEnd();
+        if (Inspect(line) != Evidence.None || line.EndsWith(" \\", StringComparison.Ordinal) || line.EndsWith(" `", StringComparison.Ordinal)) return true;
+        if (line[0] is '"' or '\'' && line is [.., '"' or '\'', ',']) return true;
+        // name, exists = find(path); next unless pods.include?(name)
+        if (line[^1] != '.' && WordCount(line) <= 8 && !line.Contains("://", StringComparison.Ordinal) && !HasCjk(line) && HasCodeShape(line)) return true;
+        return !line.Contains(' ') && (IsPath(line.TrimStart('!')) || line[0] is '.' or '/' or '!' || line.Contains('*'));
+    }
+
+    private static bool HasPair(ReadOnlySpan<char> line, string mark) =>
+        line.IndexOf(mark, StringComparison.Ordinal) is >= 0 and var first && line[(first + mark.Length)..].Contains(mark, StringComparison.Ordinal);
 
     private static Evidence Inspect(ReadOnlySpan<char> line)
     {
@@ -111,7 +249,7 @@ internal static class PlainTextFont
         bool latin = !HasCjk(line);
         char first = line[0], last = line[^1];
         // The Markdown renderer's marks of a source line that starts with a sign: comments, directives and attributes.
-        bool syntax = first is '/' or '#' or '*' or '@' && line.Length <= 512 && ClipboardMarkdownRenderer.CodeSyntaxLine.IsMatch(line);
+        bool syntax = first is '/' or '#' or '*' or '@' && line.Length <= 512 && PinMarkdownReader.IsCodeLine(line);
         if (first == '}' || (syntax && first is '/' or '#')) return Evidence.Code;
         if (IsPrompt(line) || IsStackFrame(line) || IsColumnRuler(line) || IsHexBytes(line)) return Evidence.Code;
         if (InspectLog(line) is var log and not Evidence.None) return log;
@@ -159,9 +297,10 @@ internal static class PlainTextFont
                 if (rest.IndexOfAny(Quotes) >= 0 || rest.Contains('{')) return Evidence.Code;
                 return latin && (WordCount(line) == 2 || rest.Contains(" as ", StringComparison.Ordinal)) ? Evidence.Hint : Evidence.None;
             case "from":
-                return rest.Contains(" import ", StringComparison.Ordinal) && WordCount(line) >= 4 && Identifier(tail).Length > 0
-                    && tail[Math.Min(tail.Length, DottedName(tail).Length)..].TrimStart().StartsWith("import ", StringComparison.Ordinal)
-                        ? Evidence.Code : Evidence.None;
+                // from .model import Model
+                ReadOnlySpan<char> module = tail.TrimStart('.');
+                return WordCount(line) >= 4 && (module.Length < tail.Length || Identifier(module).Length > 0)
+                    && module[DottedName(module).Length..].TrimStart().StartsWith("import ", StringComparison.Ordinal) ? Evidence.Code : Evidence.None;
             case "using" or "namespace" or "package" or "module":
                 return latin && WordCount(line) == 2 ? tail.Contains('.') ? Evidence.Code : Evidence.Hint : Evidence.None;
             case "class" or "struct" or "interface" or "enum" or "trait":
@@ -220,7 +359,7 @@ internal static class PlainTextFont
         return value.Length > 0 && (value[0] is '"' or '\'' or '[' or '{' || HasCall(value)) ? Evidence.Code : Evidence.Hint;
     }
 
-    private static readonly string[] CompoundAssignments = ["+=", "-=", "*=", "/=", ":=", "|=", "&=", "??="];
+    private static readonly string[] CompoundAssignments = ["+=", "-=", "*=", "/=", ":=", "?=", "|=", "&=", "??="];
     private static readonly SearchValues<char> SettingName = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
 
     private static Evidence InspectSql(ReadOnlySpan<char> line, ReadOnlySpan<char> word)
@@ -306,8 +445,7 @@ internal static class PlainTextFont
     private static Evidence InspectLog(ReadOnlySpan<char> line)
     {
         // 3c2883c1e Merge branch 'main'
-        if (line.IndexOf(' ') is var hash and >= 7 and <= 40 && !line[..hash].ContainsAnyExcept(HexDigits)
-            && line[..hash].ContainsAnyInRange('0', '9') && line[..hash].ContainsAnyInRange('a', 'f')) return Evidence.Hint;
+        if (HashLength(line) is > 0 and var hash && hash < line.Length && line[hash] == ' ') return Evidence.Hint;
         ReadOnlySpan<char> body = line.TrimStart("[(");
         bool bracketed = body.Length < line.Length;
         int level = LevelLength(body);
@@ -527,6 +665,13 @@ internal static class PlainTextFont
         // src/app/main.cs
         int slash = line.IndexOfAny("/\\");
         return slash > 0 && line.LastIndexOf('.') > slash;
+    }
+
+    /// <summary>" M src/main.cs" and "?? bin/", as "git status -s" lists them.</summary>
+    private static bool IsChangedFile(ReadOnlySpan<char> line)
+    {
+        int status = line.IndexOf(' ');
+        return status is 1 or 2 && !line[..status].ContainsAnyExcept("MADRCU?!") && IsPath(line[(status + 1)..].TrimStart());
     }
 
     private static bool IsHexBytes(ReadOnlySpan<char> line)

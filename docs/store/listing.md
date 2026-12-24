@@ -121,6 +121,7 @@ MyCapture는 윈도우용 무료 화면 캡처(캡쳐)·화면 고정·이미지
 - 웹 페이지에서 복사한 코드가 그 페이지의 색과 줄바꿈을 그대로 유지합니다.
 - 서식이 있는 핀을 Ctrl+C로 복사해 Word나 메일에 붙여 넣으면 서식이 남습니다.
 - 글 핀은 읽기 좋은 글꼴로, 코드와 터미널 출력은 고정폭 글꼴로 표시합니다. 한글 낱말이 줄 끝에서 끊기지 않습니다.
+- Markdown 핀에서 file_name 같은 이름과 경로가 깨지지 않습니다. 주석이 붙은 명령과 변경 비교(diff)는 줄과 칸을 그대로 둡니다.
 - 짧은 글과 Markdown은 내용 크기에 맞춰 핀을 띄우고, 표의 숫자 열은 오른쪽으로 맞춥니다.
 - 화살표, 글자, 단계 번호가 밝은 화면과 어두운 화면에서 모두 또렷합니다.
 - 형광펜은 글자를 덮지 않고 바탕만 물들입니다. 색은 연필과 따로 기억합니다.
@@ -343,6 +344,7 @@ Limit: 1,500 characters. Covers changes since the Store version, 7.0.0. Enter th
 - Code copied from a web page keeps the colors and line breaks of that page.
 - Press Ctrl+C on a formatted pin and paste it into Word or a mail, and the formatting stays.
 - Text pins use a font made for reading, while code and terminal output keep a fixed-width font.
+- Markdown pins keep names such as file_name and paths as they are written. Commented commands and diffs keep their lines and columns.
 - Short text and Markdown pins fit their content, and number columns in tables align right.
 - Arrows, text and step numbers are clear on both light and dark screens.
 - The highlighter tints the background without covering the text, and keeps its own color.
