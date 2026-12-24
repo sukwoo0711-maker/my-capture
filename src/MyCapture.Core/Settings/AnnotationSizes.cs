@@ -5,8 +5,9 @@ namespace MyCapture.Core.Settings;
 /// </summary>
 /// <remarks>
 /// The settings keep them as they are at a display scale of 100%. On a capture they are that many times
-/// the scale of the display it was taken on, so that they stand beside its text as they do at 100%. The
-/// numbers of the editor remain pixels of the capture.
+/// the scale of the display it was taken on, so that they stand beside its text as they do at 100%. A
+/// picture whose display is not known counts as taken on the main one, for which <see cref="Adopt"/>
+/// keeps the sizes chosen in an earlier version. The numbers of the editor remain pixels of the capture.
 /// </remarks>
 public static class AnnotationSizes
 {

@@ -312,7 +312,7 @@ public sealed class EditorKeysTests
         public AnnotationEditorControl Editor => Window.Editor;
 
         public static EditorWindowHost Create(BitmapSource? bitmap = null, AnnotationDocument? document = null,
-            Action<AnnotationEditorWindow>? beforeShow = null, IPrivacyRedactionService? privacy = null, double scale = 1)
+            Action<AnnotationEditorWindow>? beforeShow = null, IPrivacyRedactionService? privacy = null, double? scale = 1)
         {
             bitmap ??= Solid(640, 360, 0x30);
             var region = new RectD(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);

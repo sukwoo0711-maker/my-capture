@@ -86,8 +86,18 @@ public abstract class ShapeAnnotation : AnnotationItem
     [JsonIgnore]
     public bool HasFill => Fill.A > 0;
 
+    /// <summary>
+    /// Whether the border and the inside are one opaque colour, which a highlighter stroke crosses as one
+    /// surface. Any other border stays clear on top of the stroke, as that of an unfilled shape does.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsOneSurface => Fill.A == 255 && Stroke == Fill;
+
     [JsonIgnore]
     public override bool TakesHighlighter => HasFill;
+
+    public override bool TakesHighlighterAt(PointD point) =>
+        HasFill && (IsOneSurface || !(BorderDistance(SignedBoundaryDistance(point)) <= 1e-9));
 
     public override void Translate(double dx, double dy) =>
         Rect = new RectD(_rect.X + dx, _rect.Y + dy, _rect.Width, _rect.Height);
@@ -116,14 +126,18 @@ public abstract class ShapeAnnotation : AnnotationItem
     /// </remarks>
     protected double PickBand => Math.Max(EffectiveStrokeThickness / 2.0, 3.0);
 
-    protected double PaintedShapeDistance(double signedBoundaryDistance)
+    /// <summary>Distance to the middle of the painted border, negative inside the shape.</summary>
+    protected abstract double SignedBoundaryDistance(PointD point);
+
+    public override double PaintedDistanceTo(PointD point, double within = 0)
     {
-        double fill = HasFill ? Math.Max(0, signedBoundaryDistance) : double.PositiveInfinity;
-        double stroke = StrokeThickness > 0 && Stroke.A > 0
-            ? Math.Max(0, Math.Abs(signedBoundaryDistance) - EffectiveStrokeThickness / 2)
-            : double.PositiveInfinity;
-        return Math.Min(fill, stroke);
+        double boundary = SignedBoundaryDistance(point);
+        return Math.Min(HasFill ? Math.Max(0, boundary) : double.PositiveInfinity, BorderDistance(boundary));
     }
+
+    private double BorderDistance(double signedBoundaryDistance) => StrokeThickness > 0 && Stroke.A > 0
+        ? Math.Max(0, Math.Abs(signedBoundaryDistance) - EffectiveStrokeThickness / 2)
+        : double.PositiveInfinity;
 }
 
 /// <summary>
@@ -171,8 +185,8 @@ public sealed class RectangleAnnotation : ShapeAnnotation
         }
     }
 
-    public override double PaintedDistanceTo(PointD point) =>
-        PaintedShapeDistance(GeometryMath.SignedDistanceToRoundedRect(point, Rect, PaintedCornerRadius));
+    protected override double SignedBoundaryDistance(PointD point) =>
+        GeometryMath.SignedDistanceToRoundedRect(point, Rect, PaintedCornerRadius);
 
     public override AnnotationItem Clone()
     {
@@ -214,13 +228,13 @@ public sealed class EllipseAnnotation : ShapeAnnotation
         return Math.Max(0, d - PickBand);
     }
 
-    public override double PaintedDistanceTo(PointD point)
+    protected override double SignedBoundaryDistance(PointD point)
     {
         double distance = GeometryMath.DistanceToEllipseOutlineExact(point, Rect);
         double rx = Rect.Width / 2, ry = Rect.Height / 2;
         bool inside = rx > 0 && ry > 0
             && Math.Pow((point.X - Rect.Center.X) / rx, 2) + Math.Pow((point.Y - Rect.Center.Y) / ry, 2) <= 1;
-        return PaintedShapeDistance(inside ? -distance : distance);
+        return inside ? -distance : distance;
     }
 
     public override AnnotationItem Clone()

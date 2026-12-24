@@ -105,7 +105,7 @@ public partial class App
         if (selection.ShowDialog() != true || _preparingExit) return null;
         var areas = selection.Areas.ToArray();
         CaptureRegionSource Source(IReadOnlyList<WindowCandidate> shown, Task<IReadOnlyList<WindowCandidate>>? details, RectD area) =>
-            CaptureRegionSource.Resolve(shown, details, area) with { DpiScale = overlay.MonitorShowing(area)?.ScaleFactor ?? 1 };
+            CaptureRegionSource.Resolve(shown, details, area) with { DpiScale = overlay.MonitorShowing(area)?.ScaleFactor };
         var sources = areas.Select(area => Source(windows, confirmed, area)).ToArray();
         if (selection.Combine)
         {
@@ -212,7 +212,7 @@ public partial class App
         }
     }
 
-    private static CaptureRecord CreateBatchRecord(BitmapSource image, double scale, CaptureSelectionSource source, bool showTitle)
+    private static CaptureRecord CreateBatchRecord(BitmapSource image, double? scale, CaptureSelectionSource source, bool showTitle)
     {
         var record = CapturePersistenceService.CreatePendingRecord(image, scale, source.Title, string.Empty,
             initialRenderShowsSourceWindowTitle: showTitle, sourcePageUrl: source.PageUrl, sourceDetails: source.Details);
@@ -320,7 +320,7 @@ public partial class App
     {
         // Commit the usable flattened capture first. A failed layer transaction
         // rolls back to the complete picture instead of an empty background.
-        var record = CreateBatchRecord(result.Image, 1, await result.Source, showTitle: false);
+        var record = CreateBatchRecord(result.Image, scale: null, await result.Source, showTitle: false);
         using var lease = queue.AcquireEvictionLease(record.Id);
         var png = sharedPng ?? new CapturePng(result.Image, record.SourcePageUrl);
         await persistence.PersistPendingOriginalAsync(record, result.Image, png: png);

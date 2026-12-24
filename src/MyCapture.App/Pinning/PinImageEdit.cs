@@ -100,7 +100,7 @@ internal sealed class PinImageEdit : IDisposable
         // Prepare only the metadata so the first export and clipboard copy have the correct source.
         // The callback is not invoked on Copy or when a Save As dialog is cancelled.
         if (Record is null)
-            _pending ??= CapturePersistenceService.CreatePendingRecord(_original, 1,
+            _pending ??= CapturePersistenceService.CreatePendingRecord(_original, dpiScale: null,
                 Context?.Record.SourceWindowTitle ?? string.Empty, string.Empty,
                 sourcePageUrl: string.IsNullOrEmpty(_sourcePageUrl) ? _source.Url : _sourcePageUrl,
                 sourceDetails: CaptureSourceDetails.Create(_source.AppName, _source.AppExecutablePath,

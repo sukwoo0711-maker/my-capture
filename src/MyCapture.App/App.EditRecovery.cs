@@ -243,7 +243,7 @@ public partial class App
         var assets = decoded.Assets;
         var region = new RectD(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
         CaptureRecord? sourceRecord = FindDraftRecord(draft);
-        var frame = new FrozenFrame(bitmap, region, null, 0) { SourceScale = sourceRecord?.DpiScale };
+        var frame = new FrozenFrame(bitmap, region, null, 0) { SourceScale = sourceRecord?.KnownDpiScale };
         var window = new AnnotationEditorWindow(frame, region, original,
             initialDocument: document, initialAssets: assets, sourceWindowTitle: draft.Metadata.GetValueOrDefault("title"),
             provenance: MyCapture.Core.Capture.CaptureProvenance.FromRecord(sourceRecord));

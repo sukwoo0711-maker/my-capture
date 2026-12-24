@@ -117,8 +117,13 @@ public sealed class AnnotationLookTests
             (new PenAnnotation { Points = [new PointD(20, 100), new PointD(180, 100)] }, inside, true),
             (new RectangleAnnotation { Rect = new RectD(60, 60, 80, 80), Fill = ColorRgba.Transparent }, edge, true),
             (new RectangleAnnotation { Rect = new RectD(60, 60, 80, 80), Fill = ColorRgba.Transparent }, inside, false),
-            (new RectangleAnnotation { Rect = new RectD(60, 60, 80, 80), Fill = ColorRgba.Black }, edge, false),
+            // The border stays clear on top of the stroke, unless it is one surface with the inside.
+            (new RectangleAnnotation { Rect = new RectD(60, 60, 80, 80), Fill = ColorRgba.Black }, edge, true),
+            (new RectangleAnnotation { Rect = new RectD(60, 60, 80, 80), Fill = ColorRgba.Black }, inside, false),
+            (new RectangleAnnotation { Rect = new RectD(60, 60, 80, 80), Fill = ColorRgba.Black, Stroke = ColorRgba.Black }, edge, false),
+            (new EllipseAnnotation { Rect = new RectD(60, 60, 80, 80), Fill = ColorRgba.Black }, edge, true),
             (new EllipseAnnotation { Rect = new RectD(60, 60, 80, 80), Fill = ColorRgba.Black }, inside, false),
+            (new EllipseAnnotation { Rect = new RectD(60, 60, 80, 80), Fill = ColorRgba.Black, Stroke = ColorRgba.Black }, edge, false),
             (new BlurAnnotation { Rect = new RectD(60, 60, 80, 80) }, inside, false),
             (new ImageAnnotation { Rect = new RectD(60, 60, 80, 80), AssetFileName = "a.png", SourceWidth = 80, SourceHeight = 80 }, inside, false),
         ];

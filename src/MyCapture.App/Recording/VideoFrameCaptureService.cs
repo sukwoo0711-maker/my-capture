@@ -79,7 +79,7 @@ internal sealed class VideoFrameCaptureService
         try
         {
             string sourceCaption = $"{sourceName} · {VideoTimecode.Format(pixels.DecodedTimeMs)}";
-            CaptureRecord result = CapturePersistenceService.CreatePendingRecord(pixels.Bitmap, 1, sourceCaption, string.Empty);
+            CaptureRecord result = CapturePersistenceService.CreatePendingRecord(pixels.Bitmap, dpiScale: null, sourceCaption, string.Empty);
             result.Title = title;
             result.ImportedFileName = title;
             result.SourceVideoId = sourceId;

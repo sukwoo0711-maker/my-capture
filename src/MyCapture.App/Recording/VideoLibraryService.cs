@@ -1260,6 +1260,7 @@ internal sealed class VideoLibraryService
         target.FrameCount = recovered.FrameCount;
         target.ExpectedAudio = recovered.ExpectedAudio;
         target.DpiScale = recovered.DpiScale;
+        target.DpiScaleKnown = recovered.DpiScaleKnown;
         target.SourceMonitor = recovered.SourceMonitor;
         target.SourceWindowTitle = recovered.SourceWindowTitle;
         target.Title = recovered.Title;

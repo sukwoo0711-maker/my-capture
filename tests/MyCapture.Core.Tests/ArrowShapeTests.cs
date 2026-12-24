@@ -94,6 +94,24 @@ public sealed class ArrowShapeTests
         Assert.InRange(current.PaintedDistanceTo(new PointD(50, 60)), 40, 60);
     }
 
+    [Theory]
+    [InlineData(200, 312)]
+    [InlineData(300, 320)]
+    [InlineData(300, 335)]
+    [InlineData(440, 336)]
+    public void ADistanceTheCallerCaresAboutIsTheOneToTheArrowAndNotToItsReach(double x, double y)
+    {
+        PolylineAnnotation thick = Arrow(12, new(100, 300), new(500, 300));
+        var point = new PointD(x, y);
+        double painted = ArrowShape.Of(thick).DistanceTo(point);
+        Assert.True(painted > 0);
+
+        Assert.Equal(painted, thick.PaintedDistanceTo(point, within: 60));
+        // Nobody asking for less than that is told it is any nearer.
+        foreach (double within in new[] { 0.0, 4, 6, 9 })
+            Assert.Equal(painted <= within, thick.PaintedDistanceTo(point, within) <= within);
+    }
+
     private static PolylineAnnotation Arrow(double thickness, params PointD[] points) => new()
     {
         Points = [.. points], StrokeThickness = thickness, HeadAtEnd = true, Look = AnnotationLook.Current,

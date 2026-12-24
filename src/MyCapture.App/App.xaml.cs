@@ -493,6 +493,7 @@ public partial class App : Application
         // uses this to decide whether the frozen frame must wait it out.
         _shellPresenter.CaptureSurfaceDismissed += excluded => _overlay?.NoteForegroundDismissal(excluded);
         AnnotationEditorPreferences.Read = () => _settings!.Annotation;
+        AnnotationEditorPreferences.MainDisplayScale = settingsStore.MainDisplayScale;
         ShortcutPresentation.ReadEnabled = () => _settings!.General.AlwaysShowShortcutHints;
         ShortcutRevealMotion.Initialize();
         AnnotationEditorPreferences.ReadShowSourceWindowTitle = () => _settings!.Export.ShowSourceWindowTitle;
@@ -1924,7 +1925,7 @@ public partial class App : Application
                 {
                     record = await _persistence.PersistOriginalAsync(
                         result.SelectedBitmap,
-                        result.Frame.DpiScale,
+                        result.Frame.KnownScale,
                         sourceWindowTitle: result.SourceWindowTitle ?? string.Empty,
                         sourceMonitor: result.Frame.Monitor?.DeviceName ?? string.Empty);
                     editSession = _commit.BeginEditSession(record);
@@ -3033,6 +3034,7 @@ public partial class App : Application
         HotkeyRecorder.CanRegister = null;
         ShortcutHelpWindow.CanShowHelp = () => true;
         AnnotationEditorPreferences.Read = null;
+        AnnotationEditorPreferences.MainDisplayScale = null;
         ShortcutPresentation.ReadEnabled = null;
         AnnotationEditorPreferences.ReadShowSourceWindowTitle = null;
         AnnotationEditorPreferences.ReadPinHotkey = null;

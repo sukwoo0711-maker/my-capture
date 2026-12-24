@@ -14,7 +14,8 @@ namespace MyCapture.App.Editing;
 /// drawn over something put there to hide the page. All of them are therefore painted right on the
 /// capture, before any other annotation, wherever they stand in the paint order: whatever hides the page
 /// hides them with it, and no stroke can bring back what a blur, a mosaic or a filled shape covers.
-/// Captions, step numbers, arrows and outlines stay clear on top of the ink for the same reason.
+/// Captions, step numbers, arrows and outlines stay clear on top of the ink for the same reason. Without
+/// a page to show, as over a video, the strokes are plain ink in the same place.
 /// </para>
 /// <para>
 /// An earlier annotation that covers the page takes the ink instead, right after it is drawn (see
@@ -36,30 +37,31 @@ internal sealed partial class AnnotationRenderer
     private double _zoom = 1;
     private HighlighterPage? _page;
 
+    /// <summary>Whether the strokes of this pass are plain ink instead of the page, coloured.</summary>
+    private bool _plainInk;
+
     private static bool IsCurrentHighlight(AnnotationItem item) =>
         item is PenAnnotation { IsHighlighter: true, HasCurrentLook: true, Stroke.A: > 0, Points.Count: > 0 };
 
     private HighlighterPage PageOf(BitmapSource page) =>
         _page is { } known && ReferenceEquals(known.Source, page) ? known : _page = new HighlighterPage(page, inkGaps: true);
 
-    /// <summary>Lists the strokes to paint on <paramref name="page"/>: none without one, when they fall back to plain ink.</summary>
+    /// <summary>Lists the strokes to paint on <paramref name="page"/>, or as plain ink without one.</summary>
     private void FindHighlights(AnnotationDocument document, BitmapSource? page)
     {
         _highlights.Clear();
         _covers.Clear();
-        if (page is not null)
+        _plainInk = page is null;
+        for (int i = 0; i < document.Items.Count; i++)
         {
-            for (int i = 0; i < document.Items.Count; i++)
-            {
-                if (IsCurrentHighlight(document.Items[i])) _highlights.Add((i, (PenAnnotation)document.Items[i]));
-            }
+            if (IsCurrentHighlight(document.Items[i])) _highlights.Add((i, (PenAnnotation)document.Items[i]));
         }
 
-        if (_highlights.Count > 0) PageOf(page!);
+        if (_highlights.Count > 0 && page is not null) PageOf(page);
         else _page?.Clear();
     }
 
-    /// <summary>Whether this pass paints <paramref name="item"/> on the page rather than in its turn.</summary>
+    /// <summary>Whether this pass paints <paramref name="item"/> before everything else rather than in its turn.</summary>
     private bool IsOnPage(AnnotationItem item) => _highlights.Count > 0 && IsCurrentHighlight(item);
 
     private static ColorRgba HighlightInk(PenAnnotation stroke) => PenInk(stroke.Stroke, isHighlighter: !stroke.UseStrokeAlpha);
@@ -102,14 +104,21 @@ internal sealed partial class AnnotationRenderer
         if (_noteCovers) _covers.Add((_at, bounds));
         foreach ((int at, PenAnnotation stroke) in _highlights)
         {
-            if (at > _at && OnPage(stroke).Extents.IntersectsWith(bounds)) yield return stroke;
+            if (at > _at && ExtentsOf(stroke).IntersectsWith(bounds)) yield return stroke;
+        }
+
+        Rect ExtentsOf(PenAnnotation stroke)
+        {
+            if (!_plainInk) return OnPage(stroke).Extents;
+            double reach = (Math.Max(1, stroke.StrokeThickness) / 2) + 1;
+            return Rect.Inflate(ToRect(stroke.Bounds), reach, reach);
         }
     }
 
     /// <summary>Lays plain ink over an item that hides the page.</summary>
     /// <param name="shape">What the item covers.</param>
     /// <param name="bounds">The extents of <paramref name="shape"/> on the page.</param>
-    /// <param name="colour">The item's colour there.</param>
+    /// <param name="colour">The item's colour there. Of a translucent one the ink takes only that much, for it shows through as well.</param>
     /// <param name="even">Whether the item has that colour throughout.</param>
     /// <param name="toPage">From the space the item is being drawn in back to the page's.</param>
     private void InkCover(DrawingContext dc, Geometry shape, Rect bounds, ColorRgba colour, bool even = true, Transform? toPage = null)
@@ -125,7 +134,9 @@ internal sealed partial class AnnotationRenderer
             }
 
             if (stroke.Opacity < 1) dc.PushOpacity(stroke.Opacity);
-            DrawStroke(dc, stroke, HighlighterInk.Over(colour, HighlightInk(stroke), translucent: !even));
+            ColorRgba ink = HighlightInk(stroke);
+            DrawStroke(dc, stroke, _plainInk ? ink.WithAlpha((byte)Math.Round(ink.A * colour.A / 255.0))
+                : HighlighterInk.Over(colour, ink, translucent: !even));
             if (stroke.Opacity < 1) dc.Pop();
         }
 
@@ -134,11 +145,14 @@ internal sealed partial class AnnotationRenderer
         dc.Pop();
     }
 
+    /// <summary>Whether <paramref name="shape"/> is drawn with the ink between its inside and its border.</summary>
+    private bool InksUnderBorder(ShapeAnnotation shape) => _highlights.Count > 0 && shape.HasFill && !shape.IsOneSurface;
+
     private void InkShape(DrawingContext dc, ShapeAnnotation shape, Rect bounds, double corner)
     {
         if (_highlights.Count == 0) return;
-        // An unbroken border hides the page as the fill does.
-        double border = shape is { StrokeStyle: AnnotationStrokeStyle.Solid, StrokeThickness: > 0, Stroke.A: 255 } ? shape.EffectiveStrokeThickness / 2 : 0;
+        // An unbroken border of the same colour hides the page as the fill does.
+        double border = shape is { IsOneSurface: true, StrokeStyle: AnnotationStrokeStyle.Solid } ? shape.EffectiveStrokeThickness / 2 : 0;
         bounds.Inflate(border, border);
         if (corner > 0) corner += border;
         InkCover(dc, Frozen<Geometry>(shape is EllipseAnnotation ? new EllipseGeometry(bounds) : new RectangleGeometry(bounds, corner, corner)),
@@ -185,7 +199,7 @@ internal sealed partial class AnnotationRenderer
         ImageCache cache = CacheFor<ImageCache>(image);
         // In the pixels of a picture that was stretched, a stroke is not equally wide in every direction,
         // and one that was turned has no upright blocks.
-        if (Math.Abs(across - down) > 0.01 * down || across < SmallestInkedScale || Math.Abs(image.RotationDegrees) > 1e-6)
+        if (_plainInk || Math.Abs(across - down) > 0.01 * down || across < SmallestInkedScale || Math.Abs(image.RotationDegrees) > 1e-6)
         {
             var shape = new RectangleGeometry(box)
             {

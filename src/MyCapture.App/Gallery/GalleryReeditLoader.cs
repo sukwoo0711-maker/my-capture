@@ -139,7 +139,7 @@ internal sealed class GalleryReeditLoader
             original,
             new RectD(0, 0, original.PixelWidth, original.PixelHeight),
             Monitor: null,
-            ElapsedMilliseconds: 0) { SourceScale = record.DpiScale };
+            ElapsedMilliseconds: 0) { SourceScale = record.KnownDpiScale };
         var cropRegion = new RectD(0, 0, original.PixelWidth, original.PixelHeight);
 
         return new GalleryReeditContext(record, frame, cropRegion, original, document, assets)

@@ -847,8 +847,8 @@ internal sealed record CaptureSelectionSource(string Title, string PageUrl, Capt
 /// </summary>
 internal sealed record CaptureRegionSource(CaptureSelectionSource Now, Task<CaptureSelectionSource>? Late)
 {
-    /// <summary>The scale of the display the region is on; 1 when unknown.</summary>
-    internal double DpiScale { get; init; } = 1;
+    /// <summary>The scale of the display the region is on; null when unknown.</summary>
+    internal double? DpiScale { get; init; }
 
     internal static CaptureRegionSource Empty { get; } = new(CaptureSelectionSource.Empty, null);
 

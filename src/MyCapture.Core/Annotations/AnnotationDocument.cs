@@ -225,7 +225,7 @@ public sealed class AnnotationDocument
         {
             AnnotationItem earlier = Items[i];
             if (IsOnPage(earlier) || earlier.Opacity <= 0 || !(earlier.PaintedDistanceTo(point) <= 1e-9)) continue;
-            return earlier.TakesHighlighter ? item : earlier;
+            return earlier.TakesHighlighterAt(point) ? item : earlier;
         }
 
         return item;

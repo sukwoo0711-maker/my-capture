@@ -91,6 +91,17 @@ public sealed class CaptureRecord
     public double DpiScale { get; set; } = 1.0;
 
     /// <summary>
+    /// Set when <see cref="DpiScale"/> was read from the display. Up to 7.0.0 a capture that could span
+    /// displays was recorded as 1, which is also what a picture from elsewhere has.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DpiScaleKnown { get; set; }
+
+    /// <summary><see cref="DpiScale"/>, or null when the display is not known.</summary>
+    [JsonIgnore]
+    public double? KnownDpiScale => DpiScaleKnown || DpiScale != 1 || SourceMonitor.Length > 0 ? DpiScale : null;
+
+    /// <summary>
     /// Device name of the source monitor, for diagnostics.
     /// </summary>
     public string SourceMonitor { get; set; } = string.Empty;
@@ -352,6 +363,7 @@ public sealed class CaptureRecord
         && FrameCount == copy.FrameCount
         && ExpectedAudio == copy.ExpectedAudio
         && SameNumber(DpiScale, copy.DpiScale)
+        && DpiScaleKnown == copy.DpiScaleKnown
         && SourceMonitor == copy.SourceMonitor
         && IsPinned == copy.IsPinned
         && TotalBytes == copy.TotalBytes

@@ -98,8 +98,8 @@ public sealed class HighlighterRenderingTests
         AnnotationItem stroke = document.Items[^1];
         controller.Tool = EditorTool.Select;
         controller.SetSelected(stroke);
-        // Taken beside the cover: a step number lies on top of the stroke, and takes the press there.
-        Drag(stroke, new PointD(153, 81), -6, 5, "a stroke moves over it");
+        // Taken beside the cover: a step number and the border of a shape lie on top of the stroke, and take the press there.
+        Drag(stroke, new PointD(143, 81), -6, 5, "a stroke moves over it");
         controller.SetSelected(hiding);
         // Taken where no stroke lies on it, and not so far that it uncovers what it hides.
         Drag(hiding, new PointD(300, 124), 2, -2, "the cover moves");
@@ -244,6 +244,53 @@ public sealed class HighlighterRenderingTests
         AssertPixel(inked, 300, 96, 255, 235, 107, "the page between the numbers");
     });
 
+    public static TheoryData<bool, int, AnnotationStrokeStyle> Borders => new()
+    {
+        { false, 255, AnnotationStrokeStyle.Solid }, { true, 255, AnnotationStrokeStyle.Solid },
+        { false, 90, AnnotationStrokeStyle.Solid }, { true, 90, AnnotationStrokeStyle.Solid },
+        { false, 255, AnnotationStrokeStyle.Dashed },
+    };
+
+    [Theory]
+    [MemberData(nameof(Borders))]
+    public void ABorderOfItsOwnColourStaysClearOnTopOfAStrokeOverItsFill(bool ellipse, int opacity, AnnotationStrokeStyle style) => StaTestHost.Run(() =>
+    {
+        ColorRgba blue = ColorRgba.FromRgb(0x3B, 0x82, 0xF6);
+        BitmapSource page = Bitmap(Width, Height, static (_, _) => 255);
+        byte[] Drawn(ColorRgba border, bool inked)
+        {
+            AnnotationDocument document = AnnotationDocument.CreateFor(Width, Height);
+            ShapeAnnotation shape = ellipse ? new EllipseAnnotation() : new RectangleAnnotation();
+            shape.Rect = new RectD(100, 40, 200, 112);
+            shape.Stroke = border;
+            shape.StrokeThickness = 8;
+            shape.StrokeStyle = style;
+            shape.Fill = ColorRgba.White.WithAlpha((byte)opacity);
+            shape.Look = AnnotationLook.Current;
+            document.Add(shape);
+            if (inked) document.Add(Stroke(Yellow, 40, new PointD(20, 96), new PointD(400, 96)));
+            return Pixels(AnnotationFlattener.Flatten(page, document, new AnnotationRenderer(new AnnotationImageStore())));
+        }
+
+        byte[] plain = Drawn(blue, inked: false), inked = Drawn(blue, inked: true);
+
+        // The middle of the border is blue with the stroke and without it. A dashed border has it where its dashes are.
+        int seen = 0;
+        for (int y = 80; y < 112; y++)
+        {
+            if (Pixel(plain, 100, y) != (0x3B, 0x82, 0xF6)) continue;
+            seen++;
+            AssertPixel(inked, 100, y, 0x3B, 0x82, 0xF6, $"the border at {y}");
+        }
+
+        Assert.True(seen > 8, $"Only {seen} rows of the border were found.");
+        // A translucent white makes the ink under it a little lighter.
+        AssertPixel(inked, 200, 96, 255, 235, 107, "the inside", tolerance: opacity == 255 ? 2 : 24);
+        AssertPixel(inked, 60, 96, 255, 235, 107, "the page beside it", tolerance: 2);
+        // A border of the colour of the inside is one surface with it, and takes the ink as well.
+        if (opacity == 255) AssertPixel(Drawn(ColorRgba.White, inked: true), 100, 96, 255, 235, 107, "a border of the same colour", tolerance: 2);
+    });
+
     [Fact]
     public void ATransparentPictureTakesTheInkAsATranslucentColour() => StaTestHost.Run(() =>
     {
@@ -353,6 +400,59 @@ public sealed class HighlighterRenderingTests
         Assert.Equal(over, without);
         for (int x = 120; x < 400; x++)
             Assert.Equal(AnnotationRenderer.HighlighterMaxAlpha, over[(((96 * Width) + x) * 4) + 3]);
+    });
+
+    [Fact]
+    public void OnAVideoOverlayAStrokeLeavesWhatWasDrawnBeforeItClear() => StaTestHost.Run(() =>
+    {
+        BitmapSource page = Bitmap(Width, Height, static (_, _) => 255);
+        AnnotationImageStore images = AnnotationImageStore.FromDecoded(new Dictionary<string, BitmapSource> { ["white.png"] = Bitmap(90, 72, static (_, _) => 255) });
+        byte[] Drawn(params AnnotationItem[] items)
+        {
+            AnnotationDocument document = AnnotationDocument.CreateFor(Width, Height);
+            foreach (AnnotationItem item in items) document.Add(item);
+            var visual = new DrawingVisual();
+            using (DrawingContext dc = visual.RenderOpen())
+                new AnnotationRenderer(images).Render(dc, document, 1, blurSource: page, overlay: true);
+            var target = new RenderTargetBitmap(Width, Height, 96, 96, PixelFormats.Pbgra32);
+            target.Render(visual);
+            return Pixels(target);
+        }
+
+        TextAnnotation Number() => new()
+        {
+            IsStepNumber = true, Rect = new RectD(60, 76, 40, 40), Text = "1", FontSize = 20, Bold = true, Background = ColorRgba.FromRgb(0xEF, 0x44, 0x44), Look = AnnotationLook.Current,
+        };
+        PolylineAnnotation Arrow()
+        {
+            PolylineAnnotation arrow = PolylineAnnotation.CreateArrow(new PointD(140, 96), new PointD(240, 96), ColorRgba.FromRgb(0x3B, 0x82, 0xF6), 10);
+            arrow.Look = AnnotationLook.Current;
+            return arrow;
+        }
+        RectangleAnnotation Cover() => new()
+        {
+            Rect = new RectD(280, 60, 90, 72), Stroke = ColorRgba.White, StrokeThickness = 4, Fill = ColorRgba.White, Look = AnnotationLook.Current,
+        };
+        PenAnnotation Ink() => Stroke(Yellow, 40, new PointD(20, 96), new PointD(490, 96));
+
+        // As on a capture, it makes no difference when the stroke was drawn, except to a shape that covers the page.
+        Assert.Equal(Drawn(Ink(), Number(), Arrow()), Drawn(Number(), Arrow(), Ink()));
+        byte[] after = Drawn(Number(), Arrow(), Cover(), Ink());
+        AssertPixel(after, 66, 96, 0xEF, 0x44, 0x44, "the number's disc");
+        AssertPixel(after, 220, 96, 0x3B, 0x82, 0xF6, "the arrow");
+        AssertPixel(after, 325, 96, 255, 242, 157, "the ink on the cover", tolerance: 2);
+        AssertPixel(Drawn(Ink(), Cover()), 325, 96, 255, 255, 255, "a cover drawn over the ink");
+        Assert.Equal(AnnotationRenderer.HighlighterMaxAlpha, after[(((96 * Width) + 440) * 4) + 3]);
+        // The same ink on a picture and on a blur, which hide the video as the cover does.
+        AssertPixel(Drawn(new ImageAnnotation { Rect = new RectD(280, 60, 90, 72), AssetFileName = "white.png", SourceWidth = 90, SourceHeight = 72 }, Ink()),
+            325, 96, 255, 242, 157, "the ink on a picture", tolerance: 2);
+        AssertPixel(Drawn(new BlurAnnotation { Rect = new RectD(280, 60, 90, 72), Radius = 8 }, Ink()), 325, 96, 255, 242, 157, "the ink on a blur", tolerance: 2);
+        // Through a translucent shape the ink under it shows as well, and is not laid twice.
+        RectangleAnnotation glass = Cover();
+        glass.Fill = ColorRgba.White.WithAlpha(90);
+        int at = ((96 * Width) + 325) * 4;
+        byte[] seen = Drawn(glass, Ink());
+        Assert.InRange(255 - ((255 - seen[at]) * seen[at + 3] / 255), 150, 175);
     });
 
     // ---- The pages and what covers them ----------------------------------------------

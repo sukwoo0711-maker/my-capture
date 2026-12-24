@@ -254,7 +254,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         _controller.BaseWidthAtZeroTurns = selectedBitmap.PixelWidth;
         _controller.BaseHeightAtZeroTurns = selectedBitmap.PixelHeight;
         AnnotationDefaults defaults = AnnotationEditorPreferences.Read?.Invoke() ?? new AnnotationDefaults();
-        _markScale = AnnotationSizes.ScaleOf(frame.DpiScale);
+        _markScale = AnnotationSizes.ScaleOf(frame.KnownScale ?? AnnotationEditorPreferences.MainDisplayScale?.Invoke() ?? 1);
         _controller.StrokeColor = defaults.StrokeColor;
         // The settings contract is the editor's range: a width saved in settings is the width drawn.
         _controller.StrokeThickness = double.IsFinite(defaults.StrokeThickness)
@@ -272,7 +272,7 @@ internal sealed partial class AnnotationEditorControl : Grid
         _controller.DefaultFontSize = double.IsFinite(defaults.FontSize)
             ? Math.Clamp(AnnotationSizes.OnCapture(defaults.FontSize, _markScale), SettingsRanges.FontSize.Min, SettingsRanges.FontSize.Max) : new AnnotationDefaults().FontSize;
         _fontSize = (_controller.DefaultFontSize, defaults.FontSize);
-        _controller.StepSize = AnnotationSizes.OnCapture(AnnotationSizes.StepNumber, _markScale);
+        _controller.StepSize = _controller.TopStepNumber?.Rect.Width ?? AnnotationSizes.OnCapture(AnnotationSizes.StepNumber, _markScale);
         _controller.DefaultFontFamily = string.IsNullOrWhiteSpace(defaults.FontFamily) ? AnnotationDefaults.DefaultFontFamily : defaults.FontFamily;
         _defaultTextBold = defaults.TextBold;
         _defaultTextBackground = defaults.TextBackground;

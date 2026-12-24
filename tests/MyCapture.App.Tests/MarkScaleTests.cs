@@ -147,14 +147,17 @@ public sealed class MarkScaleTests
         Assert.Equal(1.25, kept);
     });
 
-    [Fact]
-    public void ACaptureOpenedAgainFromTheLibraryKeepsItsScale() => StaTestHost.Run(() =>
+    [Theory]
+    [InlineData(1.5, false, 1.5)]
+    [InlineData(1.0, true, 1.0)]
+    [InlineData(1.0, false, null)]
+    public void ACaptureOpenedAgainFromTheLibraryKeepsItsScale(double scale, bool said, double? known) => StaTestHost.Run(() =>
     {
         string root = OwnedTestDirectory.Create("mycapture-mark-scale-");
         try
         {
             var queue = new CaptureQueue(AppPaths.CreateForRoot(root), new QueueSettings(), NullLogger<CaptureQueue>.Instance);
-            var record = new CaptureRecord { RelativeDirectory = "capture", Width = 64, Height = 24, DpiScale = 1.5 };
+            var record = new CaptureRecord { RelativeDirectory = "capture", Width = 64, Height = 24, DpiScale = scale, DpiScaleKnown = said };
             string directory = queue.GetDirectory(record);
             Directory.CreateDirectory(directory);
             var encoder = new PngBitmapEncoder();
@@ -164,12 +167,74 @@ public sealed class MarkScaleTests
             GalleryReeditContext context = Assert.IsType<GalleryReeditContext>(
                 new GalleryReeditLoader(queue, NullLogger<GalleryReeditLoader>.Instance).TryLoad(record, out _));
 
-            Assert.Equal(1.5, context.Frame.DpiScale);
+            Assert.Equal(known, context.Frame.KnownScale);
         }
         finally
         {
             OwnedTestDirectory.Delete(root);
         }
+    });
+
+    [Fact]
+    public void APictureFromElsewhereTakesTheSizesOfTheMainDisplay() => StaTestHost.Run(() =>
+    {
+        // 6 pixels at 150% in the version before: what the settings keep of them must not come out as 4 here.
+        using var preferences = new HighlighterColorTests.PreferencesScope(new AnnotationDefaults { SizesRevision = AnnotationSizes.Revision, StrokeThickness = 4 });
+        Func<double>? before = AnnotationEditorPreferences.MainDisplayScale;
+        try
+        {
+            AnnotationEditorPreferences.MainDisplayScale = static () => 1.5;
+            using EditorWindowHost elsewhere = EditorWindowHost.Create(scale: null), atHundred = EditorWindowHost.Create(scale: 1);
+
+            Assert.Equal((6, 54), (Controller(elsewhere.Editor).StrokeThickness, Controller(elsewhere.Editor).StepSize));
+            Assert.Equal((4, 36), (Controller(atHundred.Editor).StrokeThickness, Controller(atHundred.Editor).StepSize));
+        }
+        finally
+        {
+            AnnotationEditorPreferences.MainDisplayScale = before;
+        }
+    });
+
+    [Fact]
+    public void AnImageOpenedAgainGoesOnWithTheNumbersItHas() => StaTestHost.Run(() =>
+    {
+        using var preferences = new HighlighterColorTests.PreferencesScope(new AnnotationDefaults());
+        AnnotationDocument document = AnnotationDocument.CreateFor(640, 360);
+        document.Add(new TextAnnotation { IsStepNumber = true, Text = "1", Rect = new RectD(20, 20, 36, 36), FontSize = 18 });
+        document.Add(new TextAnnotation { IsStepNumber = true, Text = "2", Rect = new RectD(80, 20, 48, 48), FontSize = 24 });
+        document.Add(new RectangleAnnotation { Rect = new RectD(200, 20, 90, 60) });
+        using EditorWindowHost host = EditorWindowHost.Create(document: document, scale: 1.5);
+
+        TextAnnotation added = Controller(host.Editor).AddStepNumber(new PointD(320, 180));
+
+        Assert.Equal(("3", 48.0, AnnotationLook.Classic), (added.Text, added.Rect.Width, added.Look));
+    });
+
+    [Theory]
+    [InlineData(1.0, "", true, 1.0)]
+    [InlineData(1.0, "DISPLAY1", false, 1.0)]
+    [InlineData(1.5, "", false, 1.5)]
+    [InlineData(1.0, "", false, null)]
+    public void ARecordSaysWhetherItsScaleIsKnown(double scale, string display, bool said, double? known)
+    {
+        var record = new CaptureRecord { DpiScale = scale, SourceMonitor = display, DpiScaleKnown = said };
+        string json = System.Text.Json.JsonSerializer.Serialize(record);
+
+        Assert.Equal(known, record.KnownDpiScale);
+        Assert.Equal(known, System.Text.Json.JsonSerializer.Deserialize<CaptureRecord>(json)!.KnownDpiScale);
+        Assert.Equal(said, json.Contains(nameof(CaptureRecord.DpiScaleKnown), StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(null, 1.0, null)]
+    [InlineData(1.0, 1.0, 1.0)]
+    [InlineData(1.25, 1.25, 1.25)]
+    public void ANewRecordKeepsWhatIsKnownOfTheDisplay(double? taken, double stored, double? known) => StaTestHost.Run(() =>
+    {
+        CaptureRecord record = CapturePersistenceService.CreatePendingRecord(Solid(8, 8, 0x30), taken, string.Empty, string.Empty);
+
+        Assert.Equal(stored, record.DpiScale);
+        Assert.Equal(known, record.KnownDpiScale);
     });
 
     /// <summary>The width in the property bar.</summary>

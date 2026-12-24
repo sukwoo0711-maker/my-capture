@@ -1610,7 +1610,7 @@ internal sealed class AnnotationEditorController
         {
             AnnotationItem item = _document.Items[i];
             if (item.Opacity <= 0) continue;
-            double distance = item.PaintedDistanceTo(point);
+            double distance = item.PaintedDistanceTo(point, HitTolerance);
             if (distance <= 1e-9) return _document.SeenAt(i, point);
             if (item is ShapeAnnotation shape && IsSmallBody(shape, point))
                 distance = Math.Min(distance, HitTolerance);
@@ -1924,21 +1924,23 @@ internal sealed class AnnotationEditorController
     }
 
     /// <summary>
-    /// The look the next badge takes: that of the badges already on the image, so one sequence never
-    /// mixes two.
+    /// The topmost badge already on the image. The next one takes its look, and an image opened again
+    /// also its size, so one sequence does not mix two.
     /// </summary>
-    internal int NextStepLook
+    internal TextAnnotation? TopStepNumber
     {
         get
         {
             for (int i = _document.Items.Count - 1; i >= 0; i--)
             {
-                if (_document.Items[i] is TextAnnotation { IsStepNumber: true } badge) return badge.Look;
+                if (_document.Items[i] is TextAnnotation { IsStepNumber: true } badge) return badge;
             }
 
-            return AnnotationLook.Current;
+            return null;
         }
     }
+
+    internal int NextStepLook => TopStepNumber?.Look ?? AnnotationLook.Current;
 
     internal bool TrySetNextStepNumber(int number)
     {

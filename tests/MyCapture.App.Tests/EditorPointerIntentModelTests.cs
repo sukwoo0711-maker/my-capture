@@ -204,6 +204,21 @@ public sealed class EditorPointerIntentModelTests
         Assert.Same(ink, doc.HitTest(beyondTip, 6));
     }
 
+    [Theory]
+    [InlineData(1.0)] [InlineData(.5)]
+    public void TheEmptySpaceBesideAThickArrowIsNotTheArrow(double scale)
+    {
+        var c = Controller(scale, out var doc, out _);
+        var arrow = PolylineAnnotation.CreateArrow(new(100, 300), new(500, 300), ColorRgba.Black, 12);
+        arrow.Look = AnnotationLook.Current;
+        doc.Add(arrow);
+        double half = 0;
+        while (arrow.PaintedDistanceTo(new(300, 300 + half)) <= 0) half += 0.25;
+        Assert.Same(arrow, c.HitTest(new(300, 300 + half + c.HitTolerance - 0.5)));
+        Assert.Null(c.HitTest(new(300, 300 + half + c.HitTolerance + 0.5)));
+        Assert.Null(c.HitTest(new(300, 335)));
+    }
+
     [Fact]
     public void CollapsedArrowReleaseUndoAndCancelRestoreOriginalPointArray()
     {

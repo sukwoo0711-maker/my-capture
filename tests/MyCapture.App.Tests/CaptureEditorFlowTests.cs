@@ -98,7 +98,7 @@ public sealed class CaptureEditorFlowTests
             Assert.Equal(EditorCommitAction.Done, requested!.Action);
             Assert.Equal(frame.ScreenBounds, requested.Frame.ScreenBounds);
             Assert.Equal(frame.Monitor, requested.Frame.Monitor);
-            Assert.Equal(frame.DpiScale, requested.Frame.DpiScale);
+            Assert.Equal(frame.KnownScale, requested.Frame.KnownScale);
             Assert.Equal(frame.ElapsedMilliseconds, requested.Frame.ElapsedMilliseconds);
             Assert.Equal(sourceRegion, requested.BitmapRegion);
             Assert.Same(selectedBitmap, requested.SelectedBitmap);
@@ -199,7 +199,7 @@ public sealed class CaptureEditorFlowTests
         {
             Assert.Equal(bounds, result.Frame.ScreenBounds);
             Assert.Same(monitor, result.Frame.Monitor);
-            Assert.Equal(1.5, result.Frame.DpiScale);
+            Assert.Equal(1.5, result.Frame.KnownScale);
             Assert.Equal(12.5, result.Frame.ElapsedMilliseconds);
             Assert.Equal(new RectD(14, 18, 30, 20), result.BitmapRegion);
             return Task.FromResult(false);

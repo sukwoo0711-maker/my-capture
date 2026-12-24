@@ -224,7 +224,7 @@ internal sealed partial class AnnotationRenderer
             case PolylineAnnotation polyline:
                 DrawPolyline(dc, polyline);
                 break;
-            case PenAnnotation pen when IsOnPage(pen):
+            case PenAnnotation pen when IsOnPage(pen) && !_plainInk:
                 OnPage(pen).Draw(dc, _zoom, default);
                 break;
             case PenAnnotation pen:
@@ -336,16 +336,16 @@ internal sealed partial class AnnotationRenderer
         Rect bounds = ToRect(rect.Rect);
         double corner = rect.PaintedCornerRadius;
         if (HasOutlineShadow(rect)) DrawOutlineShadow(dc, rect, bounds, corner);
-        if (corner > 0)
-        {
-            dc.DrawRoundedRectangle(fill, pen, bounds, corner, corner);
-        }
-        else
-        {
-            dc.DrawRectangle(fill, pen, bounds);
-        }
-
+        bool inkUnderBorder = InksUnderBorder(rect);
+        Draw(fill, inkUnderBorder ? null : pen);
         if (rect.HasFill) InkShape(dc, rect, bounds, corner);
+        if (inkUnderBorder) Draw(null, pen);
+
+        void Draw(Brush? inside, Pen? border)
+        {
+            if (corner > 0) dc.DrawRoundedRectangle(inside, border, bounds, corner, corner);
+            else dc.DrawRectangle(inside, border, bounds);
+        }
     }
 
     private void DrawEllipse(DrawingContext dc, EllipseAnnotation ellipse)
@@ -355,8 +355,10 @@ internal sealed partial class AnnotationRenderer
         Rect b = ToRect(ellipse.Rect);
         var center = new Point(b.Left + (b.Width / 2), b.Top + (b.Height / 2));
         if (HasOutlineShadow(ellipse)) DrawOutlineShadow(dc, ellipse, b, 0);
-        dc.DrawEllipse(fill, pen, center, b.Width / 2, b.Height / 2);
+        bool inkUnderBorder = InksUnderBorder(ellipse);
+        dc.DrawEllipse(fill, inkUnderBorder ? null : pen, center, b.Width / 2, b.Height / 2);
         if (ellipse.HasFill) InkShape(dc, ellipse, b, 0);
+        if (inkUnderBorder) dc.DrawEllipse(null, pen, center, b.Width / 2, b.Height / 2);
     }
 
     private void DrawPolyline(DrawingContext dc, PolylineAnnotation polyline)

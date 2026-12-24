@@ -125,7 +125,7 @@ public sealed class PolylineAnnotation : AnnotationItem
         return Math.Max(0, d - band);
     }
 
-    public override double PaintedDistanceTo(PointD point)
+    public override double PaintedDistanceTo(PointD point, double within = 0)
     {
         if (_points.Count < 2 || Stroke.A == 0) return double.PositiveInfinity;
         if (HasCurrentLook && IsArrow)
@@ -133,7 +133,7 @@ public sealed class PolylineAnnotation : AnnotationItem
             // Every hover asks every arrow. One the pointer is nowhere near answers with a distance
             // it is at least away, without building its outline.
             double away = GeometryMath.DistanceToPolyline(point, _points) - ArrowShape.Reach(this);
-            return away > 0 ? away : ArrowShape.Of(this).DistanceTo(point);
+            return away > within ? away : ArrowShape.Of(this).DistanceTo(point);
         }
 
         double best = double.PositiveInfinity;

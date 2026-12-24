@@ -132,7 +132,11 @@ public abstract class AnnotationItem : ObservableObject
     /// Distance to the painted geometry without the extra selection band. Dashed
     /// outlines retain their continuous-stroke selection convention.
     /// </summary>
-    public virtual double PaintedDistanceTo(PointD point) => DistanceTo(point);
+    /// <param name="within">
+    /// How far away the caller still cares. A larger distance than this may be answered with any other
+    /// value that is larger, which spares a costly shape from being measured by every hover.
+    /// </param>
+    public virtual double PaintedDistanceTo(PointD point, double within = 0) => DistanceTo(point);
 
     /// <summary>
     /// Whether a highlighter stroke drawn after this item colours it as it does the page. Everything
@@ -141,6 +145,9 @@ public abstract class AnnotationItem : ObservableObject
     /// </summary>
     [JsonIgnore]
     public virtual bool TakesHighlighter => false;
+
+    /// <summary><see cref="TakesHighlighter"/> for the part of this item painted at <paramref name="point"/>.</summary>
+    public virtual bool TakesHighlighterAt(PointD point) => TakesHighlighter;
 
     /// <summary>
     /// Deep copy with a new <see cref="Id"/>. Used by duplicate and by undo
