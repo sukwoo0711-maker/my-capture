@@ -125,13 +125,56 @@ public sealed class PinDocumentLayoutTests
         }
         foreach (double scale in new[] { 1, 1.5, 2 })
         {
-            BitmapSource picture = ClipboardMarkdownRenderer.Render(source, scale);
+            BitmapSource picture = ClipboardMarkdownRenderer.Render(source, scale, null, pageWidth: 640);
             var row = new byte[picture.PixelWidth * 4];
             // Through the first row: paper, the line at the left, and the line at the right with the paper after it.
             picture.CopyPixels(new Int32Rect(0, (int)(36 * scale), picture.PixelWidth, 1), row, row.Length, 0);
             int last = Enumerable.Range(0, picture.PixelWidth).Last(x => row[x * 4] != row[0]);
             Assert.InRange(last / scale, 24 + 580 - 2, 24 + 592 + 1);
         }
+    });
+
+    [Fact]
+    public void ATableOfManyNumbersGetsAWiderPage() => StaTestHost.Run(() =>
+    {
+        string months = Table([.. Enumerable.Range(1, 12).Select(static month => $"{month}월")], [.. Enumerable.Range(1, 12).Select(static month => $"{123_456 * month:N0}")]);
+        double year = Width(months), half = Width(Table(["1월", "2월", "3월", "4월", "5월", "6월"], ["1,234,567", "2,469,134", "3,703,701", "4,938,268", "6,172,835", "7,407,402"]));
+        Assert.InRange(half, 400, 640);
+        Assert.InRange(year, 900, 1_100);
+        foreach ((string source, double page) in new[]
+        {
+            (months, year), ("앞말입니다.\n\n" + months, year), ("> 인용\n>\n> " + months.Replace("\n", "\n> ", StringComparison.Ordinal), year + 15),
+            // A specification whose rows need a little more than the reading width for one line each.
+            (Table(["모델", "전압(V)", "출력(W)", "효율(%)", "동작 온도(°C)", "크기(mm)", "무게(g)"], ["MPS-1200A", "12", "1,200", "94.2", "-20 ~ 60", "280 × 127 × 61", "2,150"]), double.NaN),
+            // Names that the reading width has no room for, with a cell of many words beside them.
+            (Table(["이름", "값", "설명"], ["MYCAPTURE_TRANSLATION_MODEL_DIRECTORY", "%LOCALAPPDATA%\\MyCapture\\translation", Korean]), double.NaN),
+        })
+        {
+            FlowDocument document = ClipboardMarkdownRenderer.CreateDocument(source);
+            double width = PinDocumentLayout.PageWidth(document);
+            if (!double.IsNaN(page)) Assert.Equal(page, width);
+            Assert.InRange(width, 641, 1_200);
+            PinDocumentLayout.Fit(document, width);
+            Table table = Descendants(document).OfType<Table>().Single();
+            Assert.InRange(table.Columns.Sum(static column => column.Width.Value), width - 48 - 20, width - 48);
+            // No word goes on in the next line: as many lines as there are, and each ends at a space.
+            Assert.All(Descendants(table).OfType<LineBreak>(), static wrap => Assert.Equal(" ", wrap.Tag));
+            document.Background = null;
+            DocumentPaginator paginator = ((IDocumentPaginatorSource)document).DocumentPaginator;
+            paginator.PageSize = new Size(width, 8_192);
+            using DocumentPage shown = paginator.GetPage(0);
+            Assert.Equal(Descendants(document).OfType<Paragraph>().Count() + Descendants(document).OfType<LineBreak>().Count(), Lines(shown.Visual));
+            Assert.Equal(width, ClipboardMarkdownRenderer.Render(source).PixelWidth);
+        }
+        // What a long text shows first is that text.
+        Assert.Equal(640, Width(string.Concat(Enumerable.Repeat(Korean + "\n\n", 20)) + months));
+        // No page has room for an address, and the numbers beside it need none.
+        string address = "https://example.com/redirect?target=" + string.Concat(Enumerable.Repeat("aHR0cHM6Ly9leGFtcGxlLmNvbS8", 12));
+        Assert.Equal(640, Width(Table(["번호", "이름", "주소"], ["1", "안내", address])));
+        Assert.Equal(1_200, Width(Table([.. Enumerable.Range(1, 12).Select(static month => $"{month}월"), "주소"], [.. Enumerable.Range(1, 12).Select(static month => $"{123_456 * month:N0}"), address])));
+
+        static string Table(string[] heading, string[] row) =>
+            $"| {string.Join(" | ", heading)} |\n|{string.Concat(Enumerable.Repeat(" --- |", heading.Length))}\n| {string.Join(" | ", row)} |";
     });
 
     [Theory]

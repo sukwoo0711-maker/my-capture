@@ -59,6 +59,30 @@ public sealed partial class PinTextSelectionViewTests
     });
 
     [Theory]
+    // Markers of WPF's lists and those written into the text, which had a tab before them.
+    [InlineData("위", "안쪽", "•\t위\r\n○\t안쪽")]
+    [InlineData("○", "안쪽", "○\t안쪽")]
+    [InlineData("쪽", "나", "쪽\r\n○\t다음\r\n☐ 할 일\r\n☑ 끝난 일\r\n0.\t준비\r\n1.\t가\r\n2.\t나")]
+    [InlineData("☐", "끝난", "☐ 할 일\r\n☑ 끝난")]
+    [InlineData("할 일", "끝난", "할 일\r\n☑ 끝난")]
+    [InlineData("0.", "준비", "0.\t준비")]
+    public void ACopyOfListsHasEachMarkerAsItLooks(string first, string last, string expected) => StaTestHost.Run(() =>
+    {
+        var rich = new PinRichDocument([Item("위", 1, PinRichMarker.Bullet), Item("안쪽", 2, PinRichMarker.Bullet), Item("다음", 2, PinRichMarker.Bullet),
+            Item("할 일", 1, PinRichMarker.Unchecked), Item("끝난 일", 1, PinRichMarker.Checked),
+            Item("준비", 1, PinRichMarker.Number), Item("가", 1, PinRichMarker.Number, 1), Item("나", 1, PinRichMarker.Number, 2)]);
+        foreach (FlowDocument document in new[]
+        {
+            ClipboardMarkdownRenderer.CreateDocument("- 위\n  - 안쪽\n  - 다음\n- [ ] 할 일\n- [x] 끝난 일\n\n0. 준비\n1. 가\n2. 나"),
+            ClipboardRichTextRenderer.CreateDocument(rich),
+        })
+            Assert.Equal(expected, PinDocumentLayout.TextOf(new TextRange(Place(document, first, end: false), Place(document, last, end: true))));
+
+        static PinRichBlock Item(string text, int depth, PinRichMarker marker, int number = 0) =>
+            new(PinRichBlockKind.Paragraph, [new PinRichRun(text)]) { Indent = depth, Marker = marker, Number = number };
+    });
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void EverySelectionHasItsLettersOnceAndInTheirOrder(bool isInAnItem) => StaTestHost.Run(() =>

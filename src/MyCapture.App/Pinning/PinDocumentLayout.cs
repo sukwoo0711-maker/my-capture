@@ -22,12 +22,24 @@ internal static class PinDocumentLayout
     internal const double SidePadding = 24;
     private const double MinPageWidth = 240;
     private const double MaxContentWidth = MaxPageWidth - (2 * SidePadding);
+    // As wide as the lines of a plain text can be.
+    private const double MaxTableWidth = PlainTextLayout.MaxLineWidth;
+    // About as many as a picture of the reading width shows. A table further down makes no page wider.
+    private const int ShownCharacters = 2_000;
     // Below the picture nothing has to match, and a very long text must not hold the window.
     private const int MaxFittedCharacters = 65_536;
 
-    /// <summary>The width that fits the document's longest line, up to the reading width.</summary>
-    internal static double PageWidth(FlowDocument document) =>
-        Math.Max(MinPageWidth, Math.Ceiling(Math.Min(MaxContentWidth, Roomy(NaturalWidth(document.Blocks))) + (2 * SidePadding)));
+    /// <summary>
+    /// The width that fits the document's longest line, up to the reading width. A table that would have its words and numbers
+    /// broken there, or needs little more for rows of one line, gets a wider page.
+    /// </summary>
+    internal static double PageWidth(FlowDocument document)
+    {
+        double lines = 0, table = 0;
+        int above = 0;
+        Measure(document.Blocks, 0, ref lines, ref table, ref above);
+        return Math.Max(MinPageWidth, Math.Ceiling(Math.Max(Math.Min(MaxContentWidth, Roomy(lines)), table) + (2 * SidePadding)));
+    }
 
     /// <summary>
     /// The page width at which a text is shown largest in the frame of another one: a translation takes the place of its
@@ -87,24 +99,50 @@ internal static class PinDocumentLayout
     // The advances leave out kerning, so a line is given a little more room than they add up to.
     private static double Roomy(double width) => (width * 1.004) + 1;
 
-    private static double NaturalWidth(BlockCollection blocks)
+    /// <summary>Finds the longest line, until one is longer than the reading width, and the widest table that needs a wider page.</summary>
+    /// <param name="sides">What the blocks around these take from the width.</param>
+    /// <param name="above">The characters before the block.</param>
+    private static void Measure(BlockCollection blocks, double sides, ref double lines, ref double table, ref int above)
     {
-        double widest = 0;
         foreach (Block block in blocks)
         {
-            double inside = block switch
+            bool full = lines > MaxContentWidth;
+            if (full && above > ShownCharacters) return;
+            double outside = sides + Sides(block);
+            switch (block)
             {
-                Paragraph paragraph => new ParagraphText(paragraph).Width(),
-                Section section => NaturalWidth(section.Blocks),
-                List list => list.ListItems.Max(static item => NaturalWidth(item.Blocks)),
-                Table table => Columns(table).Sum(static column => column.Natural),
-                BlockUIContainer { Child: Image image } => image.Width,
-                _ => 0,
-            };
-            widest = Math.Max(widest, inside + Sides(block));
-            if (widest > MaxContentWidth) break;
+                case Section section:
+                    Measure(section.Blocks, outside, ref lines, ref table, ref above);
+                    continue;
+                case List list:
+                    foreach (ListItem item in list.ListItems) Measure(item.Blocks, outside, ref lines, ref table, ref above);
+                    continue;
+                case Paragraph paragraph when !full:
+                    lines = Math.Max(lines, new ParagraphText(paragraph).Width() + outside);
+                    break;
+                case BlockUIContainer { Child: Image image }:
+                    lines = Math.Max(lines, image.Width + outside);
+                    break;
+                case Table cells:
+                    Column[] columns = Columns(cells);
+                    lines = Math.Max(lines, columns.Sum(static column => column.Natural) + outside);
+                    if (above <= ShownCharacters) table = Math.Max(table, TableWidth(columns, outside));
+                    break;
+            }
+            above += block.ContentStart.GetOffsetToPosition(block.ContentEnd);
         }
-        return widest;
+    }
+
+    /// <summary>The width a table should have beyond the reading width, or 0 where that is enough.</summary>
+    private static double TableWidth(Column[] columns, double outside)
+    {
+        double rows = columns.Sum(static column => column.Natural) + outside, words = columns.Sum(static column => column.Minimum) + outside;
+        if (rows <= MaxContentWidth) return 0;
+        // A long address is broken on the widest page too, and alone it is no reason for one.
+        if (words > MaxTableWidth) return columns.Sum(static column => Math.Min(column.Minimum, 160)) + outside > MaxContentWidth ? MaxTableWidth : 0;
+        // Up to a quarter more, for cells with fewer lines.
+        double room = Math.Min(MaxTableWidth, Math.Max(words, MaxContentWidth) * 1.25);
+        return rows <= room ? rows : words > MaxContentWidth ? room : 0;
     }
 
     /// <summary>The width of the marker that is the first run of a list item.</summary>
@@ -178,16 +216,44 @@ internal static class PinDocumentLayout
         if (selection.End.Paragraph?.Parent is TableCell && selection.End.CompareTo(table.ElementEnd) < 0) text.Length -= Environment.NewLine.Length;
     }
 
+    /// <remarks>
+    /// WPF writes the marker of a list and a tab before the first word of each item. A list whose markers are in the text has
+    /// none of its own, which leaves the tab.
+    /// </remarks>
     private static void AddText(StringBuilder text, TextPointer from, TextPointer end)
     {
+        bool isItem = from.Paragraph is { Parent: ListItem { Parent: List { MarkerStyle: TextMarkerStyle.None } } first } start
+            && first.Blocks.FirstBlock == start && from.CompareTo(start.ContentStart.GetInsertionPosition(LogicalDirection.Forward)) <= 0;
         for (TextPointer? at = from; at is not null && at.CompareTo(end) < 0; at = at.GetNextContextPosition(LogicalDirection.Forward))
         {
-            if (at.GetPointerContext(LogicalDirection.Forward) != TextPointerContext.ElementStart
-                || at.GetAdjacentElement(LogicalDirection.Forward) is not LineBreak { Tag: string hidden } wrap) continue;
-            text.Append(new TextRange(from, at).Text).Append(hidden);
-            from = wrap.ElementEnd;
+            if (at.GetPointerContext(LogicalDirection.Forward) != TextPointerContext.ElementStart) continue;
+            switch (at.GetAdjacentElement(LogicalDirection.Forward))
+            {
+                case LineBreak { Tag: string hidden } wrap:
+                    AddPart(at);
+                    text.Append(hidden);
+                    from = wrap.ElementEnd;
+                    break;
+                case ListItem { Parent: List { MarkerStyle: TextMarkerStyle.None } } item:
+                    // A range that ends where a list begins has the marker of its first item.
+                    if (item.ContentStart.GetInsertionPosition(LogicalDirection.Forward).GetNextInsertionPosition(LogicalDirection.Backward) is { } before
+                        && before.CompareTo(from) >= 0)
+                    {
+                        AddPart(before);
+                        text.AppendLine();
+                    }
+                    (from, isItem) = (item.ContentStart, true);
+                    break;
+            }
         }
-        text.Append(new TextRange(from, end).Text);
+        AddPart(end);
+
+        void AddPart(TextPointer to)
+        {
+            string part = new TextRange(from, to).Text;
+            text.Append(isItem && part.StartsWith('\t') ? part.AsSpan(1) : part);
+            isItem = false;
+        }
     }
 
     private readonly record struct Column(double Natural, double Minimum);

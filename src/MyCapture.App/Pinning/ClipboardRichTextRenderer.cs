@@ -191,18 +191,9 @@ internal static class ClipboardRichTextRenderer
         /// <summary>A list of WPF counts from one, so an item before that has its number as text.</summary>
         private static bool IsZero(PinRichBlock block) => block is { Marker: >= PinRichMarker.Number and <= PinRichMarker.UpperRoman, Number: < 1 };
 
-        private void AddZero(Paragraph item)
-        {
-            var number = new Run("0.");
-            style.AddMarker(item, number);
-            // Right above WPF's own numbers. The tab ends where the text begins.
-            number.Text += "\t";
-            item.TextIndent -= 0.6 * item.FontSize;
-        }
-
         private static TextMarkerStyle MarkerOf(PinRichMarker marker, int depth) => marker switch
         {
-            PinRichMarker.Bullet => (depth % 3) switch { 1 => TextMarkerStyle.Disc, 2 => TextMarkerStyle.None, _ => TextMarkerStyle.Box },
+            PinRichMarker.Bullet => PinDocumentStyle.BulletOf(depth),
             PinRichMarker.Number => TextMarkerStyle.Decimal,
             PinRichMarker.LowerLetter => TextMarkerStyle.LowerLatin,
             PinRichMarker.UpperLetter => TextMarkerStyle.UpperLatin,
@@ -223,7 +214,7 @@ internal static class ClipboardRichTextRenderer
             AddRuns(paragraph, block.Runs);
             if (block.Marker is PinRichMarker.Checked or PinRichMarker.Unchecked) style.AddCheckBox(paragraph, block.Marker == PinRichMarker.Checked);
             else if (block.Label is { } label) style.AddMarker(paragraph, new Run(label + " "));
-            else if (IsZero(block)) AddZero(paragraph);
+            else if (IsZero(block)) style.AddZero(paragraph);
             else if (block.Marker == PinRichMarker.Bullet && MarkerOf(block.Marker, block.Indent) == TextMarkerStyle.None) style.AddRing(paragraph);
             paragraph.TextAlignment = AlignmentOf(block.Alignment);
             SetLineHeight(paragraph, block.Runs);

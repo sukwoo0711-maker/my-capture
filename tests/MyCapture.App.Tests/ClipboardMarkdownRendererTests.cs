@@ -175,7 +175,7 @@ public sealed class ClipboardMarkdownRendererTests
             Assert.Equal(
             [
                 "1 Disc One", "2 None ○\tTwo", "3 Box Three", "4 Disc Four", "2 Decimal1 Number", "3 Box Three", "1 None ☑ Done", "2 None ○\tTwo",
-                "1 None 0. Zero", "1 Decimal1 One", "1 Decimal5 Five", "1 Disc Quoted", "2 None ○\tTwo",
+                "1 None 0.\tZero", "1 Decimal1 One", "1 Decimal5 Five", "1 Disc Quoted", "2 None ○\tTwo",
             ], shown);
             // The parts of one list have no space between them, and the last one keeps the space below the list.
             var lists = document.Blocks.OfType<System.Windows.Documents.List>().ToArray();

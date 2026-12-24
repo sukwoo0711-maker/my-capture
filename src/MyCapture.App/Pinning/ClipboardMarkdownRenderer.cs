@@ -251,7 +251,7 @@ internal static class ClipboardMarkdownRenderer
                 bool hasSign = marker == TextMarkerStyle.None || item.IsChecked is not null;
                 if (item.Blocks is not [PinMarkdownText, ..] && (hasSign || shown.Count == 0)) shown.Insert(0, Style.Paragraph());
                 if (item.IsChecked is { } isChecked) Style.AddCheckBox((Paragraph)shown[0], isChecked, hangs: item.Number is null);
-                if (item.Number == 0) Style.AddMarker((Paragraph)shown[0], new Run("0. "));
+                if (item.Number == 0) Style.AddZero((Paragraph)shown[0]);
                 if (hasBullet && marker == TextMarkerStyle.None) Style.AddRing((Paragraph)shown[0]);
                 var shownItem = new ListItem();
                 shownItem.Blocks.AddRange(shown);

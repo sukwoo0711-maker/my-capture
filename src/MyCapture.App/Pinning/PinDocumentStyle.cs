@@ -238,6 +238,16 @@ internal sealed class PinDocumentStyle
         item.Margin = item.Margin with { Left = Math.Ceiling(Math.Max(0, width - Space(ListIndent, 0, 0, 0).Left)) };
     }
 
+    /// <summary>The number zero, which the lists of WPF do not have: they count from one.</summary>
+    internal void AddZero(Paragraph item)
+    {
+        var number = new Run("0.");
+        AddMarker(item, number);
+        // Right above WPF's own numbers. The tab ends where the text begins.
+        number.Text += "\t";
+        item.TextIndent -= 0.6 * item.FontSize;
+    }
+
     internal Table Table(int columns)
     {
         var table = new Table { CellSpacing = 0, Margin = Space(0, 6, 0, 12) };
