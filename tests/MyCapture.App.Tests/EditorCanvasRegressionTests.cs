@@ -65,10 +65,10 @@ public sealed class EditorCanvasRegressionTests
         host.Window.UpdateLayout();
         Assert.Equal(2, VisualTreeHelper.GetChildrenCount(surface));
         var draft = Assert.IsType<DrawingVisual>(VisualTreeHelper.GetChild(surface, 0));
-        Assert.False(draft.ContentBounds.IsEmpty);
+        Assert.False(VisualTreeHelper.GetDescendantBounds(draft).IsEmpty);
         editor.SimulatePointerUp(editor.ViewportPointOf(new PointD(220, 150)));
         host.Window.UpdateLayout();
-        Assert.True(draft.ContentBounds.IsEmpty);
+        Assert.True(VisualTreeHelper.GetDescendantBounds(draft).IsEmpty);
     });
 
     [Fact]

@@ -142,7 +142,9 @@ public sealed class ClipboardMarkdownRendererTests
             Assert.Equal(TextMarkerStyle.Decimal, parent.MarkerStyle);
             Assert.Equal(2, parent.ListItems.Count);
             var child = Assert.Single(parent.ListItems.FirstListItem.Blocks.OfType<System.Windows.Documents.List>());
-            Assert.Equal(TextMarkerStyle.Disc, child.MarkerStyle);
+            // The ring of a list inside a list is a part of its text: WPF draws it as tall as a letter.
+            Assert.Equal(TextMarkerStyle.None, child.MarkerStyle);
+            Assert.All(child.ListItems, item => Assert.StartsWith("○\t", RunsOf(item.Blocks.FirstBlock), StringComparison.Ordinal));
             Assert.Equal(2, child.ListItems.Count);
             var grandchild = Assert.Single(child.ListItems.FirstListItem.Blocks.OfType<System.Windows.Documents.List>());
             Assert.Equal(TextMarkerStyle.Decimal, grandchild.MarkerStyle);
@@ -159,6 +161,82 @@ public sealed class ClipboardMarkdownRendererTests
             Assert.Contains("<hr>", html);
             return true;
         }, "GFM document structure");
+    }
+
+    [Fact]
+    public async Task BulletsNumbersAndSignsFollowTheirListAndDepth()
+    {
+        const string source = "- One\n  - Two\n    - Three\n      - Four\n  1. Number\n     - Three\n- [x] Done\n  - Two\n\n0. Zero\n1. One\n5. Five\n\n> - Quoted\n>   - Two";
+        await StaThreadTask.RunAsync(() =>
+        {
+            FlowDocument document = ClipboardMarkdownRenderer.CreateDocument(source);
+            var shown = new List<string>();
+            foreach (Block block in document.Blocks) Describe(block, 1);
+            Assert.Equal(
+            [
+                "1 Disc One", "2 None ○\tTwo", "3 Box Three", "4 Disc Four", "2 Decimal1 Number", "3 Box Three", "1 None ☑ Done", "2 None ○\tTwo",
+                "1 None 0.\tZero", "1 Decimal1 One", "1 Decimal5 Five", "1 Disc Quoted", "2 None ○\tTwo",
+            ], shown);
+            // The parts of one list have no space between them, and the last one keeps the space below the list.
+            var lists = document.Blocks.OfType<System.Windows.Documents.List>().ToArray();
+            Assert.All(lists[..^1], (list, index) => Assert.Equal(index == 1 ? 12 : 0, list.Margin.Bottom));
+            Assert.Equal(12, lists[^1].Margin.Bottom);
+            Assert.DoesNotContain("○", ClipboardMarkdownRenderer.ToHtml(source));
+            return true;
+
+            void Describe(Block block, int depth)
+            {
+                if (block is Section quote) foreach (Block child in quote.Blocks) Describe(child, depth);
+                if (block is not System.Windows.Documents.List list) return;
+                int number = list.StartIndex;
+                foreach (ListItem item in list.ListItems)
+                {
+                    shown.Add($"{depth} {list.MarkerStyle}{(list.MarkerStyle == TextMarkerStyle.Decimal ? number++ : "")} {RunsOf(item.Blocks.FirstBlock)}");
+                    foreach (Block child in item.Blocks) Describe(child, depth + 1);
+                }
+            }
+        }, "Markdown list markers");
+    }
+
+    [Fact]
+    public async Task ItemsThatBeginWithABlockHaveALineForTheirSign()
+    {
+        const string source = "- ```sh\n  git tag v1\n  ```\n- [ ] ```sh\n  git push\n  ```\n- a\n  - ```sh\n    git log\n    ```\n  - | A | B |\n    |---|---|\n    | 1 | 2 |";
+        await StaThreadTask.RunAsync(() =>
+        {
+            FlowDocument document = ClipboardMarkdownRenderer.CreateDocument(source);
+            var lists = document.Blocks.OfType<System.Windows.Documents.List>().ToArray();
+            // The bullet WPF draws stands beside the first line of the code. A box or a ring is text and has a line of its own.
+            Assert.Equal("git tag v1\n", Assert.IsType<Paragraph>(lists[0].ListItems.FirstListItem.Blocks.FirstBlock).Tag);
+            Assert.Equal("☐ ", RunsOf(lists[1].ListItems.FirstListItem.Blocks.FirstBlock));
+            var inner = Assert.Single(lists[2].ListItems.FirstListItem.Blocks.OfType<System.Windows.Documents.List>());
+            Assert.All(inner.ListItems, item => Assert.Equal("○\t", RunsOf(item.Blocks.FirstBlock)));
+            Assert.Single(inner.ListItems.LastListItem.Blocks.OfType<Table>());
+            Assert.True(ClipboardMarkdownRenderer.Render(source).IsFrozen);
+            return true;
+        }, "Markdown items that begin with a block");
+    }
+
+    [Fact]
+    public async Task DiagramsInListsAndQuotationsAreDrawnWhereTheyAre()
+    {
+        const string source = "1. 흐름\n\n   ```mermaid\n   flowchart TD\n     A --> B\n   ```\n\n2. 다음\n\n> ```mermaid\n> pie\n>  \"a\" : 1\n> ```";
+        Assert.Equal([new MarkdownMermaidBlock(0, "flowchart TD\n  A --> B\n"), new MarkdownMermaidBlock(1, "pie\n \"a\" : 1\n")],
+            ClipboardMarkdownRenderer.ExtractMermaidBlocks(source));
+        await StaThreadTask.RunAsync(() =>
+        {
+            var image = BitmapSource.Create(80, 40, 96, 96, PixelFormats.Bgra32, null, new byte[80 * 40 * 4], 80 * 4);
+            image.Freeze();
+            FlowDocument document = ClipboardMarkdownRenderer.CreateDocument(source,
+                new Dictionary<int, MermaidRenderResult> { [0] = new(image, null), [1] = new(null, "Invalid syntax") });
+            var list = Assert.IsType<System.Windows.Documents.List>(document.Blocks.FirstBlock);
+            Assert.Equal(2, list.ListItems.Count);
+            Assert.Same(image, Assert.IsType<Image>(Assert.Single(list.ListItems.FirstListItem.Blocks.OfType<BlockUIContainer>()).Child).Source);
+            var quote = Assert.IsType<Section>(document.Blocks.LastBlock);
+            Assert.Equal("pie\n \"a\" : 1\n", Assert.IsType<Paragraph>(quote.Blocks.FirstBlock).Tag);
+            Assert.True(ClipboardMarkdownRenderer.Render(source).IsFrozen);
+            return true;
+        }, "Mermaid in Markdown lists and quotations");
     }
 
     [Fact]
@@ -260,7 +338,7 @@ public sealed class ClipboardMarkdownRendererTests
         {
             var shortNote = ClipboardMarkdownRenderer.Render("# Release\nReady");
             var checklist = ClipboardMarkdownRenderer.Render("# Release\n- [x] Build\n- [ ] Payment\n> Review before release.\n```ts\nconst timeoutMs = 5000;\n```\n| Item | State |\n| --- | --- |\n| Search | Done |\n| Payment | Review |");
-            Assert.Equal(640, shortNote.PixelWidth);
+            Assert.Equal(240, shortNote.PixelWidth);
             Assert.InRange(shortNote.PixelHeight, 80, 180);
             Assert.InRange(checklist.PixelHeight, shortNote.PixelHeight + 100, 600);
             Assert.True(shortNote.IsFrozen);
@@ -273,7 +351,7 @@ public sealed class ClipboardMarkdownRendererTests
     public async Task DiagramsAfterLongProseRemainVisibleAcrossComposedPages()
     {
         // More than one 900 DIP page of prose, so the first diagram sits beyond the first page boundary.
-        string source = "# Diagram review\n" + string.Concat(Enumerable.Range(1, 32).Select(index => $"Review line {index}\n"))
+        string source = "# Diagram review\n" + string.Concat(Enumerable.Range(1, 48).Select(index => $"Review line {index}\n"))
             + "```mermaid\r\nflowchart TD\r\n A --> B\r\n```\r\n"
             + "```mermaid\nsequenceDiagram\n Alice->>Bob: Hello\n```\nRetained final paragraph";
         await StaThreadTask.RunAsync(() =>
@@ -361,13 +439,12 @@ public sealed class ClipboardMarkdownRendererTests
         await StaThreadTask.RunAsync(() =>
         {
             FlowDocument document = ClipboardMarkdownRenderer.CreateDocument(prose + "\n`" + code + "`\n```text\n" + code + "\n```");
+            // Two lines without an empty one between them are one paragraph.
             Paragraph paragraph = Assert.IsType<Paragraph>(document.Blocks.FirstBlock);
-            Assert.Equal(@"지금 배포! - 옵션 [검토] \ C:\Temp *일반* 강조!",
-                new TextRange(paragraph.ContentStart, paragraph.ContentEnd).Text);
+            Assert.Equal([@"지금 배포! - 옵션 [검토] \ C:\Temp *일반* 강조!", code],
+                new TextRange(paragraph.ContentStart, paragraph.ContentEnd).Text.Split("\r\n"));
             Assert.Single(paragraph.Inlines.OfType<Bold>());
             Assert.Empty(paragraph.Inlines.OfType<Italic>());
-            Paragraph inlineCode = document.Blocks.OfType<Paragraph>().ElementAt(1);
-            Assert.Equal(code, new TextRange(inlineCode.ContentStart, inlineCode.ContentEnd).Text);
             Paragraph fencedCode = Assert.Single(document.Blocks.OfType<Paragraph>(), block => block.Tag is string);
             Assert.Equal(code + "\n", fencedCode.Tag);
             string html = ClipboardMarkdownRenderer.ToHtml(prose);
@@ -530,6 +607,9 @@ public sealed class ClipboardMarkdownRendererTests
             return true;
         }, "Markdown HTML export test");
     }
+
+    /// <summary>The text of a paragraph without the marker WPF adds to that of an item.</summary>
+    private static string RunsOf(Block paragraph) => string.Concat(Assert.IsType<Paragraph>(paragraph).Inlines.OfType<Run>().Select(static run => run.Text));
 
     private static double ContrastRatio(Color foreground, Color background) =>
         MyCapture.Core.Themes.ThemeContrast.Ratio(

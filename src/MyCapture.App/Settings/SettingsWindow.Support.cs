@@ -103,9 +103,19 @@ internal sealed partial class SettingsWindow
         OpenSupportDialog(dialog);
     }
 
+    /// <summary>Tests answer for the machine's mail app.</summary>
+    internal Func<bool> HasMailClient { get; set; } = SupportMail.ClientRegistered;
+
+    private void OnSupportMail(object sender, RoutedEventArgs e)
+    {
+        var actions = new SettingsSupportActions(this);
+        SetStatusMessage(SupportMail.Describe(SupportMail.Open(HasMailClient(), actions.TryOpenUri, actions.CopyText)));
+    }
+
     private sealed class SettingsSupportActions(SettingsWindow owner) : ISupportActions
     {
         public void CopyText(string text) => owner.CopySupportText(text);
+        public bool HasMailClient => owner.HasMailClient();
         public bool TryOpenUri(string uri)
         {
             try { owner.OpenSupportPage(uri); return true; }

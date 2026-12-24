@@ -6,6 +6,7 @@ using Microsoft.Win32;
 using MyCapture.App.Editing;
 using MyCapture.App.Threading;
 using MyCapture.Core.Diagnostics;
+using MyCapture.Core.Pin;
 using MyCapture.Core.Settings;
 using MyCapture.Core.Storage;
 using MyCapture.Platform.Imaging;
@@ -43,7 +44,8 @@ internal sealed class PinSaveRequestedEventArgs(PinSaveMode mode, BitmapSource i
 }
 
 /// <summary>A pin image copy request: the frozen image plus the page it came from.</summary>
-internal readonly record struct PinImageCopyRequest(BitmapSource Image, string SourcePageUrl, string? OriginalText = null);
+/// <param name="Formatted">The look of <paramref name="OriginalText"/> in a pin that shows it with its formatting.</param>
+internal readonly record struct PinImageCopyRequest(BitmapSource Image, string SourcePageUrl, string? OriginalText = null, PinRichDocument? Formatted = null);
 
 /// <summary>
 /// Resolves pin export names and writes the frozen source image away from the UI thread.

@@ -40,6 +40,29 @@ public sealed class FontCatalogTests
     }
 
     [Theory]
+    [InlineData("Segoe UI", true)]
+    [InlineData("segoe ui", true)]
+    [InlineData("Consolas", true)]
+    [InlineData("SF Pro Text", false)]
+    [InlineData("-apple-system", false)]
+    [InlineData("No Such Font 7", false)]
+    [InlineData("", false)]
+    [InlineData("Segoe UI, Consolas", false)]
+    [InlineData("./#Segoe UI", false)]
+    public void AFontIsInstalledUnderItsOwnNameOnly(string name, bool expected) => Assert.Equal(expected, FontCatalog.IsInstalled(name));
+
+    [Fact]
+    public void FontsAreLookedUpFromSeveralThreadsAtOnce()
+    {
+        // The HTML of a copy is read on the thread pool, also while a window draws its text.
+        string[] names = ["Malgun Gothic", "맑은 고딕", "Segoe UI", "Consolas", "Arial", "Courier New", "없는 글꼴", "No Such Font"];
+        var answers = new bool[4_000];
+        Parallel.For(0, answers.Length, new ParallelOptions { MaxDegreeOfParallelism = 8 }, index => answers[index] = FontCatalog.IsInstalled(names[index % names.Length]));
+        bool[] alone = [.. names.Select(FontCatalog.IsInstalled)];
+        Assert.All(answers.Index(), answer => Assert.Equal(alone[answer.Index % names.Length], answer.Item));
+    }
+
+    [Theory]
     [InlineData("Maple Mono", false)]
     [InlineData("Maple Mono", true)]
     [InlineData("JetBrains Mono", false)]

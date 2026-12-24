@@ -28,11 +28,10 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
         TextAnnotation text = host.Caption("주석 선택 손잡이");
         RectD ink = TextAnnotationLayout.InkBounds(text);
         RectD frame = PointerIntentGeometry.SelectionFrame(text, host.Scale);
-        double offset = PointerIntentGeometry.CaptionFrameOffsetDip / host.Scale;
+        double offset = PointerIntentGeometry.FrameOffsetDip / host.Scale;
         AssertRect(new RectD(ink.X - offset, ink.Y - offset, ink.Width + offset * 2, ink.Height + offset * 2), frame);
         _ = host.Render();
-        GeometryDrawing dashed = Assert.Single(Drawings(host.Surface), drawing => drawing.Pen?.DashStyle.Dashes.Count == 2);
-        AssertRect(host.Surface.ToSurfaceRect(frame), Assert.IsType<RectangleGeometry>(dashed.Geometry).Rect);
+        Assert.Null(FrameEdge(host.Surface));
 
         IReadOnlyList<SelectionHandle> handles = host.Controller.GetSelectionHandles(host.Scale);
         Assert.Equal(6, handles.Count);
@@ -43,7 +42,7 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
             PointD position = handle.Position;
             Assert.True(Close(position.X, frame.Left) || Close(position.X, frame.Right));
             Point centre = host.Surface.ToSurfacePoint(position);
-            Assert.Contains(drawn, rect => Close(rect.X + 4, centre.X) && Close(rect.Y + 4, centre.Y));
+            Assert.Contains(drawn, rect => IsCentred(rect, centre, dpi));
             Assert.Equal(handle.Handle, host.Controller.HandleAt(position, 8 / host.Scale));
             PointerIntent intent = host.Controller.ResolvePointerIntent(position);
             Assert.Equal(PointerAction.Resize, intent.Action);
@@ -99,13 +98,10 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
         Pixels selected = host.Render();
         SelectionHandle left = Assert.Single(host.Controller.GetSelectionHandles(host.Scale), handle => handle.Handle == ResizeHandle.MiddleLeft);
         Point centre = host.Surface.ToSurfacePoint(left.Position);
-        Rect handle = Assert.Single(SquareHandles(host.Surface), rect => Close(rect.X + 4, centre.X) && Close(rect.Y + 4, centre.Y));
-        // Read the actual surface pen: the eight-DIP rectangle paints ten DIP across.
-        GeometryDrawing handleDrawing = Assert.Single(Drawings(host.Surface), drawing =>
-            drawing.Brush is not null && drawing.Geometry is RectangleGeometry rect && rect.Rect == handle && drawing.Pen?.Thickness == 2);
-        Rect paintedHandle = handleDrawing.Geometry.GetRenderBounds(handleDrawing.Pen);
-        Assert.Equal(10, paintedHandle.Width, 7);
-        Assert.Equal(10, paintedHandle.Height, 7);
+        // The square's fill and its edge together, in whole device pixels.
+        Rect paintedHandle = Assert.Single(SquareHandles(host.Surface), rect => IsCentred(rect, centre, dpi));
+        Assert.Equal(Math.Round(9 * dpi), paintedHandle.Width * dpi, 6);
+        Assert.Equal(Math.Round(9 * dpi), paintedHandle.Height * dpi, 6);
 
         Geometry outlined = OutlinedFirstGlyph(text, dpi);
         Matrix documentToSurface = new(host.Scale, 0, 0, host.Scale, host.Surface.FrameOrigin.X, host.Surface.FrameOrigin.Y);
@@ -118,11 +114,11 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
         RectD inkBox = TextAnnotationLayout.InkBounds(text);
         double inkLeft = host.Surface.ToSurfacePoint(new PointD(inkBox.Left, inkBox.Center.Y)).X;
         double[] candidateClearances = Enumerable.Range(4, 4)
-            .Select(offset => (outlined.Bounds.Left - (inkLeft - offset + 5)) * dpi).ToArray();
-        output.WriteLine($"{dpi * 100}%: offset={PointerIntentGeometry.CaptionFrameOffsetDip} DIP; clearance={clearance:F6} device px; " +
+            .Select(offset => (outlined.Bounds.Left - (inkLeft - offset + (paintedHandle.Width / 2))) * dpi).ToArray();
+        output.WriteLine($"{dpi * 100}%: offset={PointerIntentGeometry.FrameOffsetDip} DIP; clearance={clearance:F6} device px; " +
             string.Join(", ", candidateClearances.Select((value, i) => $"offset {i + 4}: {value:F6}px")));
         int smallestWholeDip = Array.FindIndex(candidateClearances, value => value >= 1 - 1e-7) + 4;
-        Assert.Equal(PointerIntentGeometry.CaptionFrameOffsetDip, smallestWholeDip);
+        Assert.Equal(PointerIntentGeometry.FrameOffsetDip, smallestWholeDip);
         Assert.True(smallestWholeDip > 4);
         Assert.True(candidateClearances[smallestWholeDip - 5] < 1);
 
@@ -166,8 +162,8 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
             $"Stored={text.Rect}; cached ink={ink}; actual outlined glyph={painted.Bounds}; " +
             $"left delta={ink.Left - painted.Bounds.Left:R}; right delta={ink.Right - painted.Bounds.Right:R}");
         RectD frame = PointerIntentGeometry.SelectionFrame(text, 1);
-        Assert.Equal(ink.Left - PointerIntentGeometry.CaptionFrameOffsetDip, frame.Left, 7);
-        Assert.Equal(ink.Right + PointerIntentGeometry.CaptionFrameOffsetDip, frame.Right, 7);
+        Assert.Equal(ink.Left - PointerIntentGeometry.FrameOffsetDip, frame.Left, 7);
+        Assert.Equal(ink.Right + PointerIntentGeometry.FrameOffsetDip, frame.Right, 7);
     });
 
     [Theory]
@@ -231,7 +227,7 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
         foreach (SelectionHandle handle in host.Controller.GetSelectionHandles(host.Scale))
         {
             Point centre = host.Surface.ToSurfacePoint(handle.Position);
-            Assert.Contains(drawn, rect => Close(rect.X + 4, centre.X) && Close(rect.Y + 4, centre.Y));
+            Assert.Contains(drawn, rect => IsCentred(rect, centre, dpi));
             Assert.Equal(handle.Handle, host.Controller.HandleAt(handle.Position, 8 / host.Scale));
         }
     });
@@ -288,7 +284,7 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
             PointD expected = GeometryMath.Rotate(PointerIntentGeometry.HandlePoint(frame, handle.Handle), text.Rect.Center, 30);
             AssertPoint(expected, handle.Position);
             Point centre = host.Surface.ToSurfacePoint(expected);
-            Assert.Contains(drawn, rect => Close(rect.X + 4, centre.X) && Close(rect.Y + 4, centre.Y));
+            Assert.Contains(drawn, rect => IsCentred(rect, centre, 1.5));
             Assert.Equal(handle.Handle, host.Controller.HandleAt(expected, 8 / host.Scale));
             Assert.Equal(PointerAction.Resize, host.Controller.ResolvePointerIntent(expected).Action);
         }
@@ -439,7 +435,7 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
                 && drawing.Pen?.Thickness == 2).ToArray();
             Assert.Equal(2, rings.Length);
             Assert.Empty(SquareHandles(host.Surface));
-            Assert.DoesNotContain(Drawings(host.Surface), drawing => drawing.Pen?.DashStyle.Dashes.Count == 2);
+            Assert.Null(FrameEdge(host.Surface));
             foreach (PointD endpoint in arrow.Points)
             {
                 Point centre = host.Surface.ToSurfacePoint(endpoint);
@@ -524,6 +520,108 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
         if (scale == 0.25 && dpi == 1.5) selected.SaveIfRequested("arrow-selected-4k-quarter-150.png");
     });
 
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(1.25, 0.8)]
+    [InlineData(1.5, 1 / 1.5)]
+    // Enlarged and fitted scales, where neither the capture nor its marks end on a device pixel.
+    [InlineData(1, 1.37)]
+    [InlineData(1.5, 0.61)]
+    public void SelectingLeavesEverythingAnAnnotationPaintsInView(double dpi, double scale) => StaTestHost.Run(() =>
+    {
+        static RectangleAnnotation Box(double x, double width, double stroke) =>
+            new() { Rect = new RectD(x, 120.4, width, 61.3), Stroke = Ink, StrokeThickness = stroke, Look = AnnotationLook.Current };
+        var wave = new PenAnnotation { Points = [new(150, 150), new(190, 110), new(240, 190), new(300, 140)], Stroke = Ink, StrokeThickness = 9 };
+        foreach ((string name, AnnotationItem[] items) in new (string, AnnotationItem[])[]
+        {
+            ("a box", [Box(140.7, 180.2, 3)]),
+            ("a thick box", [Box(140.7, 180.2, 14)]),
+            ("a small box", [Box(200, 9, 3)]),
+            ("an ellipse", [new EllipseAnnotation { Rect = new RectD(140.7, 120.4, 180.2, 61.3), Stroke = Ink, StrokeThickness = 6 }]),
+            ("a number", [new TextAnnotation { IsStepNumber = true, Text = "1", Rect = new RectD(200, 130, 36, 36), Background = Ink, Look = AnnotationLook.Current }]),
+            ("a pen stroke", [wave]),
+            ("two thick boxes", [Box(140.7, 80, 14), Box(260, 90, 14)]),
+        })
+        {
+            var host = new SurfaceHost(dpi);
+            host.Zoom(scale);
+            Pixels page = host.Render();
+            foreach (AnnotationItem item in items) host.Controller.Document.Add(item);
+            Pixels bare = host.Render();
+            host.Controller.SelectAll();
+            Pixels selected = host.Render();
+
+            // A frame appears only where no handle shows the selection. Its lines would strike out
+            // the capture's own text beside the annotation, so handles come alone.
+            Rect[] handles = SquareHandles(host.Surface);
+            bool framed = items is not [{ SupportsResize: true }];
+            Assert.Equal(framed, handles.Length == 0);
+            if (framed && items.Length == 1) AssertFrameDrawnAt(host, PointerIntentGeometry.SelectionFrame(items[0], host.Scale), dpi);
+            else Assert.Equal(framed, FrameEdge(host.Surface) is not null);
+
+            // A soft shadow changes the dark page by less than this and may reach under a handle.
+            int painted = 0, covered = 0, stray = 0;
+            for (int y = 0; y < bare.Height; y++)
+            for (int x = 0; x < bare.Width; x++)
+            {
+                if (!framed && selected[x, y] != bare[x, y]
+                    && !handles.Any(handle => handle.Contains((x + .5) / dpi, (y + .5) / dpi))) stray++;
+                if (Difference(page[x, y], bare[x, y]) <= 24) continue;
+                painted++;
+                if (selected[x, y] != bare[x, y]) covered++;
+            }
+
+            Assert.True(painted > 0, name);
+            Assert.True(covered == 0, $"{name} at {host.Scale:0.##} DIP per pixel, {dpi * 100}%: {covered} of {painted} painted pixels are covered.");
+            Assert.True(stray == 0, $"{name} at {host.Scale:0.##} DIP per pixel, {dpi * 100}%: {stray} pixels outside the handles changed.");
+        }
+    });
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(1.25, 0.7)]
+    [InlineData(1.5, 0.61)]
+    [InlineData(1.75, 0.83)]
+    [InlineData(2, 0.37)]
+    public void EveryLineOverTheCaptureLiesOnWholeDevicePixels(double dpi, double scale) => StaTestHost.Run(() =>
+    {
+        var host = new SurfaceHost(dpi);
+        host.Zoom(scale);
+        var box = new RectangleAnnotation { Rect = new RectD(140.7, 120.4, 180.2, 61.3), Stroke = Ink, StrokeThickness = 3 };
+        var stroke = new PenAnnotation { Points = [new(150.3, 220.8), new(240.6, 260.1)], Stroke = Ink, StrokeThickness = 3 };
+        host.Controller.Document.Add(box);
+        host.Controller.Document.Add(stroke);
+        host.Surface.MosaicGestureRegion = new RectD(400.3, 40.6, 120.9, 77.7);
+        double line = Math.Max(1, Math.Round(dpi, MidpointRounding.AwayFromZero)) / dpi;
+        // Eight handles around the box; two lines around the stroke, which has none.
+        foreach ((AnnotationItem item, int marks) in new (AnnotationItem, int)[] { (box, 8), (stroke, 2) })
+        {
+            host.Controller.SetSelected(item);
+            _ = host.Render();
+            GeometryDrawing[] lines = LayeredDrawings(host.Surface).Where(drawing => drawing.Pen is { } pen && Close(pen.Thickness, line)
+                && drawing.Geometry is RectangleGeometry).ToArray();
+            // The capture's edge and two lines around the area being dragged out are there as well.
+            Assert.Equal(1 + marks + 2, lines.Length);
+            foreach (GeometryDrawing drawing in lines)
+            {
+                Rect outer = drawing.Geometry.GetRenderBounds(drawing.Pen);
+                foreach (double edge in new[] { outer.Left, outer.Top, outer.Right, outer.Bottom })
+                    Assert.Equal(Math.Round(edge * dpi), edge * dpi, 5);
+            }
+
+            // The edge of the capture lies outside it, and so do the lines around that area.
+            Assert.True(Hollow(lines[0]).Contains(host.Surface.CropRectDip));
+            Rect area = host.Surface.ToSurfaceRect(host.Surface.MosaicGestureRegion.Value);
+            Assert.Equal(2, lines.Count(drawing => drawing.Brush is null && drawing.Pen.Brush.Opacity < 1 && Hollow(drawing).Contains(area)
+                && Hollow(drawing).Width < area.Width + 10));
+        }
+
+        Rect Hollow(GeometryDrawing drawing) => Rect.Inflate(((RectangleGeometry)drawing.Geometry).Rect, (-line / 2) + 1e-6, (-line / 2) + 1e-6);
+    });
+
+    private static int Difference(Color left, Color right) =>
+        Math.Max(Math.Abs(left.R - right.R), Math.Max(Math.Abs(left.G - right.G), Math.Abs(left.B - right.B)));
+
     private static bool IsArrowInk(Color color) => color.R > color.G + 60 && color.R > color.B + 60;
 
     private static PointD Handle(SurfaceHost host, ResizeHandle handle) =>
@@ -535,7 +633,7 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
         {
             Text = "주", Rect = text.Rect, FontFamily = text.FontFamily, FontSize = text.FontSize,
             Bold = text.Bold, Italic = text.Italic, Foreground = text.Foreground,
-            HasOutline = text.HasOutline, OutlineStyle = text.OutlineStyle, AutoSize = true,
+            HasOutline = text.HasOutline, OutlineStyle = text.OutlineStyle, AutoSize = true, Look = text.Look,
         };
         return OutlinedGlyphs(first, dpi);
     }
@@ -544,12 +642,22 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
     {
         Geometry glyph = TextAnnotationLayout.Format(text, dpi).BuildGeometry(new Point(text.Rect.Left, text.Rect.Top));
         if (!text.HasOutline) return glyph;
-        double thickness = text.OutlineStyle == TextOutlineStyle.Consistent ? text.FontSize / 18 : Math.Max(1, text.FontSize / 12);
+        double thickness = text.HasCurrentLook ? text.FontSize / 4.5
+            : text.OutlineStyle == TextOutlineStyle.Consistent ? text.FontSize / 18 : Math.Max(1, text.FontSize / 12);
         var pen = new Pen(Brushes.Black, thickness) { LineJoin = PenLineJoin.Round };
         return Geometry.Combine(glyph, glyph.GetWidenedPathGeometry(pen), GeometryCombineMode.Union, null);
     }
 
     private static IEnumerable<GeometryDrawing> Drawings(Visual visual) => Flatten(VisualTreeHelper.GetDrawing(visual));
+
+    /// <summary>The drawings of <paramref name="visual"/> and of the layers it paints a gesture on.</summary>
+    private static IEnumerable<GeometryDrawing> LayeredDrawings(Visual visual)
+    {
+        foreach (GeometryDrawing own in Drawings(visual)) yield return own;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(visual); i++)
+            if (VisualTreeHelper.GetChild(visual, i) is Visual layer)
+                foreach (GeometryDrawing nested in LayeredDrawings(layer)) yield return nested;
+    }
 
     private static IEnumerable<GeometryDrawing> Flatten(Drawing drawing)
     {
@@ -559,10 +667,36 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
                 foreach (GeometryDrawing nested in Flatten(child)) yield return nested;
     }
 
+    /// <summary>What each square handle paints: its fill and its edge.</summary>
     private static Rect[] SquareHandles(Visual visual) => Drawings(visual)
-        .Where(drawing => drawing.Brush is not null && drawing.Pen?.Thickness == 2
-            && drawing.Geometry is RectangleGeometry rect && Close(rect.Rect.Width, 8) && Close(rect.Rect.Height, 8))
-        .Select(drawing => ((RectangleGeometry)drawing.Geometry).Rect).ToArray();
+        .Where(drawing => drawing.Brush is not null && drawing.Pen is not null
+            && drawing.Geometry is RectangleGeometry { Rect: { Width: < 10 } rect } && Close(rect.Width, rect.Height))
+        .Select(drawing => drawing.Geometry.GetRenderBounds(drawing.Pen)).ToArray();
+
+    private static bool IsCentred(Rect handle, Point centre, double dpi) =>
+        Math.Abs(handle.X + (handle.Width / 2) - centre.X) * dpi <= 0.5 + 1e-6
+        && Math.Abs(handle.Y + (handle.Height / 2) - centre.Y) * dpi <= 0.5 + 1e-6;
+
+    /// <summary>The edge where the selection frame's dark line meets the light one around it.</summary>
+    private static Rect? FrameEdge(Visual visual)
+    {
+        GeometryDrawing[] lines = Drawings(visual).Where(drawing => drawing.Brush is null && drawing.Pen?.Brush.Opacity == 0.7
+            && drawing.Geometry is RectangleGeometry).ToArray();
+        if (lines.Length == 0) return null;
+        Assert.Equal(2, lines.Length);
+        Rect dark = ((RectangleGeometry)lines[0].Geometry).Rect, light = ((RectangleGeometry)lines[1].Geometry).Rect;
+        double line = lines[0].Pen.Thickness;
+        AssertRect(Rect.Inflate(dark, line, line), light);
+        return Rect.Inflate(dark, line / 2, line / 2);
+    }
+
+    /// <summary>The frame is drawn around <paramref name="frame"/>, rounded out to the next device pixel.</summary>
+    private static void AssertFrameDrawnAt(SurfaceHost host, RectD frame, double dpi)
+    {
+        Rect asked = host.Surface.ToSurfaceRect(frame), drawn = Assert.NotNull(FrameEdge(host.Surface));
+        foreach (double beyond in new[] { asked.Left - drawn.Left, asked.Top - drawn.Top, drawn.Right - asked.Right, drawn.Bottom - asked.Bottom })
+            Assert.InRange(beyond * dpi, -1e-5, 1);
+    }
 
     private static bool Close(double left, double right) => Math.Abs(left - right) < 1e-6;
     private static bool IsCaptionInk(Color color) => Math.Abs(color.R - Ink.R) <= 5 && Math.Abs(color.G - Ink.G) <= 5 && Math.Abs(color.B - Ink.B) <= 5;
@@ -619,6 +753,15 @@ public sealed class EditorSelectionChromeTests(ITestOutputHelper output) : Korea
             Controller.DipPerPixel = Scale;
             Controller.HitTolerance = 6 / Scale;
             Assert.Equal(fit, Scale, 7);
+        }
+
+        /// <summary>Shows the capture at any scale, so that nothing in it need end on a device pixel.</summary>
+        internal void Zoom(double dipPerPixel)
+        {
+            Surface.ZoomAt(new Point(Surface.ActualWidth / 2, Surface.ActualHeight / 2), dipPerPixel * _dpi);
+            Controller.DipPerPixel = Scale;
+            Controller.HitTolerance = 6 / Scale;
+            Assert.Equal(dipPerPixel, Scale, 7);
         }
 
         internal TextAnnotation Caption(string content)

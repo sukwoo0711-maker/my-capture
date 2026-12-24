@@ -219,6 +219,27 @@ public static class GeometryMath
     }
 
     /// <summary>
+    /// Whether <paramref name="p"/> lies inside the closed outline <paramref name="points"/>, counting
+    /// how often the outline winds around it.
+    /// </summary>
+    public static bool IsInsidePolygon(PointD p, ReadOnlySpan<PointD> points)
+    {
+        int winding = 0;
+        for (int i = 0; i < points.Length; i++)
+        {
+            PointD a = points[i], b = points[(i + 1) % points.Length];
+            double side = ((b.X - a.X) * (p.Y - a.Y)) - ((p.X - a.X) * (b.Y - a.Y));
+            if (a.Y <= p.Y)
+            {
+                if (b.Y > p.Y && side > 0) winding++;
+            }
+            else if (b.Y <= p.Y && side < 0) winding--;
+        }
+
+        return winding != 0;
+    }
+
+    /// <summary>
     /// Rotates <paramref name="p"/> around <paramref name="center"/>.
     /// </summary>
     public static PointD Rotate(PointD p, PointD center, double degrees)

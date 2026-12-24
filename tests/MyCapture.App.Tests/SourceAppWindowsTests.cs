@@ -29,7 +29,8 @@ public sealed class SourceAppWindowsTests
         try
         {
             IntPtr back = new WindowInteropHelper(Open("back")).Handle, front = new WindowInteropHelper(Open("front")).Handle;
-            Window minimized = Open("minimized", window => window.WindowState = WindowState.Minimized);
+            // A file name of a Mac, whose letters a capture puts together.
+            Window minimized = Open("\u1107\u1169\u1100\u1169.xlsx", window => window.WindowState = WindowState.Minimized);
             // Off the taskbar: WPF keeps even an owned or a tool window on it unless told otherwise.
             _ = Open("tool", window => { window.WindowStyle = WindowStyle.ToolWindow; window.ShowInTaskbar = false; });
             _ = Open("owned", window => { window.Owner = windows[0]; window.ShowInTaskbar = false; });
@@ -45,7 +46,7 @@ public sealed class SourceAppWindowsTests
             Assert.Equal(new HashSet<IntPtr> { back, front, new WindowInteropHelper(minimized).Handle },
                 found.Select(window => window.Handle).ToHashSet());
             Assert.Equal([front, back], found.Select(window => window.Handle).Where(handle => handle == back || handle == front));
-            Assert.Equal(mark + "minimized", found.Single(window => window.Handle == new WindowInteropHelper(minimized).Handle).Title);
+            Assert.Equal(mark + "보고.xlsx", found.Single(window => window.Handle == new WindowInteropHelper(minimized).Handle).Title);
             Assert.Empty(Mine(@"C:\Windows\explorer.exe", string.Empty));
             Assert.Empty(Mine(string.Empty, "Contoso.Tool_8wekyb3d8bbwe!App"));
         }

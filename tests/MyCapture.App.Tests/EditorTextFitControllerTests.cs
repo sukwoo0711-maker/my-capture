@@ -71,15 +71,16 @@ public sealed class EditorTextFitControllerTests
 
         c.ApplyFontSize(96);
 
+        // The wider ring moves the box in as far as it reaches past it.
         Assert.Equal(96, caption.FontSize);
-        Assert.Equal(new RectD(10, 20, (5 * 48) + 1, 120 + 1), caption.Rect);
+        Assert.Equal(new RectD(96 / 9.0, 20, (5 * 48) + 1, 120 + 1), caption.Rect);
         Assert.Equal(steps + 1, undo.UndoCount);
         Assert.True(c.PerformUndo());
         Assert.Equal(18, caption.FontSize);
         Assert.Equal(before, caption.Rect);
         Assert.True(c.PerformRedo());
         Assert.Equal(96, caption.FontSize);
-        Assert.Equal(new RectD(10, 20, (5 * 48) + 1, 120 + 1), caption.Rect);
+        Assert.Equal(new RectD(96 / 9.0, 20, (5 * 48) + 1, 120 + 1), caption.Rect);
     }
 
     [Fact]
@@ -93,7 +94,8 @@ public sealed class EditorTextFitControllerTests
         Assert.True(fits.AutoSize);
         Assert.Equal(791, fits.Rect.Right, 6);
         Assert.False(wraps.AutoSize);
-        Assert.Equal(new RectD(620, 100, 180, 22.5 + 1), wraps.Rect);
+        // Two pixels short of the edge, for the ring.
+        Assert.Equal(new RectD(618, 100, 180, 22.5 + 1), wraps.Rect);
     }
 
     [Fact]
@@ -104,9 +106,9 @@ public sealed class EditorTextFitControllerTests
 
         c.ApplyFontSize(36);
 
-        // The 100 px left before the edge is too narrow: use ten em and move left.
+        // The 100 px left before the edge is too narrow: use ten em and move left, with four for the ring.
         Assert.False(caption.AutoSize);
-        Assert.Equal(new RectD(440, 10, 360, 45 + 1), caption.Rect);
+        Assert.Equal(new RectD(436, 10, 360, 45 + 1), caption.Rect);
     }
 
     [Fact]
@@ -117,7 +119,7 @@ public sealed class EditorTextFitControllerTests
         TextAnnotation caption = Caption(c, new PointD(795, 10), "abc");
 
         Assert.False(caption.AutoSize);
-        Assert.Equal(new RectD(620, 10, 180, 22.5 + 1), caption.Rect);
+        Assert.Equal(new RectD(618, 10, 180, 22.5 + 1), caption.Rect);
     }
 
     [Fact]
@@ -128,8 +130,9 @@ public sealed class EditorTextFitControllerTests
 
         TextAnnotation caption = Caption(c, new PointD(116, 10), "abc");
 
+        // The ring reaches two pixels past the box on both sides.
         Assert.False(caption.AutoSize);
-        Assert.Equal(new RectD(1.5, 10, 118.5, 22.5 + 1), caption.Rect);
+        Assert.Equal(new RectD(2, 10, 116, 22.5 + 1), caption.Rect);
     }
 
     [Fact]
@@ -317,7 +320,7 @@ public sealed class EditorTextFitControllerTests
 
         TextAnnotation badge = c.AddStepNumber(new PointD(400, 400));
         Assert.Equal(ResizeHandle.None, c.HandleAt(new PointD(badge.Rect.Center.X, badge.Rect.Top), 4));
-        Assert.Equal(ResizeHandle.TopLeft, c.HandleAt(badge.Rect.TopLeft, 4));
+        Assert.Equal(ResizeHandle.TopLeft, c.HandleAt(Handle(c, ResizeHandle.TopLeft), 4));
     }
 
     [Fact]
@@ -334,7 +337,7 @@ public sealed class EditorTextFitControllerTests
         c.PointerUp(new PointD(wrapped.Center.X - 500, wrapped.Center.Y));
 
         Assert.False(caption.AutoSize);
-        Assert.Equal(new RectD(120, 100, wrapped.Width, wrapped.Height), caption.Rect);
+        Assert.Equal(new RectD(118, 100, wrapped.Width, wrapped.Height), caption.Rect);
         Assert.True(c.PerformUndo());
         Assert.Equal(wrapped, caption.Rect);
         Assert.Equal(18, caption.FontSize);

@@ -814,7 +814,7 @@ internal sealed class PinScene : TutorialScene
         if (_sheet is not null)
         {
             double height = 60, width = height * _sheet.PixelWidth / _sheet.PixelHeight;
-            dc.DrawImage(_sheet, new Rect(row.X + 10, row.Y + 8, width, height));
+            dc.DrawImage(Stage.Shrunk(_sheet, width), new Rect(row.X + 10, row.Y + 8, width, height));
         }
 
         Stage.Text(dc, QuickSaveNaming.BuildStem(new ExportSettings().FileNamePattern, SavedAt) + ".png", row.X + 110, row.Y + 28, 14, Brushes.White);

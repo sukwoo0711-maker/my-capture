@@ -1048,7 +1048,8 @@
                             <TextBlock Style="{StaticResource Settings.Description}" Margin="0,4,0,0" Text="{loc:Text Settings_FontScope}" />
                         </StackPanel>
 
-                        <settings:SettingsField Header="{loc:Text Text_A51DCD82F2A1}" Hint="{loc:Text SettingsRange_FontSize}">
+                        <settings:SettingsField Header="{loc:Text Text_A51DCD82F2A1}" Hint="{loc:Text SettingsRange_FontSize}"
+                                                Note="{loc:Text Settings_MarkSizeScope}">
                             <TextBox Style="{StaticResource Settings.NumberBox}"
                                      AutomationProperties.Name="{loc:Text Text_A51DCD82F2A1}"
                                      Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" />
@@ -1711,6 +1712,12 @@
                                         AutomationProperties.HelpText="{loc:Text About_ReportProblemHelp}"
                                         ToolTip="{loc:Text About_ReportProblemHelp}"
                                         Click="OnSupportReport" />
+                                <!-- For people without a GitHub account; the address is copied when no mail app takes it. -->
+                                <Button x:Name="SupportMailButton" Content="support@mimiloaf.com" Style="{StaticResource Button.Secondary}"
+                                        MinWidth="140" Margin="0,0,8,8"
+                                        AutomationProperties.Name="{loc:Text About_SupportMail}"
+                                        ToolTip="{loc:Text About_SupportMail}"
+                                        Click="OnSupportMail" />
                                 <!-- Logs and the support summary in one ZIP the user saves and attaches; nothing is sent. -->
                                 <Button x:Name="DiagnosticsBundleButton" Content="{loc:Text About_DiagnosticsBundle}" Style="{StaticResource Button.Secondary}"
                                         MinWidth="140" Margin="0,0,8,8"

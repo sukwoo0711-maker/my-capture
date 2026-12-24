@@ -28,8 +28,8 @@ internal enum GifFrameDifferencing
 
     /// <summary>
     /// As <see cref="MergeIdentical"/>, and each changed frame repaints only the pixels needed to
-    /// stay within the full-frame output's error; see <see cref="GifBoundedCanvas"/>. The
-    /// production default.
+    /// stay within the full-frame output's error, give or take the noise of the recording; see
+    /// <see cref="GifBoundedCanvas"/>. The production default.
     /// </summary>
     ErrorBounded,
 }

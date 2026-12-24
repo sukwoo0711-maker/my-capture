@@ -55,6 +55,9 @@ public sealed class AppSettings : IJsonOnDeserializing
     /// <summary>Local state for the one-time Microsoft Store rating request. An explicit null reads as new.</summary>
     public StoreRatingState StoreRating { get; set => field = value ?? new(); } = new();
 
+    /// <summary>The one-time start-at-sign-in question on the capture card.</summary>
+    public StartAtSignInQuestionState StartAtSignInQuestion { get; set => field = value ?? new(); } = new();
+
     public StoreUpdateState StoreUpdate { get; set => field = value ?? new(); } = new();
 
     public UpdateSettings Updates { get; set => field = value ?? new(); } = new();
@@ -360,19 +363,34 @@ public sealed class AnnotationDefaults
 {
     public const string DefaultFontFamily = "Pretendard";
 
+    /// <summary>The highlighter's colour until another is chosen for it.</summary>
+    public static readonly ColorRgba DefaultHighlighterColor = ColorRgba.FromRgb(0xFF, 0xE0, 0x1B);
+
     public string LastTool { get; set; } = "Rectangle";
     public MyCapture.Core.Annotations.AnnotationStrokeStyle StrokeStyle { get; set; }
     public MyCapture.Core.Annotations.ArrowHeadStyle ArrowHeads { get; set; }
     public double FillTransparency { get; set; } = 100;
     public ColorRgba StrokeColor { get; set; } = ColorRgba.FromRgb(0xEF, 0x44, 0x44);
 
+    /// <summary>
+    /// Zero while <see cref="StrokeThickness"/>, <see cref="HighlighterThickness"/> and <see cref="FontSize"/>
+    /// are still those of an earlier version; see <see cref="AnnotationSizes"/>.
+    /// </summary>
+    public int SizesRevision { get; set; }
+
     public double StrokeThickness { get; set; } = 3;
 
     /// <summary>
-    /// Width of the highlighter, in image pixels. Pen and shapes share <see cref="StrokeThickness"/>;
+    /// Width of the highlighter. Pen and shapes share <see cref="StrokeThickness"/>;
     /// the highlighter keeps its own so setting one never moves the other.
     /// </summary>
     public double HighlighterThickness { get; set; } = 12;
+
+    /// <summary>
+    /// Colour of the highlighter. Apart from <see cref="StrokeColor"/> for the same reason: a colour that
+    /// stands out as a line or a caption is seldom one to read text through.
+    /// </summary>
+    public ColorRgba HighlighterColor { get; set; } = DefaultHighlighterColor;
 
     public ColorRgba TextColor { get; set; } = ColorRgba.FromRgb(0xEF, 0x44, 0x44);
 

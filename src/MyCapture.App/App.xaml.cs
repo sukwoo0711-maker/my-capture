@@ -289,7 +289,9 @@ public partial class App : Application
             throw new InvalidOperationException("Application services are unavailable.");
         }
 
-        _settings = _services.GetRequiredService<SettingsStore>().Load();
+        var settingsStore = _services.GetRequiredService<SettingsStore>();
+        settingsStore.MainDisplayScale = () => MonitorEnumerator.GetPrimary().ScaleFactor;
+        _settings = settingsStore.Load();
         if (s_residentProbe is not null) ApplyResidentProbeSettings(_settings);
         UiText.Configure(_settings.General.Language);
         ThemeService.ApplyFromSettings(_settings.General);
@@ -491,6 +493,7 @@ public partial class App : Application
         // uses this to decide whether the frozen frame must wait it out.
         _shellPresenter.CaptureSurfaceDismissed += excluded => _overlay?.NoteForegroundDismissal(excluded);
         AnnotationEditorPreferences.Read = () => _settings!.Annotation;
+        AnnotationEditorPreferences.MainDisplayScale = settingsStore.MainDisplayScale;
         ShortcutPresentation.ReadEnabled = () => _settings!.General.AlwaysShowShortcutHints;
         ShortcutRevealMotion.Initialize();
         AnnotationEditorPreferences.ReadShowSourceWindowTitle = () => _settings!.Export.ShowSourceWindowTitle;
@@ -676,6 +679,7 @@ public partial class App : Application
             _startupService,
             _services.GetRequiredService<ILogger<SettingsApplyService>>());
         if (s_residentProbe is null) InitializeStoreRating();
+        if (s_residentProbe is null) InitializeStartAtSignInQuestion();
         PrepareCapturePersistenceForExitAsync = PreparePendingCaptureForExitAsync;
         PrepareStoreUpdateProtection = PrepareAndHoldStoreUpdateAsync;
         if (s_residentProbe is null) InitializeUpdates();
@@ -991,6 +995,7 @@ public partial class App : Application
     {
         if (_preferenceSaveTimer?.IsEnabled == true) FlushEditorPreferences();
         _storeRating?.FlushDeferredWrites();
+        _startAtSignInQuestion?.Flush();
     }
 
     /// <summary>Drains preference saves off the dispatcher after exit preparation.</summary>
@@ -1646,7 +1651,9 @@ public partial class App : Application
         var lease = new CardCaptureLease(_queue, record.Id);
         QuickAccessWindow? card = null;
         // Decided before the card is built, so an invitation is on the card from its first appearance.
-        var invitation = copied is null ? null : OfferStoreRatingOnCard(practice);
+        // The start-at-sign-in question comes before the rating invitation and takes its place.
+        bool asksStartup = copied is not null && OfferStartAtSignInOnCard(practice);
+        var invitation = copied is null || asksStartup ? null : OfferStoreRatingOnCard(practice);
         try
         {
             QuickAccessCardActions actions = CreateQuickAccessActions(record, () => card, lease);
@@ -1655,6 +1662,7 @@ public partial class App : Application
             if (copied == CaptureCopyResult.KeptNewer) card.ReportKeptCopy();
             else if (copied == CaptureCopyResult.Failed) card.ReportFailedCopy();
             if (invitation is not null) AttachStoreRatingInvitation(card, invitation);
+            if (asksStartup) AttachStartAtSignInQuestion(card);
             card.PlacementMissed = error => _log?.LogWarning(error, "The capture card missed its bounds; the card stays open");
             ReceiptTimeline.Mark?.Invoke("card-constructed");
             // A notification already in the corner moves above the card instead of under it.
@@ -1673,6 +1681,7 @@ public partial class App : Application
             ReceiptTimeline.Mark?.Invoke("card-show");
             card.Show();
             if (invitation is not null) _storeRating?.NoteCardOfferShown(invitation);
+            if (asksStartup) _startAtSignInQuestion!.NoteShown();
             ReceiptTimeline.Mark?.Invoke("card-shown");
             if (FirstUseTips.ShowCaptureOnce(_settings.General, () => { })) SaveFirstUseTips();
         }
@@ -1682,6 +1691,7 @@ public partial class App : Application
             lease.Dispose();
             // An invitation on a card that never showed is not counted.
             if (invitation is not null && card is not { IsVisible: true }) WithdrawStoreRatingCardOffer(invitation, card);
+            if (asksStartup && card is not { IsVisible: true }) _startAtSignInQuestion!.Withdraw();
             _log?.LogWarning(ex, "Could not show the optional capture receipt");
         }
     }
@@ -1915,7 +1925,7 @@ public partial class App : Application
                 {
                     record = await _persistence.PersistOriginalAsync(
                         result.SelectedBitmap,
-                        result.Frame.DpiScale,
+                        result.Frame.KnownScale,
                         sourceWindowTitle: result.SourceWindowTitle ?? string.Empty,
                         sourceMonitor: result.Frame.Monitor?.DeviceName ?? string.Empty);
                     editSession = _commit.BeginEditSession(record);
@@ -2398,6 +2408,7 @@ public partial class App : Application
         // Keep the tray state in sync after an apply (a hotkey collision flips it to Error).
         window.Applied += (_, _) => RestoreTrayAfterCapture();
         window.Applied += OnPinSessionSettingsApplied;
+        window.Activated += (_, _) => FollowWindowsStartup();
         OcrQuality lastOcrQuality = _settings.Ocr.Quality;
         window.Applied += (_, _) =>
         {
@@ -3023,6 +3034,7 @@ public partial class App : Application
         HotkeyRecorder.CanRegister = null;
         ShortcutHelpWindow.CanShowHelp = () => true;
         AnnotationEditorPreferences.Read = null;
+        AnnotationEditorPreferences.MainDisplayScale = null;
         ShortcutPresentation.ReadEnabled = null;
         AnnotationEditorPreferences.ReadShowSourceWindowTitle = null;
         AnnotationEditorPreferences.ReadPinHotkey = null;

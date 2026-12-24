@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using MyCapture.Core.Capture;
+using MyCapture.Core.Primitives;
 
 namespace MyCapture.Core.Queue;
 
@@ -91,6 +92,17 @@ public sealed class CaptureRecord
     public double DpiScale { get; set; } = 1.0;
 
     /// <summary>
+    /// Set when <see cref="DpiScale"/> was read from the display. Up to 7.0.0 a capture that could span
+    /// displays was recorded as 1, which is also what a picture from elsewhere has.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DpiScaleKnown { get; set; }
+
+    /// <summary><see cref="DpiScale"/>, or null when the display is not known.</summary>
+    [JsonIgnore]
+    public double? KnownDpiScale => DpiScaleKnown || DpiScale != 1 || SourceMonitor.Length > 0 ? DpiScale : null;
+
+    /// <summary>
     /// Device name of the source monitor, for diagnostics.
     /// </summary>
     public string SourceMonitor { get; set; } = string.Empty;
@@ -147,7 +159,8 @@ public sealed class CaptureRecord
     /// <summary>
     /// Free-form user label, searchable in the gallery.
     /// </summary>
-    public string Title { get; set; } = string.Empty;
+    /// <remarks>This and the other names below can be those of files from a Mac, see <see cref="HangulText"/>.</remarks>
+    public string Title { get; set => field = HangulText.Compose(value ?? string.Empty); } = string.Empty;
 
     /// <summary>SHA-256 of the immutable original bytes; filled lazily for older captures.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -155,7 +168,7 @@ public sealed class CaptureRecord
 
     /// <summary>Imported basename only, never the external source directory.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? ImportedFileName { get; set; }
+    public string? ImportedFileName { get; set => field = value is null ? null : HangulText.Compose(value); }
 
     /// <summary>The video identity and generation from which this independent still was decoded.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -205,7 +218,7 @@ public sealed class CaptureRecord
     /// Captured automatically because it is the single most useful thing for finding
     /// a screenshot later: users remember which app they were in, not the timestamp.
     /// </remarks>
-    public string SourceWindowTitle { get; set; } = string.Empty;
+    public string SourceWindowTitle { get; set => field = HangulText.Compose(value ?? string.Empty); } = string.Empty;
 
     /// <summary>Actual browser document URL observed around the captured frame; empty when unavailable.</summary>
     public string SourcePageUrl { get; set; } = string.Empty;
@@ -352,6 +365,7 @@ public sealed class CaptureRecord
         && FrameCount == copy.FrameCount
         && ExpectedAudio == copy.ExpectedAudio
         && SameNumber(DpiScale, copy.DpiScale)
+        && DpiScaleKnown == copy.DpiScaleKnown
         && SourceMonitor == copy.SourceMonitor
         && IsPinned == copy.IsPinned
         && TotalBytes == copy.TotalBytes

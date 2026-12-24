@@ -39,7 +39,23 @@ internal static class GlyphOutlines
         return outline is null || outline.IsEmpty() ? Geometry.Empty : outline;
     }
 
-    private static bool Collect(Drawing drawing, Dictionary<Key, Geometry>? kept, Dictionary<Key, Geometry> used, ref GeometryGroup? outline)
+    private static bool Collect(DrawingGroup glyphs, Dictionary<Key, Geometry>? kept, Dictionary<Key, Geometry> used, ref GeometryGroup? outline)
+    {
+        var runs = new List<GlyphRun>();
+        if (!TryList(glyphs, runs)) return false;
+        foreach (GlyphRun run in runs)
+        {
+            if (!TryOutline(run, kept, used, out GeometryGroup? runOutline)) return false;
+            if (runOutline is null) continue;
+            outline ??= new GeometryGroup { FillRule = FillRule.Nonzero };
+            outline.Children.Add(runOutline);
+        }
+
+        return true;
+    }
+
+    /// <summary>Lists the glyph runs of a recorded layout in order. False when it holds anything else.</summary>
+    private static bool TryList(Drawing drawing, List<GlyphRun> runs)
     {
         switch (drawing)
         {
@@ -47,24 +63,38 @@ internal static class GlyphOutlines
                 if (group.Transform is { } transform && !transform.Value.IsIdentity) return false;
                 foreach (Drawing child in group.Children)
                 {
-                    if (!Collect(child, kept, used, ref outline)) return false;
+                    if (!TryList(child, runs)) return false;
                 }
 
                 return true;
-            case GlyphRunDrawing { GlyphRun: null }:
-                return true;
-            case GlyphRunDrawing { GlyphRun: { } run }:
-                if (!TryOutline(run, kept, used, out GeometryGroup? runOutline)) return false;
-                if (runOutline is not null)
-                {
-                    outline ??= new GeometryGroup { FillRule = FillRule.Nonzero };
-                    outline.Children.Add(runOutline);
-                }
-
+            case GlyphRunDrawing { GlyphRun: var run }:
+                if (run is not null) runs.Add(run);
                 return true;
             default:
                 return false;
         }
+    }
+
+    /// <summary>
+    /// Whether two recorded layouts hold the same glyphs, each in the same place from the layout's origin
+    /// once the first is scaled by <paramref name="scale"/>.
+    /// </summary>
+    internal static bool AreAlike(DrawingGroup first, Point firstOrigin, DrawingGroup second, Point secondOrigin, double scale)
+    {
+        if (ReferenceEquals(first, second)) return true;
+        List<GlyphRun> before = [], after = [];
+        if (!TryList(first, before) || !TryList(second, after) || before.Count != after.Count) return false;
+        // Every size rounds its advances a little differently. A line broken elsewhere is off by whole glyphs.
+        double slack = scale == 1 ? 1e-6 : 0.5;
+        for (int i = 0; i < before.Count; i++)
+        {
+            Vector off = after[i].BaselineOrigin - secondOrigin - (scale * (before[i].BaselineOrigin - firstOrigin));
+            if (Math.Abs(off.X) > slack || Math.Abs(off.Y) > slack
+                || !before[i].GlyphTypeface.Equals(after[i].GlyphTypeface)
+                || !before[i].GlyphIndices.SequenceEqual(after[i].GlyphIndices)) return false;
+        }
+
+        return true;
     }
 
     /// <summary>The run's outline as <see cref="GlyphRun.BuildGeometry"/> builds it, one glyph at a time.</summary>

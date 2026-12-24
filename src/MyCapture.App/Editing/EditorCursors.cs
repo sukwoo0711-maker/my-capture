@@ -598,18 +598,18 @@ internal static class EditorCursors
         var legacy = new Rect(15.5, 15.5, 15, 15);
         double fit = StepPlate.Width / legacy.Width;
         dc.PushTransform(new MatrixTransform(fit, 0, 0, fit, StepPlate.X - (legacy.X * fit), StepPlate.Y - (legacy.Y * fit)));
-        // The badge previews the annotation itself, so it keeps the annotation's colours.
-        dc.DrawRoundedRectangle(null, new Pen(new SolidColorBrush(Ink), 2.6), legacy, 3, 3);
-        dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(color.R, color.G, color.B)), new Pen(Brushes.White, 1.1), legacy, 3, 3);
+        // The badge previews the annotation itself, so it keeps the annotation's shape and colours.
+        var centre = new Point(legacy.X + (legacy.Width / 2), legacy.Y + (legacy.Height / 2));
+        double radius = legacy.Width / 2;
+        ColorRgba plate = color.WithAlpha(255);
+        dc.DrawEllipse(null, new Pen(new SolidColorBrush(Ink), 2.6), centre, radius, radius);
+        dc.DrawEllipse(plate.ToBrush(), new Pen(Brushes.White, 1.1), centre, radius, radius);
         string text = Math.Max(1, number) > 999 ? "…" : Math.Max(1, number).ToString(CultureInfo.InvariantCulture);
         double fontSize = text.Length switch { 1 => TypeScale.Content.CursorSingleDigit, 2 => TypeScale.Content.CursorTwoDigits, _ => TypeScale.Content.CursorManyDigits };
         var formatted = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
             new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), fontSize, Brushes.White, 1.0);
         var origin = new Point(legacy.X + ((legacy.Width - formatted.Width) / 2), legacy.Y + ((legacy.Height - formatted.Height) / 2));
-        Geometry glyphs = formatted.BuildGeometry(origin);
-        // The placed badge draws white digits with a dark outline; the preview matches it.
-        dc.DrawGeometry(null, RoundPen(Ink, 1.6), glyphs);
-        dc.DrawGeometry(Brushes.White, null, glyphs);
+        dc.DrawGeometry(MarkInk.InkOn(plate).ToBrush(), null, formatted.BuildGeometry(origin));
         dc.Pop();
     }
 

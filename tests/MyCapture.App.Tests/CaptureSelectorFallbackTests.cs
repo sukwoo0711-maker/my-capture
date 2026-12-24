@@ -75,7 +75,9 @@ public sealed class CaptureSelectorFallbackTests
         PinHistoryTestSupport.Await(test.Coordinator.LastTransitionForTest);
         CaptureSelectionCompletedEventArgs result = Assert.Single(text ? test.Texts : test.Images);
         Assert.Empty(text ? test.Images : test.Texts);
-        Assert.Same(test.Frame, result.Frame);
+        // The frame the failed selector held goes on; an image also notes the scale of its display.
+        Assert.Same(test.Frame.Bitmap, result.Frame.Bitmap);
+        Assert.Equal(text ? test.Frame : test.Frame with { SourceScale = 1 }, result.Frame);
         Assert.Equal(region, result.BitmapRegion);
         Assert.Equal(test.Target, result.PracticeTarget);
         Assert.Equal(text, result.TextCapture);

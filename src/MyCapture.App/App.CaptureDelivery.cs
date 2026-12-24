@@ -55,7 +55,7 @@ public partial class App
             ? ready.Result : new CaptureSelectionSource(selection.SourceTitle, selection.SourcePageUrl, selection.SourceDetails);
         if (lateSource?.IsCompleted == true) lateSource = null;
         CaptureRecord pending = CapturePersistenceService.CreatePendingRecord(selection.SelectedBitmap,
-            selection.Frame.DpiScale, selection.SourceTitle, selection.Frame.Monitor?.DeviceName ?? string.Empty,
+            selection.Frame.KnownScale, selection.SourceTitle, selection.Frame.Monitor?.DeviceName ?? string.Empty,
             initialRenderShowsSourceWindowTitle: _settings?.Export.ShowSourceWindowTitle == true,
             sourcePageUrl: source.PageUrl, sourceDetails: source.Details);
         if (pending.SourcePageUrl.Length > 0) pending.Tags = UiText.Get("Capture.WebpageTag");

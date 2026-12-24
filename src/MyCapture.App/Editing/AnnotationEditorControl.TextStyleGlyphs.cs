@@ -68,7 +68,7 @@ internal sealed partial class AnnotationEditorControl
             {
                 var highlight = new Border
                 {
-                    Width = 18, Height = 18, CornerRadius = new CornerRadius(2), Child = letter,
+                    Width = 18, Height = 18, CornerRadius = new CornerRadius(5), Child = letter,
                 };
                 highlight.SetBinding(Border.BackgroundProperty, ToggleForeground());
                 letter.Style = KnockoutLetterStyle();

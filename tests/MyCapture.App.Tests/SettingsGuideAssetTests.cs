@@ -91,7 +91,7 @@ public sealed class SettingsGuideAssetTests
         "G12.folder" => Diagram(after ? L("새 캡처 → 라이브러리 / 업무", "New capture → Library / Work") : L("새 캡처 → 라이브러리 / 기본 폴더", "New capture → Library / Default folder"), Sample()),
         "G12.storage" => Diagram(after ? L("다시 실행 → 새 캡처 → 지정 보관 폴더", "Relaunch → New capture → Custom storage") : L("새 캡처 → 기본 보관 폴더", "New capture → Default storage"), Sample()),
         "G12.export" => Diagram(after ? L("빠른 저장 → 그림 / 예시 / capture.png", "Quick save → Pictures / Example / capture.png") : L("캡처 → 라이브러리 / 업무", "Capture → Library / Work"), Sample()),
-        "G13.title" => AnnotationFlattener.Flatten(Sample(), AnnotationDocument.CreateFor(720, 400), new AnnotationRenderer(new AnnotationImageStore()), after ? L("업무 메모", "Work notes") : null),
+        "G13.title" => AnnotationFlattener.Flatten(Sample(), AnnotationDocument.CreateFor(720, 400), new AnnotationRenderer(new AnnotationImageStore()), after ? WindowTitle : null),
         _ => throw new ArgumentOutOfRangeException(nameof(id), id, null),
     };
 
@@ -102,25 +102,122 @@ public sealed class SettingsGuideAssetTests
         return resources;
     }
 
+    private static readonly Brush Ink = Grey(0x1F), QuietInk = Grey(0x5F), Desk = Tint(0xDC, 0xE3, 0xEA), Page = Tint(0xF3, 0xF5, 0xF7);
+    private static readonly Pen SheetLine = Hairline(0xE3), SheetEdge = Hairline(0xD4), HeadingLine = Hairline(0xA6), TotalLine = Hairline(0x7F);
+
+    /// <summary>Pixels of <see cref="Sample"/>: the amounts of the five requests, the middle of their total's row, and a bare spot beside a name.</summary>
+    private static readonly RectD Amounts = new(401, 101, 158, 248);
+    private static readonly PointD[] TotalRow = [new(24, 375), new(544, 375)];
+    private static readonly Point Spot = new(262, 172);
+
+    private static string WindowTitle => L("장비 구매 요청.xlsx - Excel", "Equipment request.xlsx - Excel");
+
+    /// <summary>
+    /// The purchase request that the practice picture and the tutorials show, as far as its total: 360 x 200
+    /// layout units at twice their size.
+    /// </summary>
     internal static BitmapSource Sample()
     {
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
         {
-            dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, 720, 400));
-            Text(dc, L("업무 메모", "Work notes"), 32, 38, 30);
-            Text(dc, L("검토 일정과 준비 사항", "Review schedule and preparation"), 32, 110, 23);
-            Text(dc, L("10:30  자료 확인", "10:30  Review materials"), 32, 170, 25);
-            Text(dc, L("14:00  결과 공유", "14:00  Share results"), 32, 228, 25);
-            dc.DrawRectangle(Brushes.SteelBlue, null, new Rect(32, 300, 190, 38));
-            dc.DrawRectangle(Brushes.Goldenrod, null, new Rect(242, 300, 150, 38));
+            dc.PushTransform(new ScaleTransform(2, 2));
+            DrawSheet(dc);
         }
         return Bitmap(visual, 720, 400);
     }
 
-    private static void Text(DrawingContext dc, string text, double x, double y, double size, Brush? brush = null) =>
+    private static void DrawSheet(DrawingContext dc)
+    {
+        const double width = 360, height = 200, row = 25;
+        double[] edges = [0, 150, 200, 280, width];
+        string[][] cells = Korean
+            ?
+            [
+                ["품목", "수량", "금액", "상태"],
+                ["27형 모니터", "4", "1,556,000", "승인"],
+                ["무선 키보드", "6", "354,000", "승인"],
+                ["USB-C 도크", "4", "856,000", "검토 중"],
+                ["노트북 거치대", "6", "192,000", "검토 중"],
+                ["웹캠", "2", "178,000", "반려"],
+                ["합계", "22", "3,136,000", ""],
+            ]
+            :
+            [
+                ["Item", "Qty", "Amount", "Status"],
+                ["27-inch monitor", "4", "1,156", "Approved"],
+                ["Wireless keyboard", "6", "270", "Approved"],
+                ["USB-C dock", "4", "636", "In review"],
+                ["Laptop stand", "6", "144", "In review"],
+                ["Webcam", "2", "258", "Declined"],
+                ["Total", "22", "2,464", ""],
+            ];
+        dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, width, height));
+        dc.DrawRectangle(Grey(0xF2), null, new Rect(0, row, width, row));
+        for (int line = 1; line <= cells.Length; line++)
+        {
+            Pen pen = line == 1 ? HeadingLine : line == cells.Length ? TotalLine : SheetLine;
+            dc.DrawLine(pen, new Point(0, (line * row) - .5), new Point(width, (line * row) - .5));
+        }
+        foreach (double edge in edges[1..^1]) dc.DrawLine(SheetLine, new Point(edge - .5, row), new Point(edge - .5, height));
+        Cell(L("2분기 장비 구매 요청", "Q2 equipment request"), new Rect(0, 0, width, row), 14, bold: true, TextAlignment.Left);
+        for (int r = 0; r < cells.Length; r++)
+            for (int c = 0; c < cells[r].Length; c++)
+                Cell(cells[r][c], new Rect(edges[c], (r + 1) * row, edges[c + 1] - edges[c], row), 13, bold: r == 0 || r == cells.Length - 1,
+                    r == 0 ? TextAlignment.Center : c is 1 or 2 ? TextAlignment.Right : TextAlignment.Left);
+        dc.DrawRectangle(null, SheetEdge, new Rect(.5, .5, width - 1, height - 1));
+
+        void Cell(string text, Rect cell, double size, bool bold, TextAlignment alignment)
+        {
+            // Korean spreadsheets default to Malgun Gothic, English ones to a Segoe-like sans.
+            var face = new Typeface(new FontFamily(L("Malgun Gothic", "Segoe UI")), FontStyles.Normal, bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal);
+            var formatted = new FormattedText(text, UiText.Culture, FlowDirection.LeftToRight, face, size, Ink, 1);
+            double x = alignment switch
+            {
+                TextAlignment.Right => cell.Right - 6 - formatted.WidthIncludingTrailingWhitespace,
+                TextAlignment.Center => cell.X + ((cell.Width - formatted.WidthIncludingTrailingWhitespace) / 2),
+                _ => cell.X + 6,
+            };
+            dc.DrawText(formatted, new Point(Math.Round(x), Math.Round(cell.Y + ((cell.Height - formatted.Height) / 2))));
+        }
+    }
+
+    /// <summary>A desktop with the sheet open in <paramref name="window"/>: a caption of 20 units above it, all at <paramref name="scale"/>.</summary>
+    private static BitmapSource Desktop(int width, int height, RectD window, double scale)
+    {
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            dc.DrawRectangle(Desk, null, new Rect(0, 0, width, height));
+            var frame = new Rect(window.X, window.Y, window.Width, window.Height);
+            for (int ring = 3; ring > 0; ring--)
+                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(10, 0, 0, 0)), null, Rect.Inflate(frame, ring * 3, ring * 3), 12, 12);
+            dc.DrawRectangle(Page, null, frame);
+            double caption = 20 * scale, middle = window.Y + (caption / 2);
+            Text(dc, WindowTitle, window.X + (6 * scale), middle - (7.5 * scale), 10 * scale, Ink);
+            var glyph = new Pen(QuietInk, scale / 2);
+            double size = 4 * scale, right = window.Right - (10 * scale);
+            dc.DrawLine(glyph, new Point(right - size, middle - (size / 2)), new Point(right, middle + (size / 2)));
+            dc.DrawLine(glyph, new Point(right, middle - (size / 2)), new Point(right - size, middle + (size / 2)));
+            dc.DrawRectangle(null, glyph, new Rect(right - (23 * scale), middle - (size / 2), size, size));
+            dc.DrawLine(glyph, new Point(right - (42 * scale), middle), new Point(right - (42 * scale) + size, middle));
+            dc.PushTransform(new TranslateTransform(window.X, window.Y + caption));
+            dc.PushTransform(new ScaleTransform(scale, scale));
+            DrawSheet(dc);
+        }
+        return Bitmap(visual, width, height);
+    }
+
+    private static void Text(DrawingContext dc, string text, double x, double y, double size, Brush brush) =>
         dc.DrawText(new FormattedText(text, UiText.Culture, FlowDirection.LeftToRight,
-            new Typeface("Malgun Gothic"), size, brush ?? Brushes.Black, 1), new Point(x, y));
+            new Typeface(ThemeFonts.Ui, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), size, brush, 1), new Point(x, y));
+
+    private static SolidColorBrush Tint(byte red, byte green, byte blue)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(red, green, blue)); brush.Freeze(); return brush;
+    }
+    private static SolidColorBrush Grey(byte level) => Tint(level, level, level);
+    private static Pen Hairline(byte level) { var pen = new Pen(Grey(level), 1); pen.Freeze(); return pen; }
 
     private static BitmapSource QuickCard()
     {
@@ -141,8 +238,10 @@ public sealed class SettingsGuideAssetTests
             host.Show();
             if (alt.HasValue) ShortcutPresentation.SetAltRevealed(host, alt.Value);
             ShortcutPresentation.Refresh(); Drain(host);
-            BitmapSource full = Snapshot(editor, 1000, 640);
-            return alt.HasValue ? new CroppedBitmap(full, new Int32Rect(660, 0, 340, 62)) : full;
+            // The guide shows the commands alone enlarged, so they are drawn at twice their size.
+            return alt.HasValue
+                ? new CroppedBitmap(Snapshot(editor, 1000, 640, scale: 2), new Int32Rect(1180, 0, 820, 124))
+                : Snapshot(editor, 1000, 640);
         }
         finally { host.Close(); }
     }
@@ -151,17 +250,19 @@ public sealed class SettingsGuideAssetTests
     {
         bool fixedSize = id == "G04.size";
         int width = fixedSize ? 1600 : 960, height = fixedSize ? 900 : 620;
-        var desktop = Diagram(L("업무 메모", "Work notes"), Sample(), width, height);
+        double scale = fixedSize ? 3 : 2;
+        var sheet = new RectD(fixedSize ? 260 : 120, fixedSize ? 130 : 96, 360 * scale, 220 * scale);
+        var desktop = Desktop(width, height, sheet, scale);
         var bounds = new RectD(0, 0, width, height);
         var monitor = new MonitorInfo("Guide", bounds, bounds, 96, true);
-        // Show the magnifier over the document's blue edge so the enlarged pixels are visible.
-        var point = id == "G02.magnifier" ? new PointD(150, 464) : new PointD(width * .6, height * .42);
+        // The magnifier stands on the first amount, so the enlarged pixels are those of its digits.
+        var point = id == "G02.magnifier" ? new PointD(sheet.X + 500, sheet.Y + 165) : new PointD(width * .6, height * .42);
         var view = new CaptureOverlayView(new FrozenFrame(desktop, bounds, monitor, 0),
             showMagnifier: id == "G02.magnifier" && after, showSelectionGrid: id == "G02.grid" && after)
         {
             ReadCursor = () => point, PlaceCursor = _ => false, ReadMonitors = () => [monitor],
             SimulatedPointerInside = true, DetectWindows = id == "G02.windows" && after,
-            WindowCandidates = [new WindowCandidate(new IntPtr(1), new RectD(100, 80, width - 200, height - 160), L("업무 메모", "Work notes"))],
+            WindowCandidates = [new WindowCandidate(new IntPtr(1), sheet, WindowTitle)],
             ShowModeBar = !fixedSize, RecordingSelection = fixedSize, ShowKeyPanel = id == "G03.keys" && after,
         };
         var host = Host(view, width, height);
@@ -180,8 +281,8 @@ public sealed class SettingsGuideAssetTests
                 }
                 else
                 {
-                    point = new PointD(260, 180); view.SimulatePointerDown();
-                    point = new PointD(920, 600); view.SimulatePointerMove();
+                    point = new PointD(230, 110); view.SimulatePointerDown();
+                    point = new PointD(1120, 640); view.SimulatePointerMove();
                 }
             }
             view.FlushFeedbackForTest(); Drain(host);
@@ -194,7 +295,7 @@ public sealed class SettingsGuideAssetTests
     {
         BitmapSource sample = Sample();
         byte[] pixels = new byte[720 * 400 * 4]; sample.CopyPixels(pixels, 720 * 4, 0);
-        if (include && highlight) RegionFrameGrabber.PaintRing(pixels, 720 * 4, 720, 400, 360, 190, pressed);
+        if (include && highlight) RegionFrameGrabber.PaintRing(pixels, 720 * 4, 720, 400, (int)Spot.X, (int)Spot.Y, pressed);
         var baseImage = BitmapSource.Create(720, 400, 96, 96, PixelFormats.Pbgra32, null, pixels, 720 * 4);
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
@@ -202,7 +303,7 @@ public sealed class SettingsGuideAssetTests
             dc.DrawImage(baseImage, new Rect(0, 0, 720, 400));
             if (include)
             {
-                dc.PushTransform(new TranslateTransform(360, 190));
+                dc.PushTransform(new TranslateTransform(Spot.X, Spot.Y));
                 dc.DrawGeometry(Brushes.White, new Pen(Brushes.Black, 1.4), Geometry.Parse("M0,0 L0,21 L5,16 L10,25 L14,23 L9,14 L17,14 Z"));
                 dc.Pop();
             }
@@ -236,8 +337,10 @@ public sealed class SettingsGuideAssetTests
         using var culture = UiText.UseLanguage("ko");
         var sample = Effect("G07.highlighter", after);
         byte[] pixel = new byte[4];
-        sample.CopyPixels(new Int32Rect(580, 192, 1, 1), pixel, 4, 0);
-        Assert.Equal(255 - alpha, (int)pixel[0]);
+        // Bare paper between the total's name and its quantity.
+        sample.CopyPixels(new Int32Rect(200, 375, 1, 1), pixel, 4, 0);
+        ColorRgba inked = HighlighterInk.Over(ColorRgba.White, AnnotationDefaults.DefaultHighlighterColor.WithAlpha((byte)alpha));
+        Assert.Equal((inked.B, inked.G, inked.R), (pixel[0], pixel[1], pixel[2]));
     });
 
     private static BitmapSource Effect(string id, bool after)
@@ -245,11 +348,11 @@ public sealed class SettingsGuideAssetTests
         BitmapSource sample = Sample();
         var doc = AnnotationDocument.CreateFor(720, 400);
         var store = new AnnotationImageStore();
-        var rect = new RectD(25, 160, 620, 56);
+        RectD rect = Amounts;
         if (id == "G07.blur") doc.Add(new BlurAnnotation { Rect = rect, Radius = after ? 18 : 4 });
         else if (id == "G07.highlighter")
-            doc.Add(new PenAnnotation { Points = [new PointD(30, 192), new PointD(630, 192)], IsHighlighter = true,
-                UseStrokeAlpha = after, StrokeThickness = 34, Stroke = new ColorRgba(after ? (byte)179 : (byte)51, 255, 220, 0) });
+            doc.Add(new PenAnnotation { Look = AnnotationLook.Current, Points = [.. TotalRow], IsHighlighter = true, UseStrokeAlpha = after,
+                StrokeThickness = 36, Stroke = AnnotationDefaults.DefaultHighlighterColor.WithAlpha(after ? (byte)179 : (byte)51) });
         else
         {
             var compute = typeof(AnnotationEditorControl).GetMethod("BuildMosaicBitmap", Members)!;
@@ -285,15 +388,18 @@ public sealed class SettingsGuideAssetTests
         using (var dc = visual.RenderOpen())
         {
             dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, 720, 400));
-            Text(dc, title, 25, 38, 21);
-            dc.DrawLine(new Pen(Brushes.Gray, 2), new Point(45, 210), new Point(670, 210));
+            Text(dc, title, 32, 34, 22, Ink);
+            dc.DrawLine(new Pen(Grey(0xC4), 2), new Point(60, 200), new Point(660, 200));
             for (int i = 0; i < ticks.Length; i++)
             {
-                double at = 55 + i * 590.0 / Math.Max(1, ticks.Length - 1);
-                dc.DrawEllipse(limit && i == 0 ? Brushes.DarkOrange : Brushes.SteelBlue, null, new Point(at, 210), 9, 9);
-                Text(dc, ticks[i], at - 18, 240, 18);
+                double at = 60 + (i * 600.0 / Math.Max(1, ticks.Length - 1));
+                bool due = limit && i == 0;
+                dc.DrawEllipse(due ? (Brush)Application.Current.Resources["Accent.Default"] : Grey(0x4A), null, new Point(at, 200), 9, 9);
+                var label = new FormattedText(ticks[i], UiText.Culture, FlowDirection.LeftToRight,
+                    new Typeface(ThemeFonts.Ui, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), 20, Ink, 1);
+                dc.DrawText(label, new Point(at - (label.Width / 2), 226));
             }
-            Text(dc, L("보관 예외 유지", "Retention exceptions remain"), 25, 332, 17, Brushes.DimGray);
+            Text(dc, L("보관 예외 유지", "Retention exceptions remain"), 32, 334, 18, QuietInk);
         }
         return Bitmap(visual, 720, 400);
     }
@@ -303,15 +409,20 @@ public sealed class SettingsGuideAssetTests
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
         {
-            dc.DrawRectangle(Brushes.WhiteSmoke, null, new Rect(0, 0, width, height));
-            Text(dc, title, 24, 24, width > 720 ? 26 : 20);
+            dc.DrawRectangle(Page, null, new Rect(0, 0, width, height));
+            Text(dc, title, 32, 32, 22, Ink);
             if (image is not null)
             {
                 double scale = Math.Min((width - 64.0) / image.PixelWidth, (height - 110.0) / image.PixelHeight);
                 double w = image.PixelWidth * scale, h = image.PixelHeight * scale;
-                dc.DrawImage(image, new Rect((width - w) / 2, 90, w, h));
+                dc.DrawImage(image, new Rect((width - w) / 2, 90 + ((height - 110 - h) / 2), w, h));
             }
-            else Text(dc, L("열린 핀 없음", "No open pins"), 220, 205, 25, Brushes.DimGray);
+            else
+            {
+                var none = new FormattedText(L("열린 핀 없음", "No open pins"), UiText.Culture, FlowDirection.LeftToRight,
+                    new Typeface(ThemeFonts.Ui, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), 24, QuietInk, 1);
+                dc.DrawText(none, new Point((width - none.Width) / 2, 208));
+            }
         }
         return Bitmap(visual, width, height);
     }
@@ -322,20 +433,43 @@ public sealed class SettingsGuideAssetTests
         ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
     };
     private static void Drain(FrameworkElement element) => element.Dispatcher.Invoke(element.UpdateLayout, DispatcherPriority.ApplicationIdle);
-    internal static BitmapSource Snapshot(FrameworkElement content, int width, int height)
+    internal static BitmapSource Snapshot(FrameworkElement content, int width, int height, int scale = 1)
     {
         content.Resources = Resources();
         content.Measure(new Size(width, height)); content.Arrange(new Rect(0, 0, width, height)); content.UpdateLayout();
-        return Bitmap(content, width, height);
+        return Bitmap(content, width, height, scale);
     }
-    private static BitmapSource Bitmap(Visual visual, int width, int height)
+    private static BitmapSource Bitmap(Visual visual, int width, int height, int scale = 1)
     {
-        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        var bitmap = new RenderTargetBitmap(width * scale, height * scale, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         bitmap.Render(visual); bitmap.Freeze(); return bitmap;
     }
     internal static void Write(BitmapSource bitmap, string path)
     {
-        var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(Compact(bitmap)));
         using var file = File.Create(path); encoder.Save(file);
+    }
+
+    /// <summary>The same picture without what makes its file larger: these pictures ship with the app.</summary>
+    private static BitmapSource Compact(BitmapSource bitmap)
+    {
+        int width = bitmap.PixelWidth, height = bitmap.PixelHeight;
+        byte[] pixels = new byte[width * height * 4], indices = new byte[width * height];
+        new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0).CopyPixels(pixels, width * 4, 0);
+        // Text drawn over an opaque page can leave it a hair short of opaque.
+        for (int at = 3; at < pixels.Length; at += 4)
+            if (pixels[at] < 250) return bitmap;
+        var places = new Dictionary<Color, byte>();
+        for (int i = 0; i < indices.Length; i++)
+        {
+            var color = Color.FromRgb(pixels[(i * 4) + 2], pixels[(i * 4) + 1], pixels[i * 4]);
+            if (!places.TryGetValue(color, out byte place))
+            {
+                if (places.Count == 256) return new FormatConvertedBitmap(bitmap, PixelFormats.Bgr24, null, 0);
+                places.Add(color, place = (byte)places.Count);
+            }
+            indices[i] = place;
+        }
+        return BitmapSource.Create(width, height, 96, 96, PixelFormats.Indexed8, new BitmapPalette([.. places.OrderBy(entry => entry.Value).Select(entry => entry.Key)]), indices, width);
     }
 }

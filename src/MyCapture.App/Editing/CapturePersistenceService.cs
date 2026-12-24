@@ -116,12 +116,12 @@ internal sealed class CapturePersistenceService
     /// finalise phase can update the same capture in place.
     /// </summary>
     /// <param name="original">The selected pixels, before any annotation.</param>
-    /// <param name="dpiScale">DPI scale of the source monitor.</param>
+    /// <param name="dpiScale">DPI scale of the source monitor; null when it is not known.</param>
     /// <param name="sourceWindowTitle">Foreground window title at capture time.</param>
     /// <param name="sourceMonitor">Source monitor device name, for diagnostics.</param>
     internal CaptureRecord PersistOriginal(
         BitmapSource original,
-        double dpiScale,
+        double? dpiScale,
         string sourceWindowTitle,
         string sourceMonitor)
     {
@@ -136,7 +136,7 @@ internal sealed class CapturePersistenceService
 
     internal async Task<CaptureRecord> PersistOriginalAsync(
         BitmapSource original,
-        double dpiScale,
+        double? dpiScale,
         string sourceWindowTitle,
         string sourceMonitor)
     {
@@ -146,7 +146,7 @@ internal sealed class CapturePersistenceService
         return await PersistPendingOriginalAsync(record, original);
     }
 
-    internal static CaptureRecord CreatePendingRecord(BitmapSource original, double dpiScale,
+    internal static CaptureRecord CreatePendingRecord(BitmapSource original, double? dpiScale,
         string sourceWindowTitle, string sourceMonitor, bool initialRenderShowsSourceWindowTitle = false,
         string sourcePageUrl = "", MyCapture.Core.Capture.CaptureSourceDetails? sourceDetails = null)
     {
@@ -500,7 +500,7 @@ internal sealed class CapturePersistenceService
 
     private static CaptureRecord CreateRecord(
         BitmapSource original,
-        double dpiScale,
+        double? dpiScale,
         string sourceWindowTitle,
         string sourceMonitor,
         bool initialRenderShowsSourceWindowTitle = false, string sourcePageUrl = "")
@@ -511,7 +511,8 @@ internal sealed class CapturePersistenceService
             UpdatedAt = DateTimeOffset.Now,
             Width = original.PixelWidth,
             Height = original.PixelHeight,
-            DpiScale = dpiScale > 0 ? dpiScale : 1.0,
+            DpiScale = dpiScale is > 0 ? dpiScale.Value : 1.0,
+            DpiScaleKnown = dpiScale is > 0,
             SourceWindowTitle = sourceWindowTitle ?? string.Empty,
             SourcePageUrl = MyCapture.Core.Capture.SourcePageUrl.Normalize(sourcePageUrl),
             InitialRenderShowsSourceWindowTitle = initialRenderShowsSourceWindowTitle,

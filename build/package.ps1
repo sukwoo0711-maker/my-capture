@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = '7.0.0',
+    [string]$Version = '7.1.0',
     [switch]$StoreOnly,
     [ValidateSet('x64', 'x86')][string]$Architecture = 'x64'
 )

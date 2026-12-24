@@ -38,6 +38,7 @@ public static class AppSettingsClone
             GitHub = Clone(source.GitHub),
             General = Clone(source.General),
             StoreRating = Clone(source.StoreRating),
+            StartAtSignInQuestion = source.StartAtSignInQuestion.Clone(),
             StoreUpdate = Clone(source.StoreUpdate),
             Updates = Clone(source.Updates),
         };
@@ -144,8 +145,10 @@ public static class AppSettingsClone
         ArrowHeads = s.ArrowHeads,
         FillTransparency = s.FillTransparency,
         StrokeColor = s.StrokeColor,
+        SizesRevision = s.SizesRevision,
         StrokeThickness = s.StrokeThickness,
         HighlighterThickness = s.HighlighterThickness,
+        HighlighterColor = s.HighlighterColor,
         TextColor = s.TextColor,
         FontSize = s.FontSize,
         FontFamily = s.FontFamily,

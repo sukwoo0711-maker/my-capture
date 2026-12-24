@@ -7,11 +7,13 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MyCapture.Core.Localization;
 using MyCapture.Core.Pin;
+using MyCapture.Core.Primitives;
 using MyCapture.Core.Themes;
 using MyCapture.Ocr;
 
@@ -22,6 +24,7 @@ internal sealed class PinTextSelectionView : Grid
 {
     private readonly string _original;
     private readonly bool _isCode;
+    private readonly bool _isProse;
     private readonly PinCodeDocument? _code;
     private readonly int[] _characterStarts = [];
     private readonly int[] _characterEnds = [];
@@ -40,7 +43,11 @@ internal sealed class PinTextSelectionView : Grid
     private static readonly DependencyProperty FocusRingWidthProperty = DependencyProperty.Register(
         "FocusRingWidth", typeof(object), typeof(PinTextSelectionView),
         new PropertyMetadata(null, static (owner, e) => ((PinTextSelectionView)owner).OnFocusRingWidthChanged(e.NewValue)));
+    // Taken from the empty margins at the right and below the text, which otherwise fills the pin exactly: a pin
+    // whose size is rounded down to whole pixels must not get a scroll bar.
+    internal const double ScrollSlackDip = 4;
     private readonly DispatcherTimer? _dragScrollTimer;
+    private bool _allSelected;
     private int _anchorRow;
     private int _anchorColumn;
     private int _activeRow;
@@ -75,7 +82,7 @@ internal sealed class PinTextSelectionView : Grid
         Color background = SampleBackground(content.Image);
         // Keep the rendered card's exact border colour. A spreadsheet's dark header pixel
         // does not describe the white grid behind the F2 scroll bars.
-        if (content.Kind == PinContentKind.Table && Luminance(background) <= 0.179) background = Colors.White;
+        if (content.Kind == PinContentKind.Table && content.TableLook?.Background is null && Luminance(background) <= 0.179) background = Colors.White;
         _background = background;
         var backgroundBrush = new SolidColorBrush(background);
         backgroundBrush.Freeze();
@@ -93,17 +100,17 @@ internal sealed class PinTextSelectionView : Grid
         if (content.Kind == PinContentKind.Table)
         {
             _table = new PinTableSelection(_original);
-            _tableLayout = new PinTableCellLayout(_original, _table);
+            _tableLayout = new PinTableCellLayout(_original, _table, content.TableLook);
             TableGrid = new DataGrid
             {
                 Style = null,
                 Background = backgroundBrush,
-                Foreground = ClipboardTextRenderer.TextForeground,
+                Foreground = _tableLayout.Style.Ink,
                 RowBackground = Brushes.Transparent,
                 AlternatingRowBackground = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 GridLinesVisibility = DataGridGridLinesVisibility.None,
-                CellStyle = PinTableCell.CreateCellStyle(),
+                CellStyle = PinTableCell.CreateCellStyle(_tableLayout.Style.Ink),
                 RowStyle = PinTableCell.CreateRowStyle(),
                 UseLayoutRounding = false,
                 SnapsToDevicePixels = false,
@@ -121,10 +128,11 @@ internal sealed class PinTextSelectionView : Grid
                 ClipboardCopyMode = DataGridClipboardCopyMode.None,
                 EnableRowVirtualization = true,
                 EnableColumnVirtualization = true,
-                FontFamily = new FontFamily("Segoe UI"),
+                FontFamily = ThemeFonts.Ui,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             };
+            ThemeFonts.ApplyText(TableGrid);
             VirtualizingPanel.SetVirtualizationMode(TableGrid, VirtualizationMode.Recycling);
             // The unthemed WPF template otherwise uses the OS's 17-DIP bars. The shared
             // app style uses 16 DIP; keep isolated hosts and the template's corner equal.
@@ -190,31 +198,52 @@ internal sealed class PinTextSelectionView : Grid
                 Children.Add(_tableLimit);
             }
         }
-        else if (content.IsMarkdown)
+        else if (content.IsDocument)
         {
-            MarkdownBox = new RichTextBox(ClipboardMarkdownRenderer.CreateDocument(_original, content.MermaidResults))
+            FlowDocument document = content.RichDocument is { } formatted ? ClipboardRichTextRenderer.CreateDocument(formatted)
+                : ClipboardMarkdownRenderer.CreateDocument(_original, content.MermaidResults);
+            // The picture's own width and lines, also while a scroll bar covers part of the right margin.
+            PinDocumentLayout.Fit(document, content.LayoutWidthDip);
+            document.PageWidth = content.LayoutWidthDip;
+            MarkdownBox = new RichTextBox(document)
             {
                 Style = null,
                 IsReadOnly = true,
                 IsReadOnlyCaretVisible = true,
                 IsDocumentEnabled = false,
-                Background = Brushes.White,
-                Foreground = Brushes.Black,
+                Background = document.Background,
+                Foreground = document.Foreground,
                 BorderThickness = new Thickness(0),
                 Padding = new Thickness(0),
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                SelectionOpacity = 1,
+                // WPF draws a document's selection over the text: opaque, it hides the selected words.
+                SelectionOpacity = 0.4,
                 IsUndoEnabled = false,
+                // Rounded inside its zoom, the box was a little smaller than its place and stood in the middle of it,
+                // one device pixel to the right of the picture.
+                UseLayoutRounding = false,
             };
             FollowSystemSelectionColors(MarkdownBox);
+            ThemeFonts.ApplyText(MarkdownBox);
             AutomationProperties.SetName(MarkdownBox, UiText.Get("Pin_SelectText"));
             BindPinContextMenu(MarkdownBox);
             Children.Add(MarkdownBox);
+            // The template gives the document room for the caret in place of its margins; the picture keeps them.
+            Thickness margins = document.PagePadding;
+            MarkdownBox.ApplyTemplate();
+            document.PagePadding = margins with { Bottom = margins.Bottom - ScrollSlackDip };
         }
         else
         {
+            _isProse = !_isCode && !PlainTextFont.NeedsFixedWidth(_original);
             (string display, _characterStarts, _characterEnds) = CreateDisplayText(_original);
+            if (!_isCode)
+            {
+                (display, _characterStarts, _characterEnds) = BreakLines(display, _characterStarts, _characterEnds,
+                    _isProse ? PlainTextLayout.ProseLines(display, pageWidth: content.PageWidth) : PlainTextLayout.FixedWidthLines(display));
+            }
+            (display, _characterStarts, _characterEnds) = CircleKeys(display, _characterStarts, _characterEnds);
             TextBox = new TextBox
             {
                 Style = null,
@@ -225,16 +254,26 @@ internal sealed class PinTextSelectionView : Grid
                 AcceptsTab = true,
                 TextWrapping = TextWrapping.NoWrap,
                 Background = backgroundBrush,
-                Foreground = foreground,
+                // On the card's own paper the text keeps the picture's colour.
+                Foreground = !_isCode && ClipboardTextRenderer.IsCardBackground(background) ? ClipboardTextRenderer.TextForeground : foreground,
                 BorderThickness = new Thickness(0),
                 FontFamily = _isCode ? ClipboardCodeRenderer.FontFamilyFor(_code)
-                    : new FontFamily(_original.IndexOfAny(['\r', '\n', '\t']) >= 0 ? "Consolas" : "Segoe UI"),
+                    : _isProse ? ThemeFonts.Ui : PlainTextFont.FixedWidth,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 SelectionOpacity = 1,
                 IsUndoEnabled = false,
+                // Rounding makes each line of a zoomed text a little taller than the picture's.
+                UseLayoutRounding = false,
             };
             FollowSystemSelectionColors(TextBox);
+            TextBox.SelectionChanged += (_, _) => _allSelected = false;
+            if (_isProse)
+            {
+                ThemeFonts.ApplyText(TextBox);
+                // The picture's language picks the fonts of the characters Pretendard lacks.
+                TextBox.Language = XmlLanguage.GetLanguage(PlainTextLayout.Prose.CultureInfo.IetfLanguageTag);
+            }
             // The picture's lines are exactly LineHeight tall, with the baseline placed in
             // proportion; a TextBox otherwise stacks a line from the font's own ascent and its
             // text sat 2 DIP (4 DIP at zoom 2) above the picture's glyphs.
@@ -292,13 +331,17 @@ internal sealed class PinTextSelectionView : Grid
                 var last = markdown.Document.ContentEnd.GetInsertionPosition(LogicalDirection.Backward);
                 if (markdown.Selection.Start.CompareTo(first) <= 0
                     && markdown.Selection.End.CompareTo(last) >= 0) return _original;
-                return markdown.Selection.Text;
+                return PinDocumentLayout.TextOf(markdown.Selection);
             }
             if (TextBox is not { SelectionLength: > 0 } textBox) return null;
             int start = Math.Min(textBox.SelectionStart, _characterStarts.Length);
             int end = Math.Min(textBox.SelectionStart + textBox.SelectionLength, _characterEnds.Length);
             if (start >= end) return null;
-            return _original[_characterStarts[start].._characterEnds[end - 1]];
+            // The blank lines around the text and its last line break are not shown. Selecting all takes them too;
+            // a selection made by hand is copied as it looks, so a pasted command does not run by itself.
+            if (_allSelected) return _original;
+            string selected = _original[_characterStarts[start].._characterEnds[end - 1]];
+            return selected.Length > 0 ? selected : null;
         }
     }
 
@@ -317,13 +360,15 @@ internal sealed class PinTextSelectionView : Grid
         if (TextBox is not null)
         {
             double paddingX = _isCode ? ClipboardCodeRenderer.HorizontalPaddingDip : 24;
-            double paddingY = _isCode ? ClipboardCodeRenderer.VerticalPaddingDip : 20;
+            (double top, double bottom) = _isCode ? (ClipboardCodeRenderer.VerticalPaddingDip, ClipboardCodeRenderer.VerticalPaddingDip)
+                : _isProse ? (PlainTextLayout.TopPaddingDip, PlainTextLayout.BottomPaddingDip) : (20d, 20d);
             TextBox.FontSize = (_isCode ? ClipboardCodeRenderer.FontSizeFor(_code) : TypeScale.Content.PlainText) * _zoom;
             // The text padding gives back the TextBox's own inset, so the selectable text lands on
             // the picture's glyphs and a line that fits the picture does not scroll.
             double horizontal = Math.Max(0, (paddingX * _zoom) - TextBoxLayout.ContentInsetDip);
-            TextBox.Padding = new Thickness(horizontal, paddingY * _zoom, horizontal, paddingY * _zoom);
-            TextBlock.SetLineHeight(TextBox, (_isCode ? ClipboardCodeRenderer.LineHeightFor(_code) : 24) * _zoom);
+            TextBox.Padding = new Thickness(horizontal, top * _zoom,
+                Math.Max(0, horizontal - ScrollSlackDip), Math.Max(0, (bottom * _zoom) - ScrollSlackDip));
+            TextBlock.SetLineHeight(TextBox, (_isCode ? ClipboardCodeRenderer.LineHeightFor(_code) : PlainTextLayout.LineHeightDip) * _zoom);
         }
         if (TableGrid is not null)
         {
@@ -445,7 +490,11 @@ internal sealed class PinTextSelectionView : Grid
             _table.SelectAll();
         }
         else if (MarkdownBox is not null) MarkdownBox.SelectAll();
-        else TextBox?.SelectAll();
+        else if (TextBox is not null)
+        {
+            TextBox.SelectAll();
+            _allSelected = true;
+        }
     }
 
     /// <param name="wholeRows">Takes the rows of the range to their end; the view stays at the cell the keys are on.</param>
@@ -679,9 +728,16 @@ internal sealed class PinTextSelectionView : Grid
                 Append('\r', index, index + 1);
                 Append('\n', index, index + 1);
             }
+            else if (HangulText.SyllableAt(original, index, out char syllable) is > 0 and var letters)
+            {
+                Append(syllable, index, index + letters);
+                index += letters - 1;
+            }
             else Append(character, index, index + 1);
         }
-        return (display.ToString(), starts.ToArray(), ends.ToArray());
+        // No picture has a line for them, and a line below its last one would bring a scroll bar over the text.
+        while (display.Length > 0 && display[^1] is '\r' or '\n') display.Length--;
+        return (display.ToString(), starts.Slice(0, display.Length).ToArray(), ends.Slice(0, display.Length).ToArray());
 
         void Append(char character, int start, int end)
         {
@@ -689,6 +745,62 @@ internal sealed class PinTextSelectionView : Grid
             starts.Add(start);
             ends.Add(end);
         }
+    }
+
+    /// <summary>
+    /// The display text with a digit in a circle for each keycap emoji, whose box is not in the one font of the text box.
+    /// After the lines are broken, so they are those of the picture.
+    /// </summary>
+    private static (string Display, int[] Starts, int[] Ends) CircleKeys(string text, int[] starts, int[] ends)
+    {
+        (int Start, int Length)[] keys = [.. Keycaps.In(text)];
+        if (keys.Length == 0) return (text, starts, ends);
+        var display = new StringBuilder(text.Length);
+        List<int> first = [], last = [];
+        int from = 0;
+        foreach ((int start, int length) in keys)
+        {
+            Append(start);
+            display.Append(Keycaps.Circled(text[start]));
+            first.Add(starts[start]);
+            last.Add(ends[start + length - 1]);
+            from = start + length;
+        }
+        Append(text.Length);
+        return (display.ToString(), [.. first], [.. last]);
+
+        void Append(int end)
+        {
+            display.Append(text, from, end - from);
+            first.AddRange(starts.AsSpan(from, end - from));
+            last.AddRange(ends.AsSpan(from, end - from));
+        }
+    }
+
+    /// <summary>
+    /// The display text with a line break where the picture ends each line. The spaces a wrap hides belong to
+    /// its break, so a copy across it still has them, and a break inside a long word adds nothing to a copy.
+    /// </summary>
+    private static (string Display, int[] Starts, int[] Ends) BreakLines(string text, int[] starts, int[] ends, List<PlainTextLayout.Line> lines)
+    {
+        var display = new StringBuilder(text.Length + (2 * lines.Count));
+        var first = new List<int>(text.Length + (2 * lines.Count));
+        var last = new List<int>(text.Length + (2 * lines.Count));
+        for (int index = 0; index < lines.Count; index++)
+        {
+            (int start, int end, int next) = lines[index];
+            display.Append(text, start, end - start);
+            first.AddRange(starts.AsSpan(start, end - start));
+            last.AddRange(ends.AsSpan(start, end - start));
+            if (index == lines.Count - 1) break;
+            display.Append("\r\n");
+            int from = end < starts.Length ? starts[end] : ends[^1], to = next > end ? ends[next - 1] : from;
+            first.Add(from);
+            last.Add(to);
+            first.Add(to);
+            last.Add(to);
+        }
+        return (display.ToString(), first.ToArray(), last.ToArray());
     }
 
     private static Color SampleBackground(BitmapSource image)

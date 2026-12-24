@@ -333,8 +333,8 @@ internal static class GifMotionAnalysis
 
     /// <summary>
     /// A block changes when its mean luma moves by more than this many levels. On the evidence
-    /// clips still pages measured at most 0.2% changed blocks at 3 levels (1.1% at 2, from MP4
-    /// re-decode and dither noise), while a slow photo pan only registered from 4 levels down.
+    /// clips still pages measured 0.1% changed blocks at 3 levels, while a slow photo pan soon
+    /// fades with more (9% at 3 levels, 6% at 4, 2% at 6).
     /// </summary>
     internal const double LumaThreshold = 3;
 

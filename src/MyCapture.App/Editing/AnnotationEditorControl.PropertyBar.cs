@@ -83,7 +83,7 @@ internal sealed partial class AnnotationEditorControl
         ColorRgba[] palette =
         [
             ColorRgba.FromRgb(0xEF, 0x44, 0x44),
-            ColorRgba.FromRgb(0xFB, 0xBF, 0x24),
+            PaletteYellow,
             ColorRgba.FromRgb(0x34, 0xD3, 0x99),
             ColorRgba.FromRgb(0x3B, 0x82, 0xF6),
             ColorRgba.FromRgb(0x11, 0x18, 0x27),
@@ -91,7 +91,7 @@ internal sealed partial class AnnotationEditorControl
         ];
         foreach (ColorRgba color in palette)
         {
-            var dot = new Ellipse { Width = 18, Height = 18, Fill = color.ToBrush(), StrokeThickness = 1 };
+            var dot = new Ellipse { Width = 18, Height = 18, StrokeThickness = 1 };
             dot.SetResourceReference(Shape.StrokeProperty, "Border.Control");
             var ring = new Border
             {
@@ -99,19 +99,21 @@ internal sealed partial class AnnotationEditorControl
                 BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent,
                 Child = dot,
             };
-            var button = PropertyButton(ring, UiText.Format("Text_151C77170A94", ColorCode(color)));
-            button.Tag = color;
+            var button = PropertyButton(ring, string.Empty);
+            SetSwatchColor(button, color);
             AutomationProperties.SetAutomationId(button, "AnnotationColorSwatch" + ColorCode(color).TrimStart('#'));
             PreserveEditorMouseFocus(button);
             button.Click += (_, _) =>
             {
-                _controller.ApplyStrokeColor(color);
+                var chosen = (ColorRgba)button.Tag;
+                _controller.ApplyStrokeColor(chosen);
                 RememberPreferences();
                 RefreshStepFeedback();
                 UpdateColorSwatches();
-                SetStatus(UiText.Format("Text_67CAE5B118A3", ColorCode(color)));
+                SetStatus(UiText.Format("Text_67CAE5B118A3", ColorCode(chosen)));
             };
             _swatchPanel.Children.Add(button);
+            if (color == PaletteYellow) _yellowSwatch = button;
         }
         panel.Children.Add(_swatchPanel);
         var customDot = new Ellipse
@@ -137,7 +139,7 @@ internal sealed partial class AnnotationEditorControl
 
         _customColorInput = new TextBox
         {
-            Text = ColorCode(_controller.StrokeColor), MinHeight = 32,
+            Text = ColorCode(_controller.ToolColor), MinHeight = 32,
             FontSize = TypeScale.Caption, Margin = new Thickness(0, 0, 0, 8),
         };
         AutomationName(_customColorInput, UiText.Get("Tools.CustomColor"));
@@ -237,11 +239,31 @@ internal sealed partial class AnnotationEditorControl
     {
         ShapeAnnotation shape => shape.Stroke,
         PolylineAnnotation line => line.Stroke,
+        // How translucent a highlighter stroke is does not belong to its colour: a new colour keeps it.
+        PenAnnotation { IsHighlighter: true } pen => pen.Stroke.WithAlpha(255),
         PenAnnotation pen => pen.Stroke,
         TextAnnotation { IsStepNumber: true } step => step.Background,
         TextAnnotation text => text.Foreground,
-        _ => _controller.StrokeColor,
+        _ => _controller.ToolColor,
     };
+
+    /// <summary>
+    /// The palette's yellow, an orange one that reads as a line on white. For a highlighter its swatch
+    /// offers <see cref="AnnotationDefaults.DefaultHighlighterColor"/>, on which dark text reads best.
+    /// </summary>
+    private static readonly ColorRgba PaletteYellow = ColorRgba.FromRgb(0xFB, 0xBF, 0x24);
+
+    private Button _yellowSwatch = null!;
+
+    private static void SetSwatchColor(Button swatch, ColorRgba color)
+    {
+        if (swatch.Tag is ColorRgba shown && shown == color) return;
+        swatch.Tag = color;
+        ((Shape)((Border)swatch.Content).Child).Fill = color.ToBrush();
+        string name = UiText.Format("Text_151C77170A94", ColorCode(color));
+        swatch.ToolTip = name;
+        AutomationName(swatch, name);
+    }
 
     /// <remarks>
     /// Runs on every inspector refresh, including each selection change of a marquee drag, so
@@ -252,6 +274,7 @@ internal sealed partial class AnnotationEditorControl
     private void UpdateColorSwatches()
     {
         if (_swatchPanel is null) return;
+        SetSwatchColor(_yellowSwatch, _controller.EditsHighlighter ? AnnotationDefaults.DefaultHighlighterColor : PaletteYellow);
         ColorRgba current = CurrentPropertyColor();
         foreach (Button button in _swatchPanel.Children.OfType<Button>())
         {

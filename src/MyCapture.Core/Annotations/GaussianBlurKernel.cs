@@ -153,10 +153,21 @@ public static class GaussianBlurKernel
     /// place, clamping at its edges.
     /// </summary>
     public static void BlurInPlace(
-        byte[] pixels, int width, int height, double sigma, CancellationToken cancellationToken = default)
+        byte[] pixels, int width, int height, double sigma, CancellationToken cancellationToken = default) =>
+        Blur(pixels, width, height, channels: 4, sigma, cancellationToken);
+
+    /// <summary>
+    /// Blurs a tightly packed plane of one byte per pixel in place. Each value is the one the plane
+    /// would get as a channel of a 32-bit buffer, for a quarter of the work.
+    /// </summary>
+    public static void BlurPlaneInPlace(byte[] plane, int width, int height, double sigma) =>
+        Blur(plane, width, height, channels: 1, sigma, CancellationToken.None);
+
+    private static void Blur(
+        byte[] pixels, int width, int height, int channels, double sigma, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(pixels);
-        if (width < 1 || height < 1 || pixels.Length < (long)width * height * 4)
+        if (width < 1 || height < 1 || pixels.Length < (long)width * height * channels)
         {
             throw new ArgumentException("The buffer is smaller than the stated size.", nameof(pixels));
         }
@@ -168,7 +179,7 @@ public static class GaussianBlurKernel
         }
 
         bool parallel = (long)width * height >= ParallelThreshold;
-        int rowLength = width * 4;
+        int rowLength = width * channels;
 
         // Both directions have three passes. The row result lands in scratch, then the
         // column result lands back in pixels. Each pass overwrites every byte it reads next.
@@ -181,6 +192,14 @@ public static class GaussianBlurKernel
                 cancellationToken.ThrowIfCancellationRequested();
                 Span<byte> line = pixels.AsSpan(row * rowLength, rowLength);
                 Span<byte> temp = scratch.AsSpan(row * rowLength, rowLength);
+                if (channels == 1)
+                {
+                    BoxPlaneLine(line, temp, radii[0]);
+                    BoxPlaneLine(temp, line, radii[1]);
+                    BoxPlaneLine(line, temp, radii[2]);
+                    return;
+                }
+
                 BoxLine(line, temp, width, radii[0]);
                 BoxLine(temp, line, width, radii[1]);
                 BoxLine(line, temp, width, radii[2]);
@@ -255,6 +274,30 @@ public static class GaussianBlurKernel
             s1 += source[add + 1] - source[remove + 1];
             s2 += source[add + 2] - source[remove + 2];
             s3 += source[add + 3] - source[remove + 3];
+        }
+    }
+
+    /// <summary>One centred box pass along a row of single bytes.</summary>
+    private static void BoxPlaneLine(ReadOnlySpan<byte> source, Span<byte> destination, int radius)
+    {
+        if (radius == 0)
+        {
+            source.CopyTo(destination);
+            return;
+        }
+
+        Divider divide = new(radius);
+        int last = source.Length - 1;
+        int sum = (radius + 1) * source[0];
+        for (int k = 1; k <= radius; k++)
+        {
+            sum += source[Math.Min(k, last)];
+        }
+
+        for (int x = 0; x < source.Length; x++)
+        {
+            destination[x] = divide.Apply(sum);
+            sum += source[Math.Min(x + radius + 1, last)] - source[Math.Max(x - radius, 0)];
         }
     }
 

@@ -24,6 +24,7 @@ internal interface ISupportActions
     void SaveBundle(string path, SupportSubmission submission) =>
         DiagnosticBundle.Write(path, submission.Body, ErrorReporting.FileLog, ErrorReporting.Exits);
     bool TryShowInFolder(string path) => SupportActions.ShowInFolder(path);
+    bool HasMailClient => SupportMail.ClientRegistered();
 }
 
 internal sealed class SupportActions : ISupportActions
@@ -71,6 +72,7 @@ internal sealed class SupportWindow : Window
     internal TextBox MessageBox { get; }
     internal TextBox? ErrorSummaryBox { get; }
     internal Button BundleButton { get; }
+    internal Button MailButton { get; }
     internal Button StoreReviewButton { get; }
     internal Button CloseButton { get; }
     internal string StatusText => KoreanWordWrap.Strip(_status.Text);
@@ -120,6 +122,12 @@ internal sealed class SupportWindow : Window
         var actionsRow = new WrapPanel();
         actionsRow.Children.Add(ActionButton("Support_Copy", CopyDiagnostics));
         actionsRow.Children.Add(ActionButton("Support_GitHub", OpenGitHub));
+        // Beside the GitHub page: the way to reach us without a GitHub account.
+        MailButton = ActionButton("Support_Mail", OpenMail);
+        MailButton.Content = SupportMail.Address;
+        MailButton.ToolTip = UiText.Format("Support_Mail", SupportMail.Address);
+        AutomationProperties.SetName(MailButton, UiText.Format("Support_Mail", SupportMail.Address));
+        actionsRow.Children.Add(MailButton);
         // Both modes offer the bundle: it keeps the typed text in full when the GitHub page has to shorten it.
         BundleButton = ActionButton("About_DiagnosticsBundle", () => _ = SaveBundleAsync());
         actionsRow.Children.Add(BundleButton);
@@ -232,6 +240,13 @@ internal sealed class SupportWindow : Window
             ? trimmed ? "Support_GitHubOpenedTrimmed" : "Support_GitHubOpened" : "Support_OpenFailed");
     }
 
+    internal void OpenMail()
+    {
+        RefreshDiagnostics();
+        ShowStatusText(SupportMail.Describe(
+            SupportMail.Open(_actions.HasMailClient, _actions.TryOpenUri, _actions.CopyText, Submission())));
+    }
+
     internal SupportSubmission Submission() =>
         new(DiagnosticsBox.Text, MessageBox.Text, ErrorSummaryBox?.Text ?? string.Empty, _report);
 
@@ -263,9 +278,11 @@ internal sealed class SupportWindow : Window
         SetStatus(_actions.TryOpenUri(StoreRatingPolicy.ReviewUri) ? "Support_StoreOpened" : "StoreRating_OpenFailed");
     }
 
-    private void SetStatus(string key)
+    private void SetStatus(string key) => ShowStatusText(UiText.Get(key));
+
+    private void ShowStatusText(string text)
     {
-        KoreanWordWrap.Show(_status, UiText.Get(key));
+        KoreanWordWrap.Show(_status, text);
         _status.Visibility = Visibility.Visible;
     }
 

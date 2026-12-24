@@ -256,7 +256,8 @@ public sealed class PinSessionKeepTests(ITestOutputHelper output)
         BitmapSource image = ClipboardTextRenderer.Render(source, false, zoom);
         Guid id = Guid.NewGuid();
         Assert.True(store.Save([new PinSessionSnapshot(new PinSessionPin(id, PinSessionContentKind.Text, source,
-            "", true, image.Width, image.Height, zoom, 1, null, TextStyle: PinTextStyle.PlainText), ImageCodec.EncodePng(image))]));
+            "", true, image.Width, image.Height, zoom, 1, null, TextStyle: PinTextStyle.PlainText,
+            TextLayout: PinContent.CurrentTextLayout), ImageCodec.EncodePng(image))]));
         int encodes = 0;
         using var service = new PinSessionService(manager, store, () => settings, Dispatcher.CurrentDispatcher, NullLogger.Instance,
             encode: bitmap => { encodes++; return ImageCodec.EncodePng(bitmap); });

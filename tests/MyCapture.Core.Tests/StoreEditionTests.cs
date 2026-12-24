@@ -41,6 +41,15 @@ public sealed class PackagedStartupRegistrationTests
     public void IsEnabled_ReportsWhetherWindowsStartsTheApp(PackagedStartupState state, bool expected) =>
         Assert.Equal(expected, new PackagedStartupRegistration(new FakeStartupTask(state)).IsEnabled());
 
+    [Theory]
+    [InlineData(PackagedStartupState.Disabled, true)]
+    [InlineData(PackagedStartupState.DisabledByUser, false)]
+    [InlineData(PackagedStartupState.DisabledByPolicy, false)]
+    [InlineData(PackagedStartupState.Enabled, false)]
+    [InlineData(PackagedStartupState.EnabledByPolicy, false)]
+    public void CanTurnOn_OnlyWhileNobodyHasTurnedTheTaskOffInWindows(PackagedStartupState state, bool expected) =>
+        Assert.Equal(expected, new PackagedStartupRegistration(new FakeStartupTask(state)).CanTurnOn());
+
     [Fact]
     public void Apply_On_RequestsTheTaskAndVerifiesIt()
     {

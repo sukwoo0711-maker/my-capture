@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Pinning;
+using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
 using MyCapture.Core.Pin;
 using Xunit;
@@ -22,8 +23,61 @@ public sealed partial class PinTextSelectionViewTests
         Assert.Null(view.SelectedOriginalText);
         textBox.Select(original.IndexOf("#define", StringComparison.Ordinal), "#define MAX_LEN 256".Length);
         Assert.Equal("#define MAX_LEN 256", view.SelectedOriginalText);
-        textBox.Select(0, original.Length - 2);
-        Assert.Equal("#include <stdio.h>\r\n#define MAX_LEN 256", view.SelectedOriginalText);
+        textBox.Select(1, original.Length - 3);
+        Assert.Equal("include <stdio.h>\r\n#define MAX_LEN 256", view.SelectedOriginalText);
+    });
+
+    [Theory]
+    // Whole lines of a log, of prose and of code, with and without blank lines below them.
+    [InlineData("09:12:44.102  INFO   Started in 312 ms\r\n", false)]
+    [InlineData("\t09:12:44.102  INFO   Started in 312 ms\n09:12:45.870  WARN   Cache is empty\n\n\n", false)]
+    [InlineData("내일 회의는 2시입니다.\r\n\r\n", false)]
+    [InlineData("services.AddSingleton<ICaptureStore, CaptureStore>();\r\nservices.AddSingleton<Clock>();\r\nservices.AddLogging();\r\n", true)]
+    [InlineData("int main(void)\n{\n    return 0;\n}\n\n\n", true)]
+    public void TheLineBreaksACopyEndsWithBringNoScrollBar(string original, bool code) => StaTestHost.Run(() =>
+    {
+        PinCodeDocument? document = code ? ClipboardCodeRenderer.TryParse(original, "<pre>" + System.Net.WebUtility.HtmlEncode(original) + "</pre>") : null;
+        PinContent content = document is not null ? PinContent.FromCode(ClipboardCodeRenderer.Render(document), original, document)
+            : PinContent.FromText(ClipboardTextRenderer.Render(original, false), original, false);
+        string ended = original.TrimEnd('\r', '\n');
+        Assert.Equal(code, document is not null);
+        Assert.Equal(content.Image.PixelHeight, (document is null ? ClipboardTextRenderer.Render(ended, false)
+            : ClipboardCodeRenderer.Render(ClipboardCodeRenderer.TryParse(ended, "<pre>" + System.Net.WebUtility.HtmlEncode(ended) + "</pre>")!)).PixelHeight);
+        var view = new PinTextSelectionView(content);
+        WithHostedView(view, () =>
+        {
+            TextBox textBox = view.TextBox!;
+            Assert.Equal(ended.Count(static character => character == '\n') + 1, textBox.LineCount);
+            Assert.True(textBox.ExtentHeight <= textBox.ViewportHeight, $"{textBox.ExtentHeight} DIP of text in {textBox.ViewportHeight}.");
+            Assert.True(textBox.ExtentWidth <= textBox.ViewportWidth, $"{textBox.ExtentWidth} DIP of text in {textBox.ViewportWidth}.");
+            view.SelectAll();
+            Assert.Equal(original, view.SelectedOriginalText);
+            // Dragged over by hand, the same letters do not bring the line break that would run a pasted command.
+            textBox.Select(0, 0);
+            Assert.Null(view.SelectedOriginalText);
+            textBox.Select(0, textBox.Text.Length);
+            Assert.Equal(ended, view.SelectedOriginalText);
+        }, content.LayoutWidthDip, content.LayoutHeightDip);
+    });
+
+    /// <summary>Wider than the largest picture, such lines brought a scroll bar that covered the last one.</summary>
+    [Fact]
+    public void ATableFilledUpToTheWidthOfItsConsoleBringsNoScrollBar() => StaTestHost.Run(() =>
+    {
+        string[] lines = [.. new[] { "  Id Name", "  -- ----", "1234 chrome", "   8 MyCapture" }.Select(static line => line.PadRight(150))];
+        string original = string.Join("\r\n", lines);
+        PinContent content = PinContent.FromText(ClipboardTextRenderer.Render(original, false), original, false);
+        var view = new PinTextSelectionView(content);
+        WithHostedView(view, () =>
+        {
+            TextBox textBox = view.TextBox!;
+            Assert.True(textBox.ExtentWidth <= textBox.ViewportWidth, $"{textBox.ExtentWidth} DIP of text in {textBox.ViewportWidth}.");
+            Assert.True(textBox.ExtentHeight <= textBox.ViewportHeight, $"{textBox.ExtentHeight} DIP of text in {textBox.ViewportHeight}.");
+            textBox.Select(0, textBox.Text.IndexOf("1234", StringComparison.Ordinal));
+            Assert.Equal(lines[0] + "\r\n" + lines[1] + "\r\n", view.SelectedOriginalText);
+            view.SelectAll();
+            Assert.Equal(original, view.SelectedOriginalText);
+        }, content.LayoutWidthDip, content.LayoutHeightDip);
     });
 
     [Fact]
@@ -32,7 +86,10 @@ public sealed partial class PinTextSelectionViewTests
         const string original = "first\tvalue  \rsecond\n\tthird\r\nlast  ";
         var view = TextView(original);
         TextBox textBox = Assert.IsType<TextBox>(view.TextBox);
-        Assert.Equal("first    value  \r\nsecond\r\n    third\r\nlast  ", textBox.Text);
+        // The spaces at the end of a line are not shown, and are copied with its line break.
+        Assert.Equal("first    value\r\nsecond\r\n    third\r\nlast", textBox.Text);
+        textBox.Select(textBox.Text.IndexOf("value", StringComparison.Ordinal), "value\r\nsecond".Length);
+        Assert.Equal("value  \rsecond", view.SelectedOriginalText);
         int start = textBox.Text.IndexOf("second", StringComparison.Ordinal);
         int end = textBox.Text.IndexOf("last", StringComparison.Ordinal);
         textBox.Select(start, end - start);
@@ -44,21 +101,24 @@ public sealed partial class PinTextSelectionViewTests
     });
 
     [Theory]
-    [InlineData("plain", "Segoe UI")]
-    [InlineData("one\rtwo", "Consolas")]
-    [InlineData("one\ntwo", "Consolas")]
-    [InlineData("one\ttwo", "Consolas")]
-    public void PlainViewMatchesRendererTypographyAndScalesPadding(string original, string font) => StaTestHost.Run(() =>
+    [InlineData("plain", true)]
+    [InlineData("one\rtwo", true)]
+    [InlineData("one\ntwo", true)]
+    [InlineData("one\ttwo", false)]
+    [InlineData("int one = 1;", false)]
+    public void PlainViewMatchesRendererTypographyAndScalesPadding(string original, bool prose) => StaTestHost.Run(() =>
     {
         using var culture = UiText.UseLanguage("en-US");
         var view = TextView(original);
         TextBox textBox = Assert.IsType<TextBox>(view.TextBox);
-        Assert.Equal(font, textBox.FontFamily.Source);
+        Assert.Equal(prose ? ThemeFonts.Ui.Source : "Consolas", textBox.FontFamily.Source);
+        // Pretendard's glyphs sit lower in the line, so its picture has less padding above them.
+        (double top, double bottom) = prose ? (19, 21) : (20, 20);
         Assert.Equal(16, textBox.FontSize);
         Assert.Equal(24, TextBlock.GetLineHeight(textBox));
-        // The TextBox's own inset completes the picture's 24 DIP padding.
-        const double inset = TextBoxLayout.ContentInsetDip;
-        Assert.Equal(new Thickness(24 - inset, 20, 24 - inset, 20), textBox.Padding);
+        // The TextBox's own inset completes the picture's 24 DIP padding; the empty sides leave room for a rounded size.
+        const double inset = TextBoxLayout.ContentInsetDip, slack = PinTextSelectionView.ScrollSlackDip;
+        Assert.Equal(new Thickness(24 - inset, top, 24 - inset - slack, bottom - slack), textBox.Padding);
         Assert.Equal(LineStackingStrategy.BlockLineHeight, TextBlock.GetLineStackingStrategy(textBox));
         Assert.True(textBox.IsReadOnly);
         Assert.Equal(ScrollBarVisibility.Auto, textBox.VerticalScrollBarVisibility);
@@ -67,7 +127,7 @@ public sealed partial class PinTextSelectionViewTests
         view.SetZoom(2);
         Assert.Equal(32, textBox.FontSize);
         Assert.Equal(48, TextBlock.GetLineHeight(textBox));
-        Assert.Equal(new Thickness(48 - inset, 40, 48 - inset, 40), textBox.Padding);
+        Assert.Equal(new Thickness(48 - inset, 2 * top, 48 - inset - slack, (2 * bottom) - slack), textBox.Padding);
     });
 
     /// <summary>
@@ -134,8 +194,8 @@ public sealed partial class PinTextSelectionViewTests
         Assert.Equal("Consolas", textBox.FontFamily.Source);
         Assert.Equal(15 * zoom, textBox.FontSize);
         Assert.Equal(23 * zoom, TextBlock.GetLineHeight(textBox));
-        const double inset = TextBoxLayout.ContentInsetDip;
-        Assert.Equal(new Thickness(24 * zoom - inset, 20 * zoom, 24 * zoom - inset, 20 * zoom), textBox.Padding);
+        const double inset = TextBoxLayout.ContentInsetDip, slack = PinTextSelectionView.ScrollSlackDip;
+        Assert.Equal(new Thickness(24 * zoom - inset, 20 * zoom, 24 * zoom - inset - slack, 20 * zoom - slack), textBox.Padding);
         Assert.Equal(Color.FromRgb(0x1E, 0x1E, 0x1E), Assert.IsType<SolidColorBrush>(view.Background).Color);
         Assert.Same(view.Background, textBox.Background);
         view.SelectAll();
@@ -455,13 +515,13 @@ public sealed partial class PinTextSelectionViewTests
         element.UpdateLayout();
     }
 
-    private static void WithHostedView(PinTextSelectionView view, Action test)
+    private static void WithHostedView(PinTextSelectionView view, Action test, double width = 280, double height = 120)
     {
         var window = new Window
         {
             Content = view,
-            Width = 280,
-            Height = 120,
+            Width = width,
+            Height = height,
             WindowStyle = WindowStyle.None,
             ResizeMode = ResizeMode.NoResize,
             ShowActivated = false,

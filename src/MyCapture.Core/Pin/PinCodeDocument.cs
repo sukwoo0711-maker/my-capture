@@ -1,8 +1,15 @@
+using MyCapture.Core.Themes;
+
 namespace MyCapture.Core.Pin;
 
 public enum PinTextStyle { PlainText, Grid, Code, Markdown }
 
 public sealed record PinCodeRun(int Start, int Length, string Color);
+
+/// <summary>
+/// A colour behind the code: of whole lines, which a review of changes added or removed, or of words alone.
+/// </summary>
+public sealed record PinCodeMark(int Start, int Length, string Color, bool IsLine);
 
 /// <summary>The bounded, immutable text and colours parsed from a code clipboard payload.</summary>
 public sealed record PinCodeDocument(
@@ -31,6 +38,7 @@ public sealed record PinCodeDocument(
     public const int MaxFontFamilyLength = 256;
 
     private IReadOnlyList<PinCodeRun> _runs = CopyRuns(Runs);
+    private readonly IReadOnlyList<PinCodeMark>? _marks;
 
     /// <summary>
     /// The source editor's font size in DIP, or <see langword="null"/> for the pin's default.
@@ -47,11 +55,22 @@ public sealed record PinCodeDocument(
     /// </summary>
     public string? FontFamily { get; init; }
 
+    /// <summary>Null when all of the code stands on <see cref="Background"/>, as in a manifest written before this field.</summary>
+    public IReadOnlyList<PinCodeMark>? Marks
+    {
+        get => _marks;
+        init => _marks = value is null ? null : Array.AsReadOnly(value.ToArray());
+    }
+
     public IReadOnlyList<PinCodeRun> Runs
     {
         get => _runs;
         init => _runs = CopyRuns(value);
     }
+
+    /// <summary>Whether it looks unlike plain text: more than one colour of the words or behind them, or a dark paper.</summary>
+    public bool HasColors => Marks is not null || Runs.Any(run => !run.Color.Equals(Runs[0].Color, StringComparison.OrdinalIgnoreCase))
+        || PinRichDocument.TryColor(Background) is { } paper && ThemeContrast.RelativeLuminance(paper) < 0.18;
 
     public bool IsValid()
     {
@@ -69,7 +88,8 @@ public sealed record PinCodeDocument(
                 || !IsColor(run.Color)) return false;
             end = run.Start + run.Length;
         }
-        return true;
+        return Marks is null || Marks.Count <= MaxRunCount && Marks.All(mark => mark is { Start: >= 0, Length: > 0 }
+            && mark.Start < DisplayText.Length && mark.Length <= DisplayText.Length - mark.Start && IsColor(mark.Color));
     }
 
     public bool MatchesOriginalText(string? originalText)

@@ -53,19 +53,26 @@ internal static class SupportReport
             ? UiText.Format("Support_ErrorIssueTitle", SafeLogLine.Token(report.Primary.ExceptionType))
             : UiText.Get("Support_IssueTitle");
         string prefix = SupportDiagnostics.IssueUri + "?title=" + Uri.EscapeDataString(title) + "&body=";
+        string body = EncodeWithin(submission.Body, MaximumIssueUrlLength - prefix.Length, out trimmed);
+        return prefix + body;
+    }
+
+    /// <summary>The URL-encoded start of <paramref name="text"/> that fits in <paramref name="maximum"/> characters.</summary>
+    internal static string EncodeWithin(string text, int maximum, out bool trimmed)
+    {
         // Encode one Unicode scalar at a time: never cut UTF-16 pairs or percent escapes.
         var encoded = new StringBuilder();
         trimmed = false;
-        foreach (Rune rune in submission.Body.EnumerateRunes())
+        foreach (Rune rune in text.EnumerateRunes())
         {
             string piece = Uri.EscapeDataString(rune.ToString());
-            if (prefix.Length + encoded.Length + piece.Length > MaximumIssueUrlLength)
+            if (encoded.Length + piece.Length > maximum)
             {
                 trimmed = true;
                 break;
             }
             encoded.Append(piece);
         }
-        return prefix + encoded;
+        return encoded.ToString();
     }
 }

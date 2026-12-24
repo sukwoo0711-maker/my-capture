@@ -689,12 +689,21 @@ internal sealed class CaptureSelectionCompletedEventArgs : EventArgs
         Frame = frame;
         BitmapRegion = bitmapRegion;
         SelectedBitmap = selectedBitmap;
-        SourceTitle = sourceTitle ?? string.Empty;
+        SourceTitle = HangulText.Compose(sourceTitle ?? string.Empty);
         RecordForRepeat = recordForRepeat;
         SourcePageUrl = MyCapture.Core.Capture.SourcePageUrl.Normalize(sourcePageUrl);
     }
 
-    internal FrozenFrame Frame { get; }
+    internal FrozenFrame Frame { get; private set; }
+
+    /// <summary>
+    /// Notes the display the region is on. A picture of the whole desktop spans every display, so it cannot
+    /// tell the scale of the region itself.
+    /// </summary>
+    internal void TakenOn(MonitorInfo? display)
+    {
+        if (display is not null && Frame.SourceScale is null) Frame = Frame with { SourceScale = display.ScaleFactor };
+    }
 
     internal RectD BitmapRegion { get; }
 
@@ -838,6 +847,9 @@ internal sealed record CaptureSelectionSource(string Title, string PageUrl, Capt
 /// </summary>
 internal sealed record CaptureRegionSource(CaptureSelectionSource Now, Task<CaptureSelectionSource>? Late)
 {
+    /// <summary>The scale of the display the region is on; null when unknown.</summary>
+    internal double? DpiScale { get; init; }
+
     internal static CaptureRegionSource Empty { get; } = new(CaptureSelectionSource.Empty, null);
 
     /// <param name="region">In virtual-desktop pixels.</param>

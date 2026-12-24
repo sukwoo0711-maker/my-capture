@@ -75,7 +75,7 @@ public sealed class EditorStrokeRangeTests
                 """{"schemaVersion":4,"annotation":{"strokeThickness":90,"fontSize":2}}""");
             AppSettings loaded = new SettingsStore(paths, Microsoft.Extensions.Logging.Abstractions.NullLogger<SettingsStore>.Instance).Load();
             Assert.Equal(SettingsRanges.StrokeThickness.Max, loaded.Annotation.StrokeThickness);
-            Assert.Equal(SettingsRanges.FontSize.Min, loaded.Annotation.FontSize);
+            Assert.Equal(SettingsRanges.StoredFontSize.Min, loaded.Annotation.FontSize);
         }
         finally
         {

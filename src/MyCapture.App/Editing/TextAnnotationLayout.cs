@@ -63,13 +63,20 @@ internal static class TextAnnotationLayout
             text.Text ?? string.Empty,
             text.FontFamily,
             text.Italic,
-            text.Bold,
+            WeightOf(text),
             Math.Max(1, text.FontSize),
-            text.Foreground,
+            MarkInk.GlyphInk(text),
             WrapWidth(text),
             pixelsPerDip,
             CultureInfo.CurrentUICulture);
     }
+
+    /// <summary>
+    /// The weight of <paramref name="text"/>'s glyphs. Plain captions of the current look are medium:
+    /// the ring takes some of a regular stroke's presence. A family without that weight draws its regular.
+    /// </summary>
+    internal static FontWeight WeightOf(TextAnnotation text) =>
+        text.Bold ? FontWeights.Bold : text.HasCurrentLook ? FontWeights.Medium : FontWeights.Normal;
 
     /// <summary>Lays out <paramref name="key"/>'s text; equal keys give equal layouts.</summary>
     internal static FormattedText Format(in FormatKey key)
@@ -77,7 +84,7 @@ internal static class TextAnnotationLayout
         var typeface = new Typeface(
             FontCatalog.Resolve(key.FontFamily),
             key.Italic ? FontStyles.Italic : FontStyles.Normal,
-            key.Bold ? FontWeights.Bold : FontWeights.Normal,
+            key.Weight,
             FontStretches.Normal);
 
         var formatted = new FormattedText(
@@ -111,7 +118,7 @@ internal static class TextAnnotationLayout
     /// <summary>
     /// Room for the glyph outline: the outline pen's full width, half on each side.
     /// </summary>
-    internal static double OutlineMargin(TextAnnotation text) => Math.Max(1, text.FontSize / 12);
+    internal static double OutlineMargin(TextAnnotation text) => text.OutlineRoom;
 
     /// <summary>The stored caption box, grown for painted glyph overhang and its outline.</summary>
     internal static RectD InkBounds(TextAnnotation text)
@@ -120,13 +127,17 @@ internal static class TextAnnotationLayout
         if (text.IsStepNumber) return box;
         FormatKey key = KeyOf(text, 1.0);
         Rect glyphs = key.Text.Length > ExactInkLimit ? MetricsOf(key).Ink : GlyphBoundsOf(key);
-        if (glyphs.IsEmpty) return box;
+        if (glyphs.IsEmpty) return text.PlateBox;
         if (text.HasOutline)
         {
-            double halfPen = (text.OutlineStyle == TextOutlineStyle.Consistent
-                ? text.FontSize / 18 : OutlineMargin(text)) / 2;
+            double halfPen = (text.HasCurrentLook ? (MarkInk.HasRing(text) ? text.FontSize * MarkInk.TextRing : 0)
+                : text.OutlineStyle == TextOutlineStyle.Consistent ? text.FontSize / 18 : OutlineMargin(text)) / 2;
             glyphs.Inflate(halfPen, halfPen);
         }
+
+        // A plate of the current look reaches past the box, and is all the caption shows there.
+        box = text.PlateBox;
+        glyphs.Offset(text.Rect.Left - box.Left, text.Rect.Top - box.Top);
         double left = Math.Min(box.Left, box.Left + glyphs.Left);
         double top = Math.Min(box.Top, box.Top + glyphs.Top);
         double right = Math.Max(box.Right, box.Left + glyphs.Right);
@@ -248,7 +259,7 @@ internal static class TextAnnotationLayout
         string Text,
         string FontFamily,
         bool Italic,
-        bool Bold,
+        FontWeight Weight,
         double EmSize,
         ColorRgba Foreground,
         double? WrapWidth,
@@ -258,7 +269,7 @@ internal static class TextAnnotationLayout
         public bool Equals(FormatKey other) =>
             ReferenceEquals(Culture, other.Culture)
             && Italic == other.Italic
-            && Bold == other.Bold
+            && Weight == other.Weight
             && EmSize.Equals(other.EmSize)
             && Foreground == other.Foreground
             && Nullable.Equals(WrapWidth, other.WrapWidth)
@@ -272,7 +283,7 @@ internal static class TextAnnotationLayout
             hash.Add(Text, StringComparer.Ordinal);
             hash.Add(FontFamily, StringComparer.Ordinal);
             hash.Add(Italic);
-            hash.Add(Bold);
+            hash.Add(Weight);
             hash.Add(EmSize);
             hash.Add(Foreground);
             hash.Add(WrapWidth);

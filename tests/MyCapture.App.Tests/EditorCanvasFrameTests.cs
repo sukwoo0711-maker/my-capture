@@ -97,8 +97,8 @@ public sealed class EditorCanvasFrameTests
         host.Window.UpdateLayout();
 
         var preview = Field<Border>(editor, "_stepPreview");
-        // The canvas paints a badge's plate square.
-        Assert.Equal(new CornerRadius(0), preview.CornerRadius);
+        // The canvas paints a badge round.
+        Assert.Equal(new CornerRadius(preview.Width / 2), preview.CornerRadius);
 
         // Same font, weight and fit as the placed badge: its "1" scaled to the preview's size.
         Rect canvasInk = TextAnnotationLayout.Format(placed, 1).BuildGeometry(default).Bounds;

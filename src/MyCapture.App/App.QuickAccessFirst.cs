@@ -128,7 +128,10 @@ public partial class App
         // save or copy already known to have failed offers none, rather than one withdrawn as the card shows.
         bool pendingCapture = !first.RatingOutcomeRecorded;
         bool copyFailed = copy.IsCompleted && !(copy.IsCompletedSuccessfully && copy.Result != CaptureCopyResult.Failed);
-        StoreRatingCoordinator.CardOffer? invitation = first.SaveFailed || first.DeferredSaveFailure is not null || copyFailed
+        bool failedAlready = first.SaveFailed || first.DeferredSaveFailure is not null || copyFailed;
+        // The start-at-sign-in question comes before the rating invitation and takes its place.
+        bool asksStartup = !failedAlready && OfferStartAtSignInOnCard(first.Practice);
+        StoreRatingCoordinator.CardOffer? invitation = failedAlready || asksStartup
             ? null : OfferStoreRatingOnCard(first.Practice, pendingCapture);
         if (pendingCapture) first.PendingRatingOffer = invitation;
         try
@@ -139,6 +142,7 @@ public partial class App
             card = QuickAccessWindow.ForPendingCapture(first.Image, copiedToClipboard: null, first.Monitor,
                 _settings.General.FirstCaptureTipShown ? null : UiText.Get("Onboard_FirstCaptureTip"), _receiptKeyboard);
             if (invitation is not null) AttachStoreRatingInvitation(card, invitation);
+            if (asksStartup) AttachStartAtSignInQuestion(card);
             ReceiptTimeline.Mark?.Invoke("card-constructed");
             QuickAccessWindow shown = card;
             // A notification already in the corner moves above the card instead of under it.
@@ -163,6 +167,7 @@ public partial class App
             ReceiptTimeline.Mark?.Invoke("card-show");
             shown.Show();
             if (invitation is not null) _storeRating?.NoteCardOfferShown(invitation);
+            if (asksStartup) _startAtSignInQuestion!.NoteShown();
             ReceiptTimeline.Mark?.Invoke("card-shown");
             if (first.DeferredSaveFailure is { } failure)
             {
@@ -178,6 +183,7 @@ public partial class App
             flight?.Finish();
             // An invitation on a card that never showed is not counted.
             if (invitation is not null && card is not { IsVisible: true }) WithdrawStoreRatingCardOffer(invitation, card);
+            if (asksStartup && card is not { IsVisible: true }) _startAtSignInQuestion!.Withdraw();
             // The card then shows the usual way once the capture is saved and copied.
             first.Phase = QuickAccessFirstPhase.NotShown;
             first.Card = null;

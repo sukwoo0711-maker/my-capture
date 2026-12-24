@@ -464,15 +464,21 @@ public sealed class RecordingControlWindowExclusionTests
         // Warm the native path before taking the process-wide GDI baseline.
         Assert.Throws<Win32Exception>(() => RecordingControlWindowRegion.Apply(IntPtr.Zero,
             new RectD(0, 0, 800, 600), new RectD(50, 50, 400, 300), new RectD(0, 400, 560, 56), 6));
-        // Earlier tests' objects must not be finalized, and leave the count, between the two readings.
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-        uint before = GetGuiResources(process.Handle, 0);
-        for (int i = 0; i < 100; i++)
-            Assert.Throws<Win32Exception>(() => RecordingControlWindowRegion.Apply(IntPtr.Zero,
-                new RectD(0, 0, 800, 600), new RectD(50, 50, 400, 300), new RectD(0, 400, 560, 56), 6));
-        Assert.Equal(before, GetGuiResources(process.Handle, 0));
+        // Another thread of the process can create an object of its own between two readings. A leak adds a hundred in every round.
+        long growth = -1;
+        for (int round = 0; round < 3 && growth != 0; round++)
+        {
+            // Earlier tests' objects must not be finalized, and leave the count, between the two readings.
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            long before = GetGuiResources(process.Handle, 0);
+            for (int i = 0; i < 100; i++)
+                Assert.Throws<Win32Exception>(() => RecordingControlWindowRegion.Apply(IntPtr.Zero,
+                    new RectD(0, 0, 800, 600), new RectD(50, 50, 400, 300), new RectD(0, 400, 560, 56), 6));
+            growth = GetGuiResources(process.Handle, 0) - before;
+        }
+        Assert.Equal(0, growth);
     }
 
     private static RecordingControlWindow CreateWindow(RectD region, Func<RegionRecorder>? factory = null) => new(

@@ -5,25 +5,29 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Media.TextFormatting;
 using MyCapture.App.Themes;
+using MyCapture.Core.Pin;
 
 namespace MyCapture.App.Pinning;
 
 /// <summary>Per-view geometry, text and drawing resources, independent of realised DataGrid cells.</summary>
 internal sealed class PinTableCellLayout
 {
-    private readonly Dictionary<(string Value, int Width), FormattedText> _text = new();
+    private readonly Dictionary<(string Value, int Width, TextAlignment Alignment, FontWeight Weight, Brush Ink), PinTableCellText> _text = new();
+    private readonly TextFormatter _formatter = TextFormatter.Create(ThemeFonts.Formatting);
     private readonly Dictionary<double, (Pen Line, Pen Border)> _pens = new();
     private double _zoom = 1;
     private Transform _textScale = Frozen(new ScaleTransform(1, 1));
     internal int[] Widths { get; }
     internal int RowCount { get; }
+    internal PinTableStyle Style { get; }
 
-    internal PinTableCellLayout(string original, PinTableSelection table)
+    internal PinTableCellLayout(string original, PinTableSelection table, PinTableLook? look = null)
     {
-        var measured = new Dictionary<string, int>(StringComparer.Ordinal);
+        Style = new PinTableStyle(table.Rows, table.ColumnCount, look);
         ClipboardTextRenderer.TablePreview preview = ClipboardTextRenderer.ParseTablePreview(original);
-        int[] pictureWidths = ClipboardTextRenderer.MeasureColumnWidths(preview.Rows, preview.ColumnCount, true, measured);
+        int[] pictureWidths = ClipboardTextRenderer.MeasureColumnWidths(preview.Rows, preview.ColumnCount, true, new PinTableStyle(preview.Rows, preview.ColumnCount, look));
         Widths = new int[table.ColumnCount];
         Array.Copy(pictureWidths, Widths, Math.Min(Widths.Length, pictureWidths.Length));
         if (Widths.Length > pictureWidths.Length)
@@ -31,7 +35,7 @@ internal sealed class PinTableCellLayout
             // Only the extra columns are measured here; the first twelve retain FitColumns.
             IReadOnlyList<IReadOnlyList<string>> extra = table.Rows.Take(ClipboardTextRenderer.MaxTableRows)
                 .Select(row => (IReadOnlyList<string>)row.Skip(pictureWidths.Length).ToArray()).ToArray();
-            int[] extraWidths = ClipboardTextRenderer.MeasureColumnWidths(extra, Widths.Length - pictureWidths.Length, false, measured);
+            int[] extraWidths = ClipboardTextRenderer.MeasureColumnWidths(extra, Widths.Length - pictureWidths.Length, false);
             Array.Copy(extraWidths, 0, Widths, pictureWidths.Length, extraWidths.Length);
         }
         RowCount = table.RowCount;
@@ -57,12 +61,12 @@ internal sealed class PinTableCellLayout
     /// <summary>Set when a cell rendered after the last <see cref="Place"/>, so the view checks the positions again.</summary>
     internal bool Pending { get; set; }
 
-    internal FormattedText Text(string value, int column)
+    internal PinTableCellText Text(string value, int column, in PinTableStyle.Cell look, Brush ink)
     {
-        var key = (value, Widths[column]);
-        if (!_text.TryGetValue(key, out FormattedText? text))
+        var key = (value, Widths[column], look.Alignment, look.Weight, ink);
+        if (!_text.TryGetValue(key, out PinTableCellText? text))
         {
-            text = ClipboardTextRenderer.CreateTableCellText(value, key.Item2);
+            text = new PinTableCellText(_formatter, value, Widths[column], look.Alignment, look.Weight, ink);
             _text.Add(key, text);
         }
         return text;
@@ -73,8 +77,8 @@ internal sealed class PinTableCellLayout
     {
         if (!_pens.TryGetValue(scale, out (Pen Line, Pen Border) pens))
         {
-            pens = (ClipboardTextRenderer.DevicePixelPen(ClipboardTextRenderer.GridLine, scale),
-                ClipboardTextRenderer.DevicePixelPen(ClipboardTextRenderer.GridBorder, scale));
+            pens = (ClipboardTextRenderer.DevicePixelPen(Style.Line, scale),
+                ClipboardTextRenderer.DevicePixelPen(Style.Border, scale));
             _pens.Add(scale, pens);
         }
         return pens;
@@ -172,8 +176,6 @@ internal sealed class PinTableCell : FrameworkElement
         _cell = cell;
         UseLayoutRounding = false;
         SnapsToDevicePixels = false;
-        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
         SetBinding(SelectedBackgroundProperty, new Binding(nameof(DataGridCell.Background)) { Source = cell });
         SetBinding(InkProperty, new Binding(nameof(DataGridCell.Foreground)) { Source = cell });
         // The row's value arrives, or a recycled row gives its cells another value and position.
@@ -302,24 +304,22 @@ internal sealed class PinTableCell : FrameworkElement
         double bottom = ClipboardTextRenderer.SnapLine(origin.Y + height, sy) - origin.Y - 1 / sy;
         double leftEdge = x - 0.5 / sx, topEdge = y - 0.5 / sy;
         double rightEdge = right + 0.5 / sx, bottomEdge = bottom + 0.5 / sy;
-        // RenderTable's white foundation is inset half a DIP. Odd stripes cover its
-        // entire row, including that inset; retain the thin card-colour edge at high DPI.
-        bool stripe = (index & 1) == 1;
-        double insetLeft = !stripe && _column == 0 ? 0.5 * zoom : leftEdge;
-        double insetTop = !stripe && index == 0 ? 0.5 * zoom : topEdge;
-        double insetRight = !stripe && lastColumn ? width - 0.5 * zoom : rightEdge;
-        double insetBottom = !stripe && lastRow ? height - 0.5 * zoom : bottomEdge;
-        drawing.DrawRectangle(stripe ? ClipboardTextRenderer.AlternateRowBackground : ClipboardTextRenderer.TableBackground,
-            null, new Rect(insetLeft, insetTop, insetRight - insetLeft, insetBottom - insetTop));
+        // RenderTable's white foundation is inset half a DIP. Odd stripes and a cell's own background cover
+        // their entire row, including that inset; retain the thin card-colour edge at high DPI.
+        PinTableStyle style = _layout.Style;
+        PinTableStyle.Cell look = style.At(index, _column);
+        Brush? own = look.Background ?? ((index & 1) == 1 ? style.Stripe : null);
+        double insetLeft = own is null && _column == 0 ? 0.5 * zoom : leftEdge;
+        double insetTop = own is null && index == 0 ? 0.5 * zoom : topEdge;
+        double insetRight = own is null && lastColumn ? width - 0.5 * zoom : rightEdge;
+        double insetBottom = own is null && lastRow ? height - 0.5 * zoom : bottomEdge;
+        drawing.DrawRectangle(own ?? style.Background, null, new Rect(insetLeft, insetTop, insetRight - insetLeft, insetBottom - insetTop));
         if (SelectedBackground is { } selected) drawing.DrawRectangle(selected, null, new Rect(0, 0, width, height));
-        Brush ink = Ink ?? ClipboardTextRenderer.TextForeground;
+        Brush ink = _cell.IsSelected && Ink is { } highlighted ? highlighted : look.Ink;
         if (Value.Length > 0)
         {
-            FormattedText text = _layout.Text(Value, _column);
-            text.SetForegroundBrush(ink);
             drawing.PushTransform(_layout.TextScale);
-            drawing.DrawText(text, new Point(ClipboardTextRenderer.TableHorizontalPadding,
-                (ClipboardTextRenderer.TableRowHeight - text.Height) / 2));
+            drawing.DrawDrawing(_layout.Text(Value, _column, look, ink).Drawing);
             drawing.Pop();
         }
 
@@ -369,7 +369,7 @@ internal sealed class PinTableCell : FrameworkElement
         protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Text;
     }
 
-    internal static Style CreateCellStyle()
+    internal static Style CreateCellStyle(Brush ink)
     {
         var style = new Style(typeof(DataGridCell));
         style.Setters.Add(new Setter(UseLayoutRoundingProperty, false));
@@ -377,7 +377,7 @@ internal sealed class PinTableCell : FrameworkElement
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
         style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
         style.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
-        style.Setters.Add(new Setter(Control.ForegroundProperty, ClipboardTextRenderer.TextForeground));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, ink));
         style.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(DataGridCell))
         {
             VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)),

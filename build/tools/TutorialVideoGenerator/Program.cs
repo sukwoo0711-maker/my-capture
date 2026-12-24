@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using MyCapture.App;
+using MyCapture.App.Editing;
 using MyCapture.App.Themes;
 using MyCapture.Core.Themes;
 
@@ -62,6 +63,15 @@ internal static class Program
             return 0;
         }
 
+        if (args.Length == 2 && args[0] == "practice-picture")
+        {
+            // practice-picture <folder>: rewrites the product's practice pictures.
+            foreach (string language in new[] { "ko", "en" })
+                SavePracticePicture(Fixtures.PracticeSheet(language == "ko"),
+                    Path.Combine(Path.GetFullPath(args[1]), $"practice-picture.{language}.png"));
+            return 0;
+        }
+
         Options options;
         try { options = Options.Parse(args); }
         catch (ArgumentException error)
@@ -80,8 +90,9 @@ internal static class Program
         // App normally wires this preference (General.AlwaysShowShortcutHints) at startup. The
         // resource-only host uses the new-install value: key captions stay hidden, as they do in
         // the product until Alt is held, and no scene holds Alt.
-        bool showShortcutHints = MyCapture.Core.Settings.NewInstallDefaults.Create().General.AlwaysShowShortcutHints;
-        ShortcutPresentation.ReadEnabled = () => showShortcutHints;
+        MyCapture.Core.Settings.AppSettings newInstall = MyCapture.Core.Settings.NewInstallDefaults.Create();
+        ShortcutPresentation.ReadEnabled = () => newInstall.General.AlwaysShowShortcutHints;
+        AnnotationEditorPreferences.Read = () => newInstall.Annotation;
         ShortcutPresentation.Refresh();
         // The product clips use the defaults (Glass, red accent); review renders may pick others.
         ThemeService.ApplyFromSettings(options.Theme, captureGuideColor: null, accentColor: options.Accent);
@@ -110,6 +121,28 @@ internal static class Program
         }
 
         return exitCode;
+    }
+
+    /// <summary>
+    /// An opaque PNG with only the header and the pixels. The colour-space chunks WPF adds shift
+    /// decoded values by one when the editor flattens them, and its resolution chunk reads back as
+    /// 95.99 DPI.
+    /// </summary>
+    private static void SavePracticePicture(BitmapSource picture, string path)
+    {
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(new FormatConvertedBitmap(picture, System.Windows.Media.PixelFormats.Bgr24, null, 0)));
+        using var encoded = new MemoryStream();
+        encoder.Save(encoded);
+        byte[] png = encoded.ToArray();
+        using FileStream file = File.Create(path);
+        file.Write(png, 0, 8);
+        for (int at = 8; at < png.Length;)
+        {
+            int size = 12 + System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(at, 4));
+            if (Encoding.ASCII.GetString(png, at + 4, 4) is "IHDR" or "IDAT" or "IEND") file.Write(png, at, size);
+            at += size;
+        }
     }
 
     /// <summary>

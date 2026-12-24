@@ -36,6 +36,9 @@ internal interface IAdvancedCaptureEnvironment
     /// <summary>Captures one scrolling viewport in physical pixels.</summary>
     BitmapSource CaptureRegion(RectD screenBounds);
 
+    /// <summary>The scale of the display showing most of a rectangle; null when unknown.</summary>
+    double? ScaleAt(RectD screenBounds) => null;
+
     PointD CursorPosition { get; }
 
     WindowUnderCursor? WindowAt(PointD screenPoint);
@@ -543,7 +546,7 @@ internal sealed class AdvancedCaptureService
             stitched,
             new RectD(0, 0, stitched.PixelWidth, stitched.PixelHeight),
             null,
-            0);
+            0) { SourceScale = source.DpiScale };
         var resultRegion = new RectD(0, 0, stitched.PixelWidth, stitched.PixelHeight);
         CaptureOutcome opened = Open(new AdvancedSelection(resultFrame, resultRegion, string.Empty), lateSource);
         return opened.IsCompleted && !string.IsNullOrWhiteSpace(completionMessage)
@@ -731,6 +734,9 @@ internal sealed class AdvancedCaptureService
         }
 
         private WindowUnderCursor? Window { get; }
+
+        /// <summary>The scale of the display the scrolling area is on; null when unknown.</summary>
+        internal double? DpiScale => _owner._environment.ScaleAt(_region);
 
         internal bool TargetMatches() => (_target is null || _target.Matches(_owner.ReadScrollWindow(_input)))
             && _sink.TargetMatches(_targetWindow, _input);

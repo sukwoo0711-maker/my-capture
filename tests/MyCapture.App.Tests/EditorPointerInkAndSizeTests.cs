@@ -175,10 +175,10 @@ public sealed class EditorPointerInkAndSizeTests
 
         // A swatch the pointer is not over: the click is the only event.
         ButtonBase swatch = Descendants(editor).OfType<ButtonBase>()
-            .First(button => button.Tag is ColorRgba color && color != controller.StrokeColor);
+            .First(button => button.Tag is ColorRgba color && color != controller.ToolColor);
         var picked = (ColorRgba)swatch.Tag;
         swatch.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-        Assert.Equal(picked, controller.StrokeColor);
+        Assert.Equal(picked, controller.ToolColor);
         Assert.Equal(kind, editor.CanvasCursorKind);
         Assert.NotSame(before, editor.CanvasCursor);
         Assert.Same(Expected(editor, kind), editor.CanvasCursor);
@@ -186,7 +186,7 @@ public sealed class EditorPointerInkAndSizeTests
         // The colour box too.
         Assert.True((bool)typeof(AnnotationEditorControl).GetMethod("ApplyCustomColor",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(editor, ["#22C55E"])!);
-        Assert.Equal(ColorRgba.FromRgb(0x22, 0xC5, 0x5E), controller.StrokeColor);
+        Assert.Equal(ColorRgba.FromRgb(0x22, 0xC5, 0x5E), controller.ToolColor);
         Assert.Same(Expected(editor, kind), editor.CanvasCursor);
     });
 
@@ -196,7 +196,7 @@ public sealed class EditorPointerInkAndSizeTests
         double dpi = VisualTreeHelper.GetDpi(editor).DpiScaleX;
         int size = EditorCursors.PixelSize(Field<int>(editor, "_cursorBaseSize"), dpi);
         return EditorCursors.Get(kind, size, kind == EditorCursorKind.StepNumber ? controller.NextStepNumber : 0,
-            controller.StrokeColor, highContrast: false, Field<EditorCursorStyle>(editor, "_cursorStyle"),
+            controller.ToolColor, highContrast: false, Field<EditorCursorStyle>(editor, "_cursorStyle"),
             EditorCursors.IsBrush(kind) ? editor.BrushCursorOffset(size, dpi) : 0);
     }
 

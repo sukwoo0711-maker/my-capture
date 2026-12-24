@@ -26,6 +26,20 @@ public sealed class CaptureProvenanceTests
     }
 
     [Fact]
+    public void AFileNameOfAMacIsShownWithWholeSyllablesAndOpenedByItsOwnName()
+    {
+        string path = @"C:\받은 파일\보고서.xlsx".Normalize(System.Text.NormalizationForm.FormD);
+        CaptureProvenance source = CaptureProvenance.Create(documentPath: path, appName: "Excel", windowTitle: Path.GetFileName(path) + " - Excel");
+        Assert.Equal(path, source.DocumentPath);
+        Assert.Equal("보고서.xlsx", source.DisplayText);
+        Assert.Equal(@"C:\받은 파일\보고서.xlsx" + Environment.NewLine + "Excel", source.Tooltip);
+        Assert.Equal("보고서.xlsx - Excel", source.WindowTitle);
+        var record = new CaptureRecord { SourceDocumentPath = path };
+        foreach (string query in new[] { source.SearchQuery, "보고서", "folder:보고" })
+            Assert.True(CaptureSearchQuery.Parse(query).IsMatch(record), query);
+    }
+
+    [Fact]
     public void UserInfoIsRejectedBeforeItCanReachSourceDisplayOrActions()
     {
         CaptureProvenance source = CaptureProvenance.Create("https://private-user:private-password@example.com/path?secret=1#private");

@@ -69,6 +69,9 @@ internal abstract class TutorialScene : IDisposable
         Stage.DrawCaption(dc, caption, key);
     }
 
+    /// <summary>How much larger the pointer is in a clip for the practice guide's small preview.</summary>
+    protected const double PracticePointerScale = 1.8;
+
     /// <summary>Readable pointer and captions for the practice guide's 334-pixel-wide preview.</summary>
     protected static void PracticeOverlay(DrawingContext dc, TutorialFramePlan frame, string caption, string key,
         Stage.PointerKind pointer = Stage.PointerKind.Arrow, bool showPointer = true)
@@ -76,7 +79,7 @@ internal abstract class TutorialScene : IDisposable
         if (frame.Pressed) Stage.DrawClick(dc, frame.Cursor, frame.Progress);
         if (showPointer)
         {
-            dc.PushTransform(new ScaleTransform(1.8, 1.8, frame.Cursor.X, frame.Cursor.Y));
+            dc.PushTransform(new ScaleTransform(PracticePointerScale, PracticePointerScale, frame.Cursor.X, frame.Cursor.Y));
             Stage.DrawPointer(dc, frame.Cursor, pointer);
             dc.Pop();
         }

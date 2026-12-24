@@ -6,6 +6,9 @@ namespace MyCapture.App.Editing;
 internal static class AnnotationEditorPreferences
 {
     internal static Func<AnnotationDefaults>? Read { get; set; }
+
+    /// <summary>The scale of the main display, for the marks on a picture whose display is not known.</summary>
+    internal static Func<double>? MainDisplayScale { get; set; }
     internal static Func<bool>? ReadShowSourceWindowTitle { get; set; }
     internal static Func<Hotkey>? ReadPinHotkey { get; set; }
     internal static Action<AnnotationDefaults>? Write { get; set; }

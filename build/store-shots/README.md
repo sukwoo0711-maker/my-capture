@@ -62,7 +62,7 @@ python -X utf8 -I build/store-shots/compose.py --layers "C:/GitRepositories/my-c
 
 ## 장면
 
-아래 배율은 원본 픽셀 배율 → DIP 배율 순서입니다. 에디터·터미널·문서 견본은 2×, 제품 창은 3× 입력입니다. 핀 장면은 실제 배율 200% 화면처럼 DIP 배율 2.0으로 맞춥니다. 텍스트·코드 핀은 제품이 96 DPI로 그린 그림이라 2.0배에서 조금 부드럽게 보이며, 실제 200% 화면에서 보이는 모습과 같습니다.
+아래 배율은 원본 픽셀 배율 → DIP 배율 순서입니다. 에디터·터미널·문서 견본은 2×, 제품 창은 3× 입력입니다. 핀 장면은 실제 배율 200% 화면처럼 DIP 배율 2.0으로 맞춥니다. 텍스트·코드 핀의 글자는 제품처럼 화면 배율에 맞춰 다시 그린 뒤 담습니다.
 
 | 번호 | 한국어 제목 / 영어 제목 | 보조 문구(ko) | 레이어별 배율 |
 | --- | --- | --- | --- |
@@ -71,7 +71,7 @@ python -X utf8 -I build/store-shots/compose.py --layers "C:/GitRepositories/my-c
 | 3 | 핀 아래 창을 그대로 씁니다 / Click through to the window below | 핀 오른쪽 클릭 → 뒤 창 클릭 허용 | `samples/terminal.png` 1.00 → 2.0, `pins/table-clickthrough.png` 0.667 → 2.0(0.72) |
 | 4 | 캡처한 화면도 F3으로 띄웁니다 / Capture, then press F3 to pin | Ctrl+Shift+C로 캡처하면 클립보드에 복사 → F3 | `samples/editor-uart.png` 1.00 → 2.0, `pins/api-doc.png` 0.60 → 1.8 |
 | 5 | 이미지 핀의 글자도 복사합니다 / Copy text from an image pin | 이미지 핀에서 Ctrl+더블클릭 · 한국어·영어 인식 | `samples/editor-ocr.png` 1.00 → 2.0, `pins/datasheet.png` 0.667 → 2.0 |
-| 6 | 필요할 때만 꺼내 봅니다 / Hide pins and bring them back | Shift+F3: 핀 모두 숨기기·보이기 · 트레이 메뉴: 닫은 핀 다시 열기 | `samples/editor-uart.png` 1.00 → 2.0, `film/table-plain.png`·`film/code-plain.png`·`menus/tray-pins.png` 0.667 → 2.0 |
+| 6 | 필요할 때만 꺼내 봅니다 / Hide pins and bring them back | Shift+F3: 핀 모두 숨기기·보이기 · 트레이 메뉴: 닫은 핀 다시 열기 | `samples/editor-uart.png` 1.00 → 2.0, `film/table-plain.png`·`film/code-plain.png` 0.667 → 2.0, `menus/tray-pins.png` 0.60 → 1.8 |
 | 7 | 지난 캡처를 글자로 찾습니다 / Find past captures by their text | 없음 | `library/midnight-search.png` 위쪽 `[0,0,3720,1600]` 0.60 → 1.8 |
 | 8 | 공유 전에 주석과 가리기 / Mark up and redact before sharing | Ctrl+Shift+R: 개인정보 가리기 | `share/redact-annotated.png` 0.55 → 1.65 |
 | 9 | Windows 캡처 도구에 더해지는 것 / What it adds to Snipping Tool | 없음 | 창 없이 2열 문자만 배치합니다. |

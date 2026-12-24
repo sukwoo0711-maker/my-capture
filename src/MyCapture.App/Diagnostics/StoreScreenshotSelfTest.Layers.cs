@@ -331,19 +331,7 @@ internal static partial class StoreScreenshotSelfTest
             document.Add(Arrow(new PointD(850, 390), new PointD(380, 478), defaults.StrokeColor, 6));
             controller.AddStepNumber(new PointD(18, 334));
             controller.AddStepNumber(new PointD(18, 484));
-            document.Add(new TextAnnotation
-            {
-                Rect = new RectD(870, 360, 400, 44),
-                Text = _english ? "After retry" : "재시도 후 발생",
-                Foreground = defaults.TextColor,
-                Background = defaults.TextBackground ? ColorRgba.Black : ColorRgba.Transparent,
-                FontSize = MarkFontSize,
-                FontFamily = defaults.FontFamily,
-                Bold = true,
-                AutoSize = true,
-                HasOutline = defaults.TextOutline,
-                OutlineStyle = TextOutlineStyle.Consistent,
-            });
+            document.Add(Caption(new RectD(870, 360, 400, 44), _english ? "After retry" : "재시도 후 발생", defaults.TextColor, MarkFontSize));
             var region = new RectD(0, 0, source.PixelWidth, source.PixelHeight);
             var window = new LayerEditor(new FrozenFrame(source, region, null, 0), region, source, document);
             try { OpenLayerWindow(window, 1240, 780, 300); Emit("annotation/06-step2.png", RenderLayerWindow(window), 1240, 780); }

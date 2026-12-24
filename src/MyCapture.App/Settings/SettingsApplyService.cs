@@ -127,6 +127,10 @@ public sealed class SettingsApplyService
         next.Hotkeys.CoreShortcutsAsked = coreShortcutsAsked;
         // The window never edits the Store rating state; keep what captures recorded meanwhile.
         next.StoreRating = previous.StoreRating;
+        // Changing the start-at-sign-in box answers the capture card's question for good.
+        next.StartAtSignInQuestion = previous.StartAtSignInQuestion.Clone();
+        if (next.General.LaunchAtLogin != previous.General.LaunchAtLogin)
+            next.StartAtSignInQuestion.AnsweredUtc ??= DateTimeOffset.UtcNow;
         next.StoreUpdate = previous.StoreUpdate;
         // Only the automatic-check preference is editable; checks and card dismissals can
         // advance while this window holds an older draft.
@@ -184,7 +188,12 @@ public sealed class SettingsApplyService
         }
 
         // 3) Launch-at-login, transactionally. Never persist a value the system rejects.
-        StartupApplyResult? startupResult = applyStartup ? _startup.Apply(next.General.LaunchAtLogin) : null;
+        //    Windows owns the Store build's startup task and the user may have changed it there since it
+        //    was read, so only a change of this very setting touches it.
+        bool followsWindows = applyStartup && _startup is PackagedStartupRegistration
+            && next.General.LaunchAtLogin == previous.General.LaunchAtLogin;
+        if (followsWindows) next.General.LaunchAtLogin = startupWasEnabled == true;
+        StartupApplyResult? startupResult = applyStartup && !followsWindows ? _startup.Apply(next.General.LaunchAtLogin) : null;
         if (startupResult is { Succeeded: false })
         {
             next.General.LaunchAtLogin = _startup.IsEnabled();

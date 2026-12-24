@@ -117,17 +117,46 @@ public sealed class EditorPrecisionSelectionTests
     }
 
     [Fact]
+    public void ANumberAndACaptionTakeThePressOnTopOfAHighlighterStrokeDrawnAfterThem()
+    {
+        var c = Create();
+        var number = new TextAnnotation { IsStepNumber = true, Rect = new(100, 100, 40, 40), Text = "1", Background = ColorRgba.Black, Look = AnnotationLook.Current };
+        var caption = new TextAnnotation { Rect = new(200, 100, 120, 40), Text = "Caption", Look = AnnotationLook.Current };
+        var stroke = new PenAnnotation { IsHighlighter = true, Points = [new(60, 120), new(400, 120)], StrokeThickness = 30, Look = AnnotationLook.Current };
+        foreach (AnnotationItem item in new AnnotationItem[] { number, caption, stroke }) c.Document.Add(item);
+
+        foreach (TextAnnotation item in new[] { number, caption })
+        {
+            PointD p = item.Rect.Center;
+            // Another click on the same spot still reaches the stroke under it.
+            foreach (AnnotationItem expected in new AnnotationItem[] { item, stroke, item })
+            {
+                c.PointerDown(p);
+                c.PointerUp(p);
+                Assert.Same(expected, c.Selected);
+            }
+        }
+
+        c.SetSelected(null);
+        Assert.Same(stroke, c.ResolvePointerIntent(new(170, 120)).Target);
+        Assert.Same(caption, c.BeginTextAtPointer(caption.Rect.Center, 2, shift: false));
+    }
+
+    [Fact]
     public void ExtraHandleReachGivesWayToVisibleNeighbourWhileTheHandleItselfResizes()
     {
         var c = Create();
         var box = new RectangleAnnotation { Rect = new(100, 100, 240, 100) };
-        var line = PolylineAnnotation.CreateLine(new(347, 100), new(347, 200), ColorRgba.Black, 1);
+        // The square reaches about four and a half DIP from its centre, and a press near it eight.
+        double square = PointerIntentGeometry.SelectionFrame(box, c.DipPerPixel).Right, beyond = square + 6.5;
+        var line = PolylineAnnotation.CreateLine(new(beyond, 100), new(beyond, 200), ColorRgba.Black, 1);
         c.Document.Add(box);
-        c.Document.Add(line);
         c.SetSelected(box);
-        Assert.Equal(ResizeHandle.MiddleRight, c.ResolvePointerIntent(new(340, 150)).Handle);
-        Assert.Same(line, c.ResolvePointerIntent(new(347, 150)).Target);
-        Assert.Equal(PointerAction.Move, c.ResolvePointerIntent(new(347, 150)).Action);
+        Assert.Equal(ResizeHandle.MiddleRight, c.ResolvePointerIntent(new(beyond, 150)).Handle);
+        c.Document.Add(line);
+        Assert.Equal(ResizeHandle.MiddleRight, c.ResolvePointerIntent(new(square, 150)).Handle);
+        Assert.Same(line, c.ResolvePointerIntent(new(beyond, 150)).Target);
+        Assert.Equal(PointerAction.Move, c.ResolvePointerIntent(new(beyond, 150)).Action);
     }
 
     [Fact]

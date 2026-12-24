@@ -30,8 +30,8 @@ internal static class GifShareFit
     internal const double EnoughFill = 0.95;
 
     /// <summary>
-    /// Encodes an export over its limit takes on average, the first included: 3.1 to 3.8 for sizes
-    /// that follow the 1.2nd to the 2.1st power of the long edge with 3% noise.
+    /// Encodes an export over its limit takes on average, the first included: 3.4 to 3.9 for sizes
+    /// that follow the 1.3rd to the 2.4th power of the long edge, as those of recordings do.
     /// </summary>
     private const double UsualEncodes = 3.5;
 
@@ -73,7 +73,8 @@ internal static class GifShareFit
     /// square: a first guess from that law, then the guess is corrected by each result until one
     /// fills <see cref="EnoughFill"/> of the limit or the largest edge that fits is known to within
     /// <see cref="LongEdgeStep"/>. Only when even the smallest preset edge is over does the frame
-    /// rate drop to the next preset rate.
+    /// rate drop to the next preset rate. A clip whose smallest edge fits at the lowest rate always
+    /// gets a file.
     /// </summary>
     /// <param name="sourceLongEdge">The recording's own long edge, which no setting enlarges.</param>
     internal static GifShareFitResult Fit(GifExportQuality start, long startBytes, long target,
@@ -91,27 +92,33 @@ internal static class GifShareFit
         GifExportQuality last = start;
         long lastBytes = startBytes;
         int fps = start.FramesPerSecond;
-        // Reference over-limit point of the stage: edge and the bytes expected at this rate. A
-        // smaller recording was encoded at its own size, so nothing between that and the setting's
-        // edge is worth an encode.
-        int overEdge = Math.Min(start.LongEdge, Math.Max(sourceLongEdge, MinimumLongEdge + LongEdgeStep));
-        double overBytes = startBytes;
-        while (encodes < MaximumEncodes)
+        // A smaller recording was encoded at its own size, so nothing between that and the
+        // setting's edge is worth an encode.
+        int made = Math.Min(start.LongEdge, sourceLongEdge);
+        int largest = Math.Max(made, MinimumLongEdge);
+        int high = made; // smallest edge known to be over
+        // The next guess starts from this edge and its size, at a new rate the size expected there.
+        double refEdge = made;
+        double refBytes = Math.Max(1d, startBytes);
+        while (true)
         {
             int low = 0; // largest edge known to fit; 0 = none yet
             GifExportQuality? best = null;
             long bestBytes = 0;
-            int high = overEdge; // smallest edge known to be over
-            bool minimumOver = false;
-            double refEdge = overEdge;
-            double refBytes = overBytes;
+            int lowerRates = PresetRates.Count(rate => rate < fps);
             while (encodes < MaximumEncodes)
             {
-                int next = SnapDown(refEdge * Math.Sqrt(limit / Math.Max(1d, refBytes)) * (best is null ? GuessMargin : 1.0));
-                next = Math.Max(next, MinimumLongEdge);
-                int floor = low == 0 ? MinimumLongEdge : low + LongEdgeStep;
-                if (next >= high) next = high - LongEdgeStep;
-                if (next < floor) next = floor;
+                int next = MinimumLongEdge;
+                // The last encodes are for the smallest edge at this rate and at each lower one.
+                if (best is not null || MaximumEncodes - encodes > lowerRates + 1)
+                {
+                    next = SnapDown(refEdge * Math.Sqrt(limit / refBytes) * (best is null ? GuessMargin : 1.0));
+                    // The first edge was over at its own rate only; keeping it leaves a small recording unscaled.
+                    if (high > largest && next > largest - LongEdgeStep) next = largest;
+                    else if (next >= high) next = high - LongEdgeStep;
+                    next = Math.Max(next, low == 0 ? MinimumLongEdge : low + LongEdgeStep);
+                }
+
                 if (next >= high || (low != 0 && high - low <= LongEdgeStep))
                 {
                     break;
@@ -123,7 +130,7 @@ internal static class GifShareFit
                 last = candidate;
                 lastBytes = bytes;
                 refEdge = next;
-                refBytes = bytes;
+                refBytes = Math.Max(1d, bytes);
                 if (bytes <= limit)
                 {
                     low = next;
@@ -139,7 +146,6 @@ internal static class GifShareFit
                     high = next;
                     if (next <= MinimumLongEdge)
                     {
-                        minimumOver = true;
                         break;
                     }
                 }
@@ -150,18 +156,18 @@ internal static class GifShareFit
                 return new GifShareFitResult(best, bestBytes, true, encodes);
             }
 
-            int lower = PresetRates.FirstOrDefault(rate => rate < fps);
-            if (lower == 0 || !minimumOver && encodes >= MaximumEncodes)
+            if (lowerRates == 0)
             {
-                break;
+                return new GifShareFitResult(last, lastBytes, false, encodes);
             }
 
-            // Even the smallest edge is over at this rate: drop the rate, assuming bytes follow it.
-            overBytes = overBytes * lower / fps;
+            // Even the smallest edge is over at this rate: drop the rate. Half the frames take 55% to
+            // 90% of the bytes, since each keeps only what changed; the square root lies between.
+            int lower = PresetRates.First(rate => rate < fps);
+            refBytes *= Math.Sqrt((double)lower / fps);
             fps = lower;
+            high = largest + 1;
         }
-
-        return new GifShareFitResult(last, lastBytes, false, encodes);
     }
 
     private static int SnapDown(double edge) => (int)Math.Floor(edge / LongEdgeStep) * LongEdgeStep;

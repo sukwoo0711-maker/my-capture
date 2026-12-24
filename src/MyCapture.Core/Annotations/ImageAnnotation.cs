@@ -72,6 +72,9 @@ public sealed class ImageAnnotation : AnnotationItem
     public override string DisplayName => UiText.Get("Text_302BAE127938");
 
     [JsonIgnore]
+    public override bool TakesHighlighter => true;
+
+    [JsonIgnore]
     public override RectD Bounds => _rect;
 
     [JsonIgnore]

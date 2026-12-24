@@ -98,6 +98,7 @@ internal sealed partial class SettingsWindow
             if (Unchanged(nameof(SettingsDraft.GitHubIssueUrl))) candidate.GitHub.IssueUrl = current.GitHub.IssueUrl;
             if (Unchanged(nameof(SettingsDraft.LaunchAtLogin))) candidate.General.LaunchAtLogin = current.General.LaunchAtLogin;
             candidate.StoreRating = current.StoreRating;
+            candidate.StartAtSignInQuestion = current.StartAtSignInQuestion;
             candidate.StoreUpdate = current.StoreUpdate;
             candidate.Updates.LastCheckUtc = current.Updates.LastCheckUtc;
             candidate.Updates.DismissedVersion = current.Updates.DismissedVersion;
@@ -116,6 +117,7 @@ internal sealed partial class SettingsWindow
         candidate.Queue = current.DeepClone().Queue;
         candidate.Export.QuickSaveDirectoryOverride = current.Export.QuickSaveDirectoryOverride;
         candidate.StoreRating = current.StoreRating;
+        candidate.StartAtSignInQuestion = current.StartAtSignInQuestion;
         candidate.StoreUpdate = current.StoreUpdate;
         candidate.Updates.LastCheckUtc = current.Updates.LastCheckUtc;
         candidate.Updates.DismissedVersion = current.Updates.DismissedVersion;

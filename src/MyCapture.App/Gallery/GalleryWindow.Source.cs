@@ -54,7 +54,7 @@ internal sealed partial class GalleryWindow
         SetSourceActionStatus(SourceActions.CopyPath(path));
     }
 
-    private static string SourcePath(GalleryItemViewModel tile) => CaptureSourceText.NormalizeLocalPath(tile.SourceDocumentPath);
+    private static string SourcePath(GalleryItemViewModel tile) => CaptureSourceText.NormalizeLocalPath(tile.SourceDocumentFullName);
 
     /// <summary>The address a source action targets, for the details buttons and the card menu alike.</summary>
     private static string SourceUrlForAction(object sender) =>

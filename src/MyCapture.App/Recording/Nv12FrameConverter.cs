@@ -16,9 +16,9 @@ namespace MyCapture.App.Recording;
 /// <para>
 /// The arithmetic is the classic 8-bit fixed-point formula with replicated chroma, which matched
 /// the system converter on every sample of the shared 1080p clip (BT.709, studio range). The WIC
-/// GIF quantiser is very sensitive to near-duplicate colours: bilinear chroma (0.16 mean
-/// difference) or the GPU video processor cost the 960 px GIF 8 dB, so exact reproduction is
-/// the goal rather than a "better" filter.
+/// GIF quantiser, now the fallback, is very sensitive to near-duplicate colours: bilinear chroma
+/// (0.16 mean difference) or the GPU video processor cost the 960 px GIF 8 dB, so exact
+/// reproduction is the goal rather than a "better" filter.
 /// </para>
 /// <para>
 /// A 2x reduction converts each pixel, then averages each 2x2 block with round-half-up — the

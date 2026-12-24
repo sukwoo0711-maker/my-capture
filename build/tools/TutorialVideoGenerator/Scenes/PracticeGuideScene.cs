@@ -98,7 +98,7 @@ internal sealed class PracticeGuideScene : TutorialScene
 
     internal override string Provenance =>
         "Current WelcomeWindow, CaptureOverlayView, AnnotationEditorWindow, GalleryWindow and GalleryEditorWindow, "
-        + "all rendered offscreen with RenderTargetBitmap.Render; every workflow uses Assets/practice-picture.png. "
+        + "all rendered offscreen with RenderTargetBitmap.Render; every workflow uses Assets/practice-picture.{ko,en}.png. "
         + "Guide buttons, selector gestures, editor tool gestures and Ctrl+C use product handlers. "
         + "Clipboard/save completion is a fixture callback, gallery records live below the output folder. "
         + "The library double-click is storyboarded; its editor uses the same loader/constructor as OpenReedit without ShowDialog. "
@@ -242,12 +242,19 @@ internal sealed class PracticeGuideScene : TutorialScene
         return new PointD(EditorOrigin.X + p.X, EditorOrigin.Y + p.Y);
     }
 
+    // From the blank part of the item column to just before the first amount, between the quantities.
+    private PointD ArrowStart => Korean ? new PointD(200, 245) : new PointD(232, 214);
+
+    private PointD ArrowEnd => Korean ? new PointD(348, 145) : new PointD(394, 148);
+
+    private static PointD ArrowRest => new(530, 210);
+
     private void AddArrow()
     {
         var editor = _editor!.Editor;
         editor.ToolButton(EditorTool.Arrow).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Stage.Pump(20);
-        Point start = editor.ViewportPointOf(new PointD(52, 110)), end = editor.ViewportPointOf(new PointD(182, 40));
+        Point start = editor.ViewportPointOf(ArrowStart), end = editor.ViewportPointOf(ArrowEnd);
         editor.SimulatePointerDown(start);
         editor.SimulatePointerMove(end, leftPressed: true);
         editor.SimulatePointerUp(end);
@@ -262,11 +269,13 @@ internal sealed class PracticeGuideScene : TutorialScene
         {
             PointD tool = EditorControl(_editor!.Editor.ToolButton(EditorTool.Arrow));
             // Canvas coordinates are resolved again after tool selection changes the property row.
-            _dragStart = new PointD(52, 110); _dragEnd = new PointD(182, 40);
+            _dragStart = ArrowStart; _dragEnd = ArrowEnd;
             story.Move("tool-move", tool, 20).Click("tool", 8).Hold("tool-ready", .65)
                 .Move("arrow-approach", EditorPoint(_dragStart.X, _dragStart.Y), 16)
                 .Motion("arrow-drag", 38, _dragStart, _dragEnd, pressed: true)
-                .Hold("arrow-result", .7, _dragEnd).Finish("arrow-result", 8.4);
+                .Hold("arrow-result", .5)
+                // Off the picture, so the finished arrow and the amount it names are seen whole.
+                .Move("arrow-rest", ArrowRest, 14).Finish("arrow-rest", 8.4);
         }
         else
         {
@@ -412,7 +421,7 @@ internal sealed class PracticeGuideScene : TutorialScene
         .Hold("library-find-click-gap", .08)
         .Click("library-find-second-click", 4)
         .Hold("library-find-editor", .6)
-        .Move("library-find-result-approach", new PointD(690, 342), 22)
+        .Move("library-find-result-approach", new PointD(858, 300), 22)
         .Finish("library-find-result", 8.4);
 
     private void OpenLibraryEditor()
@@ -569,7 +578,8 @@ internal sealed class PracticeGuideScene : TutorialScene
             if (frame.Segment == "arrow-approach") pointer = Stage.Lerp(
                 EditorControl(_editor!.Editor.ToolButton(EditorTool.Arrow)),
                 EditorPoint(_dragStart.X, _dragStart.Y), Stage.Ease(frame.Progress));
-            if (frame.Segment is "arrow-drag" or "arrow-result") pointer = EditorPoint(frame.Cursor.X, frame.Cursor.Y);
+            if (frame.Segment is "arrow-drag" or "arrow-result" or "arrow-rest") pointer = EditorPoint(frame.Cursor.X, frame.Cursor.Y);
+            if (frame.Segment is "arrow-approach" or "arrow-rest") _editor!.Editor.SimulatePointerMove(EditorLocal(pointer), leftPressed: false);
             if (frame.Segment == "arrow-drag")
             {
                 var editor = _editor!.Editor;
@@ -606,7 +616,7 @@ internal sealed class PracticeGuideScene : TutorialScene
         if (Id == "image-arrow")
         {
             caption = frame.Segment == "editor" ? Ui("Journey.A3.Success")
-                : frame.Segment == "arrow-result" ? Ui("Journey.A5.Success")
+                : frame.Segment is "arrow-result" or "arrow-rest" ? Ui("Journey.A5.Success")
                 : frame.Segment is "arrow-approach" or "arrow-drag" ? Ui("Journey.A5.Title") : Ui("Journey.A4.Title");
         }
         else
@@ -617,7 +627,9 @@ internal sealed class PracticeGuideScene : TutorialScene
             key = frame.Segment is "copy-key" or "copy-wait" ? Hint(ShortcutScope.Annotation, "Copy")
                 : frame.Segment is "paste-key" or "pasted" ? "Ctrl+V" : "";
         }
-        PracticeOverlay(dc, frame with { Cursor = pointer }, caption, key);
+        bool canvas = Id == "image-arrow" && new Rect(_editor!.Editor.PointerInputElement.RenderSize).Contains(EditorLocal(pointer));
+        PracticeOverlay(dc, frame with { Cursor = pointer }, caption, key, showPointer: !canvas);
+        if (canvas) Stage.DrawCanvasPointer(dc, _editor!.Editor, pointer, zoom: PracticePointerScale);
     }
 
     private void DrawNote(DrawingContext dc, bool pasted)

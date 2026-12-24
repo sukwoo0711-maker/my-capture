@@ -63,6 +63,24 @@ public abstract class AnnotationItem : ObservableObject
     }
 
     /// <summary>
+    /// Which drawing of this kind of item is used: one of <see cref="AnnotationLook"/>.
+    /// </summary>
+    /// <remarks>
+    /// Chosen when the item is created and copied with it, never changed afterwards, so a layer
+    /// saved by an earlier version keeps its exact pixels. The default is left out of the file, and
+    /// a version that does not know the field draws the item in the look it has. A number instead of
+    /// an enum, because those versions refuse a whole layer over an enum value they do not know.
+    /// </remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int Look { get; set; }
+
+    /// <summary>
+    /// Whether the item is drawn in the current look. A higher number, from a later version, is too.
+    /// </summary>
+    [JsonIgnore]
+    public bool HasCurrentLook => Look >= AnnotationLook.Current;
+
+    /// <summary>
     /// Human-readable name shown in the layer list.
     /// </summary>
     [JsonIgnore]
@@ -114,7 +132,22 @@ public abstract class AnnotationItem : ObservableObject
     /// Distance to the painted geometry without the extra selection band. Dashed
     /// outlines retain their continuous-stroke selection convention.
     /// </summary>
-    public virtual double PaintedDistanceTo(PointD point) => DistanceTo(point);
+    /// <param name="within">
+    /// How far away the caller still cares. A larger distance than this may be answered with any other
+    /// value that is larger, which spares a costly shape from being measured by every hover.
+    /// </param>
+    public virtual double PaintedDistanceTo(PointD point, double within = 0) => DistanceTo(point);
+
+    /// <summary>
+    /// Whether a highlighter stroke drawn after this item colours it as it does the page. Everything
+    /// else stays clear on top of the stroke, and is what a press there meets
+    /// (see <see cref="AnnotationDocument.SeenAt"/>).
+    /// </summary>
+    [JsonIgnore]
+    public virtual bool TakesHighlighter => false;
+
+    /// <summary><see cref="TakesHighlighter"/> for the part of this item painted at <paramref name="point"/>.</summary>
+    public virtual bool TakesHighlighterAt(PointD point) => TakesHighlighter;
 
     /// <summary>
     /// Deep copy with a new <see cref="Id"/>. Used by duplicate and by undo
@@ -127,6 +160,7 @@ public abstract class AnnotationItem : ObservableObject
         ArgumentNullException.ThrowIfNull(target);
         target.ZIndex = ZIndex;
         target.Opacity = Opacity;
+        target.Look = Look;
     }
 
     /// <summary>
