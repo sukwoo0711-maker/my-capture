@@ -298,6 +298,10 @@ public sealed class GifShareFitTests(Xunit.Abstractions.ITestOutputHelper output
         Assert.True(encodes + 1 <= GifShareFit.MaximumEncodes);
     }
 
+    /// <summary>
+    /// With the real encoder, a limit that some setting meets always gets a file, down to the size of the smallest one.
+    /// Noise is the worst case for a GIF.
+    /// </summary>
     [Fact]
     public void RealEncoderResultsStayUnderTheUpperLimit() => RunSta(() =>
     {
@@ -316,11 +320,13 @@ public sealed class GifShareFitTests(Xunit.Abstractions.ITestOutputHelper output
                 return new FileInfo(current).Length;
             }
 
-            long standard = Encode(GifExportQuality.Standard);
-            Assert.True(standard > 100_000, "The noisy clip must give a size worth fitting.");
-            foreach (double fraction in new[] { 0.9, 0.6, 0.35 })
+            long standard = Encode(GifExportQuality.Standard), smallest = Encode(GifExportQuality.Smallest);
+            Assert.Equal((GifShareFit.MinimumLongEdge, GifSharePolicy.Presets.Min(preset => preset.FramesPerSecond)),
+                (GifExportQuality.Smallest.LongEdge, GifExportQuality.Smallest.FramesPerSecond));
+            Assert.True(standard > 100_000 && smallest < standard / 2, $"The noisy clip must give sizes worth fitting: {standard} to {smallest}.");
+            Assert.False(GifShareFit.Fit(GifExportQuality.Standard, standard, smallest * 9 / 10, Encode).Fits);
+            foreach (long target in new[] { standard * 9 / 10, (standard + smallest) / 2, smallest * 101 / 100 })
             {
-                long target = (long)(standard * fraction);
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 GifShareFitResult result = GifShareFit.Fit(GifExportQuality.Standard, standard, target, Encode);
                 Assert.True(result.Fits, $"target {target} result {result.Bytes}");
@@ -423,7 +429,11 @@ public sealed class GifShareFitTests(Xunit.Abstractions.ITestOutputHelper output
 
     private static RecordingResult EncodeNoisyClip(string path, int width, int height, int fps, int frames, int? bitrate = null)
     {
-        var options = new VideoEncoderOptions(path, width, height, fps, bitrate ?? VideoEncoderOptions.DeriveBitrate(width, height, fps));
+        // The encoder of Windows, for the same clip on every PC: one of a graphics card may keep less of the noise.
+        var options = new VideoEncoderOptions(path, width, height, fps, bitrate ?? VideoEncoderOptions.DeriveBitrate(width, height, fps))
+        {
+            AllowHardwareEncoder = false,
+        };
         using (var encoder = new MediaFoundationVideoEncoder(options, NullLogger.Instance))
         {
             int stride = width * 4;
