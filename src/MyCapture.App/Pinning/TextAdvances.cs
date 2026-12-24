@@ -28,6 +28,9 @@ internal sealed class TextAdvances
     internal static TextAdvances Prose { get; } = For(ThemeFonts.Ui, FontWeights.Normal, FontStyles.Normal);
     internal static TextAdvances FixedWidth { get; } = For(PlainTextFont.FixedWidth, FontWeights.Normal, FontStyles.Normal);
 
+    // The box of a key is one glyph of the emoji font, as wide as its other ones.
+    private static readonly Lazy<float> Keycap = new(static () => For(Keycaps.Font, FontWeights.Normal, FontStyles.Normal).Measure(0x1F600));
+
     private readonly Lazy<Metrics?> _font;
     private readonly Lazy<Metrics?[]> _fallbacks;
     private readonly bool _evenHangul;
@@ -73,6 +76,11 @@ internal sealed class TextAdvances
         char character = text[index];
         // Every Hangul syllable of the pins' own fonts has the same width.
         if (_evenHangul && character is >= '\uAC00' and <= '\uD7A3') return _syllable >= 0 ? _syllable : _syllable = Measure('\uAC00');
+        if (character <= '9' && Keycaps.LengthAt(text, index) is > 0 and var key)
+        {
+            length = key;
+            return Keycap.Value;
+        }
         if (!char.IsHighSurrogate(character) || index + 1 >= text.Length || !char.IsLowSurrogate(text[index + 1])) return Width(character);
         length = 2;
         // The skin tone and the parts of a joined emoji add nothing to the glyph they change.

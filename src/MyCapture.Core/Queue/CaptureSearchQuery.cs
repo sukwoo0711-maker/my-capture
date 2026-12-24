@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using MyCapture.Core.Capture;
+using MyCapture.Core.Primitives;
 
 namespace MyCapture.Core.Queue;
 
@@ -150,7 +151,7 @@ public sealed class CaptureSearchQuery
         if (!collectFields && fields != CaptureMatchField.None) return fields;
         if ((any || token.Field == CaptureSearchField.Url) && Contains(record.SourcePageUrl, token))
             fields |= CaptureMatchField.SourcePageUrl;
-        if ((any || token.Field == CaptureSearchField.Folder) && Contains(record.SourceDocumentPath, token))
+        if ((any || token.Field == CaptureSearchField.Folder) && Contains(HangulText.Compose(record.SourceDocumentPath ?? string.Empty), token))
             fields |= CaptureMatchField.SourceDocumentPath;
         if (token.Field == CaptureSearchField.Folder && Contains(folderPath, token))
             fields |= CaptureMatchField.Folder;

@@ -9,6 +9,7 @@ using System.Windows.Media.Imaging;
 using System.Xml;
 using System.Xml.Linq;
 using MyCapture.Core.Pin;
+using MyCapture.Core.Primitives;
 
 namespace MyCapture.App.Pinning;
 
@@ -205,6 +206,7 @@ internal static class ClipboardCodeRenderer
         {
             throw new ArgumentException("The code document is invalid.", nameof(document));
         }
+        document = WithWholeSyllables(document);
         var typeface = new Typeface(FontFamilyFor(document), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         // No picture is tall enough for more lines than these.
         int length = EndOfLines(document.DisplayText, 0, (int)Math.Ceiling(852 / LineHeightFor(document)) + 2);
@@ -240,6 +242,30 @@ internal static class ClipboardCodeRenderer
         return ClipboardTextRenderer.RenderFrozen(visual, width, height, scale);
     }
 
+    /// <summary>The code as <see cref="HangulText"/> composes it, with its colours on the same words.</summary>
+    private static PinCodeDocument WithWholeSyllables(PinCodeDocument document)
+    {
+        string text = document.DisplayText, composed = HangulText.Compose(text);
+        if (composed.Length == text.Length) return document;
+        int[] places = new int[text.Length + 1];
+        for (int index = 0, place = 0; index < text.Length; place++)
+        {
+            int letters = Math.Max(1, HangulText.SyllableAt(text, index, out _));
+            Array.Fill(places, place, index, letters);
+            index += letters;
+        }
+        places[^1] = composed.Length;
+        return document with
+        {
+            DisplayText = composed,
+            Runs = [.. document.Runs.Select(run => run with { Start = places[run.Start], Length = LengthOf(run.Start, run.Length) }).Where(static run => run.Length > 0)],
+            Marks = document.Marks is null ? null
+                : [.. document.Marks.Select(mark => mark with { Start = places[mark.Start], Length = LengthOf(mark.Start, mark.Length) }).Where(static mark => mark.Length > 0)],
+        };
+
+        int LengthOf(int start, int length) => places[start + length] - places[start];
+    }
+
     /// <summary>The characters of the code from <paramref name="start"/> to <paramref name="end"/> in their colours.</summary>
     /// <remarks>
     /// Ideal DIP metrics preserve the original wrapping and trimming at every target DPI.
@@ -256,6 +282,7 @@ internal static class ClipboardCodeRenderer
             int from = Math.Max(start, run.Start), to = Math.Min(end, run.Start + run.Length);
             if (from < to) text.SetForegroundBrush(ColorBrush(run.Color), from - start, to - from);
         }
+        Keycaps.Show(text);
         return text;
     }
 

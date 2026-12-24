@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using MyCapture.App.Themes;
 using List = System.Windows.Documents.List;
 
 namespace MyCapture.App.Pinning;
@@ -26,6 +28,8 @@ internal static class PinDocumentLayout
     private const double MaxTableWidth = PlainTextLayout.MaxLineWidth;
     // About as many as a picture of the reading width shows. A table further down makes no page wider.
     private const int ShownCharacters = 2_000;
+    // Wider than 9,600 characters, where WPF ends a line on any page.
+    private const double FontPageWidth = 200_000;
     // Below the picture nothing has to match, and a very long text must not hold the window.
     private const int MaxFittedCharacters = 65_536;
 
@@ -60,11 +64,96 @@ internal static class PinDocumentLayout
         return Math.Ceiling(frame.Width / fits);
     }
 
-    /// <summary>Gives the document's tables their columns and its Korean paragraphs their lines at <paramref name="pageWidth"/>.</summary>
+    /// <summary>
+    /// Gives the document's tables their columns and its Korean paragraphs their lines at <paramref name="pageWidth"/>, and
+    /// its combining marks their fonts.
+    /// </summary>
     internal static void Fit(FlowDocument document, double pageWidth)
     {
         int left = MaxFittedCharacters;
         Fit(document.Blocks, pageWidth - (2 * SidePadding), ref left);
+        Run[] marked = Marked();
+        if (marked.Length == 0) return;
+        foreach (Run run in marked) BoxKeys(run);
+        ChooseFonts(document, Marked());
+
+        Run[] Marked() => [.. Runs(document.Blocks).Where(static run => HasMarks(run.Text))];
+    }
+
+    private static IEnumerable<Run> Runs(IEnumerable<Block> blocks) => blocks.SelectMany(static block => block switch
+    {
+        Paragraph paragraph => Runs(paragraph.Inlines),
+        Section section => Runs(section.Blocks),
+        List list => list.ListItems.SelectMany(static item => Runs(item.Blocks)),
+        Table table => table.RowGroups.SelectMany(static group => group.Rows).SelectMany(static row => row.Cells).SelectMany(static cell => Runs(cell.Blocks)),
+        _ => [],
+    });
+
+    private static IEnumerable<Run> Runs(IEnumerable<Inline> inlines) => inlines.SelectMany(static inline => inline switch
+    {
+        Run run => [run],
+        Span span => Runs(span.Inlines),
+        _ => [],
+    });
+
+    /// <summary>Whether a character belongs to the one before it, as an accent or the box of a key does.</summary>
+    private static bool HasMarks(string text)
+    {
+        for (int index = 0; index < text.Length; index++)
+            if (text[index] >= '\u0300' && char.GetUnicodeCategory(text, index) is UnicodeCategory.NonSpacingMark
+                or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format) return true;
+        return false;
+    }
+
+    /// <remarks>
+    /// The first time WPF meets a letter, it looks for a font of each mark on it. From then on it takes the marks from the
+    /// font of the letter, where they can have another width. It forms each line twice, to lay it out and to draw it, and
+    /// ends the process when the second line has other characters than the first. So the first time is here, on a page that
+    /// ends no line. The page is one of the document itself, which does not share what it learns about the fonts.
+    /// </remarks>
+    private static void ChooseFonts(FlowDocument document, Run[] marked)
+    {
+        var text = new Paragraph { LineHeight = 1, LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
+        foreach (Run run in marked)
+        {
+            text.Inlines.Add(new Run(run.Text)
+            {
+                FontFamily = run.FontFamily, FontStyle = run.FontStyle, FontWeight = run.FontWeight, FontStretch = run.FontStretch, Language = run.Language,
+            });
+            text.Inlines.Add(new LineBreak());
+        }
+        Block first = document.Blocks.FirstBlock;
+        document.Blocks.InsertBefore(first, text);
+        first.BreakPageBefore = true;
+        DocumentPaginator paginator = ((IDocumentPaginatorSource)document).DocumentPaginator;
+        paginator.PageSize = new Size(FontPageWidth, 8_192);
+        paginator.GetPage(0).Dispose();
+        document.Blocks.Remove(text);
+        first.ClearValue(Block.BreakPageBeforeProperty);
+    }
+
+    private static void BoxKeys(Run run)
+    {
+        // From the last one to the first, so that the others keep their places.
+        foreach ((int start, int length) in Keycaps.In(run.Text).Reverse())
+        {
+            string text = run.Text;
+            if (start + length < text.Length) run.SiblingInlines.InsertAfter(run, Copy(run, text[(start + length)..]));
+            Run box = start == 0 ? run : Copy(run, string.Empty);
+            if (box != run) run.SiblingInlines.InsertAfter(run, box);
+            run.Text = text[..start];
+            box.Text = text.Substring(start, length);
+            box.FontFamily = Keycaps.Font;
+        }
+    }
+
+    private static Run Copy(Run run, string text)
+    {
+        var copy = new Run(text);
+        LocalValueEnumerator values = run.GetLocalValueEnumerator();
+        while (values.MoveNext())
+            if (values.Current.Property != Run.TextProperty && !values.Current.Property.ReadOnly) copy.SetValue(values.Current.Property, values.Current.Value);
+        return copy;
     }
 
     private static void Fit(BlockCollection blocks, double width, ref int left)
@@ -433,7 +522,7 @@ internal static class PinDocumentLayout
                 length = 1;
                 return 0;
             }
-            if (piece.EvenDigits && char.IsAsciiDigit(text[index]))
+            if (piece.EvenDigits && char.IsAsciiDigit(text[index]) && Keycaps.LengthAt(text, index) == 0)
             {
                 length = 1;
                 return piece.Font.WidestDigit * piece.Size;
@@ -493,15 +582,6 @@ internal static class PinDocumentLayout
                 length = end - _pieces[first].Start;
             }
             if (broken is not null) broken.Text = value[..length];
-        }
-
-        private static Run Copy(Run run, string text)
-        {
-            var copy = new Run(text);
-            LocalValueEnumerator values = run.GetLocalValueEnumerator();
-            while (values.MoveNext())
-                if (values.Current.Property != Run.TextProperty && !values.Current.Property.ReadOnly) copy.SetValue(values.Current.Property, values.Current.Value);
-            return copy;
         }
     }
 }

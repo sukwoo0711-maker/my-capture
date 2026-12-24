@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MyCapture.Core.Capture;
+using MyCapture.Core.Primitives;
 using MyCapture.Core.Queue;
 using MyCapture.Core.Settings;
 using MyCapture.Platform.Imaging;
@@ -288,10 +289,16 @@ public sealed class GalleryItemViewModel : INotifyPropertyChanged
     public string SourceWindowTitleAutomationName =>
         HasSourceWindowTitle ? UiText.Format("Library.Source.WindowAccessible", SourceWindowTitle) : string.Empty;
 
-    /// <summary>The folder or file the window showed. A page link, when present, is the location shown instead.</summary>
-    public string SourceDocumentPath => IsImage && !HasSourcePageUrl ? Record.SourceDetails.DocumentPath : string.Empty;
+    /// <summary>
+    /// The folder or file the window showed, for reading: its real name can have the letters of <see cref="HangulText"/>.
+    /// A page link, when present, is the location shown instead.
+    /// </summary>
+    public string SourceDocumentPath => HangulText.Compose(SourceDocumentFullName);
 
-    public bool HasSourceDocumentPath => SourceDocumentPath.Length > 0;
+    /// <summary>The same path as the file system has it.</summary>
+    internal string SourceDocumentFullName => IsImage && !HasSourcePageUrl ? Record.SourceDetails.DocumentPath : string.Empty;
+
+    public bool HasSourceDocumentPath => SourceDocumentFullName.Length > 0;
 
     public bool IsSourceDocumentFile => HasSourceDocumentPath
         && MyCapture.Core.Capture.SourceDocument.IsFileSource(SourceAppPath);

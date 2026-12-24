@@ -46,8 +46,8 @@ internal static class PlainTextLayout
     private static readonly ITextAdvances FixedWidthAdvances = new SizedAdvances(TextAdvances.FixedWidth, FontSizeDip);
 
     /// <summary>The style of prose, without the ligatures that rewrite "0x1F" and "1280x720".</summary>
-    internal static readonly TextRunProperties Prose = Properties(ThemeFonts.Ui, literal: true);
-    internal static readonly TextRunProperties FixedWidth = Properties(PlainTextFont.FixedWidth, literal: false);
+    internal static readonly SingleStyleText.RunProperties Prose = Properties(ThemeFonts.Ui, literal: true);
+    internal static readonly SingleStyleText.RunProperties FixedWidth = Properties(PlainTextFont.FixedWidth, literal: false);
 
     private static SingleStyleText.RunProperties Properties(FontFamily family, bool literal) => new(
         new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),

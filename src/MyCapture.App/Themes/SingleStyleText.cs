@@ -9,9 +9,10 @@ namespace MyCapture.App.Themes;
 /// A string in one style for WPF's own text formatter, the path a TextBlock takes. <see cref="FormattedText"/>
 /// has no typography options, so text that needs tabular figures or no ligatures is laid out here.
 /// </summary>
-internal sealed class SingleStyleText(string text, TextRunProperties properties) : TextSource
+internal sealed class SingleStyleText(string text, SingleStyleText.RunProperties properties) : TextSource
 {
     private int _end = text.Length;
+    private RunProperties? _keycaps;
 
     /// <summary>
     /// Lays out the characters from <paramref name="start"/> to <paramref name="end"/> as one paragraph and
@@ -23,10 +24,14 @@ internal sealed class SingleStyleText(string text, TextRunProperties properties)
         return formatter.FormatLine(this, start, width, new Paragraph(properties, wrapping, lineHeight), null);
     }
 
-    public override TextRun GetTextRun(int textSourceCharacterIndex) =>
-        textSourceCharacterIndex < _end
-            ? new TextCharacters(text, textSourceCharacterIndex, _end - textSourceCharacterIndex, properties)
-            : new TextEndOfParagraph(1);
+    public override TextRun GetTextRun(int textSourceCharacterIndex)
+    {
+        if (textSourceCharacterIndex >= _end) return new TextEndOfParagraph(1);
+        (int key, int length) = Keycaps.In(text, textSourceCharacterIndex, _end).FirstOrDefault();
+        return length > 0 && key == textSourceCharacterIndex
+            ? new TextCharacters(text, key, length, _keycaps ??= properties.In(Keycaps.Font))
+            : new TextCharacters(text, textSourceCharacterIndex, (length > 0 ? key : _end) - textSourceCharacterIndex, properties);
+    }
 
     public override TextSpan<CultureSpecificCharacterBufferRange> GetPrecedingText(int textSourceCharacterIndexLimit) =>
         new(0, new CultureSpecificCharacterBufferRange(properties.CultureInfo,
@@ -53,6 +58,10 @@ internal sealed class SingleStyleText(string text, TextRunProperties properties)
             _typography = typography;
             PixelsPerDip = pixelsPerDip;
         }
+
+        /// <summary>The same style in another font.</summary>
+        internal RunProperties In(FontFamily family) => new(new Typeface(family, _typeface.Style, _typeface.Weight, _typeface.Stretch),
+            _size, _brush, _culture, PixelsPerDip, _typography);
 
         public override Typeface Typeface => _typeface;
         public override double FontRenderingEmSize => _size;

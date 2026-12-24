@@ -689,7 +689,7 @@ internal sealed class CaptureSelectionCompletedEventArgs : EventArgs
         Frame = frame;
         BitmapRegion = bitmapRegion;
         SelectedBitmap = selectedBitmap;
-        SourceTitle = sourceTitle ?? string.Empty;
+        SourceTitle = HangulText.Compose(sourceTitle ?? string.Empty);
         RecordForRepeat = recordForRepeat;
         SourcePageUrl = MyCapture.Core.Capture.SourcePageUrl.Normalize(sourcePageUrl);
     }

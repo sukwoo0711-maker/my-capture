@@ -23,8 +23,36 @@ public sealed partial class PinTextSelectionViewTests
         Assert.Null(view.SelectedOriginalText);
         textBox.Select(original.IndexOf("#define", StringComparison.Ordinal), "#define MAX_LEN 256".Length);
         Assert.Equal("#define MAX_LEN 256", view.SelectedOriginalText);
-        textBox.Select(0, original.Length - 2);
-        Assert.Equal("#include <stdio.h>\r\n#define MAX_LEN 256", view.SelectedOriginalText);
+        textBox.Select(1, original.Length - 3);
+        Assert.Equal("include <stdio.h>\r\n#define MAX_LEN 256", view.SelectedOriginalText);
+    });
+
+    [Theory]
+    // Whole lines of a log, of prose and of code, with and without blank lines below them.
+    [InlineData("09:12:44.102  INFO   Started in 312 ms\r\n", false)]
+    [InlineData("\t09:12:44.102  INFO   Started in 312 ms\n09:12:45.870  WARN   Cache is empty\n\n\n", false)]
+    [InlineData("내일 회의는 2시입니다.\r\n\r\n", false)]
+    [InlineData("services.AddSingleton<ICaptureStore, CaptureStore>();\r\nservices.AddSingleton<Clock>();\r\nservices.AddLogging();\r\n", true)]
+    [InlineData("int main(void)\n{\n    return 0;\n}\n\n\n", true)]
+    public void TheLineBreaksACopyEndsWithBringNoScrollBar(string original, bool code) => StaTestHost.Run(() =>
+    {
+        PinCodeDocument? document = code ? ClipboardCodeRenderer.TryParse(original, "<pre>" + System.Net.WebUtility.HtmlEncode(original) + "</pre>") : null;
+        PinContent content = document is not null ? PinContent.FromCode(ClipboardCodeRenderer.Render(document), original, document)
+            : PinContent.FromText(ClipboardTextRenderer.Render(original, false), original, false);
+        string ended = original.TrimEnd('\r', '\n');
+        Assert.Equal(code, document is not null);
+        Assert.Equal(content.Image.PixelHeight, (document is null ? ClipboardTextRenderer.Render(ended, false)
+            : ClipboardCodeRenderer.Render(ClipboardCodeRenderer.TryParse(ended, "<pre>" + System.Net.WebUtility.HtmlEncode(ended) + "</pre>")!)).PixelHeight);
+        var view = new PinTextSelectionView(content);
+        WithHostedView(view, () =>
+        {
+            TextBox textBox = view.TextBox!;
+            Assert.Equal(ended.Count(static character => character == '\n') + 1, textBox.LineCount);
+            Assert.True(textBox.ExtentHeight <= textBox.ViewportHeight, $"{textBox.ExtentHeight} DIP of text in {textBox.ViewportHeight}.");
+            Assert.True(textBox.ExtentWidth <= textBox.ViewportWidth, $"{textBox.ExtentWidth} DIP of text in {textBox.ViewportWidth}.");
+            view.SelectAll();
+            Assert.Equal(original, view.SelectedOriginalText);
+        }, content.LayoutWidthDip, content.LayoutHeightDip);
     });
 
     [Fact]
@@ -459,13 +487,13 @@ public sealed partial class PinTextSelectionViewTests
         element.UpdateLayout();
     }
 
-    private static void WithHostedView(PinTextSelectionView view, Action test)
+    private static void WithHostedView(PinTextSelectionView view, Action test, double width = 280, double height = 120)
     {
         var window = new Window
         {
             Content = view,
-            Width = 280,
-            Height = 120,
+            Width = width,
+            Height = height,
             WindowStyle = WindowStyle.None,
             ResizeMode = ResizeMode.NoResize,
             ShowActivated = false,

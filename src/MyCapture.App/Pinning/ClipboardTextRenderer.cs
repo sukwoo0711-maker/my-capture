@@ -1,5 +1,6 @@
 using MyCapture.App.Themes;
 using MyCapture.Core.Pin;
+using MyCapture.Core.Primitives;
 using System.Buffers;
 using System.Globalization;
 using System.Text;
@@ -108,6 +109,7 @@ internal static class ClipboardTextRenderer
     {
         ArgumentNullException.ThrowIfNull(sourceText);
         if (PlainTextFont.NeedsFixedWidth(sourceText)) return null;
+        sourceText = HangulText.Compose(sourceText);
         // A text that long gets the page that shows the most of it.
         if (PlainTextLayout.ProseLines(sourceText, PlainTextLayout.MaxPictureLines + 1, frame.Width).Count > PlainTextLayout.MaxPictureLines) return null;
         return Math.Min(MaxBitmapWidth, PinDocumentLayout.WidthFor(frame, width =>
@@ -118,9 +120,11 @@ internal static class ClipboardTextRenderer
     private static BitmapSource RenderPlainText(string sourceText, double scale, bool borderless = false, double? pageWidth = null)
     {
         Brush background = borderless ? Brushes.White : CardBackground;
+        string shown = HangulText.Compose(sourceText);
         return PlainTextFont.NeedsFixedWidth(sourceText)
-            ? RenderFixedWidthText(sourceText, background, scale)
-            : RenderProse(sourceText, background, scale, pageWidth);
+            // A copy of whole lines ends with a line break, which begins no line of the picture.
+            ? RenderFixedWidthText(shown.TrimEnd('\r', '\n'), background, scale)
+            : RenderProse(shown, background, scale, pageWidth);
     }
 
     private static BitmapSource RenderFixedWidthText(string sourceText, Brush background, double scale)
@@ -132,6 +136,7 @@ internal static class ClipboardTextRenderer
             MaxBitmapHeight - (PlainVerticalPadding * 2));
         text.LineHeight = PlainLineHeight;
         text.SetFontFamily(PlainTextFont.FixedWidth);
+        Keycaps.Show(text);
         return RenderCard(CreateVisual(), text.WidthIncludingTrailingWhitespace, text.Height + (PlainVerticalPadding * 2), background, scale,
             drawing => drawing.DrawText(text, new Point(PlainHorizontalPadding, PlainVerticalPadding)));
     }

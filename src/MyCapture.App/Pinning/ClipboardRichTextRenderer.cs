@@ -4,6 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Themes;
 using MyCapture.Core.Pin;
+using MyCapture.Core.Primitives;
 using MyCapture.Core.Themes;
 using List = System.Windows.Documents.List;
 
@@ -249,7 +250,7 @@ internal static class ClipboardRichTextRenderer
 
         private Run Format(PinRichRun source, string text, double usual)
         {
-            var run = new Run(text);
+            var run = new Run(HangulText.Compose(text));
             PinRichTextStyle look = source.Style;
             if (source.Size is { } size) run.FontSize = usual = size * style.FontSize;
             if ((look & PinRichTextStyle.Bold) != 0) run.FontWeight = FontWeights.Bold;

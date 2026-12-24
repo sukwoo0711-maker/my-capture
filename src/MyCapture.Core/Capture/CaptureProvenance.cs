@@ -1,3 +1,4 @@
+using MyCapture.Core.Primitives;
 using MyCapture.Core.Queue;
 
 namespace MyCapture.Core.Capture;
@@ -34,13 +35,13 @@ public sealed record CaptureProvenance
                 target = uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
                 break;
             case CaptureProvenanceKind.Document:
-                string fileName = Path.GetFileName(documentPath);
+                string path = HangulText.Compose(documentPath), fileName = Path.GetFileName(path);
                 string place = CaptureDocumentPlace.DisplayText(documentPlace);
-                DisplayText = SourceDocument.ShortenPath(fileName.Length > 0 ? fileName : documentPath, 80);
+                DisplayText = SourceDocument.ShortenPath(fileName.Length > 0 ? fileName : path, 80);
                 if (place.Length > 0) DisplayText += " · " + place;
                 BadgeText = DisplayText;
-                SearchQuery = FieldQuery("folder", documentPath);
-                target = place.Length == 0 ? documentPath : documentPath + Environment.NewLine + place;
+                SearchQuery = FieldQuery("folder", path);
+                target = place.Length == 0 ? path : path + Environment.NewLine + place;
                 break;
             case CaptureProvenanceKind.App:
                 DisplayText = application;
@@ -92,7 +93,7 @@ public sealed record CaptureProvenance
         string page = SourcePageUrl.Normalize(url);
         CaptureSourceDetails source = CaptureSourceDetails.Create(appName, appExecutablePath, documentPath, appUserModelId,
             documentPlace: documentPlace);
-        string title = windowTitle ?? string.Empty;
+        string title = HangulText.Compose(windowTitle ?? string.Empty);
         if (page.Length == 0 && source.IsEmpty && title.Length == 0) return None;
         return new(page, source.DocumentPath, source.AppName, source.AppPath, title, source.AppUserModelId, source.DocumentPlace);
     }

@@ -1,6 +1,7 @@
 using MyCapture.App.Themes;
 using MyCapture.Core.Localization;
 using MyCapture.Core.Pin;
+using MyCapture.Core.Primitives;
 using System.Globalization;
 using System.Net;
 using System.Text;
@@ -128,7 +129,7 @@ internal static class ClipboardMarkdownRenderer
     {
         ArgumentNullException.ThrowIfNull(sourceText);
         ClipboardTextRenderer.ValidateScale(scale);
-        string shown = Limit(sourceText, MaxPreviewCharacters);
+        string shown = HangulText.Compose(Limit(sourceText, MaxPreviewCharacters));
         bool formattingLimit = IsOverLimit(sourceText);
         FlowDocument document = CreateDocument(shown, results);
         if (formattingLimit)
@@ -179,7 +180,7 @@ internal static class ClipboardMarkdownRenderer
     internal static FlowDocument CreateDocument(string sourceText,
         IReadOnlyDictionary<int, MermaidRenderResult>? results = null)
     {
-        ArgumentNullException.ThrowIfNull(sourceText);
+        sourceText = HangulText.Compose(sourceText);
         FlowDocument document = Style.CreateDocument();
         // Limit formatting complexity, never the reading/searchable payload. A single run
         // is also the safe fallback for unusually large or highly fragmented documents.

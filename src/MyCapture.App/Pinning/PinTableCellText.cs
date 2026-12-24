@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.TextFormatting;
 using MyCapture.App.Themes;
+using MyCapture.Core.Primitives;
 
 namespace MyCapture.App.Pinning;
 
@@ -38,9 +39,9 @@ internal sealed class PinTableCellText
     /// <param name="formatter">Created with <see cref="ThemeFonts.Formatting"/>.</param>
     internal PinTableCellText(TextFormatter formatter, string value, double columnWidth, TextAlignment alignment, FontWeight weight, Brush ink)
     {
-        Text = ClipboardTextRenderer.SingleLine(value);
+        Text = Shown(value);
         double available = Math.Max(1, columnWidth - (ClipboardTextRenderer.TableHorizontalPadding * 2));
-        TextRunProperties properties = PropertiesOf(weight, ink);
+        SingleStyleText.RunProperties properties = PropertiesOf(weight, ink);
         using TextLine whole = new SingleStyleText(Text, properties).Format(formatter, 0, Text.Length, available, TextWrapping.NoWrap, 0);
         using TextLine? cut = whole.HasOverflowed ? whole.Collapse(new TextTrailingCharacterEllipsis(available, properties)) : null;
         TextLine line = cut ?? whole;
@@ -71,11 +72,13 @@ internal sealed class PinTableCellText
     /// <summary>The width a value takes on one line.</summary>
     internal static double Measure(TextFormatter formatter, string value, FontWeight weight)
     {
-        string text = ClipboardTextRenderer.SingleLine(value);
+        string text = Shown(value);
         using TextLine line = new SingleStyleText(text, PropertiesOf(weight, ClipboardTextRenderer.TextForeground))
             .Format(formatter, 0, text.Length, UnboundedWidth, TextWrapping.NoWrap, 0);
         return line.WidthIncludingTrailingWhitespace;
     }
+
+    private static string Shown(string value) => HangulText.Compose(ClipboardTextRenderer.SingleLine(value));
 
     private static SingleStyleText.RunProperties PropertiesOf(FontWeight weight, Brush ink) => new(
         weight == FontWeights.Bold ? Bold : weight == FontWeights.SemiBold ? SemiBold : Regular,

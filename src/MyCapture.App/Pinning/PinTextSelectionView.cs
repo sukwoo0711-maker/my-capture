@@ -13,6 +13,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MyCapture.Core.Localization;
 using MyCapture.Core.Pin;
+using MyCapture.Core.Primitives;
 using MyCapture.Core.Themes;
 using MyCapture.Ocr;
 
@@ -241,6 +242,7 @@ internal sealed class PinTextSelectionView : Grid
                 (display, _characterStarts, _characterEnds) = BreakLines(display, _characterStarts, _characterEnds,
                     _isProse ? PlainTextLayout.ProseLines(display, pageWidth: content.PageWidth) : PlainTextLayout.FixedWidthLines(display));
             }
+            (display, _characterStarts, _characterEnds) = CircleKeys(display, _characterStarts, _characterEnds);
             TextBox = new TextBox
             {
                 Style = null,
@@ -333,7 +335,7 @@ internal sealed class PinTextSelectionView : Grid
             int start = Math.Min(textBox.SelectionStart, _characterStarts.Length);
             int end = Math.Min(textBox.SelectionStart + textBox.SelectionLength, _characterEnds.Length);
             if (start >= end) return null;
-            // The blank lines around prose are not shown, but everything selected is the whole text.
+            // The blank lines around the text are not shown, but everything selected is the whole text.
             if (start == 0 && end == _characterEnds.Length) return _original;
             string selected = _original[_characterStarts[start].._characterEnds[end - 1]];
             return selected.Length > 0 ? selected : null;
@@ -719,15 +721,52 @@ internal sealed class PinTextSelectionView : Grid
                 Append('\r', index, index + 1);
                 Append('\n', index, index + 1);
             }
+            else if (HangulText.SyllableAt(original, index, out char syllable) is > 0 and var letters)
+            {
+                Append(syllable, index, index + letters);
+                index += letters - 1;
+            }
             else Append(character, index, index + 1);
         }
-        return (display.ToString(), starts.ToArray(), ends.ToArray());
+        // No picture has a line for them, and a line below its last one would bring a scroll bar over the text.
+        while (display.Length > 0 && display[^1] is '\r' or '\n') display.Length--;
+        return (display.ToString(), starts.Slice(0, display.Length).ToArray(), ends.Slice(0, display.Length).ToArray());
 
         void Append(char character, int start, int end)
         {
             display.Append(character);
             starts.Add(start);
             ends.Add(end);
+        }
+    }
+
+    /// <summary>
+    /// The display text with a digit in a circle for each keycap emoji, whose box is not in the one font of the text box.
+    /// After the lines are broken, so they are those of the picture.
+    /// </summary>
+    private static (string Display, int[] Starts, int[] Ends) CircleKeys(string text, int[] starts, int[] ends)
+    {
+        (int Start, int Length)[] keys = [.. Keycaps.In(text)];
+        if (keys.Length == 0) return (text, starts, ends);
+        var display = new StringBuilder(text.Length);
+        List<int> first = [], last = [];
+        int from = 0;
+        foreach ((int start, int length) in keys)
+        {
+            Append(start);
+            display.Append(Keycaps.Circled(text[start]));
+            first.Add(starts[start]);
+            last.Add(ends[start + length - 1]);
+            from = start + length;
+        }
+        Append(text.Length);
+        return (display.ToString(), [.. first], [.. last]);
+
+        void Append(int end)
+        {
+            display.Append(text, from, end - from);
+            first.AddRange(starts.AsSpan(from, end - from));
+            last.AddRange(ends.AsSpan(from, end - from));
         }
     }
 
@@ -746,8 +785,7 @@ internal sealed class PinTextSelectionView : Grid
             display.Append(text, start, end - start);
             first.AddRange(starts.AsSpan(start, end - start));
             last.AddRange(ends.AsSpan(start, end - start));
-            // The last line keeps the line break fixed-width text ends with.
-            if (index == lines.Count - 1 && next == end) break;
+            if (index == lines.Count - 1) break;
             display.Append("\r\n");
             int from = end < starts.Length ? starts[end] : ends[^1], to = next > end ? ends[next - 1] : from;
             first.Add(from);

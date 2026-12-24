@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using MyCapture.Core.Primitives;
 using MyCapture.Platform.Interop;
 
 namespace MyCapture.Platform.Capture;
@@ -32,7 +33,8 @@ public static partial class SourceAppWindows
         bool Callback(IntPtr hwnd, IntPtr data)
         {
             if (!IsOnTaskbar(hwnd)) return true;
-            string title = titles.ReadTitle(hwnd);
+            // As a capture keeps it.
+            string title = HangulText.Compose(titles.ReadTitle(hwnd));
             string name = WindowCandidateService.ReadClassName(hwnd, className);
             if (string.IsNullOrWhiteSpace(title)
                 || name is WindowCandidateService.DesktopWindowClass or WindowCandidateService.DesktopWorkerClass) return true;

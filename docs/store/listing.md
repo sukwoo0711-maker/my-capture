@@ -123,6 +123,8 @@ MyCapture는 윈도우용 무료 화면 캡처(캡쳐)·화면 고정·이미지
 - 글 핀은 읽기 좋은 글꼴로, 코드와 터미널 출력은 고정폭 글꼴로 표시합니다. 한글 낱말이 줄 끝에서 끊기지 않습니다.
 - Markdown 핀에서 file_name 같은 이름과 경로가 깨지지 않습니다. 주석이 붙은 명령과 변경 비교(diff)는 줄과 칸을 그대로 둡니다.
 - 짧은 글과 Markdown은 내용 크기에 맞춰 핀을 띄웁니다. 열이 많은 표는 숫자가 쪼개지지 않게 핀을 넓힙니다.
+- 숫자가 네모에 든 번호 이모지가 있는 글을 핀으로 띄울 때 앱이 종료될 수 있던 문제를 고쳤습니다.
+- 맥에서 만든 파일 이름의 한글이 자음과 모음으로 흩어지지 않습니다.
 - 화살표, 글자, 단계 번호가 밝은 화면과 어두운 화면에서 모두 또렷합니다.
 - 형광펜은 글자를 덮지 않고 바탕만 물들입니다. 색은 연필과 따로 기억합니다.
 - 방금 그린 표시를 선택 점선과 손잡이가 가리지 않습니다.
@@ -346,6 +348,8 @@ Limit: 1,500 characters. Covers changes since the Store version, 7.0.0. Enter th
 - Text pins use a font made for reading, while code and terminal output keep a fixed-width font.
 - Markdown pins keep names such as file_name and paths as they are written. Commented commands and diffs keep their lines and columns.
 - Short text and Markdown pins fit their content. A table with many columns gets a wider pin, so its numbers stay whole.
+- Fixed a crash when pinning text with boxed number emoji.
+- Korean file names from a Mac show whole syllables.
 - Arrows, text and step numbers are clear on both light and dark screens.
 - The highlighter tints the background without covering the text, and keeps its own color.
 - The selection outline and its handles no longer cover what you just drew.
