@@ -234,13 +234,15 @@ internal static class ClipboardRichTextRenderer
 
         private void AddRuns(Paragraph paragraph, IReadOnlyList<PinRichRun> runs)
         {
-            foreach (PinRichRun run in runs)
+            double[] sizes = SizesOf(runs, paragraph.FontSize);
+            for (int index = 0; index < runs.Count; index++)
             {
+                PinRichRun run = runs[index];
                 int start = 0;
                 while (true)
                 {
                     int end = run.Text.IndexOf('\n', start);
-                    if (end != start && start < run.Text.Length) paragraph.Inlines.Add(Format(run, run.Text[start..(end < 0 ? run.Text.Length : end)], paragraph.FontSize));
+                    if (end != start && start < run.Text.Length) paragraph.Inlines.Add(Format(run, run.Text[start..(end < 0 ? run.Text.Length : end)], sizes[index]));
                     if (end < 0) break;
                     paragraph.Inlines.Add(new LineBreak());
                     start = end + 1;
@@ -248,23 +250,44 @@ internal static class ClipboardRichTextRenderer
             }
         }
 
-        private Run Format(PinRichRun source, string text, double usual)
+        /// <summary>The size of the text of each run. Raised and lowered text goes by the text it stands beside.</summary>
+        private double[] SizesOf(IReadOnlyList<PinRichRun> runs, double usual)
+        {
+            var sizes = new double[runs.Count];
+            PinRichRun? beside = runs.FirstOrDefault(IsBeside);
+            for (int index = 0; index < sizes.Length; index++)
+            {
+                if (IsBeside(runs[index])) beside = runs[index];
+                sizes[index] = (ShiftOf(runs[index].Style) == 0 ? runs[index] : beside)?.Size is { } size ? size * style.FontSize : usual;
+            }
+            return sizes;
+
+            static bool IsBeside(PinRichRun run) => ShiftOf(run.Style) == 0 && !string.IsNullOrWhiteSpace(run.Text);
+        }
+
+        private Run Format(PinRichRun source, string text, double size)
         {
             var run = new Run(HangulText.Compose(text));
             PinRichTextStyle look = source.Style;
-            if (source.Size is { } size) run.FontSize = usual = size * style.FontSize;
+            if (source.Size is not null) run.FontSize = size;
             if ((look & PinRichTextStyle.Bold) != 0) run.FontWeight = FontWeights.Bold;
             if ((look & PinRichTextStyle.Italic) != 0) run.FontStyle = FontStyles.Italic;
             if ((look & PinRichTextStyle.Monospace) != 0) run.FontFamily = PinDocumentStyle.CodeFont;
-            if ((look & (PinRichTextStyle.Superscript | PinRichTextStyle.Subscript)) != 0)
+            double shift = ShiftOf(look);
+            if (shift != 0)
             {
-                // WPF's own superscript stands above the capitals of its line.
-                run.BaselineAlignment = (look & PinRichTextStyle.Superscript) != 0 ? BaselineAlignment.TextTop : BaselineAlignment.Subscript;
-                run.FontSize = usual * RaisedSize;
+                // WPF's own alignments go by the other text of the line, and move this out of a line that has no other.
+                var effects = new TextEffectCollection { new TextEffect { PositionCount = int.MaxValue, Transform = new TranslateTransform(0, size * shift) } };
+                effects.Freeze();
+                run.TextEffects = effects;
+                run.FontSize = size * RaisedSize;
             }
             var lines = new TextDecorationCollection();
             if ((look & PinRichTextStyle.Underline) != 0) lines.Add(TextDecorations.Underline);
             if ((look & PinRichTextStyle.Strikethrough) != 0) lines.Add(TextDecorations.Strikethrough);
+            // The effect moves only the letters.
+            if (shift != 0)
+                lines = new(lines.Select(line => new TextDecoration(line.Location, null, shift / RaisedSize, TextDecorationUnit.FontRenderingEmSize, TextDecorationUnit.FontRecommended)));
             if (lines.Count > 0) run.TextDecorations = lines;
             if (source.Color is { } color) run.Foreground = Brush(color);
             else if (source.Link is not null) run.Foreground = style.Link;
@@ -274,6 +297,10 @@ internal static class ClipboardRichTextRenderer
 
         private const double RaisedSize = 0.75;
 
+        /// <summary>How far below its place in the line a run is drawn, in sizes of the text beside it. Raised letters end level with the usual ones.</summary>
+        private static double ShiftOf(PinRichTextStyle look) =>
+            (look & PinRichTextStyle.Superscript) != 0 ? -0.24 : (look & PinRichTextStyle.Subscript) != 0 ? 0.12 : 0;
+
         /// <summary>
         /// Text in one other size keeps the proportions of the usual lines. Where larger text shares a
         /// paragraph with the usual one, each line is as tall as it needs.
@@ -281,12 +308,12 @@ internal static class ClipboardRichTextRenderer
         private void SetLineHeight(Paragraph paragraph, IReadOnlyList<PinRichRun> runs)
         {
             double usual = paragraph.FontSize, largest = 0, smallest = double.MaxValue;
-            foreach (PinRichRun run in runs)
+            double[] sizes = SizesOf(runs, usual);
+            for (int index = 0; index < sizes.Length; index++)
             {
-                if (string.IsNullOrWhiteSpace(run.Text)) continue;
-                double size = run.Size is { } factor ? factor * style.FontSize : usual;
-                largest = Math.Max(largest, size);
-                smallest = Math.Min(smallest, size);
+                if (string.IsNullOrWhiteSpace(runs[index].Text)) continue;
+                largest = Math.Max(largest, sizes[index]);
+                smallest = Math.Min(smallest, sizes[index]);
             }
             if (largest == 0 || largest == usual) return;
             if (largest < usual || smallest == largest) paragraph.LineHeight = Math.Max(1, Math.Round(paragraph.LineHeight * largest / usual));

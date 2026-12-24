@@ -54,7 +54,7 @@ internal static class PlainTextLayout
         FontSizeDip, ClipboardTextRenderer.TextForeground, Culture, pixelsPerDip: 1, new TextTypography(FontNumeralAlignment.Normal, literal));
 
     /// <summary>
-    /// The line shows [Start, End); the next one begins at Next, past the line break or the spaces a wrap hides.
+    /// The line shows [Start, End); the next one begins at Next, past the spaces at its end and the line break.
     /// </summary>
     internal readonly record struct Line(int Start, int End, int Next);
 
@@ -96,12 +96,20 @@ internal static class PlainTextLayout
             while (start < end && lines.Count < maximum)
             {
                 int wrap = NextLine(text, start, end, width, advances);
-                int visible = wrap;
-                while (wrap < end && visible > start && IsSpace(text[visible - 1])) visible--;
-                lines.Add(new Line(start, visible, start = wrap == end ? next : wrap));
+                lines.Add(new Line(start, VisibleEnd(text, start, wrap), start = wrap == end ? next : wrap));
             }
             start = lines[^1].Next;
         }
+    }
+
+    /// <summary>
+    /// The end of a line without the spaces after its last word. A table from a console fills each of its lines with them,
+    /// and with them the picture would be as wide as that console.
+    /// </summary>
+    private static int VisibleEnd(string text, int start, int end)
+    {
+        while (end > start && IsSpace(text[end - 1])) end--;
+        return end;
     }
 
     /// <summary>The end of the source line at <paramref name="start"/> and, in <paramref name="next"/>, the start of the one after it.</summary>
@@ -206,16 +214,14 @@ internal static class PlainTextLayout
         for (int start = 0; start < text.Length;)
         {
             int end = HardLineEnd(text, start, text.Length, out int next);
-            if (!MayWrap(text.AsSpan(start, end - start))) lines.Add(new Line(start, end, next));
+            if (!MayWrap(text.AsSpan(start, end - start))) lines.Add(new Line(start, VisibleEnd(text, start, end), next));
             else
             {
                 while (start < end && lines.Count < MaxPictureLines)
                 {
                     using TextLine line = source.Format(formatter, start, end, MaxLineWidth, TextWrapping.WrapWithOverflow, LineHeightDip);
                     int wrap = Math.Min(end, start + Math.Max(1, line.Length));
-                    int visible = wrap;
-                    while (wrap < end && visible > start && IsSpace(text[visible - 1])) visible--;
-                    lines.Add(new Line(start, visible, wrap == end ? next : wrap));
+                    lines.Add(new Line(start, VisibleEnd(text, start, wrap), wrap == end ? next : wrap));
                     start = wrap;
                 }
                 // Below the picture nothing has to match, and a long log must not hold the window.

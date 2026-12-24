@@ -78,7 +78,8 @@ public sealed class PinTextSelectionTests
     [Theory]
     [InlineData(20, 19, "#define MAX_LEN 256")]
     [InlineData(0, 39, "#include <stdio.h>\r\n#define MAX_LEN 256")]
-    [InlineData(0, 41, Source)]
+    // The last line break has no line to select it on; selecting all takes it, as the next test shows.
+    [InlineData(0, 41, "#include <stdio.h>\r\n#define MAX_LEN 256")]
     public void SelectionCopiesExactSubstringWithoutImage(int start, int length, string expected) => StaTestHost.Run(() =>
     {
         var pin = NewPin();

@@ -47,6 +47,7 @@ internal sealed class PinTextSelectionView : Grid
     // whose size is rounded down to whole pixels must not get a scroll bar.
     internal const double ScrollSlackDip = 4;
     private readonly DispatcherTimer? _dragScrollTimer;
+    private bool _allSelected;
     private int _anchorRow;
     private int _anchorColumn;
     private int _activeRow;
@@ -266,6 +267,7 @@ internal sealed class PinTextSelectionView : Grid
                 UseLayoutRounding = false,
             };
             FollowSystemSelectionColors(TextBox);
+            TextBox.SelectionChanged += (_, _) => _allSelected = false;
             if (_isProse)
             {
                 ThemeFonts.ApplyText(TextBox);
@@ -335,8 +337,9 @@ internal sealed class PinTextSelectionView : Grid
             int start = Math.Min(textBox.SelectionStart, _characterStarts.Length);
             int end = Math.Min(textBox.SelectionStart + textBox.SelectionLength, _characterEnds.Length);
             if (start >= end) return null;
-            // The blank lines around the text are not shown, but everything selected is the whole text.
-            if (start == 0 && end == _characterEnds.Length) return _original;
+            // The blank lines around the text and its last line break are not shown. Selecting all takes them too;
+            // a selection made by hand is copied as it looks, so a pasted command does not run by itself.
+            if (_allSelected) return _original;
             string selected = _original[_characterStarts[start].._characterEnds[end - 1]];
             return selected.Length > 0 ? selected : null;
         }
@@ -487,7 +490,11 @@ internal sealed class PinTextSelectionView : Grid
             _table.SelectAll();
         }
         else if (MarkdownBox is not null) MarkdownBox.SelectAll();
-        else TextBox?.SelectAll();
+        else if (TextBox is not null)
+        {
+            TextBox.SelectAll();
+            _allSelected = true;
+        }
     }
 
     /// <param name="wholeRows">Takes the rows of the range to their end; the view stays at the cell the keys are on.</param>

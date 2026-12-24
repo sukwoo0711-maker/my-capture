@@ -137,7 +137,7 @@ internal static class ClipboardTextRenderer
         text.LineHeight = PlainLineHeight;
         text.SetFontFamily(PlainTextFont.FixedWidth);
         Keycaps.Show(text);
-        return RenderCard(CreateVisual(), text.WidthIncludingTrailingWhitespace, text.Height + (PlainVerticalPadding * 2), background, scale,
+        return RenderCard(CreateVisual(), text.Width, text.Height + (PlainVerticalPadding * 2), background, scale,
             drawing => drawing.DrawText(text, new Point(PlainHorizontalPadding, PlainVerticalPadding)));
     }
 

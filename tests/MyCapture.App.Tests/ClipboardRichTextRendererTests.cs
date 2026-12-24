@@ -98,6 +98,38 @@ public sealed class ClipboardRichTextRendererTests
         Assert.Equal(2 * 31, last - first, 1);
     });
 
+    /// <summary>WPF's own alignments go by the other text of a line, and drew a line without any over the next one.</summary>
+    [Theory]
+    [InlineData("<sup>가나다</sup>", -4, 0)]
+    [InlineData("<sup><u>가나다</u></sup>", -4, 0)]
+    [InlineData("<sub>가나다</sub>", 0, 4)]
+    public void ALineOfRaisedTextOnlyStaysInItsPlace(string line, double highest, double lowest) => StaTestHost.Run(() =>
+    {
+        const int Scale = 2;
+        var gray = new FormatConvertedBitmap(ClipboardRichTextRenderer.Render(Read($"<p><b>가나다</b><br>{line}<br><b>가나다</b></p>"), Scale), PixelFormats.Gray8, null, 0);
+        byte[] pixels = new byte[gray.PixelWidth * gray.PixelHeight];
+        gray.CopyPixels(pixels, gray.PixelWidth, 0);
+        var inked = new List<(int Top, int Bottom)>();
+        for (int row = 0; row < gray.PixelHeight; row++)
+        {
+            if (!pixels.AsSpan(row * gray.PixelWidth, gray.PixelWidth).ContainsAnyInRange<byte>(0, 150)) continue;
+            if (inked.Count > 0 && inked[^1].Bottom == row) inked[^1] = inked[^1] with { Bottom = row + 1 };
+            else inked.Add((row, row + 1));
+        }
+        Assert.Equal(3, inked.Count);
+        double[] middles = [.. inked.Select(static band => (band.Top + band.Bottom) / 2.0 / Scale)];
+        Assert.InRange(middles[1] - ((middles[0] + middles[2]) / 2), highest, lowest);
+    });
+
+    [Fact]
+    public void RaisedTextGoesByTheSizeOfTheTextBesideIt() => StaTestHost.Run(() =>
+    {
+        PinRichDocument document = Read("<p>넓이를 적은 문단입니다.</p><p style=\"font-size: 32px\">m<sup>2</sup></p><p style=\"font-size: 12px\"><sup>1)</sup> 각주입니다.</p>");
+        double[][] sizes = [.. ClipboardRichTextRenderer.CreateDocument(document).Blocks.Skip(1)
+            .Select(static block => ((Paragraph)block).Inlines.OfType<Run>().Where(static run => !string.IsNullOrWhiteSpace(run.Text)).Select(static run => run.FontSize).ToArray())];
+        Assert.Equal([[32, 24], [9, 12]], sizes);
+    });
+
     [Fact]
     public void ListItemsBeginInOnePlaceWhateverTheirMarker() => StaTestHost.Run(() =>
     {

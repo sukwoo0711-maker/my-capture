@@ -52,6 +52,31 @@ public sealed partial class PinTextSelectionViewTests
             Assert.True(textBox.ExtentWidth <= textBox.ViewportWidth, $"{textBox.ExtentWidth} DIP of text in {textBox.ViewportWidth}.");
             view.SelectAll();
             Assert.Equal(original, view.SelectedOriginalText);
+            // Dragged over by hand, the same letters do not bring the line break that would run a pasted command.
+            textBox.Select(0, 0);
+            Assert.Null(view.SelectedOriginalText);
+            textBox.Select(0, textBox.Text.Length);
+            Assert.Equal(ended, view.SelectedOriginalText);
+        }, content.LayoutWidthDip, content.LayoutHeightDip);
+    });
+
+    /// <summary>Wider than the largest picture, such lines brought a scroll bar that covered the last one.</summary>
+    [Fact]
+    public void ATableFilledUpToTheWidthOfItsConsoleBringsNoScrollBar() => StaTestHost.Run(() =>
+    {
+        string[] lines = [.. new[] { "  Id Name", "  -- ----", "1234 chrome", "   8 MyCapture" }.Select(static line => line.PadRight(150))];
+        string original = string.Join("\r\n", lines);
+        PinContent content = PinContent.FromText(ClipboardTextRenderer.Render(original, false), original, false);
+        var view = new PinTextSelectionView(content);
+        WithHostedView(view, () =>
+        {
+            TextBox textBox = view.TextBox!;
+            Assert.True(textBox.ExtentWidth <= textBox.ViewportWidth, $"{textBox.ExtentWidth} DIP of text in {textBox.ViewportWidth}.");
+            Assert.True(textBox.ExtentHeight <= textBox.ViewportHeight, $"{textBox.ExtentHeight} DIP of text in {textBox.ViewportHeight}.");
+            textBox.Select(0, textBox.Text.IndexOf("1234", StringComparison.Ordinal));
+            Assert.Equal(lines[0] + "\r\n" + lines[1] + "\r\n", view.SelectedOriginalText);
+            view.SelectAll();
+            Assert.Equal(original, view.SelectedOriginalText);
         }, content.LayoutWidthDip, content.LayoutHeightDip);
     });
 
@@ -61,7 +86,10 @@ public sealed partial class PinTextSelectionViewTests
         const string original = "first\tvalue  \rsecond\n\tthird\r\nlast  ";
         var view = TextView(original);
         TextBox textBox = Assert.IsType<TextBox>(view.TextBox);
-        Assert.Equal("first    value  \r\nsecond\r\n    third\r\nlast  ", textBox.Text);
+        // The spaces at the end of a line are not shown, and are copied with its line break.
+        Assert.Equal("first    value\r\nsecond\r\n    third\r\nlast", textBox.Text);
+        textBox.Select(textBox.Text.IndexOf("value", StringComparison.Ordinal), "value\r\nsecond".Length);
+        Assert.Equal("value  \rsecond", view.SelectedOriginalText);
         int start = textBox.Text.IndexOf("second", StringComparison.Ordinal);
         int end = textBox.Text.IndexOf("last", StringComparison.Ordinal);
         textBox.Select(start, end - start);

@@ -118,6 +118,25 @@ public sealed class PlainTextLayoutTests
         AssertCoversTheText(text, PlainTextLayout.ProseLines(text));
     }
 
+    /// <summary>A console fills the lines of a table up to its own width, which is not the width of the table.</summary>
+    [Theory]
+    [InlineData("  Id Name\r\n  -- ----\r\n1234 chrome\r\n   8 MyCapture", true)]
+    [InlineData("회의는 내일 2시에 시작합니다.\r\n자료는 오늘 안에 보내겠습니다.", false)]
+    public void SpacesAtTheEndOfALineWidenNothing(string text, bool fixedWidth) => StaTestHost.Run(() =>
+    {
+        Assert.Equal(fixedWidth, PlainTextFont.NeedsFixedWidth(text));
+        BitmapSource picture = ClipboardTextRenderer.Render(text, false);
+        foreach (int columns in new[] { 60, 220 })
+        {
+            string filled = string.Join("\r\n", text.Split("\r\n").Select(line => line.PadRight(columns)));
+            List<PlainTextLayout.Line> lines = fixedWidth ? PlainTextLayout.FixedWidthLines(filled) : PlainTextLayout.ProseLines(filled);
+            Assert.Equal(text.Split("\r\n"), lines.Select(line => filled[line.Start..line.End]));
+            AssertCoversTheText(filled, lines);
+            BitmapSource wide = ClipboardTextRenderer.Render(filled, false);
+            Assert.Equal((picture.PixelWidth, picture.PixelHeight), (wide.PixelWidth, wide.PixelHeight));
+        }
+    });
+
     [Fact]
     public void ATextTooTallForThePictureGetsWiderLinesUntilItFits()
     {

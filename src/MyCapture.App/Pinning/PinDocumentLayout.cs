@@ -126,7 +126,8 @@ internal static class PinDocumentLayout
         document.Blocks.InsertBefore(first, text);
         first.BreakPageBefore = true;
         DocumentPaginator paginator = ((IDocumentPaginatorSource)document).DocumentPaginator;
-        paginator.PageSize = new Size(FontPageWidth, 8_192);
+        // A line of its own for each of them, and room for those that take more.
+        paginator.PageSize = new Size(FontPageWidth, marked.Length + 8_192);
         paginator.GetPage(0).Dispose();
         document.Blocks.Remove(text);
         first.ClearValue(Block.BreakPageBeforeProperty);

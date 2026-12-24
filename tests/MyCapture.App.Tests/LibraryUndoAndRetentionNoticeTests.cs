@@ -191,12 +191,29 @@ public sealed class LibraryUndoAndRetentionNoticeTests
         Assert.Equal(2, restarted.TakeCapacityNotice());
         Assert.Null(restarted.TakeCapacityNotice());
         string file = Path.Combine(fixture.Paths.DataRoot, "retention-notice.json");
-        for (int wait = 0; wait < 500 && !(await File.ReadAllTextAsync(file)).Contains("\"CapacityShown\":true", StringComparison.Ordinal); wait++)
+        for (int wait = 0; wait < 500 && !(await ReadBetweenSwaps(file)).Contains("\"CapacityShown\":true", StringComparison.Ordinal); wait++)
             await Task.Delay(10);
         var again = new RecoverableLibraryService(fixture.Queue, fixture.Paths, fixture.Trash, NullLogger.Instance);
         again.NoteCapacityRemoval(5);
         Assert.Null(again.TakeCapacityNotice());
-        Assert.Equal(new Notice660(false, 0), JsonSerializer.Deserialize<Notice660>(await File.ReadAllTextAsync(file)));
+        Assert.Equal(new Notice660(false, 0), JsonSerializer.Deserialize<Notice660>(await ReadBetweenSwaps(file)));
+    }
+
+    /// <summary>Reads the file while the service may be swapping it for a new one on a worker, without holding up that swap.</summary>
+    private static async Task<string> ReadBetweenSwaps(string file)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var reader = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+                return await reader.ReadToEndAsync();
+            }
+            catch (IOException) when (attempt < 500)
+            {
+                await Task.Delay(10);
+            }
+        }
     }
 
     [Fact]

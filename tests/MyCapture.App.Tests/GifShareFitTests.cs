@@ -163,6 +163,95 @@ public sealed class GifShareFitTests(Xunit.Abstractions.ITestOutputHelper output
         Assert.All(edges.Skip(1), edge => Assert.True(edge < Math.Max(sourceLongEdge, GifShareFit.MinimumLongEdge + 1)));
     }
 
+    /// <summary>The size and the rate are chosen apart, so the smallest size can be over at a rate above its preset's.</summary>
+    [Theory]
+    [InlineData(480, 50, 1.3, 10)]
+    [InlineData(480, 25, 1.4, 10)]
+    [InlineData(480, 25, 2.2, 5)]
+    [InlineData(480, 10, 1.3, 5)]
+    public void Fit_LowersTheRateOfTheSmallestSize(int longEdge, int rate, double overshoot, int expectedRate)
+    {
+        var start = new GifExportQuality("m", longEdge, rate);
+        double Shape(GifExportQuality q) => Math.Pow(q.LongEdge, 1.8) * Math.Pow(q.FramesPerSecond, 0.6);
+        double scale = 10_000_000 * overshoot / Shape(start);
+
+        GifShareFitResult result = GifShareFit.Fit(start, (long)(Shape(start) * scale), 10_000_000, q => (long)(Shape(q) * scale));
+
+        Assert.True(result.Fits);
+        Assert.Equal((longEdge, expectedRate), (result.Quality.LongEdge, result.Quality.FramesPerSecond));
+    }
+
+    /// <summary>A few pixels less would blur every line of a recording that fits as it is.</summary>
+    [Theory]
+    [InlineData(640, 640)]
+    [InlineData(650, 960)]
+    public void Fit_LeavesARecordingUnscaledWhenItsOwnSizeFitsAtTheLowerRate(int sourceLongEdge, int startLongEdge)
+    {
+        var start = new GifExportQuality("m", startLongEdge, 50);
+        double Shape(GifExportQuality q) => Math.Pow(Math.Min(q.LongEdge, sourceLongEdge), 1.8) * Math.Pow(q.FramesPerSecond, 0.6);
+        double scale = 10_000_000 / 0.45 / Shape(start);
+
+        GifShareFitResult result = GifShareFit.Fit(start, (long)(Shape(start) * scale), 10_000_000, q => (long)(Shape(q) * scale), sourceLongEdge);
+
+        Assert.True(result.Fits);
+        Assert.Equal((sourceLongEdge, 10), (result.Quality.LongEdge, result.Quality.FramesPerSecond));
+    }
+
+    /// <summary>
+    /// The sizes of recordings do not follow one law: over the samples a step of the long edge took the
+    /// 1.3rd to the 2.4th power and the rate a power of 0.05 to 0.85. Whatever they do, an export
+    /// must not be refused while its smallest preset is under the limit.
+    /// </summary>
+    [Fact]
+    public void Fit_NeverRefusesAnExportWhoseSmallestPresetFits()
+    {
+        var random = new Random(71);
+        GifExportQuality[] starts = [new("m", 960, 10), new("m", 640, 10), new("m", 1280, 10), new("m", 1920, 10), new("m", 960, 25), new("m", 960, 50), new("m", 480, 25)];
+        int[] sources = [320, 500, 640, 810, 1000, 1366, 1920, 2560];
+        int fitted = 0;
+        for (int clip = 0; clip < 6_000; clip++)
+        {
+            GifExportQuality start = starts[random.Next(starts.Length)];
+            int source = sources[random.Next(sources.Length)];
+            double power = 1.3 + (random.NextDouble() * 1.1), rate = 0.05 + (random.NextDouble() * 0.8);
+            double bend = random.NextDouble() * 0.3, wave = random.NextDouble() * 6;
+            double Shape(GifExportQuality q)
+            {
+                double edge = Math.Log(Math.Min(q.LongEdge, source) / 480.0);
+                return Math.Exp((power * edge) + (bend * Math.Sin((edge * 5) + wave)) + (0.015 * Math.Sin(q.LongEdge * 1.7))) * Math.Pow(q.FramesPerSecond, rate);
+            }
+
+            double over = Shape(start), smallest = Shape(GifExportQuality.Smallest);
+            if (smallest * 1.01 >= over) continue;
+            const long target = 10_000_000;
+            // The limit lies anywhere between the smallest preset and the first encode.
+            double scale = target / (smallest * 1.001 * Math.Pow(over / smallest / 1.001, random.NextDouble() * 0.999));
+            long limit = GifShareFit.UpperLimit(target), kept = 0;
+            var made = new HashSet<(int, int)>();
+            long Encode(GifExportQuality q)
+            {
+                Assert.True(made.Add((q.LongEdge, q.FramesPerSecond)), "The same GIF was made twice.");
+                long bytes = (long)(Shape(q) * scale);
+                if (bytes <= limit)
+                {
+                    kept = bytes;
+                }
+
+                return bytes;
+            }
+
+            GifShareFitResult result = GifShareFit.Fit(start, (long)(over * scale), target, Encode, source);
+
+            Assert.True(result.Fits, $"clip {clip}: {start.LongEdge}@{start.FramesPerSecond} of {source} px, tried {string.Join(", ", made)}");
+            // The export keeps the last candidate that fitted.
+            Assert.Equal(kept, result.Bytes);
+            Assert.InRange(result.Encodes, 2, GifShareFit.MaximumEncodes);
+            fitted++;
+        }
+
+        Assert.InRange(fitted, 5_000, 6_000);
+    }
+
     [Fact]
     public void Fit_KeepsAnExportThatAlreadyFitsWithoutAnotherEncode()
     {
