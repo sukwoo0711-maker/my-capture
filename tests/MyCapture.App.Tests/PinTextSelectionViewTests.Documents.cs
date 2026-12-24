@@ -58,18 +58,22 @@ public sealed partial class PinTextSelectionViewTests
         static PinRichBlock Text(string text) => new(PinRichBlockKind.Paragraph, [new PinRichRun(text)]);
     });
 
-    [Fact]
-    public void EverySelectionHasItsLettersOnceAndInTheirOrder() => StaTestHost.Run(() =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EverySelectionHasItsLettersOnceAndInTheirOrder(bool isInAnItem) => StaTestHost.Run(() =>
     {
         // Text and a list before and after tables, one table after another, empty cells, and lines too long for the page.
         const string source = "앞말\n\n| 이름 | 값 |\n| --- | --- |\n| 가나 다라 마바 사아 | |\n| | 자차 카타 파하 |\n\n| 둘 |\n| --- |\n| 거너 더러 머버 서어 |\n\n- 하나 둘 셋 넷 다섯 여섯\n- 끝";
-        FlowDocument document = ClipboardMarkdownRenderer.CreateDocument(source);
+        FlowDocument document = isInAnItem
+            ? ClipboardRichTextRenderer.CreateDocument(PinDocumentLayoutTests.ItemOfEverything(1, "하나 둘 셋", [["이", "값"], ["가나 다라", ""]]))
+            : ClipboardMarkdownRenderer.CreateDocument(source);
         PinDocumentLayout.Fit(document, 160);
         Assert.True(Elements(document).OfType<LineBreak>().Count() > 6);
         var places = new List<TextPointer>();
         for (TextPointer? at = document.ContentStart.GetInsertionPosition(LogicalDirection.Forward); at is not null; at = at.GetNextInsertionPosition(LogicalDirection.Forward)) places.Add(at);
         for (int start = 0; start < places.Count; start++)
-        for (int end = start + 1; end < places.Count; end++)
+        for (int end = start + 1; end < places.Count; end += isInAnItem ? 3 : 1)
         {
             var selection = new TextRange(places[start], places[end]);
             Assert.Equal(Letters(selection.Text), Letters(PinDocumentLayout.TextOf(selection)));

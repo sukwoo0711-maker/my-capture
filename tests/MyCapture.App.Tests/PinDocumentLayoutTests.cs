@@ -3,6 +3,7 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.App.Pinning;
+using MyCapture.Core.Pin;
 using Xunit;
 
 namespace MyCapture.App.Tests;
@@ -119,6 +120,37 @@ public sealed class PinDocumentLayoutTests
         }
     });
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void EverythingInAListItemEndsInsideThePage(int depth) => StaTestHost.Run(() =>
+    {
+        const string text = "캡처한 그림을 저장하는 폴더이며 바꾸면 다음 캡처부터 새 폴더에 저장하고 이미 저장한 그림은 옮기지 않습니다", path = "C:\\Users\\Public\\Pictures\\MyCapture\\captures";
+        PinRichDocument source = ItemOfEverything(depth, text, [["항목", "하는 일", "위치"], ["캡처 저장 위치", text, path]]);
+        FlowDocument document = ClipboardRichTextRenderer.CreateDocument(source);
+        Assert.Equal(640, PinDocumentLayout.PageWidth(document));
+        PinDocumentLayout.Fit(document, 640);
+        // The text of a list begins 25 after what is around it, and the text of a quotation 15.
+        double inside = 592 - (25 * depth);
+        double[] tables = [.. Descendants(document).OfType<Table>().Select(static table => table.Columns.Sum(static column => column.Width.Value))];
+        Assert.Equal(2, tables.Length);
+        Assert.InRange(tables[0], inside - 3, inside);
+        Assert.InRange(tables[1], inside - 15 - 3, inside - 15);
+        // Every line ends where it was made to.
+        LineBreak[] wraps = Descendants(document).OfType<LineBreak>().ToArray();
+        Assert.All(wraps, static wrap => Assert.Equal(" ", wrap.Tag));
+        document.Background = null;
+        DocumentPaginator paginator = ((IDocumentPaginatorSource)document).DocumentPaginator;
+        paginator.PageSize = new Size(640, 8_192);
+        using DocumentPage page = paginator.GetPage(0);
+        Assert.Equal(Descendants(document).OfType<Paragraph>().Count() + wraps.Length, Lines(page.Visual));
+        // Nothing is drawn on the pin's own margin.
+        BitmapSource picture = ClipboardRichTextRenderer.Render(source, 1);
+        var margin = new byte[23 * picture.PixelHeight * 4];
+        picture.CopyPixels(new Int32Rect(617, 0, 23, picture.PixelHeight), margin, 23 * 4, 0);
+        Assert.All(margin, static value => Assert.Equal(255, value));
+    });
+
     [Fact]
     public void NumbersEndAtTheRightUnlessTheTableSaysOtherwise() => StaTestHost.Run(() =>
     {
@@ -154,6 +186,29 @@ public sealed class PinDocumentLayoutTests
         view.SelectAll();
         Assert.Equal(original, view.SelectedOriginalText);
     });
+
+    /// <summary>
+    /// A list item <paramref name="depth"/> lists deep with a second paragraph, code, a table, a quotation that has text,
+    /// a table and a list of its own, and an inner list.
+    /// </summary>
+    internal static PinRichDocument ItemOfEverything(int depth, string text, string[][] rows)
+    {
+        var table = new PinRichTable([.. rows.Select(static row => new PinRichRow([.. row.Select(static cell => new PinRichCell([new PinRichRun(cell)]))]))]);
+        return new PinRichDocument([
+            Text("앞말", 0),
+            .. Enumerable.Range(1, depth - 1).Select(level => Text("바깥", level, PinRichMarker.Bullet)),
+            Text(text, depth, PinRichMarker.Number), Text("둘째 " + text, depth),
+            new(PinRichBlockKind.Code, [new PinRichRun("git push")]) { Indent = depth },
+            new(PinRichBlockKind.Table, []) { Indent = depth, Table = table },
+            Text("인용 " + text, depth, quote: 1),
+            new(PinRichBlockKind.Table, []) { Indent = depth, Quote = 1, Table = table },
+            Text("점 " + text, depth + 1, PinRichMarker.Bullet, quote: 1),
+            Text("안쪽 " + text, depth + 1, PinRichMarker.Bullet),
+            Text("다음", depth, PinRichMarker.Number, number: 2), Text("끝말", 0)]);
+
+        static PinRichBlock Text(string text, int indent, PinRichMarker marker = PinRichMarker.None, int quote = 0, int number = 1) =>
+            new(PinRichBlockKind.Paragraph, [new PinRichRun(text)]) { Indent = indent, Quote = quote, Marker = marker, Number = marker == PinRichMarker.Number ? number : 0 };
+    }
 
     private static double Width(string source) => PinDocumentLayout.PageWidth(ClipboardMarkdownRenderer.CreateDocument(source));
 
