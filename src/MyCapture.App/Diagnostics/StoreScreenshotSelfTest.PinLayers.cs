@@ -247,6 +247,8 @@ internal static partial class StoreScreenshotSelfTest
             try
             {
                 OpenLayerWindow(pin, content.Image.PixelWidth, content.Image.PixelHeight, 150);
+                // The product draws the text of a pin again at the scale of its display; the layer stands for that display.
+                pin.RerenderForDisplayScale(Scale);
                 pin.SetChromeActiveForTest(true);
                 pin.SimulateCtrlDoubleClickForTest();
                 AssertPinLayer(copied == CodePinOriginalText, "Code Ctrl+double-click delivers the exact retained original text to the recording delegate.");
@@ -639,8 +641,8 @@ internal static partial class StoreScreenshotSelfTest
             controller.StrokeThickness = 5;
             controller.StrokeColor = NewInstallDefaults.Create().Annotation.StrokeColor;
             // Step 1 follows the first HTTP 500 line and step 2 the failed retry; the note points at the retry.
-            controller.AddStepNumber(new PointD(700, 546));
-            controller.AddStepNumber(new PointD(680, 650));
+            controller.AddStepNumber(new PointD(722, 567));
+            controller.AddStepNumber(new PointD(691, 671));
             controller.Tool = EditorTool.Arrow;
             controller.PointerDown(new PointD(990, 622));
             controller.PointerMove(new PointD(745, 664));
