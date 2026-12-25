@@ -94,12 +94,11 @@ internal static class AdvancedCaptureSelfTest
             capped.Append(RowCodedFrame(4, 20, 5)).Kind == ScrollAppendKind.LimitReached
             && capped.Height == 20);
 
-        var headerOptions = ScrollStitchOptions.Default with { MaxAutoHeaderRatio = 0.4 };
-        var headerStitcher = new ScrollStitcher(4, headerOptions);
+        var headerStitcher = new ScrollStitcher(4, ScrollStitchOptions.Default);
         headerStitcher.Append(HeaderFrame(4, 20, 4, 0));
         ScrollAppendResult headerAppend = headerStitcher.Append(HeaderFrame(4, 20, 4, 6));
         Check(report, "Stitcher auto-detects fixed header",
-            headerStitcher.EffectiveHeaderHeight == 4 && headerAppend.Kind == ScrollAppendKind.Appended);
+            headerStitcher.HeaderRows == 4 && headerAppend.Kind == ScrollAppendKind.Appended);
 
         var env = new FakeEnvironment();
         var sink = new FakeScrollSink();

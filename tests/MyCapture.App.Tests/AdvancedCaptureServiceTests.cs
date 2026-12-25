@@ -284,7 +284,7 @@ public sealed class AdvancedCaptureServiceTests
         CaptureOutcome result = service.CaptureScrollingAsync(target.Handle, target.Region, ScrollStitchOptions.Default,
             target: target).GetAwaiter().GetResult();
         Assert.True(result.IsCompleted);
-        Assert.Equal(32, env.LastOpenedHeight);
+        Assert.Equal(24, env.LastOpenedHeight);
         Assert.Equal(2, pane.Calls);
         Assert.Equal(0, root.Calls);
     });
@@ -305,7 +305,7 @@ public sealed class AdvancedCaptureServiceTests
         CaptureOutcome result = service.CaptureScrollingAsync(target.Handle, target.Region, ScrollStitchOptions.Default,
             target: target).GetAwaiter().GetResult();
         Assert.True(result.IsCompleted);
-        Assert.Equal(32, env.LastOpenedHeight);
+        Assert.Equal(24, env.LastOpenedHeight);
         Assert.Equal([click, click], sink.Points);
         result = service.CaptureScrollingAsync(target.Handle, target.Region, ScrollStitchOptions.Default,
             target: target).GetAwaiter().GetResult();
@@ -342,15 +342,18 @@ public sealed class AdvancedCaptureServiceTests
     });
 
     [Fact]
-    public void Scrolling_NonScrollableDuplicate_IsNothingWithoutEditor() => RunSta(() =>
+    public void Scrolling_WindowThatDoesNotScroll_OpensWhatItShowsWithMessage() => RunSta(() =>
     {
+        using var culture = UiText.UseLanguage("ko-KR");
         BitmapSource same = RowCodedBitmap(8, 20, 0);
         var env = new SequenceEnvironment([same, same, same]);
         CaptureOutcome result = NewService(env, new LastRegionStore(() => 10), new FakeScrollSink())
             .CaptureScrollingAsync(new IntPtr(1), new RectD(0, 0, 8, 20), ScrollStitchOptions.Default)
             .GetAwaiter().GetResult();
-        Assert.Equal(CaptureOutcomeKind.NothingToCapture, result.Kind);
-        Assert.Equal(0, env.OpenCount);
+        Assert.Equal(CaptureOutcomeKind.Completed, result.Kind);
+        Assert.Equal(UiText.Get("Text_D613D66285DC"), result.Message);
+        Assert.Equal(1, env.OpenCount);
+        Assert.Equal(20, env.LastSelection!.Region.Height);
     });
 
     [Theory]

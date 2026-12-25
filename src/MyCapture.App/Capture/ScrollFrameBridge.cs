@@ -18,15 +18,22 @@ internal sealed class ScrollFrameBridge(ScrollStitcher stitcher, bool background
 {
     private ScrollFrame? _buffer;
 
-    internal ScrollFrame LastFrame => _buffer ?? throw new InvalidOperationException("No frame captured.");
+    /// <inheritdoc cref="ScrollStitcher.PageLeft"/>
+    internal int PageLeft => stitcher.PageLeft;
 
-    internal Task<ScrollAppendResult> AppendAsync(BitmapSource shot, CancellationToken cancellation) =>
-        ProcessAsync(shot, frame => stitcher.Append(frame, cancellation), cancellation);
+    /// <inheritdoc cref="ScrollStitcher.PageRows"/>
+    internal int PageRows => stitcher.PageRows;
 
-    internal Task<ScrollAppendResult?> TryAppendAsync(BitmapSource shot, ScrollRepaintProbe probe,
-        int expectedShift, CancellationToken cancellation) =>
-        ProcessAsync(shot, frame => probe.Matches(frame)
-            ? stitcher.TryAppendShift(frame, expectedShift, cancellation) : null, cancellation);
+    /// <inheritdoc cref="ScrollStitcher.OpenRows"/>
+    internal int OpenRows => stitcher.OpenRows;
+
+    /// <inheritdoc cref="ScrollStitcher.HeaderRows"/>
+    internal int HeaderRows => stitcher.HeaderRows;
+
+    /// <inheritdoc cref="ScrollStitcher.Append(ScrollFrame, int, Func{ScrollMovement, bool}, CancellationToken)"/>
+    internal Task<ScrollAppendResult> AppendAsync(BitmapSource shot, int expectedRows, Func<ScrollMovement, bool>? accept,
+        CancellationToken cancellation) =>
+        ProcessAsync(shot, frame => stitcher.Append(frame, expectedRows, accept, cancellation), cancellation);
 
     internal Task<BitmapSource> FinishAsync(CancellationToken cancellation) =>
         background ? Task.Run(() => ToBitmap(stitcher), cancellation) : Task.FromResult(ToBitmap(stitcher));

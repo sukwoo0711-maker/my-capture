@@ -413,7 +413,7 @@
     <comment>src\MyCapture.App\Recording\RecordingControlWindow.cs</comment>
   </data>
   <data name="Text_257BE22416F8" xml:space="preserve">
-    <value>스크롤 입력이 거부되어 검증된 부분까지만 열었습니다.</value>
+    <value>창을 더 스크롤할 수 없어 이어 붙인 부분까지만 열었습니다.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_258AD4B095A1" xml:space="preserve">
@@ -745,7 +745,7 @@
     <comment>src\MyCapture.App\Updates\UpdateStrings.cs</comment>
   </data>
   <data name="Text_45E6B157C051" xml:space="preserve">
-    <value>안전 크기 한도에 도달해 검증된 부분까지만 열었습니다.</value>
+    <value>최대 크기에 도달해 그 부분까지만 열었습니다.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_4601577BA0F6" xml:space="preserve">
@@ -1618,7 +1618,7 @@
     <comment>src\MyCapture.App\Editing\AnnotationEditorControl.cs</comment>
   </data>
   <data name="Text_8C99A8AB9C4C" xml:space="preserve">
-    <value>최대 {0}프레임 안전 한도에 도달해 검증된 부분까지만 열었습니다.</value>
+    <value>화면 {0}장까지 이어 붙이고 그 부분까지만 열었습니다.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_8D1A750C9351" xml:space="preserve">
@@ -2521,7 +2521,7 @@
     <comment>src\MyCapture.App\Recording\VideoEditorWindow.cs</comment>
   </data>
   <data name="Text_D613D66285DC" xml:space="preserve">
-    <value>추가로 스크롤할 콘텐츠를 찾지 못했습니다.</value>
+    <value>스크롤되지 않아 보이는 화면만 열었습니다.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_D6580A6EEFB2" xml:space="preserve">

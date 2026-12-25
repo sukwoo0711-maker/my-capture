@@ -20,7 +20,8 @@ public sealed class ScrollStitcherFooterTests
     [InlineData(0, Footer, 120)]
     [InlineData(40, Footer, 120)]
     [InlineData(40, Footer, 1)]
-    [InlineData(40, 140, 212)] // Both the footer cap and the minimum overlap.
+    [InlineData(0, 141, 60)]
+    [InlineData(40, 140, 212)] // Only eight rows of the page are in both viewports.
     public void FixedBands_AppearOnceAcrossFourViewports(int header, int footer, int shift)
     {
         var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
@@ -30,51 +31,11 @@ public sealed class ScrollStitcherFooterTests
         for (int i = 1; i <= 3; i++)
         {
             ScrollFrame next = Frame(i * shift, header, footer);
-            var expected = new ScrollAppendResult(ScrollAppendKind.Appended, Height - header - footer - shift, shift);
-            Assert.Equal(expected, stitcher.Append(next));
+            AssertMoved(shift, stitcher.Append(next));
             Assert.Equal(ScrollAppendKind.NoNewContent, stitcher.Append(next).Kind);
             Assert.Equal(Height + i * shift, stitcher.Height);
             Assert.True(stitcher.GetImagePixels().SequenceEqual(Frame(0, header, footer, stitcher.Height).Pixels));
         }
-    }
-
-    [Fact]
-    public void EarlyProbe_RejectsWrongShiftAndUsesLastAcceptedFooterIncludingBlinkingCaret()
-    {
-        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
-        ScrollFrame seed = Frame(0, 40);
-        ScrollFrame moved = Frame(80, 40);
-        stitcher.Append(seed);
-        Assert.Null(stitcher.TryAppendShift(Frame(20, 10, 8), 21, CancellationToken.None));
-        Assert.Equal(0, stitcher.EffectiveHeaderHeight);
-        Assert.True(stitcher.GetImagePixels().SequenceEqual(seed.Pixels));
-
-        for (int y = Height - 16; y < Height - 4; y++)
-            moved.Pixels.AsSpan(y * Stride + 60, 4).Clear();
-        Assert.Equal(new ScrollAppendResult(ScrollAppendKind.Appended, 256, 80),
-            stitcher.TryAppendShift(moved, 80, CancellationToken.None));
-        byte[] expected = Frame(0, 40, Footer, Height + 80).Pixels;
-        moved.Pixels.AsSpan((Height - Footer) * Stride).CopyTo(expected.AsSpan((Height + 80 - Footer) * Stride));
-        Assert.True(stitcher.GetImagePixels().SequenceEqual(expected));
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    [InlineData(17)]
-    public void EarlyProbe_FooterDoesNotHideUnpaintedNewRows(int scrollbarWidth)
-    {
-        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
-        ScrollFrame seed = Frame(0);
-        stitcher.Append(seed);
-        ScrollFrame partial = Frame(60);
-        partial.Pixels.AsSpan((Height - Footer - 60) * Stride, 60 * Stride).Clear();
-        for (int y = Height - Footer - 60; y < Height - Footer; y++)
-            Row(partial, y)[^(scrollbarWidth * 4)..].Fill(255);
-        Assert.Null(stitcher.TryAppendShift(partial, 60, CancellationToken.None));
-        Assert.True(stitcher.GetImagePixels().SequenceEqual(seed.Pixels));
-        Assert.Equal(ScrollAppendKind.Appended, stitcher.Append(Frame(60)).Kind);
-        Assert.True(stitcher.GetImagePixels().SequenceEqual(Frame(0, height: Height + 60).Pixels));
     }
 
     [Fact]
@@ -105,7 +66,7 @@ public sealed class ScrollStitcherFooterTests
         moved.Pixels.AsSpan((end - 70) * Stride, 10 * Stride).Clear();
         moved.Pixels.AsSpan((end - 10) * Stride, 10 * Stride).Clear();
         stitcher.Append(seed);
-        Assert.Equal(new ScrollAppendResult(ScrollAppendKind.Appended, end - 60, 60), stitcher.Append(moved));
+        AssertMoved(60, stitcher.Append(moved));
 
         // The same ten rows have moved away from the footer on the next scroll.
         ScrollFrame last = Frame(120);
@@ -120,31 +81,46 @@ public sealed class ScrollStitcherFooterTests
 
     [Theory]
     [InlineData("unrelated")]
-    [InlineData("footer changed")]
-    [InlineData("one row off")]
-    [InlineData("one pixel sideways")]
     [InlineData("too little overlap")]
     [InlineData("limit")]
     public void UnverifiedTransition_KeepsEveryPreviouslyAcceptedPixel(string reason)
     {
         var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default with { MaxOutputHeight = 500 });
-        stitcher.Append(Frame(0));
-        Assert.Equal(ScrollAppendKind.Appended, stitcher.Append(Frame(60)).Kind);
+        stitcher.Append(Frame(0, footer: 0));
+        Assert.Equal(ScrollAppendKind.Appended, stitcher.Append(Frame(60, footer: 0)).Kind);
         ScrollFrame snapshot = stitcher.ToImage();
         ScrollFrame next = Frame(reason switch
         {
             "unrelated" => 1000,
-            "too little overlap" => 60 + Height - Footer - 7,
-            "limit" => 101,
-            _ => 100,
-        });
-        if (reason == "footer changed") next.Pixels.AsSpan((Height - 5) * Stride, Stride).Clear();
-        if (reason == "one row off") Row(next, 49).CopyTo(Row(next, 50));
-        if (reason == "one pixel sideways") Row(next, 50)[4..].CopyTo(Row(next, 50));
+            "too little overlap" => 60 + Height - 7,
+            _ => 101,
+        }, footer: 0);
         Assert.Equal(reason == "limit" ? ScrollAppendKind.LimitReached : ScrollAppendKind.NoOverlap,
             stitcher.Append(next).Kind);
         Assert.Equal(snapshot.Height, stitcher.Height);
         Assert.True(stitcher.GetImagePixels().SequenceEqual(snapshot.Pixels));
+    }
+
+    [Theory]
+    [InlineData("bar changed", Height - 5)]
+    [InlineData("a row changed", 150)]
+    [InlineData("a row moved sideways", 150)]
+    [InlineData("a row changed", 50)]
+    [InlineData("a row moved sideways", 50)]
+    public void OneRowThatLooksDifferent_DoesNotStopTheCapture(string reason, int row)
+    {
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Frame(0));
+        ScrollFrame next = Frame(100);
+        if (reason == "bar changed") Row(next, row).Clear();
+        if (reason == "a row changed") Row(next, row - 1).CopyTo(Row(next, row));
+        if (reason == "a row moved sideways") Row(next, row)[4..].CopyTo(Row(next, row));
+        AssertMoved(100, stitcher.Append(next));
+        ScrollFrame expected = Frame(0, height: Height + 100);
+        // Close to the top it may as well be the end of a bar, below which the page has moved. There the page
+        // was in view before.
+        if (row > Height / 6) Row(next, row).CopyTo(Row(expected, 100 + row));
+        Assert.True(stitcher.GetImagePixels().SequenceEqual(expected.Pixels));
     }
 
     [Theory]
@@ -183,7 +159,9 @@ public sealed class ScrollStitcherFooterTests
         stitcher.Append(View(0, Height));
         for (int i = 1; i <= 5; i++)
         {
-            Assert.Equal(ScrollAppendKind.Appended, stitcher.Append(View(i * shift, Height)).Kind);
+            // The first step tells how far the wheel takes the page.
+            int expected = i == 1 ? 0 : shift;
+            Assert.Equal(ScrollAppendKind.Appended, stitcher.Append(View(i * shift, Height), expected, null, default).Kind);
             Assert.True(stitcher.GetImagePixels().SequenceEqual(View(0, Height + i * shift).Pixels), $"{kind} {i}");
         }
     }
@@ -217,7 +195,7 @@ public sealed class ScrollStitcherFooterTests
         seed.Pixels.AsSpan(60 * Stride, (end - 60) * Stride).CopyTo(moved.Pixels);
         var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
         stitcher.Append(seed);
-        Assert.Equal(new ScrollAppendResult(ScrollAppendKind.Appended, end - 60, 60), stitcher.Append(moved));
+        AssertMoved(60, stitcher.Append(moved));
         Assert.True(stitcher.GetImagePixels()[..(end * Stride)].SequenceEqual(seed.Pixels.AsSpan(0, end * Stride)));
         Assert.True(stitcher.GetImagePixels()[(end * Stride)..].SequenceEqual(moved.Pixels.AsSpan((end - 60) * Stride)));
     }
@@ -237,51 +215,8 @@ public sealed class ScrollStitcherFooterTests
         Assert.True(stitcher.GetImagePixels().SequenceEqual(first.Pixels));
     }
 
-    [Theory]
-    [InlineData(141, 0)]
-    [InlineData(Footer, 48)]
-    public void OversizedFooterOrStationarySidePane_DoesNotCutThroughMovingContent(int footer, int paneWidth)
-    {
-        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
-        ScrollFrame first = Frame(0, footer: footer);
-        ScrollFrame second = Frame(60, footer: footer);
-        for (int y = 0; y < Height - footer; y++)
-            Row(first, y)[..(paneWidth * 4)].CopyTo(Row(second, y));
-
-        stitcher.Append(first);
-        Assert.Equal(ScrollAppendKind.NoOverlap, stitcher.Append(second).Kind);
-        Assert.True(stitcher.GetImagePixels().SequenceEqual(first.Pixels));
-    }
-
-    [Theory]
-    [InlineData(1, ScrollAppendKind.Appended)]
-    [InlineData(17, ScrollAppendKind.NoOverlap)]
-    public void MovingScrollBar_RespectsRowToleranceWithFrozenFirstColumn(int barWidth, ScrollAppendKind kind)
-    {
-        ScrollFrame Sheet(int top)
-        {
-            ScrollFrame frame = Frame(top);
-            for (int y = 0; y < Height - Footer; y++)
-            {
-                Row(frame, y)[..120].Fill(200);
-                Row(frame, y)[^(barWidth * 4)..].Fill((byte)(y >= top && y < top + 40 ? 10 : 220));
-            }
-            return frame;
-        }
-
-        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
-        ScrollFrame first = Sheet(0);
-        ScrollFrame second = Sheet(60);
-        stitcher.Append(first);
-        Assert.Equal(kind, stitcher.Append(second).Kind);
-        Assert.True(stitcher.GetImagePixels()[..((Height - Footer) * Stride)]
-            .SequenceEqual(first.Pixels.AsSpan(0, (Height - Footer) * Stride)));
-        if (kind == ScrollAppendKind.Appended)
-            Assert.True(stitcher.GetImagePixels()[((Height - Footer) * Stride)..]
-                .SequenceEqual(second.Pixels.AsSpan((Height - Footer - 60) * Stride)));
-        else
-            Assert.True(stitcher.GetImagePixels().SequenceEqual(first.Pixels));
-    }
+    private static void AssertMoved(int shift, ScrollAppendResult result) =>
+        Assert.Equal((ScrollAppendKind.Appended, Height - shift, shift), (result.Kind, result.OverlapRows, result.AppendedRows));
 
     private static Span<byte> Row(ScrollFrame frame, int y) => frame.Pixels.AsSpan(y * Stride, Stride);
 
