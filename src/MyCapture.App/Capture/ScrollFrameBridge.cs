@@ -30,6 +30,12 @@ internal sealed class ScrollFrameBridge(ScrollStitcher stitcher, bool background
     /// <inheritdoc cref="ScrollStitcher.HeaderRows"/>
     internal int HeaderRows => stitcher.HeaderRows;
 
+    /// <inheritdoc cref="ScrollStitcher.CountMissing"/>
+    internal int CountMissing(int end) => stitcher.CountMissing(end);
+
+    /// <inheritdoc cref="ScrollStitcher.MayLearnFromImage"/>
+    internal bool MayLearnFromImage => stitcher.MayLearnFromImage;
+
     /// <inheritdoc cref="ScrollStitcher.Append(ScrollFrame, int, Func{ScrollMovement, bool}, CancellationToken)"/>
     internal Task<ScrollAppendResult> AppendAsync(BitmapSource shot, int expectedRows, Func<ScrollMovement, bool>? accept,
         CancellationToken cancellation) =>

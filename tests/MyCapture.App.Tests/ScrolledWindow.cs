@@ -90,6 +90,9 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
     /// <summary>Where something takes the wheel and does nothing with it.</summary>
     internal Func<int, int, bool> Swallows { get; init; } = (_, _) => false;
 
+    /// <summary>When the user holds a key with which the wheel zooms.</summary>
+    internal Func<int, bool> HoldsKey { get; init; } = _ => false;
+
     /// <summary>The turn of the wheel that the window no longer takes.</summary>
     internal int RefusedTurn { get; init; }
 
@@ -193,6 +196,7 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
     public bool ScrollDown(IntPtr targetWindow, PointD screenPoint, int notches)
     {
         ScrollDispatcher.VerifyAccess();
+        Assert.False(IsModifierDown);
         Assert.True(Region.Contains(screenPoint) && TargetMatches(targetWindow, screenPoint));
         int x = (int)(screenPoint.X - Region.Left), y = (int)(screenPoint.Y - Region.Top);
         bool isDropped = Turns.Count > 0 && Now - TurnedAt < Redraw;
@@ -212,6 +216,8 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
     }
 
     public bool TurnsOneByOne => Redraw > 0;
+
+    public bool IsModifierDown => HoldsKey(Now);
 
     public bool TakePointer(IntPtr targetWindow)
     {

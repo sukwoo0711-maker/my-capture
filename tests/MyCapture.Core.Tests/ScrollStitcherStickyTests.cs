@@ -63,7 +63,9 @@ public sealed class ScrollStitcherStickyTests
         Parallel.For(0, 24, index =>
         {
             int row = 103 + index / Notches.Length * 149 + index, notch = Notches[index % Notches.Length];
-            AssertCaptured(layout.Shown(row), layout.Picture(row), notch, 163, right: layout.Right, reason: $"row {row}, notch {notch}");
+            // Below the four items of the short menu its box is empty.
+            AssertCaptured(layout.Shown(row), layout.Picture(row), notch, 163, right: layout.Right, reason: $"row {row}, notch {notch}",
+                empty: name == "short menu" ? 200 / 16 : 0);
         });
     }
 

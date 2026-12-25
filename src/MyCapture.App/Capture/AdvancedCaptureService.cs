@@ -101,6 +101,9 @@ internal sealed class AdvancedCaptureService
     private static readonly TimeSpan PointerDelay = TimeSpan.FromMilliseconds(40);
     // Longer than a window takes to draw again.
     private static readonly TimeSpan NotchDelay = TimeSpan.FromMilliseconds(15);
+    // The user may be typing in another window. A key that stays down for longer is stuck.
+    private static readonly TimeSpan KeyDelay = TimeSpan.FromMilliseconds(30);
+    private const int MostKeyDelays = 300;
 
     private readonly IAdvancedCaptureEnvironment _environment;
     private readonly LastRegionStore _lastRegions;
@@ -360,6 +363,12 @@ internal sealed class AdvancedCaptureService
                 for (int turned = 0; turned != notches; turned += part)
                 {
                     if (turned != 0) await _delay(NotchDelay, cancellation);
+                    for (int waited = 0; sink.IsModifierDown; waited++)
+                    {
+                        if (waited == MostKeyDelays) throw new ScrollTargetLostException();
+                        await _delay(KeyDelay, cancellation);
+                    }
+
                     if (!source.TargetMatches() || !sink.ScrollDown(targetWindow, at, part)) throw new ScrollTargetLostException();
                 }
             }

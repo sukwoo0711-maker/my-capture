@@ -164,9 +164,10 @@ internal sealed class ScrollMotion
         if (steady is not null && CompareToStaying(before, after, expected, top, bottom, page) is var (gone, held) && held <= gone)
         {
             // Rows that repeat many times, or an empty stretch: the expected movement has to explain the
-            // page, except for a row that the edge of the view cuts, and staying in place must not.
+            // page, except for a row that the edge of the view cuts, and staying in place must not. An image that
+            // loads late beside a text changes more than the text has to show.
             ScrollShift fit = Measure(before, after, expected, top, page, bottom);
-            if (fit.Unexplained * 20 <= fit.Explained && gone >= fit.Unexplained + MinEvidence) return fit;
+            if (fit.Unexplained * 20 <= fit.Explained && held <= fit.Explained && gone >= fit.Unexplained + MinEvidence) return fit;
             // Only now the page shows what it had left empty, so nothing speaks against the movement.
             if (IsEmpty(before, after, top + expected, page, bottom) && !IsEmpty(after, before, top, page)
                 && !StayedPut(before, after, top, page, 0)) return fit;

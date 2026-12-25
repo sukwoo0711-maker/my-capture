@@ -59,8 +59,9 @@ internal static class ScrollPictureAssert
     /// <param name="reason">What is being captured.</param>
     /// <param name="left">The first column of the window that is captured.</param>
     /// <param name="scale">The scale of the display.</param>
+    /// <param name="empty">In how many columns an empty box looks as if its image had not loaded yet.</param>
     internal static void AssertCaptured(ScrollLayer[] shown, ScrollLayer[] picture, int notch, int last, int allowed = 0,
-        int right = int.MaxValue, string reason = "", int left = 0, double scale = 1)
+        int right = int.MaxValue, string reason = "", int left = 0, double scale = 1, int empty = 0)
     {
         var stitcher = new ScrollStitcher(Width - left, ScrollStitchOptions.Default with { Scale = scale });
         stitcher.Append(Show(0));
@@ -83,6 +84,8 @@ internal static class ScrollPictureAssert
             ScrollAppendResult result = stitcher.Append(Show(top += rows), isFirst ? 0 : expected,
                 movement => movement.IsPage || (isFirst && movement.Bottom - movement.Top >= Height * 0.6), default);
             Assert.Equal((ScrollAppendKind.Appended, rows, reason), (result.Kind, result.AppendedRows, reason));
+            // Nothing here loads late.
+            Assert.True(stitcher.CountMissing(Height) <= empty, reason);
         }
     }
 }

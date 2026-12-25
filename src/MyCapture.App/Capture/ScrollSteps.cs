@@ -38,6 +38,7 @@ internal sealed class ScrollSteps(
     private const int StepsUntilLonger = 3;
     private const int MostReads = 8;
     private const int MostHides = 3;
+    private const int MostLooks = 12;
     private static readonly TimeSpan FixedDelay = TimeSpan.FromMilliseconds(160);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(220);
     private static readonly TimeSpan LookInterval = TimeSpan.FromMilliseconds(25);
@@ -45,6 +46,7 @@ internal sealed class ScrollSteps(
     private static readonly TimeSpan FirstAnswer = TimeSpan.FromMilliseconds(600);
     private static readonly TimeSpan LongestAnswer = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan LongestMovement = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan LoadDelay = TimeSpan.FromMilliseconds(200);
 
     private readonly List<double> _measured = [];
     private PointD _point = point;
@@ -65,6 +67,9 @@ internal sealed class ScrollSteps(
     private int _latePaint;
     // The most that a step has shown so far of what came into view, or -1.
     private int _mostDetail;
+    // How often to look for the next image when one seems to be missing.
+    private int _looks = MostLooks;
+    private int _looksToLearn = 3;
 
     /// <summary>How far one notch moves this window, or 0 before anything has moved.</summary>
     // A step at the end of the page, or one read while the page still moved, is shorter than the rest.
@@ -79,6 +84,16 @@ internal sealed class ScrollSteps(
 
     /// <summary>Takes one step. <see cref="ScrollAppendKind.NoNewContent"/> is the end of the page.</summary>
     internal async Task<ScrollAppendKind> NextAsync(CancellationToken cancellation)
+    {
+        ScrollAppendKind kind = await StepAsync(cancellation);
+        // Many pages load an image only once it comes into view. What the next step takes out of view never comes
+        // back, and after the last one nothing does.
+        if (kind is ScrollAppendKind.Appended) await WaitForImagesAsync(frames.HeaderRows + RowsPerNotch * _notches, cancellation);
+        else if (kind is ScrollAppendKind.NoNewContent) await WaitForImagesAsync(region.Height, cancellation);
+        return kind;
+    }
+
+    private async Task<ScrollAppendKind> StepAsync(CancellationToken cancellation)
     {
         int behind = 0, ignored = 0;
         for ((_unanswered, _isAtEnd) = (0, false); ;)
@@ -306,6 +321,41 @@ internal sealed class ScrollSteps(
 
             await delay(RetryDelay, cancellation);
         }
+    }
+
+    // Gives the images above a row of the view time to load.
+    private async Task WaitForImagesAsync(double end, CancellationToken cancellation)
+    {
+        int missing = frames.CountMissing((int)end);
+        if (missing == 0)
+        {
+            // What is still to come can only be told once something has come late.
+            if (_looksToLearn > 0 && frames.MayLearnFromImage)
+            {
+                _looksToLearn--;
+                await LookAgainAsync(cancellation);
+            }
+
+            return;
+        }
+
+        for (int look = 0; missing > 0 && look < _looks; look++)
+        {
+            await LookAgainAsync(cancellation);
+            int left = frames.CountMissing((int)end);
+            if (left < missing) (missing, look) = (left, -1);
+        }
+
+        // Some never come, and others only look like one.
+        _looks = Math.Clamp(missing > 0 ? _looks / 2 : _looks * 2, 1, MostLooks);
+        // Many fade in.
+        if (missing == 0) await LookAgainAsync(cancellation);
+    }
+
+    private async Task LookAgainAsync(CancellationToken cancellation)
+    {
+        await delay(LoadDelay, cancellation);
+        await ReadAsync(0, movement => movement.Rows == 0, cancellation);
     }
 
     private bool IsOver(ScrollMovement movement, PointD at, int near = 0) =>

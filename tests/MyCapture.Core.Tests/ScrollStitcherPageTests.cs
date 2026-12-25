@@ -246,6 +246,111 @@ public sealed class ScrollStitcherPageTests
         AssertSame(Paint(0, Height + 480, Layers(true)), stitcher);
     }
 
+    // They have far more to show than the text, and may look as if the page had gone on.
+    [Theory]
+    [InlineData(140, 300)]
+    [InlineData(140, 200)]
+    [InlineData(420, 300)]
+    [InlineData(76, 240)]
+    public void PicturesThatLoadLateBesideTheTextDoNotMoveThePage(int height, int expected)
+    {
+        ScrollLayer[] Layers(int loaded) => [Page(440), Pictures(row => row < loaded, height), Header(60)];
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Paint(0, Height, Layers(Height)));
+        int top = 0;
+        while (top < 1800)
+        {
+            int loaded = top + Height;
+            top += expected;
+            Assert.Equal((ScrollAppendKind.Appended, expected), Outcome(stitcher.Append(Paint(top, Height, Layers(loaded)), expected, null, default)));
+            Assert.Equal(ScrollAppendKind.NoNewContent, stitcher.Append(Paint(top, Height, Layers(top + Height)), expected, null, default).Kind);
+        }
+
+        AssertSame(Paint(0, Height + top, Layers(top + Height)), stitcher);
+    }
+
+    [Fact]
+    public void AnEmptyBoxLacksItsPictureUntilThatHasLoaded()
+    {
+        ScrollLayer[] Layers(int loaded) => [Page(440), Pictures(row => row < loaded, 220), Header(60)];
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Paint(0, Height, Layers(Height)));
+        Assert.Equal(0, stitcher.CountMissing(Height));
+        stitcher.Append(Paint(300, Height, Layers(Height)));
+        // The first one that has not loaded is at row 812 of the page.
+        Assert.Equal((0, 22), (stitcher.CountMissing(812 - 300 - 60), stitcher.CountMissing(812 - 300)));
+        stitcher.Append(Paint(500, Height, Layers(Height)));
+        Assert.Equal(22, stitcher.CountMissing(Height));
+        stitcher.Append(Paint(500, Height, Layers(1000)));
+        Assert.Equal(0, stitcher.CountMissing(Height));
+        AssertSame(Paint(0, Height + 500, Layers(1000)), stitcher);
+    }
+
+    [Fact]
+    public void ABoxThatStaysEmptyInTheFirstViewIsNoPicture()
+    {
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        for (int top = 0; top <= 800; top += 200)
+        {
+            stitcher.Append(Paint(top, Height, Page(440), Pictures(_ => false, 220), Header(60)));
+            Assert.Equal(0, stitcher.CountMissing(Height));
+        }
+    }
+
+    [Fact]
+    public void WhereAPictureHasLoadedLateAnEmptyPlaceLacksOne()
+    {
+        ScrollLayer[] Layers(int loaded) => [Page(440), Pictures(row => row < loaded, 220, 0xFFFFFFFF), Header(60)];
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Paint(0, Height, Layers(Height)));
+        stitcher.Append(Paint(320, Height, Layers(Height)));
+        Assert.Equal(0, stitcher.CountMissing(Height));
+        // Only now the one at row 812 of the page is there.
+        stitcher.Append(Paint(500, Height, Layers(1000)));
+        Assert.Equal(0, stitcher.CountMissing(Height));
+        stitcher.Append(Paint(700, Height, Layers(1000)));
+        Assert.Equal((0, 23), (stitcher.CountMissing(1056 - 700 - 24 - 60), stitcher.CountMissing(1056 - 700)));
+        stitcher.Append(Paint(700, Height, Layers(1200)));
+        Assert.Equal(0, stitcher.CountMissing(Height));
+    }
+
+    [Fact]
+    public void OnlyWhatHasPicturesMayShowThatTheyLoadLate()
+    {
+        ScrollLayer[] Layers(int loaded) => [Page(440), Pictures(row => row < loaded, 220, 0xFFFFFFFF), Header(60)];
+        var text = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        text.Append(Paint(0, Height, Page(40), Header(60)));
+        text.Append(Paint(300, Height, Page(40), Header(60)));
+        Assert.False(text.MayLearnFromImage);
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Paint(0, Height, Layers(Height)));
+        stitcher.Append(Paint(300, Height, Layers(Height)));
+        Assert.True(stitcher.MayLearnFromImage);
+        // It has come late now.
+        stitcher.Append(Paint(500, Height, Layers(1000)));
+        Assert.False(stitcher.MayLearnFromImage);
+    }
+
+    // The rows of the page that the second view and the third one begin with, and how many are loaded by the third.
+    [Theory]
+    // Two of them come at once.
+    [InlineData(120, 300, 500, 900)]
+    // Only the beginning of one had been in view.
+    [InlineData(220, 280, 680, 1000)]
+    public void APictureThatHasLoadedLateTellsHowHighOneIs(int height, int second, int third, int loaded)
+    {
+        ScrollLayer[] Layers(int loaded) => [Page(440), Pictures(row => row < loaded, height, 0xFFFFFFFF), Header(60)];
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Paint(0, Height, Layers(Height)));
+        stitcher.Append(Paint(second, Height, Layers(Height)));
+        Assert.Equal(0, stitcher.CountMissing(Height));
+        stitcher.Append(Paint(second + 200, Height, Layers(loaded)));
+        if (third != second + 200) stitcher.Append(Paint(third, Height, Layers(loaded)));
+        Assert.Equal(23, stitcher.CountMissing(Height));
+        stitcher.Append(Paint(third, Height, Layers(third + Height)));
+        Assert.Equal(0, stitcher.CountMissing(Height));
+    }
+
     [Fact]
     public void AtTheEndOfThePageAPictureThatLoadsLateStillAppears()
     {

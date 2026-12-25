@@ -230,14 +230,14 @@ public sealed class ScrollStitcherLayoutTests
     [Fact]
     public void RegionsOfAnySizeAreCapturedWhateverChangesInThem()
     {
-        // Low and narrow regions, windows that change from one view to the next, and steps in both directions.
+        // Low and narrow regions at any scale, windows that change from one view to the next, and steps in both directions.
         ScrollLayer[] all = [.. Layouts.Values.SelectMany(layout => layout.Shown)];
         Parallel.For(0, 3000, seed =>
         {
             var random = new Random(seed);
             int width = random.Next(1, Width + 1), left = random.Next(0, Width - width + 1), height = random.Next(8, 60), top = random.Next(400);
             ScrollLayer[] layers = [Page(random.Next(300), random.Next(320, Width)), .. random.GetItems(all, random.Next(4))];
-            var stitcher = new ScrollStitcher(width, ScrollStitchOptions.Default);
+            var stitcher = new ScrollStitcher(width, ScrollStitchOptions.Default with { Scale = 1 + seed % 4 });
             stitcher.Append(Region());
             int rows = height;
             for (int step = 0; step < 8; step++)

@@ -252,6 +252,63 @@ public sealed class AdvancedCaptureScrollStepsTests
         window.AssertPicture(3300);
     });
 
+    // Until then, most pages show an empty box where an image will be, and others nothing at all.
+    [Theory]
+    [InlineData(0xFFE9ECEF, 200, 100, 140)]
+    [InlineData(0xFFE9ECEF, 300, 100, 220)]
+    [InlineData(0xFFE9ECEF, 300, 150, 140)]
+    [InlineData(0xFFE9ECEF, 900, 54, 300)]
+    [InlineData(0xFFE9ECEF, 1800, 100, 220)]
+    [InlineData(White, 250, 100, 220)]
+    [InlineData(White, 350, 120, 180)]
+    [InlineData(White, 300, 100, 260)]
+    [InlineData(White, 400, 54, 220)]
+    public void ImagesThatLoadOnlyOnceInView_AreInThePicture(uint place, int loads, int rowsPerNotch, int height) => StaTestHost.Run(() =>
+    {
+        ScrolledWindow window = null!;
+        window = new ScrolledWindow(PageRows, Page(440), Pictures(row => row < window.Painted, height, place), Header(60))
+            { PaintsLate = loads, RowsPerNotch = rowsPerNotch };
+        AssertCompleted(window);
+        window.AssertPicture(PageRows, Page(440), Pictures(_ => true, height), Header(60));
+    });
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(1)]
+    public void ImagesThatNeverLoad_AreNotWaitedForAgainAndAgain(int every) => StaTestHost.Run(() =>
+    {
+        ScrolledWindow window = Capture(row => row / 244 % every != 1 % every), other = Capture(_ => true);
+        Assert.InRange(window.Now - other.Now, 1000, 1000 + window.Turns.Count * 400);
+
+        static ScrolledWindow Capture(Func<int, bool> isLoaded)
+        {
+            // The first view has had time to load all of its images.
+            var window = new ScrolledWindow(PageRows * 2, Page(440), Pictures(row => row < Height || isLoaded(row)), Header(60));
+            AssertCompleted(window);
+            window.AssertPicture(PageRows * 2);
+            return window;
+        }
+    });
+
+    // With such a key the wheel would zoom the page or scroll it to the side. Someone may be typing elsewhere.
+    [Fact]
+    public void KeyThatIsDownNowAndThen_HoldsBackTheWheel() => StaTestHost.Run(() =>
+    {
+        var window = new ScrolledWindow(PageRows, Page(), Header(60)) { HoldsKey = now => now / 170 % 3 == 0 };
+        AssertCompleted(window);
+        window.AssertPicture(PageRows);
+    });
+
+    [Fact]
+    public void KeyThatStaysDown_OpensWhatIsThereWithAMessage() => StaTestHost.Run(() =>
+    {
+        var window = new ScrolledWindow(PageRows, Page(), Header(60)) { HoldsKey = now => now > 500 };
+        AssertEnds(window, 5, "Text_257BE22416F8");
+        window.AssertPicture(Height + window.Page.Top);
+        Assert.InRange(window.Page.Top, 100, PageRows / 2);
+        Assert.InRange(window.Now, 5000, 15000);
+    });
+
     [Fact]
     public void MostViews_OpensThemWithAMessage() => StaTestHost.Run(() =>
     {

@@ -1457,9 +1457,9 @@ internal sealed class ScrollLayers(double scale)
             else if (_first[column] > 0 && end < after.Columns) _first[end++] = _first[column];
         }
 
-        int corner = Math.Min(Top + _cornerRows, _rows - _shift);
-        _first.AsSpan(0, _cornerColumns + 1).Fill(corner);
-        _first.AsSpan(after.Columns - 1 - _cornerColumns).Fill(corner);
+        int corner = Math.Min(Top + _cornerRows, _rows - _shift), last = Math.Min(_cornerColumns, after.Columns - 1);
+        _first.AsSpan(0, last + 1).Fill(corner);
+        _first.AsSpan(after.Columns - 1 - last).Fill(corner);
     }
 
     // The row below a thin bar at the very top of a column, or 0.

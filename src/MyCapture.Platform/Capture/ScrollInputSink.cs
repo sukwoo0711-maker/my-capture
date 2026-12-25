@@ -27,6 +27,9 @@ public interface IScrollInputSink
     /// <summary>Whether the window drops all but one of the notches that come before it has drawn again.</summary>
     bool TurnsOneByOne => false;
 
+    /// <summary>Whether a key is down with which the wheel zooms or scrolls to the side instead.</summary>
+    bool IsModifierDown => false;
+
     /// <summary>
     /// Puts the pointer where the real wheel is about to turn. True when the window has not seen it there until
     /// now, and needs a moment: many windows drop a wheel that comes before the pointer.
@@ -65,6 +68,9 @@ public sealed class NativeScrollInputSink : IScrollInputSink
     public bool HasPointer { get; private set; }
 
     public bool TurnsOneByOne { get; private init; }
+
+    // Windows look at the keyboard, whatever the message says.
+    public bool IsModifierDown => IsDown(NativeMethods.VK_CONTROL) || IsDown(NativeMethods.VK_SHIFT) || IsDown(NativeMethods.VK_MENU);
 
     internal PointerShield Shield { get; } = new();
 
@@ -190,6 +196,8 @@ public sealed class NativeScrollInputSink : IScrollInputSink
         NativeMethods.SendInput((uint)turns.Length, turns, Marshal.SizeOf<NativeMethods.INPUT>());
         return true;
     }
+
+    private static bool IsDown(int key) => NativeMethods.GetAsyncKeyState(key) < 0;
 
     private static bool IsOver(IntPtr targetWindow, NativeMethods.POINT point) =>
         NativeMethods.GetAncestor(NativeMethods.WindowFromPoint(point), NativeMethods.GA_ROOT) == targetWindow;

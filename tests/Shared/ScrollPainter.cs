@@ -92,6 +92,16 @@ internal sealed class ScrollPainter
         }
     };
 
+    /// <summary>Pictures at the left of the page. The place of one that has not loaded yet is empty.</summary>
+    internal static ScrollLayer Pictures(Func<int, bool> isLoaded, int height = 220, uint place = 0xFFE9ECEF) => (window, top) =>
+    {
+        for (int row = 80; row < top + window.Rows; row += height + 24)
+        {
+            if (isLoaded(row)) window.Picture(40, row - top, 360, height, row);
+            else window.Fill(40, row - top, 360, height, place);
+        }
+    };
+
     /// <summary>Something with its own place on the page.</summary>
     internal static ScrollLayer OnPage(int row, Action<ScrollPainter, int> paint) => (window, top) => paint(window, row - top);
 

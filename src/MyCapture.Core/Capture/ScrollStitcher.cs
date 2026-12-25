@@ -144,6 +144,7 @@ public sealed class ScrollStitcher
     private readonly int _stride;
     private readonly ScrollMotion _motion = new();
     private readonly ScrollLayers _layers;
+    private readonly ScrollImages _images;
     private byte[] _canvas = [];
     private int _height;
     private bool _isBox;
@@ -187,6 +188,7 @@ public sealed class ScrollStitcher
         _stride = checked(frameWidth * ScrollFrame.BytesPerPixel);
         _options = options with { Scale = Math.Max(1, options.Scale) };
         _layers = new ScrollLayers(_options.Scale);
+        _images = new ScrollImages(_options.Scale);
     }
 
     public int Height => _height;
@@ -203,6 +205,18 @@ public sealed class ScrollStitcher
 
     /// <summary>How far the page may move at once so that all of it comes by where nothing floats over it.</summary>
     public int OpenRows => _layers.BottomBar > _layers.Top ? _layers.OpenRows : PageRows;
+
+    /// <summary>
+    /// In how many columns the picture seems to lack an image that the page is still loading, and that begins above
+    /// a row of the viewport.
+    /// </summary>
+    public int CountMissing(int end) => _layers.KnownPage.Length == 0 ? 0 : _images.CountMissing(_shown, end, _layers);
+
+    /// <summary>
+    /// Whether an image may still come somewhere in the viewport. The first one to do so tells how the page leaves the
+    /// place of the others until then.
+    /// </summary>
+    public bool MayLearnFromImage => _layers.KnownPage.Length > 0 && _images.MayLearn(_shown, _layers);
 
     /// <summary>The first pixel column that has moved with the page, or 0 while nothing has moved.</summary>
     public int PageLeft => _last is null ? 0 : _last.Left(Math.Max(0, Array.IndexOf(_layers.Page, true)));
@@ -307,6 +321,7 @@ public sealed class ScrollStitcher
         _last = ScrollCells.Read(frame);
         _shown = _last.ToArray();
         _refreshed = new bool[_shown.Length];
+        _images.Begin(_last);
     }
 
     private void Reserve(int height)
@@ -339,6 +354,7 @@ public sealed class ScrollStitcher
         if (_layers.KnownPage.Length == 0) _isBox = !movement.IsPage;
         _layers.Read(before, after, shift, _motion.Considered, _isBox);
         _layers.Choose(before, after, _shown, frame);
+        _images.Learn(before, after, shift, _layers);
         for (int column = 0; column < after.Columns; column++)
         {
             ReadOnlySpan<int> sources = _layers.Sources(column);
