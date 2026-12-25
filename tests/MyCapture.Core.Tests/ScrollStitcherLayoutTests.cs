@@ -196,6 +196,37 @@ public sealed class ScrollStitcherLayoutTests
         });
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1.5)]
+    [InlineData(2.5)]
+    public void AThinBarAtTheTopAndRoundCornersLeaveNoTrace(double scale)
+    {
+        // The bar shows how far the page has been read, and grows to the side. The first view has the upper corners
+        // of the window, and the last one the others.
+        foreach ((int notch, int last) in Wheels)
+        {
+            AssertCaptured([Page(), ReadSoFar], [Page()], notch, last, reason: $"bar, notch {notch}", scale: scale);
+            AssertCaptured([Pictures(margin: 0), RoundCorners], [Pictures(margin: 0), RoundCorners], notch, last, reason: $"corners, notch {notch}", scale: scale);
+        }
+
+        void ReadSoFar(ScrollPainter window, int top) => window.Fill(0, 0, Width * top / 3000, (int)(4 * scale), 0xFF1F6FEB);
+
+        void RoundCorners(ScrollPainter window, int top)
+        {
+            double radius = 8 * scale;
+            for (int row = 0; row < radius; row++)
+            {
+                int inset = (int)(radius - Math.Sqrt(radius * radius - (radius - row) * (radius - row)));
+                foreach (int at in (int[])[row, window.Rows - 1 - row])
+                {
+                    window.Fill(0, at, inset, 1, White);
+                    window.Fill(Width - inset, at, inset, 1, White);
+                }
+            }
+        }
+    }
+
     [Fact]
     public void RegionsOfAnySizeAreCapturedWhateverChangesInThem()
     {
@@ -261,11 +292,11 @@ public sealed class ScrollStitcherLayoutTests
     // To the page before this one or after it, in the middle of the window.
     private static ScrollLayer Arrow(int left) => (window, _) => window.Text(left, Height / 2, 90006, 3);
 
-    private static ScrollLayer Pictures() => (window, top) =>
+    private static ScrollLayer Pictures(int margin = 60) => (window, top) =>
     {
         for (int picture = Math.Max(0, top / 420 - 1); picture * 420 < top + window.Rows; picture++)
         {
-            window.Picture(60, picture * 420 + 30 - top, 680, 280, 40000 + picture);
+            window.Picture(margin, picture * 420 + 30 - top, Width - margin * 2, 280, 40000 + picture);
             window.Text(60, picture * 420 + 340 - top, 41000 + picture, 50);
         }
     };

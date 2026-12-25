@@ -40,6 +40,9 @@ internal sealed class ScrollLayers(double scale)
     private readonly int _shadowRows = (int)(32 * scale);
     // Columns further apart than this belong to different parts of the view.
     private readonly int _maxGapPixels = (int)(40 * scale);
+    // The rounded corners of a window, and how many more columns than one they reach into.
+    private readonly int _cornerRows = (int)Math.Ceiling(8 * scale);
+    private readonly int _cornerColumns = (int)Math.Ceiling(scale / 2) - 1;
 
     /// <summary>
     /// Stands for a cell of the picture that nothing has shown yet, because something has floated over it
@@ -104,6 +107,8 @@ internal sealed class ScrollLayers(double scale)
     // with it higher than the viewport does.
     private bool[] _pushed = [];
     private bool[] _open = [];
+    // The first row that may tell more than the earlier viewport did.
+    private int[] _first = [];
     // Per cell of the later viewport.
     private bool[] _carried = [];
 
@@ -252,7 +257,7 @@ internal sealed class ScrollLayers(double scale)
         (_movedInRow, _heldInRow, _sources, _openCells) = (new int[_rows], new int[_rows], new int[columns * _rows], new ulong[_rows]);
         (_trackEnd, _stood, _joined, _pushed) = (new int[columns], new bool[columns], new bool[columns], new bool[columns]);
         (_hides, _stayedEnd, _open, _carried) = (new bool[columns * _rows], new int[columns], new bool[columns], new bool[columns * _rows]);
-        (_paneTop, _lastEnd, _isPlain) = (new int[columns], new int[columns], new bool[columns]);
+        (_paneTop, _lastEnd, _isPlain, _first) = (new int[columns], new int[columns], new bool[columns], new int[columns]);
         Array.Fill(_unsure, _rows);
         Array.Fill(_trackEnd, _rows);
     }
@@ -1385,6 +1390,7 @@ internal sealed class ScrollLayers(double scale)
         if (_blocks.Length == 0) _blocks = new Verdict[after.Columns * blocks];
         Array.Clear(_blocks);
         _queue.Clear();
+        FindFirstRows(before, after);
         for (int column = 0; column < after.Columns; column++)
         {
             int unsure = Columns[column] == ScrollColumn.Page ? 0 : _unsure[column] - _shift;
@@ -1401,6 +1407,7 @@ internal sealed class ScrollLayers(double scale)
                         continue;
                     }
 
+                    if (row < _first[column]) continue;
                     // In a pane, and where nothing has moved yet, only what stayed in place is known to float.
                     bool settled = place == row && row >= unsure;
                     if (!settled && a[from] != b[from])
@@ -1425,7 +1432,7 @@ internal sealed class ScrollLayers(double scale)
         SettleOpenBlocks(after.Columns, blocks);
         for (int column = 0; column < after.Columns; column++)
         {
-            for (int row = 0; row < _rows; row++)
+            for (int row = _first[column]; row < _rows; row++)
             {
                 Verdict verdict = _blocks[column * blocks + row / BlockRows];
                 ulong now = after.Column(column)[row];
@@ -1433,6 +1440,37 @@ internal sealed class ScrollLayers(double scale)
                 if (TryFindMoved(column, row, out int place, out _) && shown[column * _rows + place] != now) _sources[column * _rows + place] = row;
             }
         }
+    }
+
+    // Finds the first row of each column that may tell more than the earlier viewport did. A thin bar at the top that
+    // shows how far the page has been read grows to the side with every step, and the corners of a window may be rounded.
+    private void FindFirstRows(ScrollCells before, ScrollCells after)
+    {
+        for (int column = 0; column < after.Columns; column++)
+            _first[column] = FindThinBar(before.Column(column), after.Column(column), Backgrounds[column]);
+        for (int column = 0, end; column < after.Columns; column = end)
+        {
+            for (end = column + 1; end < after.Columns && _first[end] == _first[column];) end++;
+            // The mark of something else ends higher in one column than in the next.
+            if (column > 0 && end - column < MinEvidence) _first.AsSpan(column, end - column).Clear();
+            // The bar ends within the next one, where text may be beside it.
+            else if (_first[column] > 0 && end < after.Columns) _first[end++] = _first[column];
+        }
+
+        int corner = Math.Min(Top + _cornerRows, _rows - _shift);
+        _first.AsSpan(0, _cornerColumns + 1).Fill(corner);
+        _first.AsSpan(after.Columns - 1 - _cornerColumns).Fill(corner);
+    }
+
+    // The row below a thin bar at the very top of a column, or 0.
+    private int FindThinBar(ReadOnlySpan<ulong> before, ReadOnlySpan<ulong> after, ulong background)
+    {
+        int limit = Math.Min(Top + _cornerRows + 2, _rows - _shift), row = Top + 1;
+        if (after[Top] == background) return 0;
+        while (row < limit && after[row] == after[Top]) row++;
+        int end = row;
+        while (row < limit && after[row] != after[row - 1] && !SameEdge(after, row, before, row + _shift)) row++;
+        return row == end || row == limit ? 0 : row - 1;
     }
 
     // Where the picture and the earlier viewport show what the later one shows in a row, if it has
