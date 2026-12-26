@@ -1,4 +1,5 @@
-﻿using System.Threading;
+﻿using System.Diagnostics;
+using System.Threading;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
@@ -38,6 +39,9 @@ internal interface IAdvancedCaptureEnvironment
 
     /// <summary>The scale of the display showing most of a rectangle; null when unknown.</summary>
     double? ScaleAt(RectD screenBounds) => null;
+
+    /// <summary>Lines one notch of the wheel scrolls in the Windows settings; negative for a whole page.</summary>
+    int WheelLines => 3;
 
     PointD CursorPosition { get; }
 
@@ -89,9 +93,17 @@ internal interface IAdvancedCaptureEnvironment
 /// </remarks>
 internal sealed class AdvancedCaptureService
 {
-    private static readonly TimeSpan DefaultSettleDelay = TimeSpan.FromMilliseconds(160);
-    private static readonly TimeSpan SlowSettleRetry = TimeSpan.FromMilliseconds(220);
-    private static readonly TimeSpan SampleInterval = TimeSpan.FromMilliseconds(30);
+    // What lit up under the pointer goes out again, often gradually. The real wheel uncovers the pointer before
+    // every step, but the windows that need it are quick.
+    private static readonly TimeSpan LongDim = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan ShortDim = TimeSpan.FromMilliseconds(100);
+    // Until a window has seen that the pointer is there.
+    private static readonly TimeSpan PointerDelay = TimeSpan.FromMilliseconds(40);
+    // Longer than a window takes to draw again.
+    private static readonly TimeSpan NotchDelay = TimeSpan.FromMilliseconds(15);
+    // The user may be typing in another window. A key that stays down for longer is stuck.
+    private static readonly TimeSpan KeyDelay = TimeSpan.FromMilliseconds(30);
+    private const int MostKeyDelays = 300;
 
     private readonly IAdvancedCaptureEnvironment _environment;
     private readonly LastRegionStore _lastRegions;
@@ -282,7 +294,7 @@ internal sealed class AdvancedCaptureService
         IntPtr targetWindow,
         RectD screenRegion,
         ScrollStitchOptions options,
-        int maxFrames = 40,
+        int maxFrames = 120,
         CancellationToken cancellation = default,
         ScrollCaptureTarget? target = null,
         CancellationToken finish = default)
@@ -326,14 +338,14 @@ internal sealed class AdvancedCaptureService
             return busy;
         }
 
+        long started = Stopwatch.GetTimestamp();
         try
         {
             cancellation.ThrowIfCancellationRequested();
 
-            int width = checked((int)region.Width);
             var live = _environment as ILiveScrollSurface;
-            var probe = live is null ? null : ScrollRepaintProbe.Create(live, region);
-            var frames = new ScrollFrameBridge(new ScrollStitcher(width, options), background: live is not null);
+            var stitcher = new ScrollStitcher(checked((int)region.Width), options with { Scale = _environment.ScaleAt(region) ?? 1 });
+            var frames = new ScrollFrameBridge(stitcher, background: live is not null);
             PointD input = target?.InputPoint ?? region.Center;
             WindowUnderCursor? window = ReadScrollWindow(input);
             if (target is not null && (targetWindow != target.Handle || region != target.Region || !target.Matches(window)))
@@ -344,111 +356,56 @@ internal sealed class AdvancedCaptureService
             if (sink is null) return CaptureOutcome.NothingToCapture(UiText.Get("Text_A57954F341E2"));
             var source = new ScrollingSource(this, window?.Handle == targetWindow ? window : null, region, target, sink, targetWindow);
             source.Start();
-            ScrollAppendResult seeded = await frames.AppendAsync(CaptureScrollingFrame(region, source, cancellation), cancellation);
-            cancellation.ThrowIfCancellationRequested();
-            if (seeded.Kind == ScrollAppendKind.LimitReached)
+            async Task Turn(PointD at, int notches)
             {
-                return CaptureOutcome.Failed(UiText.Get("Text_9E479FEB720B"));
+                if (sink.ShowPointer(targetWindow, at)) await _delay(PointerDelay, cancellation);
+                int part = sink.TurnsOneByOne ? Math.Sign(notches) : notches;
+                for (int turned = 0; turned != notches; turned += part)
+                {
+                    if (turned != 0) await _delay(NotchDelay, cancellation);
+                    for (int waited = 0; sink.IsModifierDown; waited++)
+                    {
+                        if (waited == MostKeyDelays) throw new ScrollTargetLostException();
+                        await _delay(KeyDelay, cancellation);
+                    }
+
+                    if (!source.TargetMatches() || !sink.ScrollDown(targetWindow, at, part)) throw new ScrollTargetLostException();
+                }
             }
 
-            int verifiedTransitions = 0;
-            string completionMessage = string.Empty;
-            bool ended = false;
-            // Enter may interrupt a repaint wait or overlap search. It must not
-            // cancel final stitching or publish a viewport without verified overlap.
-            using var acquisition = finish.CanBeCanceled
-                ? CancellationTokenSource.CreateLinkedTokenSource(cancellation, finish) : null;
-
-            for (int transition = 1; transition < maxFrames; transition++)
+            var steps = new ScrollSteps(frames, region, input, LikelyScrollRows(region),
+                live is null ? null : ScrollStillness.Create(live, region), Turn, () => sink.TakePointer(targetWindow),
+                () => sink.HidePointer(targetWindow) ? sink.HasPointer ? ShortDim : LongDim : TimeSpan.Zero,
+                at => sink.TargetMatches(targetWindow, at), token => CaptureScrollingFrame(region, source, token), _delay);
+            ScrollEnd end;
+            int taken;
+            try
             {
-                // Give a pending Esc or tray cancellation priority over another wheel input,
-                // even if work on a small frame completed before the await could yield.
-                if (live is not null) await Dispatcher.Yield(DispatcherPriority.Background);
+                ScrollAppendResult seeded = await steps.BeginAsync(cancellation);
                 cancellation.ThrowIfCancellationRequested();
-                if (finish.IsCancellationRequested) { ended = true; break; }
-
-                if (!source.TargetMatches() || !sink.ScrollDown(targetWindow, input, notches: 3))
-                {
-                    return verifiedTransitions == 0
-                        ? CaptureOutcome.Failed(UiText.Get("Text_B3B047802E13"))
-                        : await OpenVerifiedPartialAsync(
-                            frames,
-                            UiText.Get("Text_257BE22416F8"),
-                            cancellation,
-                            source);
-                }
-
-                ScrollAppendResult appended;
-                try { appended = await AppendAfterScrollAsync(frames, probe, region, source, acquisition?.Token ?? cancellation); }
-                catch (OperationCanceledException) when (finish.IsCancellationRequested && !cancellation.IsCancellationRequested)
-                {
-                    ended = true;
-                    break;
-                }
-                catch (ScrollTargetLostException)
-                {
-                    return verifiedTransitions == 0
-                        ? CaptureOutcome.Failed(UiText.Get("Text_B3B047802E13"))
-                        : await OpenVerifiedPartialAsync(frames, UiText.Get("Text_257BE22416F8"), cancellation, source);
-                }
-                cancellation.ThrowIfCancellationRequested();
-
-                switch (appended.Kind)
-                {
-                    case ScrollAppendKind.Appended:
-                        verifiedTransitions++;
-                        break;
-
-                    case ScrollAppendKind.NoNewContent:
-                        if (verifiedTransitions == 0)
-                        {
-                            return CaptureOutcome.NothingToCapture(
-                                UiText.Get("Text_D613D66285DC"));
-                        }
-
-                        ended = true;
-                        break;
-
-                    case ScrollAppendKind.NoOverlap:
-                        // The seed is a complete capture even when the first movement
-                        // cannot be verified. Never include the unaligned viewport.
-                        return await OpenVerifiedPartialAsync(frames,
-                            UiText.Get(verifiedTransitions == 0 ? "Text_815E84CD61AB" : "Text_39B10B03FD99"),
-                            cancellation, source);
-
-                    case ScrollAppendKind.LimitReached:
-                        if (verifiedTransitions == 0)
-                        {
-                            return CaptureOutcome.Failed(UiText.Get("Text_E33E531B40C6"));
-                        }
-
-                        completionMessage = UiText.Get("Text_45E6B157C051");
-                        ended = true;
-                        break;
-
-                    case ScrollAppendKind.Seeded:
-                        throw new InvalidOperationException("A seeded stitcher cannot be seeded twice.");
-                }
-
-                if (ended || finish.IsCancellationRequested)
-                {
-                    ended = true;
-                    break;
-                }
+                if (seeded.Kind == ScrollAppendKind.LimitReached) return CaptureOutcome.Failed(UiText.Get("Text_9E479FEB720B"));
+                (end, taken) = await TakeStepsAsync(steps, maxFrames - 1, live is not null, cancellation, finish);
             }
+            finally { sink.ReturnPointer(); }
 
-            if (verifiedTransitions == 0)
+            // Every end, so that a report of a capture that stopped early tells why.
+            _log.LogInformation(
+                "Scrolling capture ended: {End} after {Steps} steps in {Milliseconds} ms, view {Width}x{Height}, " +
+                "{Rows} rows per 10 notches, inside a box {FollowsBox}, real wheel {HasPointer}",
+                (int)end, taken, (int)Stopwatch.GetElapsedTime(started).TotalMilliseconds, (int)region.Width, (int)region.Height,
+                (int)Math.Round(steps.RowsPerNotch * 10), steps.FollowsBox, sink.HasPointer);
+            if (taken == 0 && end is ScrollEnd.TargetLost) return CaptureOutcome.Failed(UiText.Get("Text_B3B047802E13"));
+            if (taken == 0 && end is ScrollEnd.SizeLimit) return CaptureOutcome.Failed(UiText.Get("Text_E33E531B40C6"));
+            return await OpenVerifiedPartialAsync(frames, end switch
             {
-                return CaptureOutcome.NothingToCapture(UiText.Get("Text_D613D66285DC"));
-            }
-
-            if (!ended)
-            {
-                completionMessage = UiText.Format("Text_8C99A8AB9C4C", maxFrames);
-            }
-
-            cancellation.ThrowIfCancellationRequested();
-            return await OpenVerifiedPartialAsync(frames, completionMessage, cancellation, source);
+                // The first view is a complete capture even when nothing could be added to it.
+                ScrollEnd.PageEnd => taken > 0 ? string.Empty : UiText.Get("Text_D613D66285DC"),
+                ScrollEnd.NoOverlap => UiText.Get(taken > 0 ? "Text_39B10B03FD99" : "Text_815E84CD61AB"),
+                ScrollEnd.SizeLimit => UiText.Get("Text_45E6B157C051"),
+                ScrollEnd.StepLimit => UiText.Format("Text_8C99A8AB9C4C", maxFrames),
+                ScrollEnd.TargetLost => UiText.Get("Text_257BE22416F8"),
+                _ => string.Empty,
+            }, cancellation, source);
         }
         catch (ScrollTargetLostException)
         {
@@ -465,70 +422,58 @@ internal sealed class AdvancedCaptureService
         }
     }
 
-    private async Task<ScrollAppendResult> AppendAfterScrollAsync(ScrollFrameBridge frames,
-        ScrollRepaintProbe? probe, RectD region, ScrollingSource source, CancellationToken cancellation)
+    /// <summary>Why a scrolling capture took no further step. The numbers are in log files: do not reuse them.</summary>
+    private enum ScrollEnd
     {
-        TimeSpan remaining = DefaultSettleDelay;
-        if (probe is { Available: true })
+        PageEnd = 0,
+        Finished = 1,
+        NoOverlap = 2,
+        SizeLimit = 3,
+        StepLimit = 4,
+        TargetLost = 5,
+    }
+
+    private static async Task<(ScrollEnd End, int Taken)> TakeStepsAsync(ScrollSteps steps, int most, bool yields,
+        CancellationToken cancellation, CancellationToken finish)
+    {
+        // Enter may interrupt a repaint wait or overlap search. It must not
+        // cancel final stitching or publish a viewport without verified overlap.
+        using var acquisition = finish.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellation, finish) : null;
+        for (int taken = 0; taken < most; taken++)
         {
-            int shift;
-            (shift, remaining) = await WaitForRepaintAsync(probe, frames.LastFrame, cancellation);
+            // Give a pending Esc or tray cancellation priority over another wheel input,
+            // even if work on a small frame completed before the await could yield.
+            if (yields) await Dispatcher.Yield(DispatcherPriority.Background);
             cancellation.ThrowIfCancellationRequested();
-            if (shift > 0)
+            if (finish.IsCancellationRequested) return (ScrollEnd.Finished, taken);
+            ScrollAppendKind step;
+            try { step = await steps.NextAsync(acquisition?.Token ?? cancellation); }
+            catch (OperationCanceledException) when (finish.IsCancellationRequested && !cancellation.IsCancellationRequested)
             {
-                BitmapSource candidate = CaptureScrollingFrame(region, source, cancellation);
-                ScrollAppendResult? verified = await frames.TryAppendAsync(candidate, probe, shift, cancellation);
-                if (verified.HasValue) return verified.Value;
+                return (ScrollEnd.Finished, taken);
+            }
+            catch (ScrollTargetLostException)
+            {
+                return (ScrollEnd.TargetLost, taken);
+            }
+
+            cancellation.ThrowIfCancellationRequested();
+            switch (step)
+            {
+                case ScrollAppendKind.Appended: break;
+                case ScrollAppendKind.NoOverlap: return (ScrollEnd.NoOverlap, taken);
+                case ScrollAppendKind.LimitReached: return (ScrollEnd.SizeLimit, taken);
+                default: return (ScrollEnd.PageEnd, taken);
             }
         }
 
-        // A failed early match, an absent sample or an ambiguous shift takes the normal path.
-        if (remaining > TimeSpan.Zero)
-        {
-            await _delay(remaining, cancellation);
-            cancellation.ThrowIfCancellationRequested();
-            BitmapSource normal = CaptureScrollingFrame(region, source, cancellation);
-            ScrollAppendResult appended = await frames.AppendAsync(normal, cancellation);
-            if (appended.Kind != ScrollAppendKind.NoNewContent) return appended;
-        }
-
-        // A moving or unchanged viewport gets the original retry before declaring an endpoint.
-        await _delay(SlowSettleRetry, cancellation);
-        cancellation.ThrowIfCancellationRequested();
-        return await frames.AppendAsync(CaptureScrollingFrame(region, source, cancellation), cancellation);
+        return (ScrollEnd.StepLimit, most);
     }
 
-    private async Task<(int Shift, TimeSpan Remaining)> WaitForRepaintAsync(
-        ScrollRepaintProbe probe, ScrollFrame previous, CancellationToken cancellation)
-    {
-        TimeSpan remaining = DefaultSettleDelay;
-        async Task WaitAsync(TimeSpan interval)
-        {
-            await _delay(interval, cancellation);
-            cancellation.ThrowIfCancellationRequested();
-            remaining -= interval;
-        }
-
-        // Require movement, then two quiet intervals before attempting an early grab.
-        await WaitAsync(SampleInterval);
-        int shift = probe.ReadShift(previous);
-        if (shift == 0) return (0, remaining);
-        for (int check = 0; check < 2; check++)
-        {
-            await WaitAsync(SampleInterval);
-            if (probe.IsStill()) continue;
-            if (!probe.Available) return (0, remaining);
-
-            // Motion was visible. Check again just before the normal grab. A frame
-            // still moving at 160 ms can use the slow retry without appending.
-            await WaitAsync(remaining - SampleInterval);
-            shift = probe.ReadShift(previous);
-            if (shift > 0) await WaitAsync(SampleInterval);
-            break;
-        }
-
-        return (shift, remaining);
-    }
+    /// <summary>How far one notch is likely to move the view: browsers scroll 100 pixels for the usual three lines.</summary>
+    private double LikelyScrollRows(RectD region) => _environment.WheelLines < 0
+        ? region.Height : Math.Max(1, _environment.WheelLines) * 100.0 / 3 * (_environment.ScaleAt(region) ?? 1);
 
     private async Task<CaptureOutcome> OpenVerifiedPartialAsync(
         ScrollFrameBridge frames,
@@ -630,8 +575,6 @@ internal sealed class AdvancedCaptureService
     /// <summary>The application details with the local file a browser showed in every read, when it showed one.</summary>
     private static CaptureSourceDetails WithLocalFile(CaptureSourceDetails details, BrowserDocumentSnapshot? document) =>
         CaptureSourceDetails.WithDocument(details, document?.LocalFilePath, CaptureDocumentOrigin.Browser) ?? details;
-
-    private sealed class ScrollTargetLostException : Exception { }
 
     private WindowUnderCursor? ReadScrollWindow(PointD input)
     {

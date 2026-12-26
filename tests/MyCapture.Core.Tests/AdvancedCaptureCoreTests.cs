@@ -176,7 +176,7 @@ public sealed class AdvancedCaptureCoreTests
         ScrollAppendResult duplicate = stitcher.Append(RowCodedFrame(4, 20, baseValue: 0));
 
         Assert.Equal(ScrollAppendKind.NoNewContent, duplicate.Kind);
-        Assert.Equal(20, duplicate.OverlapRows + stitcher.EffectiveHeaderHeight);
+        Assert.Equal(20, duplicate.OverlapRows);
         Assert.Equal(0, duplicate.AppendedRows);
         Assert.Equal(20, stitcher.Height);
     }
@@ -192,52 +192,6 @@ public sealed class AdvancedCaptureCoreTests
 
         Assert.Equal(ScrollAppendKind.NoOverlap, jumped.Kind);
         Assert.Equal(20, stitcher.Height); // unchanged: the frame was rejected
-    }
-
-    [Fact]
-    public void ScrollStitcher_ExcludesFixedHeaderFromOutputAndSearch()
-    {
-        // A 4-row sticky header (coded 200..203) sits atop scrolling content.
-        const int width = 4;
-        const int header = 4;
-        var options = new ScrollStitchOptions(FixedHeaderHeight: header);
-        var stitcher = new ScrollStitcher(width, options);
-
-        ScrollFrame Frame(int contentBase)
-        {
-            byte[] pixels = new byte[width * 20 * ScrollFrame.BytesPerPixel];
-            for (int row = 0; row < 20; row++)
-            {
-                byte value = row < header
-                    ? (byte)(200 + row)              // fixed header, identical every frame
-                    : (byte)((contentBase + (row - header)) & 0xFF);
-                int offset = row * width * ScrollFrame.BytesPerPixel;
-                for (int b = 0; b < width * ScrollFrame.BytesPerPixel; b++)
-                {
-                    pixels[offset + b] = value;
-                }
-            }
-
-            return new ScrollFrame(width, 20, pixels);
-        }
-
-        stitcher.Append(Frame(contentBase: 0));      // header + content 0..15
-        ScrollAppendResult second = stitcher.Append(Frame(contentBase: 6)); // content scrolled 6
-
-        Assert.Equal(ScrollAppendKind.Appended, second.Kind);
-        Assert.Equal(6, second.AppendedRows);
-
-        ScrollFrame image = stitcher.ToImage();
-
-        // Header appears exactly once at the top.
-        for (int row = 0; row < header; row++)
-        {
-            Assert.Equal((byte)(200 + row), RowValue(image, row));
-        }
-
-        // Content follows the header with no duplicated header rows in the middle.
-        Assert.Equal((byte)0, RowValue(image, header));
-        Assert.Equal(header + 16 + 6, image.Height); // header + first content + 6 new rows
     }
 
     [Fact]
@@ -310,13 +264,19 @@ public sealed class AdvancedCaptureCoreTests
         stitcher.Append(Frame(0));
         ScrollAppendResult result = stitcher.Append(Frame(6));
 
-        Assert.Equal(header, stitcher.EffectiveHeaderHeight);
-        Assert.Equal(ScrollAppendKind.Appended, result.Kind);
+        Assert.Equal(header, stitcher.HeaderRows);
+        Assert.Equal((ScrollAppendKind.Appended, 6), (result.Kind, result.AppendedRows));
         Assert.Equal(26, stitcher.Height);
         ScrollFrame image = stitcher.ToImage();
         for (int row = 0; row < header; row++)
         {
             Assert.Equal((byte)(220 + row), RowValue(image, row));
+        }
+
+        // The content follows the header without another copy of it.
+        for (int row = header; row < 26; row++)
+        {
+            Assert.Equal((byte)(row - header), RowValue(image, row));
         }
     }
 
@@ -327,7 +287,7 @@ public sealed class AdvancedCaptureCoreTests
         stitcher.Append(RowCodedFrame(4, 20, 0));
         ScrollAppendResult result = stitcher.Append(RowCodedFrame(4, 20, 5));
 
-        Assert.Equal(0, stitcher.EffectiveHeaderHeight);
+        Assert.Equal(0, stitcher.HeaderRows);
         Assert.Equal(ScrollAppendKind.Appended, result.Kind);
     }
 

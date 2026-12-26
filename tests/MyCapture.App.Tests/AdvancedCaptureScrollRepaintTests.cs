@@ -1,315 +1,215 @@
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using Microsoft.Extensions.Logging.Abstractions;
 using MyCapture.App.Capture;
 using MyCapture.Core.Capture;
-using MyCapture.Core.Primitives;
-using MyCapture.Platform.Capture;
+using MyCapture.Core.Localization;
 using Xunit;
+using static MyCapture.Tests.ScrollPainter;
 
 namespace MyCapture.App.Tests;
 
+/// <summary>When a scrolling capture reads the view, and that it never keeps a view that was not ready.</summary>
 public sealed class AdvancedCaptureScrollRepaintTests
 {
+    private const int PageRows = 3000;
+
+    [Theory]
+    [InlineData(0, 100, 0, 2500)]
+    [InlineData(30, 100, 0, 3000)]
+    [InlineData(280, 100, 0, 6000)]
+    [InlineData(550, 100, 0, 9500)]
+    [InlineData(20, 0, 0, 1800)]
+    [InlineData(20, 300, 0, 4700)]
+    [InlineData(20, 100, 40, 4000)]
+    public void View_IsReadAsSoonAsThePageStandsStill(int answer, int glide, int halt, int longest) => StaTestHost.Run(() =>
+    {
+        var window = new ScrolledWindow(PageRows, Page(), Header(60)) { Answer = answer, Glide = glide, Halt = halt };
+        AssertCompleted(window);
+        window.AssertPicture(PageRows);
+        Assert.All(window.Reads, read => Assert.Equal(0, read.Top % window.RowsPerNotch));
+        Assert.InRange(window.Now, 0, longest);
+    });
+
+    [Theory]
+    [InlineData(900, 0)]
+    [InlineData(100, 60)]
+    [InlineData(100, 120)]
+    [InlineData(100, 400)]
+    public void ViewThatStillMoves_LosesNoRow(int glide, int halt) => StaTestHost.Run(() =>
+    {
+        var window = new ScrolledWindow(PageRows, Page(), Header(60)) { Glide = glide, Halt = halt };
+        AssertCompleted(window);
+        window.AssertPicture(PageRows);
+        Assert.Contains(window.Reads, read => read.Top % window.RowsPerNotch != 0 || halt > 0);
+    });
+
     [Fact]
-    public void TenSettledFrames_VerifyEveryPixelAndWait810InsteadOf1440Milliseconds() => StaTestHost.Run(() =>
+    public void VideoBesideThePage_DoesNotHoldUpEveryStep() => StaTestHost.Run(() =>
     {
-        var surface = new Surface(1920, 1080, header: 80) { Position = (step, _) => step * 320 };
-        Assert.True(surface.Run(maxFrames: 10).IsCompleted);
-        Assert.Equal(9, surface.Scrolls);
-        Assert.Equal(27, surface.Samples);
-        Assert.Equal(10, surface.Grabs.Count);
-        Assert.Equal(9 * 90, surface.Waited);
-        Assert.True(surface.Waited < 9 * 160);
-        surface.AssertImage(3960);
+        ScrolledWindow window = null!;
+        window = new ScrolledWindow(PageRows, Page(right: 560), (paint, _) => paint.Picture(600, 200, 160, 120, window.Now), Header(60));
+        AssertCompleted(window);
+        window.AssertPart(PageRows, 0, 592);
+        window.AssertPart(PageRows, 768, Width);
+        Assert.InRange(window.Now, 0, 3200);
     });
 
     [Theory]
-    [InlineData(30, 90)]
-    [InlineData(120, 160)]
-    [InlineData(280, 380)]
-    public void RepaintAndEndOfPage_WaitForLateChangesWithoutAnotherInput(int repaint, int expected) =>
-        StaTestHost.Run(() =>
-        {
-            var surface = new Surface { Position = (step, elapsed) => step > 1 || elapsed >= repaint ? 55 : 0 };
-            Assert.True(surface.Run().IsCompleted);
-            Assert.Equal(2, surface.Scrolls);
-            Assert.Equal(expected + 160 + 220, surface.Waited);
-            Assert.Equal(380, surface.Grabs[^1]);
-            surface.AssertImage(295);
-        });
-
-    [Theory]
-    [InlineData("animation")]
-    [InlineData("repeatedSample")]
-    [InlineData("unavailable")]
-    [InlineData("racedRepaint")]
-    [InlineData("partialPaint")]
-    [InlineData("blankTail")]
-    [InlineData("movingTail")]
-    public void UncertainSamples_KeepConservativeWaitAndDiscardEarlyFrames(string reason) => StaTestHost.Run(() =>
+    [InlineData(100)]
+    [InlineData(400)]
+    public void ScreenThatCannotBeSampled_IsReadAfterAFixedWait(int glide) => StaTestHost.Run(() =>
     {
-        var surface = new Surface
-        {
-            Position = (_, elapsed) => reason == "animation" && elapsed < 100 ? elapsed / 2 : 55,
-            RepeatedCenter = reason == "repeatedSample",
-            FailProbe = reason == "unavailable",
-            RaceGrab = reason == "racedRepaint",
-            PartialPaint = reason == "partialPaint",
-            BlankTail = reason == "blankTail",
-            MovingTail = reason == "movingTail",
-        };
-        Assert.True(surface.Run(maxFrames: 2).IsCompleted);
-        Assert.Equal(1, surface.Scrolls);
-        Assert.Equal(160, surface.Waited);
-        Assert.InRange(surface.Samples, 1, 3);
-        Assert.Equal(reason is "racedRepaint" or "partialPaint" ? [0, 90, 160] : [0, 160], surface.Grabs.ToArray());
-        surface.AssertImage(295);
+        var window = new ScrolledWindow(PageRows, Page(), Header(60)) { CannotLook = true, Glide = glide };
+        window.OnRead = () => Assert.True(window.Turns.Count == 0 || window.Now - window.TurnedAt >= 160);
+        AssertCompleted(window);
+        window.AssertPicture(PageRows);
+        Assert.Equal(1, window.Looks);
     });
 
     [Theory]
-    [InlineData(false, 3)]
-    [InlineData(true, 4)]
-    public void MotionStillInProgressAtDefaultWait_RetriesWithoutAppendingTheIntermediateFrame(
-        bool paused, int samples) =>
-        StaTestHost.Run(() =>
+    [InlineData(200)]
+    [InlineData(350)]
+    [InlineData(500)]
+    [InlineData(800)]
+    public void RowsThatAreShownBeforeTheyArePainted_AreReadAgain(int late) => StaTestHost.Run(() =>
+    {
+        ScrolledWindow window = null!;
+        window = new ScrolledWindow(PageRows, (paint, top) => Page(end: window.Painted)(paint, top), Header(60)) { PaintsLate = late };
+        AssertCompleted(window);
+        window.AssertPicture(PageRows, Page(), Header(60));
+    });
+
+    [Fact]
+    public void EndOfTheViewThatIsStillBlank_IsReadAgain() => StaTestHost.Run(() =>
+    {
+        ScrolledWindow window = null!;
+        window = new ScrolledWindow(PageRows, Page(), (paint, _) =>
         {
-            var surface = new Surface
-            {
-                Position = (_, elapsed) => paused && elapsed == 60 ? 15 : Math.Min(96, elapsed / 2),
-            };
-            Assert.True(surface.Run(maxFrames: 2).IsCompleted);
-            Assert.Equal(1, surface.Scrolls);
-            Assert.Equal(samples, surface.Samples);
-            Assert.Equal([0, 160, 380], surface.Grabs);
-            surface.AssertImage(336);
-        });
+            if (window.Turns.Count > 0 && window.Now - window.TurnedAt < 300) paint.Fill(0, 400, Width, 200, 0xFFFFFFFF);
+        }, Header(60));
+        AssertCompleted(window);
+        window.AssertPicture(PageRows, Page(), Header(60));
+    });
+
+    [Fact]
+    public void ImageThatLoadsOnceItIsInView_IsInThePicture() => StaTestHost.Run(() =>
+    {
+        ScrolledWindow window = null!;
+        ScrollLayer Image(Func<bool> isLoaded) => OnPage(1500, (paint, row) => paint.Picture(100, row, 500, 90, isLoaded() ? 7 : 8));
+        window = new ScrolledWindow(PageRows, Page(), Image(() => window.Page.Top > 1100), Header(60));
+        AssertCompleted(window);
+        window.AssertPicture(PageRows, Page(), Image(() => true), Header(60));
+    });
 
     [Theory]
-    [InlineData("jump")]
-    [InlineData("input")]
-    [InlineData("limit")]
-    public void LaterFailure_OnlyOpensVerifiedRows(string reason) => StaTestHost.Run(() =>
+    [InlineData("jump", 900, 2, "Text_39B10B03FD99")]
+    [InlineData("limit", 900, 3, "Text_45E6B157C051")]
+    [InlineData("input", 700, 5, "Text_257BE22416F8")]
+    public void LaterFailure_OpensOnlyTheRowsThatAreCertain(string reason, int rows, int end, string message) => StaTestHost.Run(() =>
     {
-        var surface = new Surface
+        using var culture = UiText.UseLanguage("ko-KR");
+        ScrolledWindow window = null!;
+        window = new ScrolledWindow(PageRows, (paint, top) =>
+            Page()(paint, top + (reason == "jump" && window.Turns.Count >= 3 ? 40000 : 0)), Header(60))
         {
-            Position = (step, _) => step == 2 && reason == "jump" ? 1000 : step * 55,
-            RejectSecondInput = reason == "input",
+            RefusedTurn = reason == "input" ? 2 : 0,
         };
-        CaptureOutcome result = surface.Run(options: ScrollStitchOptions.Default with
-        {
-            MaxOutputHeight = reason == "limit" ? 300 : 32760,
-        });
+        CaptureOutcome result = window.Run(ScrollStitchOptions.Default with { MaxOutputHeight = reason == "limit" ? 1000 : 32760 });
         Assert.True(result.IsCompleted);
-        Assert.NotEmpty(result.Message);
-        Assert.Equal(2, surface.Scrolls);
-        surface.AssertImage(295);
+        Assert.Equal(UiText.Get(message), result.Message);
+        Assert.Equal(end, window.Ended["End"]);
+        window.AssertPicture(rows, Page(), Header(60));
+    });
+
+    [Theory]
+    [InlineData("input", "Text_B3B047802E13")]
+    [InlineData("limit", "Text_E33E531B40C6")]
+    public void FailureAtTheFirstStep_OpensNothing(string reason, string message) => StaTestHost.Run(() =>
+    {
+        using var culture = UiText.UseLanguage("ko-KR");
+        var window = new ScrolledWindow(PageRows, Page(), Header(60)) { RefusedTurn = reason == "input" ? 1 : 0 };
+        CaptureOutcome result = window.Run(ScrollStitchOptions.Default with { MaxOutputHeight = reason == "limit" ? 650 : 32760 });
+        Assert.Equal((CaptureOutcomeKind.Failed, UiText.Get(message)), (result.Kind, result.Message));
+        Assert.Null(window.Opened);
     });
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Cancel_DuringProbeOrFrameProcessing_SuppressesFurtherInputAndEditor(bool inProbe) =>
-        StaTestHost.Run(() =>
-        {
-            using var cancellation = new CancellationTokenSource();
-            var surface = new Surface();
-            if (inProbe) surface.OnSample = cancellation.Cancel;
-            else surface.OnSecondGrab = () => surface.ScrollDispatcher.BeginInvoke(
-                DispatcherPriority.Send, new Action(cancellation.Cancel));
-            Assert.Equal(CaptureOutcomeKind.Cancelled, surface.Run(cancellation: cancellation.Token).Kind);
-            Assert.Null(surface.Opened);
-            Assert.Equal(1, surface.Scrolls);
-            Assert.Equal(inProbe ? 1 : 2, surface.Grabs.Count);
-        });
-
-    [Fact]
-    public void EnterKeepsOnlyVerifiedRowsAndEscapeStillDiscards() => StaTestHost.Run(() =>
+    public void Cancel_WhileWaitingOrProcessing_TurnsNoMoreAndOpensNothing(bool whileWaiting) => StaTestHost.Run(() =>
     {
-        foreach (var mode in new[] { "before", "keep", "cancel" })
+        using var cancellation = new CancellationTokenSource();
+        var window = new ScrolledWindow(PageRows, Page(), Header(60));
+        window.OnLook = () => { if (whileWaiting && window.Turns.Count == 1) cancellation.Cancel(); };
+        window.OnRead = () =>
+        {
+            if (!whileWaiting && window.Turns.Count == 1)
+                window.ScrollDispatcher.BeginInvoke(DispatcherPriority.Send, new Action(cancellation.Cancel));
+        };
+        Assert.Equal(CaptureOutcomeKind.Cancelled, window.Run(cancellation: cancellation.Token).Kind);
+        Assert.Null(window.Opened);
+        Assert.Single(window.Turns);
+        Assert.Equal(whileWaiting ? 1 : 2, window.Reads.Count);
+    });
+
+    [Theory]
+    [InlineData(1, 600)]
+    [InlineData(2, 700)]
+    [InlineData(4, 1200)]
+    public void Enter_KeepsWhatIsStitchedAndEscapeDiscardsIt(int turn, int rows) => StaTestHost.Run(() =>
+    {
+        foreach (bool escapes in new[] { false, true })
         {
             using var finish = new CancellationTokenSource();
             using var cancel = new CancellationTokenSource();
-            var surface = new Surface();
-            surface.OnSample = () =>
+            var window = new ScrolledWindow(PageRows, Page(), Header(60));
+            window.OnLook = () =>
             {
-                if (surface.Scrolls != (mode == "before" ? 1 : 2)) return;
+                if (window.Turns.Count < turn) return;
                 finish.Cancel();
-                if (mode == "cancel") cancel.Cancel();
+                if (escapes) cancel.Cancel();
             };
-            CaptureOutcome result = surface.Run(cancellation: cancel.Token, finish: finish.Token);
-            Assert.Equal(mode == "before" ? 1 : 2, surface.Scrolls);
-            Assert.Equal(surface.Scrolls, surface.Grabs.Count);
-            if (mode == "keep")
+            CaptureOutcome result = window.Run(cancellation: cancel.Token, finish: finish.Token);
+            Assert.Equal((turn, turn), (window.Turns.Count, window.Reads.Count));
+            if (escapes)
             {
-                Assert.True(result.IsCompleted);
-                Assert.Empty(result.Message);
-                surface.AssertImage(295);
+                Assert.Equal(CaptureOutcomeKind.Cancelled, result.Kind);
+                Assert.Null(window.Opened);
+                continue;
             }
-            else
-            {
-                Assert.Equal(mode == "before" ? CaptureOutcomeKind.NothingToCapture : CaptureOutcomeKind.Cancelled, result.Kind);
-                Assert.Null(surface.Opened);
-            }
+
+            Assert.True(result.IsCompleted);
+            Assert.Empty(result.Message);
+            Assert.Equal(1, window.Ended["End"]);
+            window.AssertPicture(rows);
         }
     });
 
     [Fact]
     public void ViewportBufferIsReusedAndFrozenResultOwnsItsPixels() => StaTestHost.Run(() =>
     {
-        var surface = new Surface();
-        ScrollFrame first = ScrollFrameBridge.ToScrollFrame(surface.CaptureRegion(surface.Region));
+        static BitmapSource View(int top) => BitmapSource.Create(Width, Height, 96, 96, PixelFormats.Bgr32, null,
+            Paint(top, Height, Page(), Header(60)).Pixels, Width * ScrollFrame.BytesPerPixel);
+
+        ScrollFrame first = ScrollFrameBridge.ToScrollFrame(View(0));
         var stitcher = new ScrollStitcher(first.Width, ScrollStitchOptions.Default);
         stitcher.Append(first);
         BitmapSource snapshot = ScrollFrameBridge.ToBitmap(stitcher);
-        surface.ScrollDown(new IntPtr(1), surface.Region.Center, 3);
-        ScrollFrame second = ScrollFrameBridge.ToScrollFrame(surface.CaptureRegion(surface.Region), first);
+        ScrollFrame second = ScrollFrameBridge.ToScrollFrame(View(300), first);
         Assert.Same(first, second);
         Assert.Equal(ScrollAppendKind.Appended, stitcher.Append(second).Kind);
         Assert.True(snapshot.IsFrozen);
-        surface.AssertImage(240, snapshot);
+        Assert.Equal(Paint(0, Height, Page(), Header(60)).Pixels, ScrollFrameBridge.ToScrollFrame(snapshot).Pixels);
+        Assert.Equal(Paint(0, Height + 300, Page(), Header(60)).Pixels,
+            ScrollFrameBridge.ToScrollFrame(ScrollFrameBridge.ToBitmap(stitcher)).Pixels);
     });
 
-    // In-memory surface with a real STA dispatcher and a deterministic repaint clock.
-    // The title and sticky rows stay fixed. Every content row has its own RGB identity.
-    private sealed class Surface(int width = 320, int height = 240, int header = 24)
-        : IAdvancedCaptureEnvironment, ILiveScrollSurface, IScrollInputSink
+    private static void AssertCompleted(ScrolledWindow window)
     {
-        private int _elapsed;
-        public Dispatcher ScrollDispatcher { get; } = Dispatcher.CurrentDispatcher;
-        internal RectD Region { get; } = new(-2100, 25, width, height);
-        internal int Waited { get; private set; }
-        internal int Scrolls { get; private set; }
-        internal int Samples { get; private set; }
-        internal List<int> Grabs { get; } = [];
-        internal Func<int, int, int> Position { get; init; } = (step, _) => step * 55;
-        internal bool RepeatedCenter { get; init; }
-        internal bool FailProbe { get; init; }
-        internal bool RaceGrab { get; init; }
-        internal bool PartialPaint { get; init; }
-        internal bool BlankTail { get; init; }
-        internal bool MovingTail { get; init; }
-        internal bool RejectSecondInput { get; init; }
-        internal Action? OnSample { get; set; }
-        internal Action? OnSecondGrab { get; set; }
-        internal AdvancedSelection? Opened { get; private set; }
-
-        internal CaptureOutcome Run(int maxFrames = 8, ScrollStitchOptions? options = null,
-            CancellationToken cancellation = default, CancellationToken finish = default)
-        {
-            var service = new AdvancedCaptureService(this, new LastRegionStore(() => 10), this,
-                NullLogger.Instance, Delay);
-            Task<CaptureOutcome> capture = service.CaptureScrollingAsync(new IntPtr(1), Region,
-                options ?? ScrollStitchOptions.Default, maxFrames, cancellation, finish: finish);
-            var pump = new DispatcherFrame();
-            var timeout = new DispatcherTimer(TimeSpan.FromSeconds(15), DispatcherPriority.Send,
-                (_, _) => pump.Continue = false, ScrollDispatcher);
-            _ = capture.ContinueWith(_ => pump.Continue = false, TaskScheduler.Default);
-            Dispatcher.PushFrame(pump);
-            timeout.Stop();
-            Assert.True(capture.IsCompleted);
-            return capture.GetAwaiter().GetResult();
-        }
-
-        private Task Delay(TimeSpan delay, CancellationToken token)
-        {
-            ScrollDispatcher.VerifyAccess();
-            token.ThrowIfCancellationRequested();
-            Waited += (int)delay.TotalMilliseconds;
-            _elapsed += (int)delay.TotalMilliseconds;
-            return Task.CompletedTask;
-        }
-
-        public bool ScrollDown(IntPtr targetWindow, PointD screenPoint, int notches)
-        {
-            ScrollDispatcher.VerifyAccess();
-            Assert.Equal(new IntPtr(1), targetWindow);
-            Assert.Equal(Region.Center, screenPoint);
-            Assert.Equal(3, notches);
-            _elapsed = 0;
-            Scrolls++;
-            return Scrolls != 2 || !RejectSecondInput;
-        }
-
-        public void CaptureScrollSample(RectD bounds, byte[] pixels, int stride)
-        {
-            ScrollDispatcher.VerifyAccess();
-            Samples++;
-            OnSample?.Invoke();
-            if (FailProbe) throw new InvalidOperationException("Probe unavailable.");
-            Assert.InRange(pixels.Length, 1, 64 * 1024);
-            Assert.Equal((int)bounds.Width * 4, stride);
-            Fill(pixels, (int)(bounds.Left - Region.Left), (int)(bounds.Top - Region.Top),
-                (int)bounds.Width, (int)bounds.Height, Position(Scrolls, _elapsed));
-        }
-
-        public BitmapSource CaptureRegion(RectD screenBounds)
-        {
-            ScrollDispatcher.VerifyAccess();
-            Assert.Equal(Region, screenBounds);
-            Grabs.Add(_elapsed);
-            if (Grabs.Count == 2) OnSecondGrab?.Invoke();
-            byte[] pixels = new byte[width * height * 4];
-            int offset = Scrolls == 0 ? 0 : Position(Scrolls, _elapsed);
-            if (RaceGrab && _elapsed == 90) offset = 36;
-            Fill(pixels, 0, 0, width, height, offset);
-            // As for a desktop BGRX grab, the high byte has no alpha meaning.
-            for (int index = 3; index < pixels.Length; index += 4) pixels[index] = 0;
-            if (PartialPaint && _elapsed == 90) pixels.AsSpan(width * 4 * 10, width * 4).Clear();
-            var result = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, pixels, width * 4);
-            result.Freeze();
-            return result;
-        }
-
-        private void Fill(byte[] pixels, int left, int top, int w, int h, int offset)
-        {
-            for (int y = 0; y < h; y++)
-            {
-                int sourceRow = top + y < header ? top + y : top + y + offset;
-                bool unfinished = _elapsed < 120 && offset > 0 && top + y >= height - offset;
-                if (unfinished && MovingTail) sourceRow += _elapsed;
-                for (int x = 0; x < w; x++)
-                {
-                    int column = left + x;
-                    int row = RepeatedCenter && Math.Abs(column - width / 2) <= 48 ? sourceRow % 8 : sourceRow;
-                    int index = (y * w + x) * 4;
-                    pixels[index] = (byte)row;
-                    pixels[index + 1] = (byte)(row >> 8);
-                    pixels[index + 2] = (byte)(column + row * 37);
-                    if (unfinished && BlankTail) pixels.AsSpan(index, 3).Fill(255);
-                    pixels[index + 3] = 255;
-                }
-            }
-        }
-
-        internal void AssertImage(int expectedHeight, BitmapSource? bitmap = null)
-        {
-            bitmap ??= Assert.IsType<AdvancedSelection>(Opened).Frame.Bitmap;
-            Assert.Equal(width, bitmap.PixelWidth);
-            Assert.Equal(expectedHeight, bitmap.PixelHeight);
-            Assert.Equal(PixelFormats.Bgra32, bitmap.Format);
-            Assert.True(bitmap.IsFrozen);
-            byte[] actual = new byte[width * expectedHeight * 4];
-            bitmap.CopyPixels(actual, width * 4, 0);
-            byte[] expected = new byte[actual.Length];
-            Fill(expected, 0, 0, width, expectedHeight, 0);
-            Assert.Equal(expected.Length, expected.AsSpan().CommonPrefixLength(actual));
-        }
-
-        public bool OpenEditor(AdvancedSelection selection)
-        {
-            ScrollDispatcher.VerifyAccess();
-            Assert.Null(Opened);
-            Opened = selection;
-            return true;
-        }
-
-        public WindowUnderCursor? WindowAt(PointD point) => null;
-        public bool CanOpenEditor => true;
-        public PointD CursorPosition => Region.Center;
-        public RectD? ResolveRepeatRegion(RegionHistoryEntry entry) => null;
-        public FrozenFrame CaptureMonitorUnderCursor() => throw new NotSupportedException();
-        public FrozenFrame CaptureScreenRegion(RectD bounds) => throw new NotSupportedException();
+        CaptureOutcome result = window.Run();
+        Assert.True(result.IsCompleted, result.Message);
+        Assert.Empty(result.Message);
+        Assert.Equal(0, window.Ended["End"]);
     }
 }

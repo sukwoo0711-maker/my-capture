@@ -1237,7 +1237,6 @@ public partial class App : Application
                 target.Handle,
                 target.Region,
                 Core.Capture.ScrollStitchOptions.Default,
-                maxFrames: 40,
                 cancellation: cancellation.Token,
                 target: target, finish: finish.Token);
         }

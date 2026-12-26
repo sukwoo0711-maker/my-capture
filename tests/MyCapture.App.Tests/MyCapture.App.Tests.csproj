@@ -21,6 +21,7 @@
     <Compile Include="..\Shared\RecordingClipboard.cs" Link="RecordingClipboard.cs" />
     <Compile Include="..\Shared\ThreadAllocation.cs" Link="ThreadAllocation.cs" />
     <Compile Include="..\Shared\PinHtmlSamples.cs" Link="PinHtmlSamples.cs" />
+    <Compile Include="..\Shared\ScrollPainter.cs" Link="ScrollPainter.cs" />
     <Using Include="MyCapture.Tests" />
   </ItemGroup>
 

@@ -14,6 +14,8 @@ Partner Center의 Store 목록과 제출 옵션에 붙여 넣을 문구입니다
 
 2026-12-24 7.1.0에서 웹 페이지와 Word의 서식을 살린 글 핀을 넣으면서 설명의 핀 항목과 기능 목록에 글 핀을 더했습니다.
 
+2026-12-25 7.1.0의 스크롤 캡처가 화면을 120장까지 이어 붙이게 되어, 설명과 기능 목록의 한도를 40프레임에서 화면 120장으로 바꿨습니다.
+
 ## 공통 항목
 
 - **제품 이름**: 두 언어 모두 `MyCapture`. 패키지 DisplayName과 같습니다.
@@ -72,7 +74,7 @@ MyCapture는 윈도우용 무료 화면 캡처(캡쳐)·화면 고정·이미지
 
 라이브러리는 창 제목과 이미지 속 글자로 지난 캡처를 찾으며, 폴더로 정리하고 폴더나 ZIP으로 내보냅니다. 새로 설치하면 보관 기간 제한이 없고, 폴더 밖 항목이 1,000개를 넘을 때만 오래된 항목부터 정리합니다. 차지하는 용량으로는 지우지 않습니다. 보관으로 표시하거나 폴더에 넣은 항목은 자동 정리에서 제외합니다.
 
-영역·창·전체 화면·지연·스크롤 캡처를 지원합니다. 스크롤 캡처는 한 번에 최대 40프레임, 세로 32,760픽셀, 256MB까지 이어 붙이고, 한도에 닿으면 거기까지 이어 붙인 이미지를 엽니다. 영역 녹화는 MP4로 저장하며 시스템 소리도 함께 담을 수 있습니다(기본값은 꺼짐). 영상 편집기에서 구간을 자르고 텍스트를 넣은 뒤 MP4나 GIF로 내보냅니다.
+영역·창·전체 화면·지연·스크롤 캡처를 지원합니다. 스크롤 캡처는 한 번에 화면 120장, 세로 32,760픽셀, 256MB까지 이어 붙이고, 한도에 닿으면 거기까지 이어 붙인 이미지를 엽니다. 영역 녹화는 MP4로 저장하며 시스템 소리도 함께 담을 수 있습니다(기본값은 꺼짐). 영상 편집기에서 구간을 자르고 텍스트를 넣은 뒤 MP4나 GIF로 내보냅니다.
 
 공유하기 전에는 이미지 편집기에서 화살표, 텍스트, 단계 번호를 넣고 블러나 모자이크로 일부를 가립니다. 자동 가리기는 인식한 글자에서 이메일, 국내 전화번호, 카드번호, 주민등록번호, IPv4 주소와 지원 형식의 API 키·토큰을 찾아 가립니다. 주석과 가림막은 비파괴 레이어로 남아 나중에 수정합니다.
 
@@ -93,7 +95,7 @@ MyCapture는 윈도우용 무료 화면 캡처(캡쳐)·화면 고정·이미지
 - 캡처와 이미지 핀의 한국어·영어 글자 복사, 표는 CSV·Markdown·탭 구분으로 복사
 - 이미지 핀과 글자 인식 결과의 한국어·영어 번역(이 PC에서 처리)
 - 라이브러리: 창 제목·이미지 속 글자 검색, 폴더 정리, 보관, 폴더·ZIP 내보내기
-- 영역·창·전체 화면·지연 캡처, 스크롤 캡처(최대 40프레임, 세로 32,760픽셀)
+- 영역·창·전체 화면·지연 캡처, 스크롤 캡처(최대 화면 120장, 세로 32,760픽셀)
 - 영역 녹화(MP4, 시스템 소리 선택), 구간 자르기·텍스트 넣기, MP4·GIF 내보내기
 - 공유 전 정리: 화살표·텍스트·단계 번호·블러·모자이크, 이메일·카드번호·토큰 자동 가리기
 - 광고·계정 없음, 캡처·글자 인식은 이 PC에서 처리, MIT 라이선스 소스 공개
@@ -128,6 +130,7 @@ MyCapture는 윈도우용 무료 화면 캡처(캡쳐)·화면 고정·이미지
 - 화살표, 글자, 단계 번호가 밝은 화면과 어두운 화면에서 모두 또렷합니다.
 - 형광펜은 글자를 덮지 않고 바탕만 물들입니다. 색은 연필과 따로 기억합니다.
 - 방금 그린 표시를 선택 점선과 손잡이가 가리지 않습니다.
+- 스크롤 캡처가 옆 메뉴, 떠 있는 단추, 움직이는 광고가 있는 웹 페이지와 Windows 설정 같은 창도 끝까지 이어 붙입니다. 따라 내려오는 머리글과 메뉴는 한 번만 들어가고, 늦게 뜨는 그림은 기다렸다가 담습니다.
 - 확대한 화면(125%, 150% 등)을 캡처하면 글자와 선의 기본 크기도 그 배율에 맞춥니다.
 - GIF의 바탕색을 화면과 같은 색으로 저장합니다. 이전에는 바탕에 점 무늬가 보였습니다.
 - 자동 시작이 꺼져 있으면 캡처 카드에서 한 번만 묻습니다. Windows 설정에서 켠 자동 시작이 앱 설정을 바꿀 때 꺼지던 문제를 고쳤습니다.
@@ -297,7 +300,7 @@ Translate turns Korean and English text in image pins and OCR results into the o
 
 Search the library by window title or by text inside images. Organize items into folders and export to a folder or ZIP. New installations keep items with no time limit; automatic cleanup removes the oldest items outside folders only after they pass 1,000 items, never because of the space they take up. Items marked Keep or stored in folders are never cleaned up automatically.
 
-Capture a region, window or full screen, or use delayed and scrolling capture. Scrolling capture joins up to 40 frames, 32,760 pixels in height or 256 MB, and opens what it has joined when it reaches a limit. Record a region to MP4, with system audio if you turn it on, trim it, add text and export MP4 or GIF.
+Capture a region, window or full screen, or use delayed and scrolling capture. Scrolling capture joins up to 120 screens, 32,760 pixels in height or 256 MB, and opens what it has joined when it reaches a limit. Record a region to MP4, with system audio if you turn it on, trim it, add text and export MP4 or GIF.
 
 Before you share, add arrows, text and step numbers in the image editor, and blur or mosaic parts of the image. Auto-redact finds email addresses, Korean phone numbers, payment card numbers, Korean resident registration numbers, IPv4 addresses, and supported API key and token formats in recognized text and covers them. Annotations and covers stay on editable, non-destructive layers.
 
@@ -318,7 +321,7 @@ Requirements: Windows 11 or Windows 10 version 22H2 (x64). ARM64 PCs need Window
 - Copy Korean and English text from captures and image pins; copy tables as CSV, Markdown or tab-separated text
 - Translate Korean and English text in image pins and OCR results on this PC
 - Library search by window title or image text, folders, Keep, and folder or ZIP export
-- Region, window, full screen and delayed capture; scrolling capture up to 40 frames or 32,760 pixels high
+- Region, window, full screen and delayed capture; scrolling capture up to 120 screens or 32,760 pixels high
 - Region recording to MP4 with optional system audio; trim, add text, export MP4 or GIF
 - Before sharing: arrows, text, step numbers, blur, mosaic and Auto-redact for emails, card numbers and tokens
 - No ads or account; capture and text recognition stay on this PC; MIT-licensed source code
@@ -344,17 +347,18 @@ Limit: 1,500 characters. Covers changes since the Store version, 7.0.0. Enter th
 
 - Text copied from a web page, Word or a messenger becomes a pin with its headings, bold text, colors, lists and tables. Text copied from a dark page gets a dark pin.
 - Code copied from a web page keeps the colors and line breaks of that page.
-- Press Ctrl+C on a formatted pin and paste it into Word or a mail, and the formatting stays.
-- Text pins use a font made for reading, while code and terminal output keep a fixed-width font.
-- Markdown pins keep names such as file_name and paths as they are written. Commented commands and diffs keep their lines and columns.
-- Short text and Markdown pins fit their content. A table with many columns gets a wider pin, so its numbers stay whole.
+- Ctrl+C on a formatted pin keeps the formatting in Word or a mail.
+- Text pins use a font made for reading. Code and terminal output keep a fixed-width one.
+- Markdown pins keep names such as file_name and paths as written. Commented commands and diffs keep their lines.
+- Short text and Markdown pins fit their content, and wide tables get a wider pin.
 - Fixed a crash when pinning text with boxed number emoji.
 - Korean file names from a Mac show whole syllables.
 - Arrows, text and step numbers are clear on both light and dark screens.
 - The highlighter tints the background without covering the text, and keeps its own color.
 - The selection outline and its handles no longer cover what you just drew.
+- Scrolling capture joins web pages with side menus, floating buttons and moving ads, and windows such as Settings. Fixed headers appear once.
 - On displays scaled to 125%, 150% and so on, new text and lines start at a matching size.
-- GIFs keep the background color of the screen, without the dot pattern of earlier versions.
+- GIFs keep the screen's background color, without the earlier dot pattern.
 - If MyCapture does not start with Windows, the capture card asks once. Changing a setting no longer turns off startup that you turned on in Windows.
 - Send questions by mail from the Contact support window or from Settings.
 

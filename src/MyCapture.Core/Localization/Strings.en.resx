@@ -413,7 +413,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Recording\RecordingControlWindow.cs</comment>
   </data>
   <data name="Text_257BE22416F8" xml:space="preserve">
-    <value>Scroll input was rejected. Only the verified portion was opened.</value>
+    <value>The window could not be scrolled further, so only the part already stitched together was opened.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_258AD4B095A1" xml:space="preserve">
@@ -745,7 +745,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Updates\UpdateStrings.cs</comment>
   </data>
   <data name="Text_45E6B157C051" xml:space="preserve">
-    <value>The safe size limit was reached. Only the verified portion was opened.</value>
+    <value>The largest picture size was reached, so only the part up to there was opened.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_4601577BA0F6" xml:space="preserve">
@@ -1618,7 +1618,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Editing\AnnotationEditorControl.cs</comment>
   </data>
   <data name="Text_8C99A8AB9C4C" xml:space="preserve">
-    <value>The limit of {0} frames was reached. Only the verified portion was opened.</value>
+    <value>The limit of {0} screens was reached, so only the part up to there was opened.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_8D1A750C9351" xml:space="preserve">
@@ -2521,7 +2521,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Recording\VideoEditorWindow.cs</comment>
   </data>
   <data name="Text_D613D66285DC" xml:space="preserve">
-    <value>No more scrollable content was found.</value>
+    <value>The window did not scroll, so only the visible screen was opened.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_D6580A6EEFB2" xml:space="preserve">
