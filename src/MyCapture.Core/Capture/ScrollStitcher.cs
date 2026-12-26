@@ -263,9 +263,15 @@ public sealed class ScrollStitcher
             int bottom = _layers.BottomBar > 0 ? _layers.BottomBar : ScrollCells.FindUnchangedEnd(_last, cells);
             ScrollCells? same = _drawn is not null && drawn.IsSameAs(_drawn) ? _drawn : null;
             ScrollShift? found = same is null ? Find() : default(ScrollShift);
+            if (_drawn is not null && found is { Rows: > 0 } first)
+            {
+                before = _last.PutBack(_drawn, drawn, first.Rows);
+                if (before != _last) found = Find();
+            }
+
             if (same is not null || _motion.Uneven > 0)
             {
-                (cells, frame) = drawn.Straighten(frame, _last, same is null ? _motion.Uneven : 0, _layers.Top, bottom);
+                (cells, frame) = drawn.Straighten(frame, before, same is null ? _motion.Uneven : 0, _layers.Top, bottom);
                 if (same is null) found = Find();
             }
 

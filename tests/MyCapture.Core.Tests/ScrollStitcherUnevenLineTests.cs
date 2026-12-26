@@ -77,7 +77,37 @@ public sealed class ScrollStitcherUnevenLineTests
         }
     }
 
-    private static int RowOfLine(int line, double pitch) => (int)Math.Round(Names + (line * pitch));
+    /// <summary>Text of another size in the same line. Its nearest row is not always as far away as that of the rest.</summary>
+    [Theory]
+    [InlineData(18.96, 0.5)]
+    [InlineData(19.2, 0.35)]
+    [InlineData(19.96, 0.5)]
+    [InlineData(22.4, 0.8)]
+    [InlineData(39.18, 0.5)]
+    public void EachPartOfALineStaysWhole(double pitch, double lower)
+    {
+        ScrollFrame picture = Capture(PaintParts, pitch, out int lines), tall = Paint(0, picture.Height + 40, PaintParts);
+        foreach ((int left, int right, double below) in new[] { (0, 240, 0), (240, Bar, lower) })
+            for (int line = 0, last = Names; line < lines; line++)
+            {
+                int found = Find(tall, RowOfLine(line, pitch, below) + 4, picture, last, left, right);
+                Assert.True(found >= 0, $"The part at {left} of line {line} is not whole after row {last}.");
+                last = found + 10;
+            }
+
+        void PaintParts(ScrollPainter window, int first)
+        {
+            for (int line = first; RowOfLine(line - first, pitch) < window.Rows; line++)
+            {
+                window.Text(8, RowOfLine(line - first, pitch) + 4, line + 1, 10 + (int)(Mix((uint)line) % 12));
+                window.Text(248, RowOfLine(line - first, pitch, lower) + 4, 4000 + line, 10 + (int)(Mix((uint)line * 7) % 40));
+            }
+
+            PaintNames(window);
+        }
+    }
+
+    private static int RowOfLine(int line, double pitch, double below = 0) => (int)Math.Round(Names + (line * pitch) + below);
 
     // Turns the wheel as the app does, by three lines a notch, until 60 lines have gone, by two at the end of the list, and
     // once more there. Tells how many lines the picture has to show.
@@ -145,12 +175,12 @@ public sealed class ScrollStitcherUnevenLineTests
     }
 
     // The first row of the picture from the given one on that shows ten rows of the tall window.
-    private static int Find(ScrollFrame tall, int top, ScrollFrame picture, int from, int left)
+    private static int Find(ScrollFrame tall, int top, ScrollFrame picture, int from, int left, int right = Bar)
     {
         for (int row = from; row < Math.Min(from + 60, picture.Height - 10); row++)
         {
             int same = 0;
-            while (same < 10 && RowOf(tall, top + same)[left..Bar].SequenceEqual(RowOf(picture, row + same)[left..Bar])) same++;
+            while (same < 10 && RowOf(tall, top + same)[left..right].SequenceEqual(RowOf(picture, row + same)[left..right])) same++;
             if (same == 10) return row;
         }
 

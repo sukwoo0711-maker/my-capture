@@ -174,7 +174,6 @@ internal sealed class ScrollCells
         var lines = new List<Line>();
         for (int column = 0; column < Columns; column++) FindLines(column, before, shift, top, bottom, lines);
         int[] moved = FindMovedColumns(lines);
-        LeavePanes(lines, moved);
         KeepWhole(lines, moved, bottom - shift);
         foreach (Line line in lines)
         {
@@ -188,6 +187,36 @@ internal sealed class ScrollCells
         }
 
         return (straight, new ScrollFrame(frame.Width, frame.Height, pixels));
+    }
+
+    /// <summary>
+    /// This viewport, but as the window has <paramref name="drawn"/> it where the next one still shows that, although the
+    /// page has moved up. Something like a menu had stopped a row before the page did, and was taken for a line of it.
+    /// </summary>
+    internal ScrollCells PutBack(ScrollCells drawn, ScrollCells next, int shift)
+    {
+        ulong[]? hashes = null;
+        for (int first = 0, end; first < Columns; first = end + 1)
+        {
+            int stayed = 0, others = 0;
+            for (end = first; end < Columns && !Column(end).SequenceEqual(drawn.Column(end)); end++)
+            {
+                ReadOnlySpan<ulong> straight = Column(end), a = drawn.Column(end), b = next.Column(end);
+                for (int row = 1; row < Rows; row++)
+                {
+                    if (a[row] == a[row - 1] || SameEdge(a, row, straight, row)) continue;
+                    // The lines of a table may be both where they were and where they have gone.
+                    bool stays = SameEdge(a, row, b, row);
+                    for (int to = Math.Max(1, row - shift - MaxMove); to <= row - shift + MaxMove; to++) stays &= !SameEdge(a, row, b, to);
+                    if (stays) stayed++;
+                    else others++;
+                }
+            }
+
+            if (stayed > others * 3) drawn._hashes.AsSpan((first * Rows)..(end * Rows)).CopyTo((hashes ??= [.. _hashes]).AsSpan(first * Rows));
+        }
+
+        return hashes is null ? this : With(hashes);
     }
 
     // What a column shows between two empty rows. Move is by how many rows it has to be moved, or null if it has not come
@@ -226,6 +255,9 @@ internal sealed class ScrollCells
             foreach (int other in cut)
                 if (lines[other] is { Move: { } move } beside && beside.First <= line.Last && beside.Last >= line.First) votes[move + MaxMove]++;
             int most = votes.Max(), rows = votes.AsSpan().IndexOf(most) - MaxMove;
+            // Nor do the parts of a letter above each other come apart.
+            if (index > 0 && lines[index - 1] is { Move: { } upper } above && above.Column == line.Column
+                && line.First - above.Last <= MinLines && votes[upper + MaxMove] > 0) rows = upper;
             if (most == 0)
             {
                 // The next line begins below what the earlier viewport shows.
@@ -259,47 +291,6 @@ internal sealed class ScrollCells
         }
 
         return moved;
-    }
-
-    // A menu may stop a row before the page does. Its lines have gone as far as each other, but not as far as what the
-    // page shows beside them. The parts of a line of the page have gone as far as the rest of it.
-    private void LeavePanes(List<Line> lines, int[] moved)
-    {
-        const int kinds = (MaxMove * 2) + 1;
-        var counts = new int[Columns, kinds];
-        foreach (Line line in lines)
-            if (line is { Move: { } move, Stays: false }) counts[line.Column, move + MaxMove]++;
-        // How far most lines of a column have to be moved.
-        var most = new int[Columns];
-        for (int column = 0; column < Columns; column++)
-        {
-            int all = 0;
-            for (int kind = 0; kind < kinds; kind++) all += counts[column, kind];
-            for (int kind = 0; kind < kinds; kind++)
-                if (counts[column, kind] * 2 > all) most[column] = kind - MaxMove;
-        }
-
-        var inRow = new int[Rows, kinds];
-        foreach (Line line in lines)
-        {
-            if (line is not { Move: { } move, Stays: false } || most[line.Column] != 0) continue;
-            for (int row = line.First; row <= line.Last; row++) inRow[row, move + MaxMove]++;
-        }
-
-        var against = new int[Columns];
-        foreach (Line line in lines)
-        {
-            if (line is not { Move: { } move, Stays: false } || move == 0 || move != most[line.Column]) continue;
-            for (int row = line.First; row <= line.Last; row++)
-                for (int kind = 0; kind < kinds; kind++) against[line.Column] += kind == move + MaxMove ? -inRow[row, kind] : inRow[row, kind];
-        }
-
-        for (int first = 0, end; first < Columns; first = end)
-        {
-            int sum = against[first];
-            for (end = first + 1; end < Columns && most[end] == most[first]; end++) sum += against[end];
-            if (most[first] != 0 && sum > 0) moved.AsSpan(first..end).Clear();
-        }
     }
 
     // Whether a line of the later viewport was so many rows further down in the earlier one, as far as that shows it.
