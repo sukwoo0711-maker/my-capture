@@ -70,6 +70,43 @@ public sealed class ScrollStitcherStickyTests
         });
     }
 
+    // Lines that a program draws at fractions of a pixel go a row less than others as well.
+    [Theory]
+    [InlineData("menu", 100)]
+    [InlineData("menu on the color of the page", 100)]
+    [InlineData("menu without a bar at the top", 16)]
+    [InlineData("short menu", 100)]
+    [InlineData("menu above a footer", 100)]
+    [InlineData("menus on both sides", 100)]
+    [InlineData("card", 90)]
+    [InlineData("contents", 100)]
+    public void WhatStaysARowBeforeThePageStopsAppearsOnce(string name, int stick)
+    {
+        Layout layout = Layouts[name];
+        foreach (int notch in Notches)
+        {
+            int row = stick + Math.Clamp(Height / 4 / notch, 1, 3) * notch - 1;
+            AssertCaptured(layout.Shown(row), layout.Picture(row), notch, 163, right: layout.Right, reason: $"row {row}, notch {notch}",
+                empty: name == "short menu" ? 200 / 16 : 0);
+        }
+    }
+
+    [Theory]
+    [InlineData(107, 53, 300, 6, 52, 272)]
+    [InlineData(44, 16, 300, 6, 52, 272)]
+    public void WhereOnlyAMenuIsSelectedTheBarBelowItStaysTheEnd(int left, int width, int row, int from, int first, int second)
+    {
+        // It goes up with the page at first, and nothing else does.
+        ScrollLayer[] window = [Menu(24, 200, 8, row, 0), StatusBar(40)];
+        var stitcher = new ScrollStitcher(width, ScrollStitchOptions.Default);
+        stitcher.Append(Show(from));
+        Assert.Equal(first, stitcher.Append(Show(from + first), first, null, default).AppendedRows);
+        Assert.Equal(second, stitcher.Append(Show(from + first + second), second, null, default).AppendedRows);
+        AssertSame(Show(from, Height + first + second), stitcher);
+
+        ScrollFrame Show(int top, int height = Height) => Cut(Paint(top, height, window), left, width);
+    }
+
     // The edges of a bar run through all the columns of the window, and a wide one has many of them.
     [Theory]
     [InlineData(0)]

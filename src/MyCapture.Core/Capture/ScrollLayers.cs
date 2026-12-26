@@ -210,7 +210,7 @@ internal sealed class ScrollLayers(double scale)
         int reach = FindGuard(before, after), lastPage = -1;
         for (int column = 0; column < columns; column++)
         {
-            Backgrounds[column] = MostCommon(after.Column(column)[Math.Min(Guard, _rows - 1)..]);
+            Backgrounds[column] = MostCommon(after.Column(column)[Math.Min(Guard, _rows / 2)..]);
             _stayedEnd[column] = Columns[column] == ScrollColumn.Pane && _movement[column] == 0 ? _paneEnd[column] : 0;
             _lastEnd[column] = _rows;
         }
@@ -303,8 +303,11 @@ internal sealed class ScrollLayers(double scale)
         for (int seen = 0; first < shared && (seen += _movedInRow[first]) < MinEvidence;) first++;
         if (first == shared)
         {
-            // An empty view does not tell what covers it. What has gone was not covered.
-            Guard = FindGone(before, after);
+            // An empty view does not tell what covers it. What has gone was not covered, and what the bar at the
+            // bottom covered is in view now.
+            int bar = Math.Min(_unchangedEnd, BottomBar == 0 ? _rows : BottomBar);
+            (first, reach) = FindGone(before, after);
+            Guard = Math.Min(first, Math.Max(Top, bar - _shift));
             Covered = Math.Clamp(Guard, Top, Top + (_rows / 6));
             return reach;
         }
@@ -389,20 +392,25 @@ internal sealed class ScrollLayers(double scale)
             || (last - Top <= _rows / 3 && _heldInRow[last] * 4 > columns * 3 && plain * 4 > columns * 3 && hide * 4 > columns);
     }
 
-    private int FindGone(ScrollCells before, ScrollCells after)
+    private (int First, int Last) FindGone(ScrollCells before, ScrollCells after)
     {
-        for (int row = 1, gone = 0; row < _rows - _shift; row++)
+        int first = _rows - _shift, last = 0;
+        for (int row = 1, gone = 0; row < Math.Min(_rows, Top + _shift); row++)
         {
+            int start = row;
             for (int column = 0; column < after.Columns; column++)
             {
-                ReadOnlySpan<ulong> a = before.Column(column);
-                if (a[row] != a[row - 1] && !SameEdge(a, row, after.Column(column), row)) gone++;
+                ReadOnlySpan<ulong> a = before.Column(column), b = after.Column(column);
+                if (a[row] == a[row - 1] || SameEdge(a, row, b, row)) continue;
+                (gone, last) = (gone + 1, row);
+                // It may have begun right below the bar at the top.
+                if (a[row - 1] != b[row - 1]) start = row - 1;
             }
 
-            if (gone >= MinEvidence) return row - 1;
+            if (gone >= MinEvidence) first = Math.Min(first, start);
         }
 
-        return _rows - _shift;
+        return (first, last);
     }
 
     // Whether the page's movement explains a column by itself. What contradicts it may be a pane, but not
@@ -1087,7 +1095,8 @@ internal sealed class ScrollLayers(double scale)
             others++;
             // Its edge is a line or a color of its own, unlike one of text. Text may show through the shadow
             // above the bar, so any edge that the page has as well will do.
-            ReadOnlySpan<ulong> b = after.Column(column), page = after.Column(FindPageBeside(column));
+            int beside = FindPageBeside(column);
+            ReadOnlySpan<ulong> b = after.Column(column), page = beside < 0 ? b : after.Column(beside);
             ReadOnlySpan<ulong> left = after.Column(Math.Max(0, column - 1)), right = after.Column(Math.Min(column + 1, after.Columns - 1));
             for (int row = Math.Max(1, BottomBar - 2); row < _rows; row++)
             {

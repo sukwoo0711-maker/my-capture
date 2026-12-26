@@ -174,6 +174,7 @@ internal sealed class ScrollCells
         var lines = new List<Line>();
         for (int column = 0; column < Columns; column++) FindLines(column, before, shift, top, bottom, lines);
         int[] moved = FindMovedColumns(lines);
+        LeavePanes(lines, moved);
         KeepWhole(lines, moved, bottom - shift);
         foreach (Line line in lines)
         {
@@ -258,6 +259,47 @@ internal sealed class ScrollCells
         }
 
         return moved;
+    }
+
+    // A menu may stop a row before the page does. Its lines have gone as far as each other, but not as far as what the
+    // page shows beside them. The parts of a line of the page have gone as far as the rest of it.
+    private void LeavePanes(List<Line> lines, int[] moved)
+    {
+        const int kinds = (MaxMove * 2) + 1;
+        var counts = new int[Columns, kinds];
+        foreach (Line line in lines)
+            if (line is { Move: { } move, Stays: false }) counts[line.Column, move + MaxMove]++;
+        // How far most lines of a column have to be moved.
+        var most = new int[Columns];
+        for (int column = 0; column < Columns; column++)
+        {
+            int all = 0;
+            for (int kind = 0; kind < kinds; kind++) all += counts[column, kind];
+            for (int kind = 0; kind < kinds; kind++)
+                if (counts[column, kind] * 2 > all) most[column] = kind - MaxMove;
+        }
+
+        var inRow = new int[Rows, kinds];
+        foreach (Line line in lines)
+        {
+            if (line is not { Move: { } move, Stays: false } || most[line.Column] != 0) continue;
+            for (int row = line.First; row <= line.Last; row++) inRow[row, move + MaxMove]++;
+        }
+
+        var against = new int[Columns];
+        foreach (Line line in lines)
+        {
+            if (line is not { Move: { } move, Stays: false } || move == 0 || move != most[line.Column]) continue;
+            for (int row = line.First; row <= line.Last; row++)
+                for (int kind = 0; kind < kinds; kind++) against[line.Column] += kind == move + MaxMove ? -inRow[row, kind] : inRow[row, kind];
+        }
+
+        for (int first = 0, end; first < Columns; first = end)
+        {
+            int sum = against[first];
+            for (end = first + 1; end < Columns && most[end] == most[first]; end++) sum += against[end];
+            if (most[first] != 0 && sum > 0) moved.AsSpan(first..end).Clear();
+        }
     }
 
     // Whether a line of the later viewport was so many rows further down in the earlier one, as far as that shows it.

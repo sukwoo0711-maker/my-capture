@@ -979,6 +979,31 @@ public sealed class ScrollStitcherPageTests
         AssertSame(Paint(0, Height + 500, page, next), stitcher);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(56)]
+    public void ABarAtTheBottomStaysTheEndWhereThePageIsEmpty(int header)
+    {
+        ScrollLayer[] bars = header > 0 ? [StatusBar(40), Header(header)] : [StatusBar(40)];
+        for (int step = 40; step <= 240; step += 8)
+        {
+            // One picture goes out of view, and in at most one view the next is still to come.
+            int next = 700 - header + Height - 40 + step - 10;
+            ScrollLayer[] window = [Page(end: 600), OnPage(640, (window, at) => window.Picture(100, at, 400, 60, 3)),
+                OnPage(next, (window, at) => window.Picture(100, at, 400, 260, 5)), .. bars];
+            var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+            stitcher.Append(Paint(0, Height, window));
+            int top = 0;
+            while (top < 1000)
+            {
+                ScrollAppendResult result = stitcher.Append(Paint(top += step, Height, window), step, null, default);
+                Assert.Equal((ScrollAppendKind.Appended, step, top), (result.Kind, result.AppendedRows, top));
+            }
+
+            AssertSame(Paint(0, Height + top, window), stitcher, reason: $"{step} rows at once");
+        }
+    }
+
     [Fact]
     public void PlaceholdersThatFillInPlaceAreNoMovement()
     {
