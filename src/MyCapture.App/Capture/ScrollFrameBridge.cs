@@ -30,6 +30,12 @@ internal sealed class ScrollFrameBridge(ScrollStitcher stitcher, bool background
     /// <inheritdoc cref="ScrollStitcher.HeaderRows"/>
     internal int HeaderRows => stitcher.HeaderRows;
 
+    /// <inheritdoc cref="ScrollStitcher.EmptyBoxes"/>
+    internal int EmptyBoxes => stitcher.EmptyBoxes;
+
+    /// <inheritdoc cref="ScrollStitcher.BeginAgain"/>
+    internal void BeginAgain() => stitcher.BeginAgain();
+
     /// <inheritdoc cref="ScrollStitcher.CountMissing"/>
     internal int CountMissing(int end) => stitcher.CountMissing(end);
 

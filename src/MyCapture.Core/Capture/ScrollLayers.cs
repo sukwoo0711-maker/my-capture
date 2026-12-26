@@ -70,8 +70,12 @@ internal sealed class ScrollLayers(double scale)
     private int _lastPaneBar;
     private int[] _movedInRow = [];
     private int[] _heldInRow = [];
+    private int[] _stayedInRow = [];
     private int[] _sources = [];
     private bool[] _hides = [];
+    // The cells at which the picture keeps what floats where it begins, and the row below the last one.
+    private bool[] _begins = [];
+    private int _beginsEnd;
     // Those of one column that nothing floats over.
     private ulong[] _openCells = [];
     private Verdict[] _blocks = [];
@@ -99,6 +103,8 @@ internal sealed class ScrollLayers(double scale)
     private int[] _trackEnd = [];
     // Whether the page has moved below the pane.
     private bool[] _pageBelow = [];
+    // Whether a column still shows only the scroll bar that it has shown one step ago.
+    private bool[] _isBar = [];
     // Whether something here has once stayed as it was while the page moved, as its scroll bar never does.
     private bool[] _stood = [];
     // Whether the column turned out to be a part of the pane beside it only now.
@@ -178,6 +184,16 @@ internal sealed class ScrollLayers(double scale)
     /// </summary>
     internal bool Floats(int column, int row) => _floats.Covers(column, row) && (!Drifts(column, row) || _floats.Fills(column, row));
 
+    /// <summary>The first row of the later viewport at which a column shows the page below what stays, or the height of the viewport.</summary>
+    internal int PageBegin(int column) =>
+        Page[column] ? Guard : Columns[column] == ScrollColumn.ScrollBar ? _rows : Math.Max(Guard, _paneEnd[column]);
+
+    /// <summary>Whether the picture ends with what floats over a cell. It has not to where it begins with that, or with the bar at the top.</summary>
+    internal bool EndsWith(int column, int row) => row >= Top && Floats(column, row) && !_floats.IsLeftOut(column, row);
+
+    /// <summary>Finds what floats at the end of the picture.</summary>
+    internal void FindEnd() => _floats.LeaveOut(Top);
+
     /// <summary>Reads the layout from the viewports before and after the page moved by <paramref name="shift"/>.</summary>
     /// <param name="before">The earlier viewport.</param>
     /// <param name="after">The later viewport.</param>
@@ -191,7 +207,7 @@ internal sealed class ScrollLayers(double scale)
         if (Columns.Length != columns) Allocate(after);
         _lastShift = _shift == 0 ? _rows : _shift;
         _shift = shift;
-        int known = Top, reach = FindGuard(before, after), lastPage = -1;
+        int reach = FindGuard(before, after), lastPage = -1;
         for (int column = 0; column < columns; column++)
         {
             Backgrounds[column] = MostCommon(after.Column(column)[Math.Min(Guard, _rows - 1)..]);
@@ -199,15 +215,17 @@ internal sealed class ScrollLayers(double scale)
             _lastEnd[column] = _rows;
         }
 
-        // A menu that is pushed out over a bar at the top does not make that float.
-        _floats.Find(before, after, Math.Max(Guard, known), shift, considered, Backgrounds, _stayedEnd);
+        _floats.Find(before, after, Guard, shift, considered, Backgrounds, _stayedEnd, Columns);
         for (int column = 0; column < columns; column++)
         {
+            _isBar[column] = Columns[column] == ScrollColumn.ScrollBar && (ShowsOnlyThumb(after.Column(column))
+                || (column > 0 && _isBar[column - 1] && IsSideOfBar(before, after, column, mayStay: true)));
             Columns[column] = Weigh(column, before.Column(column), after.Column(column));
+            if (_isBar[column] && Columns[column] == ScrollColumn.Page) Columns[column] = ScrollColumn.Unknown;
             if (Columns[column] == ScrollColumn.Page || (Page[column] && Columns[column] == ScrollColumn.Unknown)) lastPage = column;
             // A pane that stays may show next to nothing here for a while.
             if (_stayedEnd[column] > 0 && Columns[column] == ScrollColumn.Unknown) Columns[column] = ScrollColumn.Pane;
-            _stood[column] |= HasStood(before.Column(column), after.Column(column));
+            _stood[column] |= !_isBar[column] && HasStood(before.Column(column), after.Column(column));
             _joined[column] = false;
         }
 
@@ -254,9 +272,10 @@ internal sealed class ScrollLayers(double scale)
         (Columns, Backgrounds, Page, PaneBottomBar) = (new ScrollColumn[columns], new ulong[columns], new bool[columns], _rows);
         (_movement, _drift, _paneEnd, _entered) = (new int[columns], new int[columns], new int[columns], new int[columns]);
         (_plainRow, _plain, _unsure, _pageBelow) = (new int[columns], new ulong[columns], new int[columns], new bool[columns]);
-        (_movedInRow, _heldInRow, _sources, _openCells) = (new int[_rows], new int[_rows], new int[columns * _rows], new ulong[_rows]);
+        (_movedInRow, _heldInRow, _stayedInRow, _sources, _openCells) = (new int[_rows], new int[_rows], new int[_rows], new int[columns * _rows], new ulong[_rows]);
         (_trackEnd, _stood, _joined, _pushed) = (new int[columns], new bool[columns], new bool[columns], new bool[columns]);
         (_hides, _stayedEnd, _open, _carried) = (new bool[columns * _rows], new int[columns], new bool[columns], new bool[columns * _rows]);
+        (_begins, _beginsEnd, _isBar) = (new bool[columns * _rows], _rows, new bool[columns]);
         (_paneTop, _lastEnd, _isPlain, _first) = (new int[columns], new int[columns], new bool[columns], new int[columns]);
         Array.Fill(_unsure, _rows);
         Array.Fill(_trackEnd, _rows);
@@ -305,6 +324,7 @@ internal sealed class ScrollLayers(double scale)
     {
         int limit = Math.Min(first + (_rows / 6), _rows - _shift), end = first, most = MinEvidence, columns = 0;
         Array.Clear(_heldInRow);
+        Array.Clear(_stayedInRow);
         for (int column = 0; column < after.Columns; column++)
         {
             ReadOnlySpan<ulong> a = before.Column(column), b = after.Column(column);
@@ -315,12 +335,17 @@ internal sealed class ScrollLayers(double scale)
             if (moved <= 0) continue;
             columns++;
             for (int row = first; row < limit; row++)
-                if (b[row] != b[row - 1] && !SameEdge(b, row, a, row + _shift)) _heldInRow[row]++;
+            {
+                if (b[row] == b[row - 1] || SameEdge(b, row, a, row + _shift)) continue;
+                _heldInRow[row]++;
+                if (SameEdge(b, row, a, row)) _stayedInRow[row]++;
+            }
         }
 
         for (int row = first, held = 0; row < limit; row++)
         {
-            held += _heldInRow[row] - _movedInRow[row];
+            // What has stayed is a card, or a line of the bar.
+            held += _heldInRow[row] - _stayedInRow[row] - _movedInRow[row];
             // A line across the page may lie below what happens to have moved. If it only changed on the page, the
             // picture keeps what the earlier viewport shows above it, which is the same.
             if (held > most || (columns >= MinEvidence && _heldInRow[row] * 4 > columns * 3)) (most, end) = (Math.Max(held, most), row + 1);
@@ -447,7 +472,7 @@ internal sealed class ScrollLayers(double scale)
         int last = FindLastOfPane(before, after, first);
         int movement = FindPaneMovement(before, after, first, last, considered);
         // One that has a scroll bar of its own may have been scrolled by itself. Then it stays where it is.
-        bool scrolled = movement != 0 && _stood[last] && IsScrollBar(before.Column(last), after.Column(last), _coveredEnd, exact: true);
+        bool scrolled = movement != 0 && _stood[last] && IsScrollBar(before.Column(last), after.Column(last), Guard, _coveredEnd, exact: true);
         if (scrolled && (movement < 0 || movement == _shift)) movement = 0;
         // All that it shows may be too far down to tell whether the page would have moved it there.
         if (movement < 0 && _stayedEnd[first] > 0 && ShowsTheSame(before, after, first, last, _stayedEnd[first])) movement = 0;
@@ -876,14 +901,38 @@ internal sealed class ScrollLayers(double scale)
     {
         for (int next; column < after.Columns; column = Math.Max(next, column + 1))
         {
-            for (next = column; next < after.Columns && !_stood[next] && !_floats.Moves(next)
-                && (IsScrollBar(before.Column(next), after.Column(next), _unchangedEnd, exact: false)
-                    ? next == column || ChangesWithBar(before, after, next) : next > column && IsSideOfBar(before, after, next));) next++;
+            for (next = column; next < after.Columns && (_isBar[next] || (!_stood[next] && !_floats.Moves(next)))
+                && (_isBar[next] || IsScrollBar(before.Column(next), after.Column(next), Guard, _unchangedEnd, exact: false)
+                    || ComesOut(before.Column(next), after.Column(next))
+                    ? next == column || ChangesWithBar(before, after, next) : next > column && IsSideOfBar(before, after, next, mayStay: false));) next++;
             if (after.Left(next) - after.Left(column) > _maxScrollBarPixels) continue;
             if (next > column && (GoesOn(before, after, column, column - 1) || GoesOn(before, after, next - 1, next))) continue;
             Columns.AsSpan(column, next - column).Fill(ScrollColumn.ScrollBar);
             for (int bar = column; bar < next; bar++) _floats.Remove(bar);
         }
+    }
+
+    // Whether a column shows nothing but a thumb on its track. While the page grows, the thumb goes up again, or stays
+    // where it is.
+    private bool ShowsOnlyThumb(ReadOnlySpan<ulong> cells)
+    {
+        int first = 0, last = 0, edges = 0;
+        for (int row = Guard + _arrowRows + 1; row < _unchangedEnd - _arrowRows; row++)
+        {
+            if (cells[row] == cells[row - 1]) continue;
+            if (edges++ == 0) first = row;
+            last = row;
+        }
+
+        return edges <= _maxThumbEdges && (last - first <= _roundRows || (cells[first - 1] == cells[last] && IsThumb(cells, first, last)));
+    }
+
+    // Whether a thumb reaches below the bars at the top only now. They cover the page, but not the scroll bar beside it.
+    private bool ComesOut(ReadOnlySpan<ulong> before, ReadOnlySpan<ulong> after)
+    {
+        int end = _unchangedEnd - _arrowRows;
+        return Guard < end && !before[Guard..end].ContainsAnyExcept(before[Guard]) && after[Guard..end].ContainsAnyExcept(before[Guard])
+            && IsScrollBar(before, after, 0, _unchangedEnd, exact: false);
     }
 
     // Whether what has changed in a column lies beside what has changed in the one before it, or the other way around. What
@@ -905,7 +954,7 @@ internal sealed class ScrollLayers(double scale)
     // The side of a thumb may share a column with the outline of the window, which hardly ever looks the same from one row
     // to the next. All that has changed there lies beside what has changed of the thumb, and where that is not, there
     // is only its track.
-    private bool IsSideOfBar(ScrollCells before, ScrollCells after, int column)
+    private bool IsSideOfBar(ScrollCells before, ScrollCells after, int column, bool mayStay)
     {
         ReadOnlySpan<ulong> was = before.Column(column), now = after.Column(column);
         ReadOnlySpan<ulong> barWas = before.Column(column - 1), bar = after.Column(column - 1);
@@ -919,7 +968,7 @@ internal sealed class ScrollLayers(double scale)
             if (bar[row] == track ? now[row] != now[row - 1] : barWas[row] == track && was[row] != was[row - 1]) edges++;
         }
 
-        return changed > 0 && edges * 4 <= changed;
+        return (changed > 0 || mayStay) && edges * 4 <= changed;
     }
 
     // Whether both ends of what has moved in a column go on in the one beside it, as what marks the current
@@ -957,14 +1006,14 @@ internal sealed class ScrollLayers(double scale)
     }
 
     // A few edges leave their places for as few others: the thumb moves down, and less than the page moves up.
-    private bool IsScrollBar(ReadOnlySpan<ulong> before, ReadOnlySpan<ulong> after, int end, bool exact)
+    private bool IsScrollBar(ReadOnlySpan<ulong> before, ReadOnlySpan<ulong> after, int start, int end, bool exact)
     {
         Span<int> left = stackalloc int[_maxThumbEdges], entered = stackalloc int[_maxThumbEdges];
         int lefts = 0, enters = 0, held = 0, shared = 0, followed = 0, down = 0, up = 0, moved = 0;
         bool isOne = true;
         // A bar at the bottom may show text that has changed.
         if (_floats.End is > 0 and var bar && bar < end && after[bar] != after[bar - 1] && SameEdge(before, bar, after, bar)) end = bar;
-        for (int row = Guard + 1; row < end - _arrowRows; row++)
+        for (int row = start + 1; row < end - _arrowRows; row++)
         {
             if (SameEdge(before, row, after, row))
             {
@@ -1028,6 +1077,8 @@ internal sealed class ScrollLayers(double scale)
             }
         }
 
+        // In every column the page may have text right above it.
+        if (BottomBar == _rows && _lastBar < _rows && HasStayedFrom(_lastBar)) BottomBar = _lastBar;
         if (BottomBar == _rows) return;
         while (BottomBar > reach + 1 && IsBarRow(before, after, BottomBar - 1)) BottomBar--;
         for (int column = 0; column < after.Columns; column++)
@@ -1048,6 +1099,13 @@ internal sealed class ScrollLayers(double scale)
         }
 
         if (others > 0 && spanned * 4 >= others * 3) PaneBottomBar = BottomBar;
+
+        bool HasStayedFrom(int row)
+        {
+            for (int column = 0; column < after.Columns; column++)
+                if (Columns[column] != ScrollColumn.ScrollBar && !before.Column(column)[row..].SequenceEqual(after.Column(column)[row..])) return false;
+            return true;
+        }
     }
 
     // The content above a bar hides its first edge where both viewports show something else there.
@@ -1073,6 +1131,7 @@ internal sealed class ScrollLayers(double scale)
     internal void Choose(ScrollCells before, ScrollCells after, Span<ulong> shown, ScrollFrame frame)
     {
         Array.Fill(_sources, -1);
+        FindBeginning();
         ForgetFloating(before, after, shown);
         ChooseWhereMoved(before, after, shown);
         ClearFloating(before, after, shown);
@@ -1092,6 +1151,29 @@ internal sealed class ScrollLayers(double scale)
         }
 
         HideCovered(after, shown);
+        for (int cell = 0; cell < _begins.Length && _beginsEnd > 0; cell++)
+            if (_begins[cell]) (_sources[cell], _hides[cell]) = (-1, false);
+    }
+
+    // What floats near the top of the first viewport stays where it is in the picture while the view moves on.
+    private void FindBeginning()
+    {
+        if (_beginsEnd <= 0) return;
+        if (_lastShift == _rows)
+        {
+            _floats.MarkFirst(Top, _begins);
+        }
+        else
+        {
+            for (int column = 0; column < Columns.Length; column++)
+            {
+                Span<bool> cells = _begins.AsSpan(column * _rows, _rows);
+                cells[_shift..].CopyTo(cells);
+                cells[^_shift..].Clear();
+            }
+        }
+
+        _beginsEnd -= _shift;
     }
 
     // Whether the picture shows a row of a pane higher than the later viewport does.
@@ -1113,7 +1195,8 @@ internal sealed class ScrollLayers(double scale)
             int bar = FindLastBar(column);
             for (int row = _shift; row < _rows; row++)
             {
-                if ((_floats.Covers(column, row) && there[row - _shift] == a[row] && (row - _shift >= Guard || _floats.IsKnown(column, row)))
+                if (_begins[column * _rows + row - _shift]) continue;
+                if ((_floats.Covers(column, row) && !_floats.HasCovered(column, row) && there[row - _shift] == a[row] && (row - _shift >= Guard || _floats.IsKnown(column, row)))
                     || (row >= bar && _floats.Covers(column, row - _shift))) there[row - _shift] = Hidden;
             }
         }
@@ -1193,7 +1276,8 @@ internal sealed class ScrollLayers(double scale)
     private void ClearScrollBar(int column, ScrollCells before, ScrollCells after, ReadOnlySpan<ulong> shown, int unsure)
     {
         ReadOnlySpan<ulong> now = after.Column(column);
-        int plain = _plainRow[column], end = FindTrackEnd(before.Column(column), now, now[plain]);
+        int plain = _plainRow[column], page = FindPageBeside(column);
+        int end = FindTrackEnd(before.Column(column), now, now[plain], page < 0 ? default : after.Column(page));
         if (column > 0 && Columns[column - 1] == ScrollColumn.ScrollBar)
         {
             // The side of the arrow may lie next to the corner of the window. In the column before, the track goes on below it.
@@ -1213,13 +1297,13 @@ internal sealed class ScrollLayers(double scale)
     }
 
     // A bar at the bottom may span the scroll bar as well. Its first row may be a rounded corner beside the
-    // arrow at the end of the track.
-    private int FindTrackEnd(ReadOnlySpan<ulong> was, ReadOnlySpan<ulong> now, ulong track)
+    // arrow at the end of the track. Its line may go on over the page, with the color of the track below it.
+    private int FindTrackEnd(ReadOnlySpan<ulong> was, ReadOnlySpan<ulong> now, ulong track, ReadOnlySpan<ulong> page)
     {
         for (int row = Math.Max(1, BottomBar - 2); row < _rows; row++)
         {
             if (now[row] != was[row] || now[row] == now[row - 1] || was[row] == was[row - 1]) continue;
-            if (now[row..].Count(track) * 4 >= _rows - row) continue;
+            if (now[row..].Count(track) * 4 >= _rows - row && (page.IsEmpty || !SameEdge(now, row, page, row))) continue;
             int highest = Math.Max(1, row - _arrowRows);
             while (row > highest && now[row - 1] == was[row - 1] && now[row - 1] != track) row--;
             return row;
@@ -1255,8 +1339,9 @@ internal sealed class ScrollLayers(double scale)
         ReadOnlySpan<int> beside = [FindPageBeside(column), FindBesidePane(column, -1), FindBesidePane(column, 1)];
         int shared = _rows - _shift, drift = _drift[column];
         int held = Columns[column] == ScrollColumn.Pane && _movement[column] > 0 ? drift + _movement[column] : _rows;
-        int bar = Columns[column] == ScrollColumn.Page ? _rows : PaneBottomBar, end = Math.Min(_paneEnd[column], bar);
-        int plain = _plainRow[column], lastBar = Math.Min(bar, _lastPaneBar);
+        int bar = Columns[column] == ScrollColumn.Page ? _rows : PaneBottomBar, plain = _plainRow[column];
+        int corner = bar < _rows && IsCorner(column, now, now[plain]) ? _cornerRows : 0;
+        int end = Math.Min(_paneEnd[column], bar - corner), lastBar = Math.Min(bar, _lastPaneBar) - corner;
         Span<int> sources = _sources.AsSpan(column * _rows, _rows);
         for (int row = Math.Max(_entered[column], drift); row < Math.Min(end, bar + drift); row++) sources[row - drift] = row;
         bool isBand = false;
@@ -1301,6 +1386,13 @@ internal sealed class ScrollLayers(double scale)
             _sources[column * _rows + row] is >= 0 and var source ? after.Column(column)[source] : picture[column * _rows + row];
     }
 
+    // Whether a column has nothing but a corner of the window above the bar at the bottom, which may be its frame.
+    private bool IsCorner(int column, ReadOnlySpan<ulong> cells, ulong plain) => IsAtSide(column) && PaneBottomBar >= 2 * _cornerRows
+        && !cells.Slice(PaneBottomBar - (2 * _cornerRows), _cornerRows).ContainsAnyExcept(plain);
+
+    // Whether the rounded corners of the window reach into a column.
+    private bool IsAtSide(int column) => Math.Min(column, Columns.Length - 1 - column) <= _cornerColumns;
+
     // For each pane the row that shows the least of it: right below it, or else the lowest gap in it.
     // For a scroll bar, a row without its thumb.
     private void FindPlainRows(ScrollCells before, ScrollCells after, ScrollFrame frame)
@@ -1336,11 +1428,12 @@ internal sealed class ScrollLayers(double scale)
 
     private int FindPlainRow(ScrollCells before, ScrollCells after, ScrollFrame frame, int first, int last, bool bar)
     {
-        // Without the arrows at the ends of a scroll bar.
-        int start = bar ? Math.Min(Guard + _arrowRows, _rows - 1) : _paneTop[first];
+        // Without the arrows at the ends of a scroll bar, and the rounded corners of the window.
+        int bottom = bar ? BottomBar : PaneBottomBar - _cornerRows;
+        int start = bar ? Math.Min(Guard + _arrowRows, _rows - 1) : Math.Max(_paneTop[first], Top + _cornerRows);
         int end = bar ? Math.Max(start + 1, BottomBar - _arrowRows) : _paneEnd[first], best = Math.Min(end, _rows) - 1, most = -1, usual = 0;
         long least = long.MaxValue;
-        for (int row = Math.Min(end + (bar ? 0 : BlockRows), bar ? BottomBar : PaneBottomBar) - 1; row >= start; row--)
+        for (int row = Math.Min(end + (bar ? 0 : BlockRows), bottom) - 1; row >= start; row--)
         {
             int plain = 0, stays = 0, common = 0;
             for (int column = first; column <= last; column++)
@@ -1394,6 +1487,7 @@ internal sealed class ScrollLayers(double scale)
         for (int column = 0; column < after.Columns; column++)
         {
             int unsure = Columns[column] == ScrollColumn.Page ? 0 : _unsure[column] - _shift;
+            int bar = BottomBar - (IsAtSide(column) ? _cornerRows : 0);
             ReadOnlySpan<ulong> a = before.Column(column), b = after.Column(column), p = shown.Slice(column * _rows, _rows);
             for (int block = 0; block < blocks; block++)
             {
@@ -1408,6 +1502,14 @@ internal sealed class ScrollLayers(double scale)
                     }
 
                     if (row < _first[column]) continue;
+                    // If the picture shows there what has stayed itself, or the bar at the bottom and a corner of the
+                    // window above it, that has to go.
+                    if (_floats.Stays(column, row) && from < bar && (_lastShift == _rows || p[place] != a[from] || a[from] != b[from] || a[from] == Backgrounds[column]))
+                    {
+                        keep++;
+                        continue;
+                    }
+
                     // In a pane, and where nothing has moved yet, only what stayed in place is known to float.
                     bool settled = place == row && row >= unsure;
                     if (!settled && a[from] != b[from])

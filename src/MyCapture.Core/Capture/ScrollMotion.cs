@@ -77,6 +77,9 @@ internal sealed class ScrollMotion
     private int[] _votes = [];
     private int[] _voters = [];
     private int[] _columnVotes = [];
+    // Those of them that the column to the left does not cast as well, for a line that runs through both.
+    private int[] _ownVotes = [];
+    private int[] _ownColumnVotes = [];
 
     /// <summary>What the last search considered, the most voted first.</summary>
     internal IReadOnlyList<ScrollShift> Considered => _found;
@@ -99,11 +102,12 @@ internal sealed class ScrollMotion
     /// <param name="bottom">The first row of a bar at the bottom, or of what is the same in both while nothing has moved.</param>
     /// <param name="page">Columns known to move with the page; empty while nothing has moved.</param>
     /// <param name="carried">Edges of the earlier viewport that had come with the page.</param>
+    /// <param name="kinds">What each column showed in the step before.</param>
     /// <param name="expected">The movement to expect, or 0.</param>
     /// <param name="minOverlap">The fewest rows both viewports have to share.</param>
     /// <param name="cancellation">Stops the search.</param>
     internal ScrollShift? Find(ScrollCells before, ScrollCells after, int top, int bottom, ReadOnlySpan<bool> page,
-        ReadOnlySpan<bool> carried, int expected, int minOverlap, CancellationToken cancellation)
+        ReadOnlySpan<bool> carried, ReadOnlySpan<ScrollColumn> kinds, int expected, int minOverlap, CancellationToken cancellation)
     {
         int rows = before.Rows, limit = rows - top - minOverlap;
         _bar = page.Length > 0 ? bottom : rows;
@@ -112,17 +116,19 @@ internal sealed class ScrollMotion
             (_next, _movedRows) = (new int[rows], new int[rows]);
             (_heldInBand, _columnBands) = (new int[rows / BandRows + 1], new int[rows / BandRows + 1]);
             (_votes, _voters, _columnVotes) = (new int[rows * 2], new int[rows * 2], new int[rows * 2]);
+            (_ownVotes, _ownColumnVotes) = (new int[rows * 2], new int[rows * 2]);
         }
 
         Uneven = 0;
         _found.Clear();
         Array.Clear(_votes);
+        Array.Clear(_ownVotes);
         Array.Clear(_voters);
         bool changed = false;
         for (int column = 0; column < before.Columns; column++)
         {
             cancellation.ThrowIfCancellationRequested();
-            changed |= CountVotes(before.Column(column), after.Column(column));
+            changed |= CountVotes(before, after, column);
         }
 
         if (!changed) return default(ScrollShift);
@@ -170,13 +176,14 @@ internal sealed class ScrollMotion
             if (fit.Unexplained * 20 <= fit.Explained && held <= fit.Explained && gone >= fit.Unexplained + MinEvidence) return fit;
             // Only now the page shows what it had left empty, so nothing speaks against the movement.
             if (IsEmpty(before, after, top + expected, page, bottom) && !IsEmpty(after, before, top, page)
-                && !StayedPut(before, after, top, page, 0)) return fit;
+                && !StayedPut(before, after, top, page, kinds, 0)) return fit;
         }
 
         // An icon that loads late pushes down the lines below it, while the rest of the page stays.
         if (chosen is { Rows: < 0, IsInnerBox: true }) return default(ScrollShift);
         ScrollShift? hidden = FindInBlank(before, after, top, limit);
-        if (StayedPut(before, after, top, page, hidden?.Rows ?? 0) || ChangedInStrip(before, after, top, bottom, page, carried)) return default(ScrollShift);
+        if (StayedPut(before, after, top, page, kinds, hidden?.Rows ?? 0) || ChangedInStrip(before, after, top, bottom, page, carried)
+            || ChangedWhereEmpty(before, after, top, bottom, page, carried)) return default(ScrollShift);
         return chosen is { Rows: < 0, Columns: >= MinColumns } ? chosen : hidden;
     }
 
@@ -187,8 +194,11 @@ internal sealed class ScrollMotion
             if (_votes[rows - shift] > _votes[rows - back]) back = shift;
         int up = _found.Count > 0 ? _found[0].Votes : 0, votes = Math.Max(up, _votes[rows - back]);
         if (votes < MinVotes) return null;
-        if (up >= MinVotes && steady is { } expected && _found.Exists(f => f.Rows == expected.Rows && f.Votes * 2 >= up)) return expected;
-        List<ScrollShift> close = _found.FindAll(f => f.Votes * 2 >= votes);
+        // A bar that is about to stick has edges across the window. The wider that is, the more columns vote for how far the
+        // bar has moved, although all of them see the same line.
+        int own = Math.Max(MinVotes, _found.Count > 0 ? _found.Max(f => _ownVotes[rows + f.Rows]) : 0);
+        if (up >= MinVotes && steady is { } expected && _found.Exists(f => f.Rows == expected.Rows && IsClose(f, up))) return expected;
+        List<ScrollShift> close = _found.FindAll(f => IsClose(f, votes));
         // The content may as well have gone back down.
         if (_votes[rows - back] * 2 >= votes) close.Add(Measure(before, after, -back, top, []));
         close.RemoveAll(f => f.Unexplained > Math.Max(f.Explained, MinEvidence) * MaxUnexplained);
@@ -218,6 +228,8 @@ internal sealed class ScrollMotion
         }
 
         return best;
+
+        bool IsClose(ScrollShift f, int most) => f.Votes * 2 >= most || _ownVotes[rows + f.Rows] * 2 >= own;
     }
 
     // Counts the blocks of the later viewport that a movement brought to where they are, and those that show
@@ -249,9 +261,11 @@ internal sealed class ScrollMotion
     }
 
     // Returns whether the column changed at all.
-    private bool CountVotes(ReadOnlySpan<ulong> before, ReadOnlySpan<ulong> after)
+    private bool CountVotes(ScrollCells earlier, ScrollCells later, int column)
     {
+        ReadOnlySpan<ulong> before = earlier.Column(column), after = later.Column(column);
         if (before.SequenceEqual(after)) return false;
+        ReadOnlySpan<ulong> beforeLeft = earlier.Column(Math.Max(0, column - 1)), afterLeft = later.Column(Math.Max(0, column - 1));
         _stamp++;
         int last = before.Length - PatternRows;
         for (int row = 1; row <= last; row++)
@@ -269,19 +283,23 @@ internal sealed class ScrollMotion
             if (Pattern(after, row) is not (not 0 and ulong key)) continue;
             int slot = Slot(key);
             if (_stamps[slot] != _stamp || _counts[slot] > MaxRepeats) continue;
+            ReadOnlySpan<ulong> beside = afterLeft.Slice(row, PatternRows);
+            bool mayBeLine = column > 0 && after.Slice(row, PatternRows).SequenceEqual(beside);
             for (int from = _heads[slot]; from >= 0; from = _next[from])
             {
-                int movement = before.Length + from - row;
+                int movement = before.Length + from - row, vote = Vote / _counts[slot];
                 if (_columnVotes[movement] == 0) _touched.Add(movement);
-                _columnVotes[movement] += Vote / _counts[slot];
+                _columnVotes[movement] += vote;
+                if (!mayBeLine || !beforeLeft.Slice(from, PatternRows).SequenceEqual(beside)) _ownColumnVotes[movement] += vote;
             }
         }
 
         foreach (int movement in _touched)
         {
             _votes[movement] += Math.Min(_columnVotes[movement], MaxColumnVotes);
+            _ownVotes[movement] += Math.Min(_ownColumnVotes[movement], MaxColumnVotes);
             _voters[movement]++;
-            _columnVotes[movement] = 0;
+            _columnVotes[movement] = _ownColumnVotes[movement] = 0;
         }
 
         _touched.Clear();
@@ -623,14 +641,15 @@ internal sealed class ScrollMotion
     /// <summary>
     /// The page stands still although something on it changed, such as a video or an image that has
     /// loaded. Bars at the top and the bottom stay in place in any case, so only the middle of the page
-    /// says anything, and what repeats after <paramref name="shift"/> rows does not.
+    /// says anything, and what repeats after <paramref name="shift"/> rows does not. Nor does a pane beside the page
+    /// that has gone with it until it stuck.
     /// </summary>
-    private static bool StayedPut(ScrollCells before, ScrollCells after, int top, ReadOnlySpan<bool> page, int shift)
+    private static bool StayedPut(ScrollCells before, ScrollCells after, int top, ReadOnlySpan<bool> page, ReadOnlySpan<ScrollColumn> kinds, int shift)
     {
         int margin = (before.Rows - top) / 4, still = 0, changed = 0;
         for (int column = 0; column < before.Columns; column++)
         {
-            if (page.Length > 0 && !page[column]) continue;
+            if (page.Length > 0 && (!page[column] || kinds[column] == ScrollColumn.Pane)) continue;
             ReadOnlySpan<ulong> a = before.Column(column), b = after.Column(column);
             int columnStill = 0, columnChanged = 0;
             for (int row = top + margin + 1; row < b.Length - margin; row++)
@@ -675,6 +694,33 @@ internal sealed class ScrollMotion
         }
 
         return still >= MinColumns;
+    }
+
+    // All that has changed on the page was empty, as where large images have loaded, apart from the round corners of
+    // their places. What had come with the page has stayed.
+    private static bool ChangedWhereEmpty(ScrollCells before, ScrollCells after, int top, int bottom,
+        ReadOnlySpan<bool> page, ReadOnlySpan<bool> carried)
+    {
+        int still = 0, filled = 0, changed = 0;
+        for (int column = 0; column < page.Length; column++)
+        {
+            if (!page[column]) continue;
+            ReadOnlySpan<ulong> a = before.Column(column), b = after.Column(column);
+            int edges = 0;
+            for (int row = top, end; row < bottom; row = end)
+            {
+                int same = a[row..bottom].IndexOfAnyExcept(a[row]), differs = 0;
+                end = same < 0 ? bottom : row + same;
+                if (row > top && carried[column * a.Length + row] && SameEdge(a, row, b, row)) edges++;
+                for (int each = row; each < end; each++)
+                    if (a[each] != b[each]) differs++;
+                if (end == bottom || end - row >= BandRows * 2) filled += differs; else changed += differs;
+            }
+
+            if (edges > 1) still++;
+        }
+
+        return still >= MinColumns && changed * 8 <= filled;
     }
 
     // A tall empty area shows no movement of its own, and neither does one with only the lines of an empty

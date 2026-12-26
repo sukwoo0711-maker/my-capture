@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using MyCapture.Core.Capture;
 using Xunit;
 using static MyCapture.Core.Tests.ScrollPictureAssert;
@@ -67,6 +68,42 @@ public sealed class ScrollStitcherStickyTests
             AssertCaptured(layout.Shown(row), layout.Picture(row), notch, 163, right: layout.Right, reason: $"row {row}, notch {notch}",
                 empty: name == "short menu" ? 200 / 16 : 0);
         });
+    }
+
+    // The edges of a bar run through all the columns of the window, and a wide one has many of them.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1400)]
+    [InlineData(2800)]
+    public void HowFarABarGoesUntilItStaysDoesNotHideHowFarThePageGoes(int margin)
+    {
+        var stitcher = new ScrollStitcher(Width + margin * 2, ScrollStitchOptions.Default);
+        stitcher.Append(Widen(Paint(0, Height, Layers(0))));
+        foreach (int top in (int[])[300, 540, 780, 900])
+            Assert.Equal((ScrollAppendKind.Appended, top), (stitcher.Append(Widen(Paint(top, Height, Layers(0)))).Kind, stitcher.Height - Height));
+        AssertSame(Widen(Paint(0, Height + 900, Layers(int.MinValue))), stitcher);
+
+        ScrollLayer[] Layers(int stick) =>
+        [
+            Page(260, 580), Menu(20, 200, 12, 110, stick + 50), Menu(600, 180, 10, 110, stick + 50, background: White),
+            OnPage(0, (window, at) => window.Fill(0, at, Width, 60, 0xFFE0E4EA)), Bar(0, Width, 60, stick),
+        ];
+
+        ScrollFrame Widen(ScrollFrame window)
+        {
+            int width = Width + margin * 2;
+            byte[] pixels = new byte[width * window.Height * ScrollFrame.BytesPerPixel];
+            for (int row = 0; row < window.Height; row++)
+            {
+                Span<uint> wide = MemoryMarshal.Cast<byte, uint>(pixels.AsSpan()).Slice(row * width, width);
+                ReadOnlySpan<uint> line = RowOf(window, row);
+                wide[..margin].Fill(line[0]);
+                line.CopyTo(wide[margin..]);
+                wide[(margin + Width)..].Fill(line[^1]);
+            }
+
+            return new ScrollFrame(width, window.Height, pixels);
+        }
     }
 
     // The same layers with nothing that stays.

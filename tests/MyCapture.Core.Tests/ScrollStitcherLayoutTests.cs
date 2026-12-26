@@ -51,6 +51,27 @@ public sealed class ScrollStitcherLayoutTests
         ["arrows in both margins"] = new([Page(120, 660), Arrow(20), Arrow(Width - 60)]),
         ["arrows in both margins below a bar"] = new([Page(120, 660), Header(56), Arrow(20), Arrow(Width - 60)]),
 
+        // Near the top, where the page may never be seen above them. The picture begins with them.
+        ["card near the top"] = new([Page(), HighCard(20)]),
+        ["card near the top below a bar"] = new([Page(), Header(60), HighCard(76)]),
+        ["wide card near the top below a bar"] = new([Page(), Header(60), HighCard(130, left: 390, width: 390)], IsTall: true),
+        ["card near the top beside the text"] = new([Page(right: 420), HighCard(20)]),
+        ["card near the top over short lines below a bar"] = new([Page(right: 420), Header(60), HighCard(130, left: 20)], IsTall: true),
+        ["card near the top over the end of the lines below a bar"] = new([Page(right: 600), Header(60), HighCard(76)]),
+        ["card near the top over cards"] = new([Backdrop(1), RoundCards(40, 720, 220), HighCard(20)]),
+        ["card near the top over cards below a bar"] = new([Backdrop(1), RoundCards(40, 720, 220), Header(60), HighCard(76)]),
+        ["button over the edge of a bar"] = new([Page(), Header(60), Pill(36, 376, 48, 64)]),
+        ["button over the edge of a bar and cards"] = new([Backdrop(1), RoundCards(40, 720, 220), Header(60), Pill(36, 640, 48, 48)]),
+        ["button at the top"] = new([Page(), Pill(0, 600, 160, 44)]),
+        ["button at the top over cards"] = new([Backdrop(1), RoundCards(40, 720, 220), Pill(0, 600, 160, 44)]),
+        ["button near the top"] = new([Page(), Pill(16)]),
+        ["small button near the top"] = new([Page(), Pill(120, 640, 48, 48)]),
+        ["small button near the top over cards"] = new([Backdrop(1), RoundCards(40, 720, 220), Pill(40, 640, 48, 48)]),
+        ["button near the top below a bar"] = new([Page(), Header(60), Pill(76)]),
+        ["button right below a bar"] = new([Page(), Header(60), Pill(60)]),
+        ["small button near the top below a bar"] = new([Page(), Header(60), Pill(76, 640, 48, 48)]),
+        ["button near the top over cards"] = new([Backdrop(1), RoundCards(40, 720, 220), Header(60), Pill(76)]),
+
         // What comes or goes while the page scrolls. A window tall enough shows it at the end, or not at all.
         ["card that appears"] = new([Page(), When(top => top >= 420, Card())]),
         ["card that appears late"] = new([Page(), When(top => top >= 660, Card())]),
@@ -108,8 +129,14 @@ public sealed class ScrollStitcherLayoutTests
         ["menu with a button over the footer"] = new([Page(280, 740, FooterRow), Items(10), Footer(), LargeButton()]),
         ["menu with a notice over its end"] = new([Page(280, 740), Items(20), Border(239), Notice()], Allowed: 3000),
         ["menu with a round notice over its end"] = new([Page(280, 740), Items(20), Border(239), RoundNotice()], Allowed: 3000),
+        // The top of the button in the notice goes on as an edge of the picture.
+        ["menu with a round notice beside a picture"] =
+            new([Page(280, 780), Items(11), RoundNotice(), (window, _) => window.Picture(430, window.Rows - 94, 280, 90, 60000)]),
         ["menu in two parts"] = new([Page(280, 740), Items(8, row: 40), Items(3, row: 326, first: 100)]),
         ["menu in two parts far from each other"] = new([Page(280, 740), Items(8, row: 40), Items(3, row: 366, first: 100)]),
+        ["menu whose last line goes up and comes down again"] = new(
+            [Page(280, 740), (window, top) => Items(8, Math.Max(100 - top, 20))(window, top), (window, top) => window.Text(24, top < 300 ? 430 - Math.Min(top, 80) : 430, 42100, 14)],
+            [Page(280, 740), Items(8, 100), (window, _) => window.Text(24, 430, 42100, 14)], IsTall: true),
 
         // Menus on both sides that mark the current line, which may lie above the one marked before. Some edges of
         // their letters happen to agree with the movement of the page.
@@ -118,6 +145,9 @@ public sealed class ScrollStitcherLayoutTests
         ["menus that mark a line above"] = Menus(12, 22, Back),
         ["menus with lines far apart"] = Menus(9, 60, Section, 7000),
         ["menus with a step of whole lines"] = Menus(12, 30, Section, 3000),
+        ["menus of a few high lines"] = Menus(6, 50, Section, 1000),
+        ["menus of many high lines"] = Menus(12, 50, Section, 1000),
+        ["menus of higher lines"] = Menus(8, 80, Section, 2000) with { IsTall = true },
     };
 
     // The rows that a notch of the wheel moves the page by, and those that are left for the last step.
@@ -134,6 +164,57 @@ public sealed class ScrollStitcherLayoutTests
         {
             if ((layout.IsTall || layout.Allowed > 0) && notch >= Height / 2) continue;
             AssertCaptured(layout.Shown, layout.Picture ?? layout.Shown, notch, last, layout.Allowed, reason: $"notch {notch}");
+        }
+    }
+
+    [Theory]
+    [InlineData(43, 97)]
+    [InlineData(60, 16)]
+    [InlineData(77, 163)]
+    public void ALargeCardNearTheTopIsWhole(int notch, int last)
+    {
+        // The page goes on behind it for several steps, and no view shows what is there.
+        ScrollLayer[] layers = [Page(), Header(60), HighCard(130, left: 390, width: 390, rows: 280)];
+        AssertCaptured(layers, layers, notch, last);
+    }
+
+    [Theory]
+    [InlineData(43, 97)]
+    [InlineData(60, 16)]
+    public void ALargeCardBelowWhichThePageOnlyGoesAwayIsWhole(int notch, int last)
+    {
+        // Right below it nothing of the page can be seen to move.
+        ScrollLayer[] layers = [Backdrop(1), RoundCards(40, 720, 220), Header(60), HighCard(180, left: 390, width: 390, rows: 280)];
+        AssertCaptured(layers, layers, notch, last);
+    }
+
+    [Theory]
+    [InlineData(32)]
+    [InlineData(66)]
+    public void WhatPlaysInAColumnBesideACardDoesNotMakeTheStepsShorter(int film)
+    {
+        // The last line of the column is right beside the card. Once the column has stuck, the line belongs to that, and so
+        // does what is above it, although parts of the film there look the same for a step now and then.
+        ScrollLayer column = (window, top) =>
+        {
+            int at = Math.Max(377 - top, 60);
+            window.Text(560, at, 98000, 18);
+            for (int part = 0; part < 30; part++)
+            {
+                int shown = Enumerable.Range(0, (top + 300) / 200).Last(step => step == 0 || Mix((uint)(film * 4096 + part * 64 + step)) % 5 > 0);
+                window.Picture(560, at + 50 + part * 10, 200, 10, 7000 + shown * 100 + part);
+            }
+
+            window.Text(560, at + 380, 98001, 12);
+        };
+        ScrollLayer[] layers = [Page(40, 500), column, Card(left: 256, width: 288, rows: 102, fromBottom: 122)];
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Paint(0, Height, layers));
+        for (int top = 100; top < 2400; top += 200)
+        {
+            ScrollAppendResult result = stitcher.Append(Paint(top, Height, layers), top == 100 ? 0 : 200, null, default);
+            Assert.Equal((ScrollAppendKind.Appended, top), (result.Kind, stitcher.Height - Height));
+            if (top > 500) Assert.True(stitcher.OpenRows >= stitcher.PageRows / 2, $"{stitcher.OpenRows} rows at {top}");
         }
     }
 
@@ -196,6 +277,23 @@ public sealed class ScrollStitcherLayoutTests
         });
     }
 
+    [Fact]
+    public void AMarkThatGoesDownLikeAThumbKeepsTheOutlineBelowIt()
+    {
+        // It has columns of its own, beside the contents of an article. Below the outline of the window there is the color of the page.
+        foreach ((int notch, int last) in Wheels)
+            AssertCaptured([Page(40, 520), (window, top) => Mark(window, 100 + top / 10), Outline], [Page(40, 520), (window, _) => Mark(window, 100), Outline],
+                notch, last, reason: $"notch {notch}");
+
+        static void Mark(ScrollPainter window, int row) => window.Fill(600, row, 4, 30, 0xFF1F6FEB);
+
+        static void Outline(ScrollPainter window, int top)
+        {
+            window.Fill(0, window.Rows - 4, Width, 4, White);
+            window.Fill(0, window.Rows - 4, Width, 1, 0xFFD0D0D0);
+        }
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(1.5)]
@@ -206,13 +304,27 @@ public sealed class ScrollStitcherLayoutTests
         // of the window, and the last one the others.
         foreach ((int notch, int last) in Wheels)
         {
+            AssertCaptured([Page(80, 700), Frame], [Page(80, 700), Frame], notch, last, reason: $"frame, notch {notch}", scale: scale);
+            AssertCaptured([Page(280, 740), Items(17), Frame], [Page(280, 740), Items(17), Frame], notch, last, 12, reason: $"menu, notch {notch}", scale: scale);
             AssertCaptured([Page(), ReadSoFar], [Page()], notch, last, reason: $"bar, notch {notch}", scale: scale);
             AssertCaptured([Pictures(margin: 0), RoundCorners], [Pictures(margin: 0), RoundCorners], notch, last, reason: $"corners, notch {notch}", scale: scale);
         }
 
         void ReadSoFar(ScrollPainter window, int top) => window.Fill(0, 0, Width * top / 3000, (int)(4 * scale), 0xFF1F6FEB);
 
-        void RoundCorners(ScrollPainter window, int top)
+        void RoundCorners(ScrollPainter window, int top) => Round(window, 0);
+
+        // Its line is not as dark in the corners.
+        void Frame(ScrollPainter window, int top)
+        {
+            window.Fill(0, 0, Width, 1, 0xFFD0D0D0);
+            window.Fill(0, window.Rows - 1, Width, 1, 0xFFD0D0D0);
+            window.Fill(0, 0, 1, window.Rows, 0xFFD0D0D0);
+            window.Fill(Width - 1, 0, 1, window.Rows, 0xFFD0D0D0);
+            Round(window, 2);
+        }
+
+        void Round(ScrollPainter window, int line)
         {
             double radius = 8 * scale;
             for (int row = 0; row < radius; row++)
@@ -222,6 +334,8 @@ public sealed class ScrollStitcherLayoutTests
                 {
                     window.Fill(0, at, inset, 1, White);
                     window.Fill(Width - inset, at, inset, 1, White);
+                    window.Fill(inset, at, line, 1, 0xFFE4E4E4);
+                    window.Fill(Width - inset - line, at, line, 1, 0xFFE4E4E4);
                 }
             }
         }
@@ -283,6 +397,25 @@ public sealed class ScrollStitcherLayoutTests
         window.Fill(left + 1, at + 1, width - 2, rows - 2, White);
         window.Fill(left + 1, at + 1, width - 2, 44, 0xFF3264C8);
         for (int line = 0; line * 24 + 80 < rows; line++) window.Text(left + 20, at + 60 + line * 24, 61000 + line, 30 - line % 4 * 5);
+    };
+
+    // What asks for something at the top of the window.
+    private static ScrollLayer HighCard(int top, int left = 500, int width = 280, int rows = 200) => (window, _) =>
+    {
+        window.Fill(left, top, width, rows, 0xFFDADCE0);
+        window.Fill(left + 1, top + 1, width - 2, rows - 2, White);
+        window.Text(left + 48, top + 16, 96000, (width - 100) / 8);
+        window.Fill(left + 1, top + 40, width - 2, 1, 0xFFDADCE0);
+        window.Text(left + 24, top + 56, 96001, (width - 48) / 8);
+        window.Text(left + 24, top + 74, 96002, (width - 90) / 8);
+        window.Fill(left + 16, top + rows - 48, width - 32, 32, 0xFF1A73E8);
+        window.Text(left + 60, top + rows - 38, 96003, (width - 120) / 8, White);
+    };
+
+    private static ScrollLayer Pill(int top, int left = 300, int width = 200, int rows = 32) => (window, _) =>
+    {
+        window.Fill(left, top, width, rows, 0xFF1A73E8);
+        window.Text(left + 14, top + rows / 2 - 5, 96010, (width - 28) / 8, White);
     };
 
     // All of it is a picture, which has more edges than the page.

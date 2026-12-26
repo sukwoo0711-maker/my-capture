@@ -272,6 +272,38 @@ public sealed class AdvancedCaptureScrollStepsTests
         window.AssertPicture(PageRows, Page(440), Pictures(_ => true, height), Header(60));
     });
 
+    // The capture may begin while the page still loads those of its first view.
+    [Theory]
+    [InlineData(150)]
+    [InlineData(500)]
+    [InlineData(800)]
+    [InlineData(1000)]
+    public void ImagesThatLoadOneAfterAnother_AreInThePicture(int each) => StaTestHost.Run(() =>
+    {
+        ScrolledWindow window = null!;
+        window = new ScrolledWindow(PageRows, Page(440), Pictures(row => row / 244 * each <= window.Now), Header(60));
+        AssertCompleted(window);
+        window.AssertPicture(PageRows, Page(440), Pictures(_ => true), Header(60));
+    });
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void BoxesThatAreEmptyInTheFirstView_AreWaitedForOnce(int laterOnes) => StaTestHost.Run(() =>
+    {
+        ScrolledWindow window = Capture(row => row >= Height && laterOnes == 1), other = Capture(_ => true);
+        // The other capture looks out for images that come late while it scrolls.
+        Assert.InRange(window.Now - other.Now, 0, 500);
+
+        static ScrolledWindow Capture(Func<int, bool> isLoaded)
+        {
+            var window = new ScrolledWindow(PageRows, Page(440), Pictures(isLoaded), Header(60));
+            AssertCompleted(window);
+            window.AssertPicture(PageRows);
+            return window;
+        }
+    });
+
     [Theory]
     [InlineData(5)]
     [InlineData(1)]

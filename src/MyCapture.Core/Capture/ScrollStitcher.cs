@@ -139,6 +139,9 @@ public readonly record struct ScrollMovement(int Rows, bool IsPage, int Left, in
 /// </summary>
 public sealed class ScrollStitcher
 {
+    // Nobody sees a change of so few levels in a color.
+    private const int MaxFaint = 3;
+
     private readonly ScrollStitchOptions _options;
     private readonly int _width;
     private readonly int _stride;
@@ -206,6 +209,9 @@ public sealed class ScrollStitcher
     /// <summary>How far the page may move at once so that all of it comes by where nothing floats over it.</summary>
     public int OpenRows => _layers.BottomBar > _layers.Top ? _layers.OpenRows : PageRows;
 
+    /// <summary>In how many columns the first viewport has an empty box, for which the page may still be loading an image.</summary>
+    public int EmptyBoxes => _images.EmptyBoxes;
+
     /// <summary>
     /// In how many columns the picture seems to lack an image that the page is still loading, and that begins above
     /// a row of the viewport.
@@ -220,6 +226,9 @@ public sealed class ScrollStitcher
 
     /// <summary>The first pixel column that has moved with the page, or 0 while nothing has moved.</summary>
     public int PageLeft => _last is null ? 0 : _last.Left(Math.Max(0, Array.IndexOf(_layers.Page, true)));
+
+    /// <summary>Lets the picture begin with the next viewport instead. Nothing may have moved until then.</summary>
+    public void BeginAgain() => (_last, _height) = (null, 0);
 
     public ScrollAppendResult Append(ScrollFrame frame) => Append(frame, 0, null, CancellationToken.None);
 
@@ -247,36 +256,45 @@ public sealed class ScrollStitcher
             return new ScrollAppendResult(ScrollAppendKind.Seeded, 0, _height);
         }
 
-        ScrollCells cells = ScrollCells.Read(frame, _last, _spare), drawn = cells;
+        ScrollCells cells = ScrollCells.Read(frame, _last, _spare), drawn = cells, before = _last;
         _spare = null;
         try
         {
             int bottom = _layers.BottomBar > 0 ? _layers.BottomBar : ScrollCells.FindUnchangedEnd(_last, cells);
             ScrollCells? same = _drawn is not null && drawn.IsSameAs(_drawn) ? _drawn : null;
-            ScrollShift? found = same is null ? Find(_last) : default(ScrollShift);
+            ScrollShift? found = same is null ? Find() : default(ScrollShift);
             if (same is not null || _motion.Uneven > 0)
             {
                 (cells, frame) = drawn.Straighten(frame, _last, same is null ? _motion.Uneven : 0, _layers.Top, bottom);
-                if (same is null) found = Find(_last);
+                if (same is null) found = Find();
+            }
+
+            // An image that fades in changes so little in the end that the view seemed to stand still before it was done.
+            bool isFaint = found is not { Rows: not 0 } && ChangesFaintly(frame, _last, cells);
+            if (found is null && !isFaint && ScrollRedraw.Find(_canvas.AsSpan((_height - cells.Rows) * _stride), _shown, _last, frame, cells,
+                _layers.Top, bottom, _layers.KnownPage, expectedRows, _options.MinOverlapRows) is { } redrawn)
+            {
+                before = redrawn;
+                found = Find();
             }
 
             if (found is not { Rows: > 0 } shift)
             {
-                bool isBlank = ScrollMotion.IsEmpty(cells, _last, _layers.Top, _layers.KnownPage, bottom);
-                if (found is not { Rows: 0 })
+                bool isBlank = ScrollMotion.IsEmpty(cells, before, _layers.Top, _layers.KnownPage, bottom);
+                if (found is not { Rows: 0 } && !isFaint)
                     return new ScrollAppendResult(found is null ? ScrollAppendKind.NoOverlap : ScrollAppendKind.WentBack, 0, 0) { IsBlank = isBlank };
-                ScrollMovement change = same is null ? FindChange(_last, cells, out bool hasGone) : FindChange(same, drawn, out hasGone);
+                ScrollMovement change = same is null ? FindChange(before, cells, out bool hasGone) : FindChange(same, drawn, out hasGone);
                 // Between large bars, the page may have moved by more than it shows.
-                if (hasGone && change.Bottom - change.Top < expectedRows + _options.MinOverlapRows)
+                if (hasGone && !isFaint && change.Bottom - change.Top < expectedRows + _options.MinOverlapRows)
                     return new ScrollAppendResult(ScrollAppendKind.NoOverlap, 0, 0) { IsBlank = isBlank };
-                if (change.Right > 0 && accept is not null && !accept(change))
+                if (change.Right > 0 && !isFaint && accept is not null && !accept(change))
                     return new ScrollAppendResult(ScrollAppendKind.InnerBoxMoved, 0, 0) { Movement = change };
-                Refresh(frame, _last, cells, change);
+                Refresh(frame, before, cells, change);
                 return new ScrollAppendResult(ScrollAppendKind.NoNewContent, frame.Height, 0)
-                    { IsBlank = isBlank, IsLoading = change.Bottom * 3 > frame.Height * 2 };
+                    { IsBlank = isBlank, IsLoading = !isFaint && change.Bottom * 3 > frame.Height * 2 };
             }
 
-            ScrollMovement movement = ScrollMotion.Describe(_last, cells, shift, bottom, _layers);
+            ScrollMovement movement = ScrollMotion.Describe(before, cells, shift, bottom, _layers);
             int overlap = frame.Height - shift.Rows;
             if (accept is null ? !movement.IsPage : !accept(movement))
                 return new ScrollAppendResult(ScrollAppendKind.InnerBoxMoved, 0, 0) { Movement = movement };
@@ -284,13 +302,16 @@ public sealed class ScrollStitcher
                 return new ScrollAppendResult(ScrollAppendKind.LimitReached, overlap, 0) { Movement = movement };
 
             cancellation.ThrowIfCancellationRequested();
-            Extend(frame, _last, cells, movement);
+            // The picture shows the same as this one, however that is drawn.
+            for (int cell = 0; before != _last && cell < _shown.Length; cell++)
+                if (_shown[cell] == _last.All[cell]) _shown[cell] = before.All[cell];
+            Extend(frame, before, cells, movement);
             _drawn = drawn == cells ? null : drawn;
             (_last, cells) = (cells, _last);
             return new ScrollAppendResult(ScrollAppendKind.Appended, overlap, shift.Rows) { Movement = movement };
 
-            ScrollShift? Find(ScrollCells before) => _motion.Find(before, cells, _layers.Top, bottom, _layers.KnownPage,
-                _layers.Carried, expectedRows, _options.MinOverlapRows, cancellation);
+            ScrollShift? Find() => _motion.Find(before, cells, _layers.Top, bottom, _layers.KnownPage,
+                _layers.Carried, _layers.Columns, expectedRows, _options.MinOverlapRows, cancellation);
         }
         finally
         {
@@ -319,7 +340,7 @@ public sealed class ScrollStitcher
         frame.Pixels.AsSpan(0, _stride * frame.Height).CopyTo(_canvas);
         _height = frame.Height;
         _last = ScrollCells.Read(frame);
-        _shown = _last.ToArray();
+        _shown = _last.All.ToArray();
         _refreshed = new bool[_shown.Length];
         _images.Begin(_last);
     }
@@ -354,7 +375,7 @@ public sealed class ScrollStitcher
         if (_layers.KnownPage.Length == 0) _isBox = !movement.IsPage;
         _layers.Read(before, after, shift, _motion.Considered, _isBox);
         _layers.Choose(before, after, _shown, frame);
-        _images.Learn(before, after, shift, _layers);
+        _images.Learn(before.All, before, after, shift, _layers);
         for (int column = 0; column < after.Columns; column++)
         {
             ReadOnlySpan<int> sources = _layers.Sources(column);
@@ -362,6 +383,7 @@ public sealed class ScrollStitcher
             for (int row = 0; row < rows; row++)
             {
                 if (sources[row] >= 0) Show(frame, after, column, sources[row], row);
+                else if (row < _layers.Guard) ShowLate(frame, after, column, row, before.Column(column)[Math.Min(row + shift, rows - 1)]);
                 if (hides[row]) _shown[column * rows + row] = ScrollLayers.Hidden;
             }
         }
@@ -386,11 +408,12 @@ public sealed class ScrollStitcher
     // The picture ends as the viewport does, with all that floats over the page.
     private void PutOnFloating(ScrollFrame frame, ScrollCells cells)
     {
+        _layers.FindEnd();
         for (int column = 0, at = 0; column < cells.Columns; column++)
         {
             for (int row = 0; row < cells.Rows; row++)
             {
-                if (!_layers.Floats(column, row)) continue;
+                if (!_layers.EndsWith(column, row)) continue;
                 Span<byte> pixels = PictureCell(cells, column, row);
                 if (_belowPixels.Length < at + pixels.Length) Array.Resize(ref _belowPixels, Math.Max(at + pixels.Length, _belowPixels.Length * 2));
                 pixels.CopyTo(_belowPixels.AsSpan(at));
@@ -459,20 +482,62 @@ public sealed class ScrollStitcher
         bool Changes(int column) => !before.Column(column)[top..bottom].SequenceEqual(after.Column(column)[top..bottom]);
     }
 
+    // Whether all that has changed on the page did so by less than can be seen.
+    private bool ChangesFaintly(ScrollFrame frame, ScrollCells before, ScrollCells after)
+    {
+        ReadOnlySpan<bool> page = _layers.KnownPage;
+        for (int column = 0; column < after.Columns; column++)
+        {
+            if (page.Length > 0 && !page[column]) continue;
+            for (int row = _layers.Top; row < after.Rows; row++)
+            {
+                if (!HasChanged(before, after, column, row)) continue;
+                ReadOnlySpan<byte> shown = PictureCell(after, column, row);
+                ReadOnlySpan<byte> now = frame.Pixels.AsSpan(row * _stride + after.Left(column) * ScrollFrame.BytesPerPixel, shown.Length);
+                for (int at = 0; at < now.Length; at++)
+                    if (Math.Abs(now[at] - shown[at]) > MaxFaint) return false;
+            }
+        }
+
+        return true;
+    }
+
     private void Refresh(ScrollFrame frame, ScrollCells before, ScrollCells after, ScrollMovement change)
     {
         // The picture begins with the first view, as long as nothing has moved.
         if (_layers.KnownPage.Length == 0) return;
+        _images.Learn(_shown, before, after, 0, _layers);
         for (int column = 0; column < after.Columns; column++)
         {
-            if (!_layers.Page[column] || after.Left(column) < change.Left || after.Left(column) >= change.Right) continue;
-            for (int row = Math.Max(change.Top, _layers.Guard); row < change.Bottom; row++)
+            for (int row = 0; row < _layers.Guard; row++) ShowLate(frame, after, column, row, _shown[column * after.Rows + row]);
+            int top = Math.Max(change.Top, _layers.PageBegin(column));
+            // Next to a picture there may be more of them, but also a scroll bar.
+            if ((after.Left(column) < change.Left || after.Left(column) >= change.Right) && !HasDetail(after.Column(column), top, change.Bottom)) continue;
+            for (int row = top; row < change.Bottom; row++)
             {
                 if (!HasChanged(before, after, column, row)) continue;
                 _refreshed[column * after.Rows + row] = true;
                 Show(frame, after, column, row, row);
             }
         }
+
+        static bool HasDetail(ReadOnlySpan<ulong> cells, int top, int end)
+        {
+            int edges = 0;
+            for (int row = top + 1; row < end; row++)
+                if (cells[row] != cells[row - 1]) edges++;
+            return edges * 4 > end - top;
+        }
+    }
+
+    // Below the bars at the top, the picture keeps what the earlier viewport shows, as one may only now have come up
+    // there. No bar covers an image that has come late, unless the picture shows the image already.
+    private void ShowLate(ScrollFrame frame, ScrollCells cells, int column, int row, ulong place)
+    {
+        int cell = column * cells.Rows + row;
+        if (_layers.Floats(column, row) || (!_refreshed[cell] && (_shown[cell] != place || !_images.IsLate(column, row)))) return;
+        _refreshed[cell] = true;
+        Show(frame, cells, column, row, row);
     }
 
     // What the picture took from an earlier viewport because something covers it now has not changed.

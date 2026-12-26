@@ -39,6 +39,7 @@ internal sealed class ScrollSteps(
     private const int MostReads = 8;
     private const int MostHides = 3;
     private const int MostLooks = 12;
+    private const int LooksAtFirst = 5;
     private static readonly TimeSpan FixedDelay = TimeSpan.FromMilliseconds(160);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(220);
     private static readonly TimeSpan LookInterval = TimeSpan.FromMilliseconds(25);
@@ -80,7 +81,25 @@ internal sealed class ScrollSteps(
     internal bool FollowsBox { get; private set; }
 
     /// <summary>Reads the view that the picture begins with.</summary>
-    internal Task<ScrollAppendResult> BeginAsync(CancellationToken cancellation) => ReadAsync(0, null, cancellation);
+    internal async Task<ScrollAppendResult> BeginAsync(CancellationToken cancellation)
+    {
+        ScrollAppendResult seeded = await ReadAsync(0, null, cancellation);
+        int empty = frames.EmptyBoxes, looks = LooksAtFirst;
+        if (empty == 0) return seeded;
+        // The page may still be loading the images of this view, one after another. Other boxes stay empty.
+        _looksToLearn = 0;
+        for (int look = 0; look < looks; look++)
+        {
+            await delay(LoadDelay, cancellation);
+            frames.BeginAgain();
+            seeded = await ReadAsync(0, null, cancellation);
+            // The last one may have faded in.
+            if (empty == 0) break;
+            if (frames.EmptyBoxes < empty) (empty, look, looks) = (frames.EmptyBoxes, -1, MostLooks);
+        }
+
+        return seeded;
+    }
 
     /// <summary>Takes one step. <see cref="ScrollAppendKind.NoNewContent"/> is the end of the page.</summary>
     internal async Task<ScrollAppendKind> NextAsync(CancellationToken cancellation)

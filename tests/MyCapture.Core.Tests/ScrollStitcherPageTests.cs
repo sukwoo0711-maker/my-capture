@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using MyCapture.Core.Capture;
 using Xunit;
 using static MyCapture.Core.Tests.ScrollPictureAssert;
@@ -12,6 +13,9 @@ namespace MyCapture.Core.Tests;
 public sealed class ScrollStitcherPageTests
 {
     private const int Footer = 1500;
+    // Nearly as bright as each other, like letters that a browser draws with colored edges and those with gray ones.
+    private const uint Colored = 0xFF481410;
+    private const uint Gray = 0xFF202020;
     private static readonly int[] Steps = [180, 240, 240, 97, 240, 240, 163];
 
     // What stays while the page moves.
@@ -231,6 +235,39 @@ public sealed class ScrollStitcherPageTests
         AssertSame(expected, stitcher);
     }
 
+    // The thumb lies in one column of cells or in two, depending on where the picture begins.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    [InlineData(9)]
+    [InlineData(14)]
+    public void AScrollBarLeavesOnlyItsFirstThumbWhileThePageGrows(int left)
+    {
+        // What the page loads may take the thumb up again, and may as well make up for the step.
+        AssertOnlyFirstThumb([(2200, 4000), (2400, 4000), (2600, 4000), (2800, 5200), (3000, 5200), (3200, 5200)], left);
+        AssertOnlyFirstThumb([(16_000, 24_000), (16_200, 24_000), (16_400, 24_000), (16_600, 24_292), (16_800, 24_292), (17_000, 24_292)], left);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(9)]
+    public void AScrollBarBesideATallHeaderLeavesOnlyItsFirstThumb(int left) =>
+        AssertOnlyFirstThumb([.. Enumerable.Range(0, 10).Select(step => (step * 200, 6000))], left, Header(150));
+
+    private static void AssertOnlyFirstThumb((int Top, int PageRows)[] views, int left, params ScrollLayer[] header)
+    {
+        ScrollFrame Show((int Top, int PageRows) view, int height, bool thumb) =>
+            Cut(Paint(view.Top, height, [Page(20), .. header, ScrollBar(view.PageRows, thumb: thumb)]), left, Width - left);
+        var stitcher = new ScrollStitcher(Width - left, ScrollStitchOptions.Default);
+        ScrollFrame first = Show(views[0], Height, thumb: true);
+        stitcher.Append(first);
+        foreach ((int Top, int PageRows) view in views.Skip(1))
+            Assert.Equal(ScrollAppendKind.Appended, stitcher.Append(Show(view, Height, thumb: true)).Kind);
+        ScrollFrame expected = Show(views[0], Height + views[^1].Top - views[0].Top, thumb: false);
+        first.Pixels.CopyTo(expected.Pixels, 0);
+        AssertSame(expected, stitcher);
+    }
+
     [Fact]
     public void APictureThatLoadsLateReplacesItsPlaceholder()
     {
@@ -285,6 +322,254 @@ public sealed class ScrollStitcherPageTests
         Assert.Equal(0, stitcher.CountMissing(Height));
         AssertSame(Paint(0, Height + 500, Layers(1000)), stitcher);
     }
+
+    [Theory]
+    [InlineData("box", 22)]
+    [InlineData("flat part of a picture", 0)]
+    [InlineData("cell of a table", 0)]
+    public void OnlyABoxWithNothingAroundItLacksAPicture(string name, int columns)
+    {
+        const uint gray = 0xFFE9ECEF;
+        ScrollLayer thing = OnPage(700, (window, at) =>
+        {
+            if (name == "flat part of a picture") window.Picture(24, at - 16, 392, 200, 3);
+            window.Fill(40, at, 360, 120, gray);
+            if (name == "cell of a table") window.Text(40, at + 100, 4, 45);
+        });
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Paint(0, Height, Page(end: 640), thing, Header(60)));
+        stitcher.Append(Paint(300, Height, Page(end: 640), thing, Header(60)));
+        Assert.Equal(columns, stitcher.CountMissing(Height));
+    }
+
+    [Fact]
+    public void APictureThatIsPaintedFromItsTopLacksTheRest()
+    {
+        ScrollLayer[] Layers(int loaded, int painted = 220) =>
+        [
+            Page(440), Pictures(row => row < loaded, 220),
+            OnPage(1056, (window, at) =>
+            {
+                window.Picture(40, at, 360, painted, 1056);
+                window.Fill(40, at + painted, 360, 220 - painted, 0xFFE9ECEF);
+            }),
+            Header(60),
+        ];
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Paint(0, Height, Layers(Height, 0)));
+        stitcher.Append(Paint(300, Height, Layers(Height, 0)));
+        // The one at row 812 of the page has come late, and so tells what the place of one looks like.
+        stitcher.Append(Paint(500, Height, Layers(1000, 0)));
+        stitcher.Append(Paint(700, Height, Layers(1000, 130)));
+        Assert.Equal(22, stitcher.CountMissing(Height));
+        stitcher.Append(Paint(700, Height, Layers(1000)));
+        Assert.Equal(0, stitcher.CountMissing(Height));
+    }
+
+    // Below the bar at the top, the picture keeps what an earlier view shows, as something may cover it by now. A
+    // picture that has only come late was not there before.
+    [Theory]
+    [InlineData("moves", 0, 0, 100, 40, 290)]
+    [InlineData("moves", 60, 0, 170, 90, 290)]
+    [InlineData("moves", 90, 8, 170, 40, 230)]
+    // Below some of them, all texts are short.
+    [InlineData("stands still", 0, 0, 220, 90, 350)]
+    [InlineData("stands still", 60, 8, 120, 40, 290)]
+    [InlineData("stands still", 60, 8, 140, 40, 230)]
+    // The bar covers the beginning of one with another below it.
+    [InlineData("stands still", 90, 0, 170, 40, 350)]
+    [InlineData("stands still", 90, 0, 220, 90, 230)]
+    [InlineData("moves or stands still", 60, 8, 220, 40, 290)]
+    [InlineData("moves or stands still", 90, 0, 100, 90, 290)]
+    // Several come at once, and every other one is plain at its sides.
+    [InlineData("moves every other time", 60, 0, 110, 40, 150, 40)]
+    // The bar covers a part of the upper one.
+    [InlineData("moves every other time", 60, 0, 120, 61, 150)]
+    // The texts lie on the page itself, and there is nothing below the last columns of a picture.
+    [InlineData("moves", 60, 8, 100, 90, 350, 0, false)]
+    [InlineData("moves", 90, 0, 120, 90, 350, 0, false)]
+    [InlineData("moves", 90, 0, 220, 90, 230, 0, false)]
+    [InlineData("stands still", 60, 0, 220, 90, 290, 0, false)]
+    public void APictureThatComesLateIsWhole(string when, int header, int shadow, int height, int text, int step, int side = 0, bool hasCard = true)
+    {
+        int pitch = height + text + 24;
+        foreach (uint place in new[] { 0xFFE9ECEF, 0xFFFFFFFF })
+        {
+            var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+            // From which row on it has been in view.
+            var seenFrom = new Dictionary<(int Row, int Card), int>();
+            for (int top = 0, older = Height, seen = Height; top < step * 9; top += step)
+            {
+                // Those of the first column come with the step after the one that showed their place.
+                bool isSlow = when == "moves or stands still";
+                Append((row, card) => IsThere(row, card) ? 0 : null, top > step ? step : 0, null);
+                int end = isSlow ? seen : top + Height;
+                // They fade in.
+                for (int look = when.StartsWith("moves") && !isSlow ? -1 : 1; look >= 0; look--)
+                    Append((row, card) => IsThere(row, card) ? 0 : row + height <= end ? look : null, 0, movement => movement.Rows == 0);
+                if (when != "moves every other time" || top / step % 2 == 0) (older, seen) = (seen, top + Height);
+
+                bool IsThere(int row, int card) => row + height <= (isSlow && card > 0 ? older : seen);
+
+                void Append(Func<int, int, int?> look, int expected, Func<ScrollMovement, bool>? accept)
+                {
+                    ScrollLayer[] bar = header > 0 ? [Header(header, shadow)] : [];
+                    stitcher.Append(Paint(top, Height, [Cards(height, text, place, look, side, hasCard), .. bar]), expected, accept, default);
+                    for (int row = 80; row + height <= top + Height; row += pitch)
+                    {
+                        int first = Math.Max(row, top + header + shadow);
+                        for (int card = 0; card < 3; card++)
+                            if (row + height - first >= 100 && look(row, card) == 0) seenFrom[(row, card)] = Math.Min(first, seenFrom.GetValueOrDefault((row, card), first));
+                    }
+                }
+            }
+
+            ScrollFrame picture = stitcher.ToImage(), page = Paint(0, picture.Height, Cards(height, text, place, (_, _) => 0, side, hasCard));
+            Assert.Equal(Height + step * 8, picture.Height);
+            Assert.All(seenFrom, seen => AssertSamePart(seen.Value, seen.Key.Row + height, 40 + seen.Key.Card * 245, 230));
+            // Beside the cards, nothing has come late.
+            AssertSamePart(header + shadow, picture.Height, 0, 32);
+            AssertSamePart(header + shadow, picture.Height, Width - 32, 32);
+
+            void AssertSamePart(int first, int end, int left, int width) => Assert.Equal(Enumerable.Empty<int>(),
+                Enumerable.Range(first, end - first).Where(row => !Part(picture, row, left, width).SequenceEqual(Part(page, row, left, width))));
+        }
+
+        static ReadOnlySpan<byte> Part(ScrollFrame frame, int row, int left, int width) =>
+            frame.Pixels.AsSpan(row * frame.Stride + left * ScrollFrame.BytesPerPixel, width * ScrollFrame.BytesPerPixel);
+    }
+
+    [Theory]
+    [InlineData(200)]
+    [InlineData(280)]
+    public void PicturesThatComeLateBelowALargeCardAppear(int rows)
+    {
+        // The page has moved only once, so nothing tells yet that it goes on behind the card.
+        const int header = 60, height = 220, text = 90, step = 120, bottom = header + 16;
+        const uint thumb = 0xFFA0A0A0;
+        ScrollLayer card = (window, _) =>
+        {
+            window.Fill(390, bottom, 390, rows, 0xFFC8CCD4);
+            window.Fill(391, bottom + 1, 388, rows - 2, 0xFFFFFFFF);
+            for (int line = 0; line * 24 + 40 < rows; line++) window.Text(414, bottom + 16 + line * 24, 95000 + line, 40);
+        };
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(View(0, false));
+        stitcher.Append(View(step, false), step, null, default);
+        stitcher.Append(View(step, true), 0, movement => movement.Rows == 0, default);
+
+        ScrollFrame picture = stitcher.ToImage(), page = Paint(0, Height + step, Cards(height, text, 0xFFE9ECEF, (_, _) => 0));
+        Assert.Equal(page.Height, picture.Height);
+        for (int row = step + bottom + rows + 8; row < page.Height; row++)
+            Assert.True(Row(picture, row)[..768].SequenceEqual(Row(page, row)[..768]), $"row {row}");
+        // The page is longer now, so the thumb has moved as well.
+        Assert.Equal(30, Enumerable.Range(0, picture.Height).Count(row => Row(picture, row)[790] == thumb));
+
+        ScrollFrame View(int top, bool hasLoaded) => Paint(top, Height, Cards(height, text, 0xFFE9ECEF, (row, _) => row == 80 || hasLoaded ? 0 : null), Header(header), card, (window, _) =>
+        {
+            window.Fill(Width - 17, 0, 17, window.Rows, 0xFFF0F0F0);
+            window.Fill(Width - 15, bottom + rows + (hasLoaded ? 60 : -40), 13, 30, thumb);
+        });
+
+        static ReadOnlySpan<uint> Row(ScrollFrame frame, int row) => MemoryMarshal.Cast<byte, uint>(frame.Pixels).Slice(row * Width, Width);
+    }
+
+    [Theory]
+    [InlineData(170, 16, 32)]
+    [InlineData(230, 16, 32)]
+    [InlineData(290, 16, 32)]
+    // It hangs over the edge of the bar.
+    [InlineData(170, -16, 32)]
+    [InlineData(230, -16, 32)]
+    [InlineData(290, -16, 32)]
+    [InlineData(170, -16, 64)]
+    [InlineData(230, -16, 64)]
+    [InlineData(290, -16, 64)]
+    public void WhatFloatsOverAPictureThatComesLateStaysOutOfIt(int step, int below, int rows)
+    {
+        const int header = 60, height = 220, text = 90;
+        const uint blue = 0xFF1A73E8;
+        ScrollLayer button = (window, _) =>
+        {
+            window.Fill(300, header + below, 200, rows, blue);
+            window.Text(320, header + below + rows / 2 - 8, 7, 18, 0xFFFFFFFF);
+        };
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        for (int top = 0, seen = Height; top < step * 9; top += step)
+        {
+            Append(top > step ? step : 0, null);
+            seen = top + Height;
+            Append(0, movement => movement.Rows == 0);
+
+            void Append(int expected, Func<ScrollMovement, bool>? accept) => stitcher.Append(
+                Paint(top, Height, Cards(height, text, 0xFFE9ECEF, (row, _) => row + height <= seen ? 0 : null), Header(header), button), expected, accept, default);
+        }
+
+        ScrollFrame picture = stitcher.ToImage();
+        Assert.Equal(Height + step * 8, picture.Height);
+        // Where the picture ends, a few pixels at its sides may remain.
+        Assert.Equal(Enumerable.Range(header + below, rows), Enumerable.Range(0, picture.Height).Where(row =>
+            MemoryMarshal.Cast<byte, uint>(picture.Pixels).Slice(row * Width, Width).Count(blue) > 4));
+    }
+
+    // The page shows through the bar, apart from a box in it, and so the bar changes with the page.
+    [Theory]
+    [InlineData(210)]
+    [InlineData(240)]
+    [InlineData(310)]
+    public void NothingOfABarThroughWhichThePageShowsGoesIntoAPictureThatComesLate(int step)
+    {
+        const int bar = 56, height = 170, text = 90;
+        ScrollLayer over = (window, _) =>
+        {
+            window.Shade(0, 0, Width, bar);
+            window.Fill(100, 8, 90, 32, 0xFFFFFFFF);
+        };
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        for (int top = 0, seen = Height; top < step * 9; top += step)
+        {
+            stitcher.Append(Paint(top, Height, Cards(height, text, 0xFFFFFFFF, (row, _) => row + height <= seen ? 0 : null), over), top > step ? step : 0, null, default);
+            seen = top + Height;
+        }
+
+        ScrollFrame picture = stitcher.ToImage(), page = Paint(0, picture.Height, Cards(height, text, 0xFFFFFFFF, (_, _) => 0)),
+            places = Paint(0, picture.Height, Cards(height, text, 0xFFFFFFFF, (_, _) => null));
+        Assert.Equal(Height + step * 8, picture.Height);
+        Assert.Equal(Enumerable.Empty<int>(), Enumerable.Range(bar, picture.Height - bar).Where(row =>
+            Enumerable.Range(0, Width).Any(x => Pixel(picture, x, row) != Pixel(page, x, row) && Pixel(picture, x, row) != Pixel(places, x, row))));
+
+        static uint Pixel(ScrollFrame frame, int x, int row) => MemoryMarshal.Cast<byte, uint>(frame.Pixels)[row * Width + x];
+    }
+
+    // Three cards beside each other, each with a picture above its text. Those without one show an empty place.
+    private static ScrollLayer Cards(int height, int text, uint place, Func<int, int, int?> look, int side = 0, bool hasCard = true) => (window, top) =>
+    {
+        window.Fill(0, 0, Width, window.Rows, 0xFFF8F9FA);
+        for (int row = 80; row < top + window.Rows; row += height + text + 24)
+        {
+            for (int card = 0; card < 3; card++)
+            {
+                int left = 40 + card * 245;
+                if (hasCard) window.Fill(left, row - top, 230, height + text, 0xFFFFFFFF);
+                if (look(row, card) is { } picture) window.Picture(left, row - top, 230, height, row * 5 + card + picture * 3);
+                else window.Fill(left, row - top, 230, height, place);
+                if (side > 0 && (row - 80) / (height + text + 24) % 2 == 0 && look(row, card) is { })
+                {
+                    window.Fill(left, row - top, side, height, 0xFF5271FF);
+                    window.Fill(left + 230 - side, row - top, side, height, 0xFF5271FF);
+                }
+
+                foreach (int corner in new[] { row - top, row - top + height - 3 })
+                {
+                    window.Fill(left, corner, 3, 3, 0xFFF8F9FA);
+                    window.Fill(left + 227, corner, 3, 3, 0xFFF8F9FA);
+                }
+
+                for (int line = 0; line * 20 + 24 < text; line++)
+                    window.Text(left + 12, row - top + height + 10 + line * 20, row * 3 + card * 7 + line, 14 + (row + card + line) % 9);
+            }
+        }
+    };
 
     [Fact]
     public void ABoxThatStaysEmptyInTheFirstViewIsNoPicture()
@@ -363,6 +648,48 @@ public sealed class ScrollStitcherPageTests
         // Something near the end has changed, so more of the page may be on its way.
         Assert.Equal((ScrollAppendKind.NoNewContent, true), (end.Kind, end.IsLoading));
         AssertSame(Paint(0, Height + 240, Layers(true)), stitcher);
+    }
+
+    [Fact]
+    public void AtTheEndOfThePageAnImageMayStillFadeInByLessThanCanBeSeen()
+    {
+        ScrollLayer page = (window, top) =>
+        {
+            for (int card = 0; card * 240 < top + window.Rows; card++)
+            {
+                window.Picture(40, card * 240 - top, 700, 200, card);
+                window.Text(40, card * 240 + 212 - top, 70000 + card, 87);
+            }
+        };
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Paint(0, Height, page));
+        Assert.Equal(ScrollAppendKind.Appended, stitcher.Append(Paint(150, Height, page)).Kind);
+        ScrollFrame almost = Paint(300, Height, page);
+        foreach (ref uint pixel in MemoryMarshal.Cast<byte, uint>(almost.Pixels.AsSpan()))
+            if (pixel is not (0xFFFFFFFF or 0xFF202020)) pixel ^= 0x00030201;
+        Assert.Equal(ScrollAppendKind.Appended, stitcher.Append(almost, 150, null, default).Kind);
+
+        // The wheel no longer moves the page. It has not moved a box either, about which the capture would ask.
+        for (int again = 0; again < 2; again++)
+        {
+            ScrollAppendResult result = stitcher.Append(Paint(300, Height, page), 150, _ => false, default);
+            Assert.Equal((ScrollAppendKind.NoNewContent, false), (result.Kind, result.IsLoading));
+        }
+
+        AssertSame(Paint(0, Height + 300, page), stitcher);
+    }
+
+    [Fact]
+    public void AFaintPageThatMovedTooFarIsNotTakenForOneThatStandsStill()
+    {
+        ScrollLayer page = (window, top) =>
+        {
+            for (int line = 0; line * 24 < top + window.Rows; line++) window.Text(40, line * 24 + 8 - top, line + 1, 80, 0xFFF9F9F9);
+        };
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Paint(0, Height, page));
+        Assert.Equal(ScrollAppendKind.Appended, stitcher.Append(Paint(150, Height, page)).Kind);
+        Assert.Equal(ScrollAppendKind.NoOverlap, stitcher.Append(Paint(150 + Height, Height, page), 150, null, default).Kind);
     }
 
     [Theory]
@@ -710,6 +1037,80 @@ public sealed class ScrollStitcherPageTests
         AssertSame(kind == ScrollAppendKind.Appended ? Paint(0, Height + 150, Cards()) : first, stitcher);
     }
 
+    [Theory]
+    [InlineData(300, true)]
+    [InlineData(259, true)]
+    [InlineData(300, false)]
+    [InlineData(259, false)]
+    public void TextThatIsDrawnAnewStillTellsHowFarThePageHasGone(int rows, bool hasPane)
+    {
+        // Something has loaded further up, so that the page has gone less far than the wheel has asked for. From then on the
+        // edges of all letters are gray instead of colored. A menu beside the page stays the same.
+        ScrollLayer[] Layers(int drawnAnew, int stick) =>
+            [Written(line => line * 24 + 8 < drawnAnew ? Colored : Gray), .. hasPane ? [Menu(600, 180, 9, 200, stick, background: 0xFFFFFFFF)] : (ScrollLayer[])[]];
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Paint(0, Height, Layers(int.MaxValue, 20)));
+        int top = 0;
+        foreach (int step in (int[])[100, 200, 300])
+            Assert.Equal((ScrollAppendKind.Appended, step), Outcome(stitcher.Append(Paint(top += step, Height, Layers(int.MaxValue, 20)), top == 100 ? 0 : step, null, default)));
+        foreach (int step in (int[])[rows, 300])
+            Assert.Equal((ScrollAppendKind.Appended, step), Outcome(stitcher.Append(Paint(top += step, Height, Layers(0, 20)), 300, null, default)));
+        AssertSame(Paint(0, Height + top, Layers(Height + 600, int.MinValue)), stitcher);
+    }
+
+    [Fact]
+    public void APageWhoseTextIsDrawnAnewInItsPlaceStandsStill()
+    {
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Paint(0, Height, Written(_ => Colored)));
+        Assert.Equal((ScrollAppendKind.Appended, 200), Outcome(stitcher.Append(Paint(200, Height, Written(_ => Colored)))));
+        ScrollAppendResult result = stitcher.Append(Paint(200, Height, Written(_ => Gray)), 0, movement => movement.Rows == 0, default);
+        Assert.Equal((ScrollAppendKind.NoNewContent, 0), Outcome(result));
+        Assert.Equal((ScrollAppendKind.Appended, 300), Outcome(stitcher.Append(Paint(500, Height, Written(_ => Gray)), 300, null, default)));
+        AssertSame(Paint(0, Height + 500, Written(line => line * 24 + 8 < Height + 200 ? Colored : Gray)), stitcher);
+    }
+
+    [Fact]
+    public void AMenuThatHasStuckDoesNotMeanThatThePageStandsStill()
+    {
+        // The page goes so much further than it should that nothing of it is left in the view.
+        ScrollLayer[] layers = [Page(40, 440), Menu(520, 260, 9, 200, 20, background: 0xFFFFFFFF)];
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Paint(0, Height, layers));
+        int top = 0;
+        foreach (int step in (int[])[100, 200, 300])
+            Assert.Equal((ScrollAppendKind.Appended, step), Outcome(stitcher.Append(Paint(top += step, Height, layers), top == 100 ? 0 : step, null, default)));
+        Assert.Equal(ScrollAppendKind.NoOverlap, stitcher.Append(Paint(top + 700, Height, layers), 300, null, default).Kind);
+        Assert.Equal((ScrollAppendKind.Appended, 300), Outcome(stitcher.Append(Paint(top + 300, Height, layers), 300, null, default)));
+    }
+
+    [Theory]
+    [InlineData(0, ScrollAppendKind.NoOverlap)]
+    [InlineData(150, ScrollAppendKind.Appended)]
+    [InlineData(151, ScrollAppendKind.NoOverlap)]
+    public void AmongEqualLinesThatAreDrawnAnewOnlyTheExpectedMovementIsTaken(int expected, ScrollAppendKind kind)
+    {
+        static ScrollLayer Cards(uint ink) => (window, top) =>
+        {
+            for (int card = top / 100; card * 100 < top + window.Rows; card++)
+                for (int line = 0; line < 3; line++) window.Text(60, card * 100 + line * 24 + 10 - top, line + 1, 60, ink);
+        };
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        stitcher.Append(Paint(0, Height, Cards(Colored)));
+        Assert.Equal(kind, stitcher.Append(Paint(150, Height, Cards(Gray)), expected, null, default).Kind);
+    }
+
+    [Fact]
+    public void OtherTextInTheSamePlacesIsNotTakenForOneDrawnAnew()
+    {
+        var stitcher = new ScrollStitcher(Width, ScrollStitchOptions.Default);
+        ScrollFrame first = Paint(0, Height, Written(_ => Colored));
+        stitcher.Append(first);
+        foreach (int rows in (int[])[0, 96, 150, 300])
+            Assert.Equal(ScrollAppendKind.NoOverlap, stitcher.Append(Paint(rows, Height, Written(_ => Gray, 1000)), rows, null, default).Kind);
+        AssertSame(first, stitcher);
+    }
+
     [Fact]
     public void EqualButtonsAStepApartDoNotFloat()
     {
@@ -887,6 +1288,12 @@ public sealed class ScrollStitcherPageTests
                 window.Text(10 + number.Length * 6 + (int)word * 24, at + 4, 70000 + (int)(Mix((uint)(row * 131 + word + seed * 7919)) % 30), 2);
             at += isEmpty ? pitch - 3 : pitch;
         }
+    };
+
+    // Lines of text on the page, each in its own ink.
+    private static ScrollLayer Written(Func<int, uint> ink, int first = 1) => (window, top) =>
+    {
+        for (int line = 0; line * 24 < top + window.Rows; line++) window.Text(40, line * 24 + 8 - top, first + line, 24 + line * 7 % 40, ink(line));
     };
 
     private static (ScrollAppendKind Kind, int Rows) Outcome(ScrollAppendResult result) => (result.Kind, result.AppendedRows);

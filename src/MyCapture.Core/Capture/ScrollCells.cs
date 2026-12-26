@@ -18,10 +18,10 @@ internal sealed class ScrollCells
     private readonly int[] _lefts;
     private readonly ulong[] _hashes;
 
-    private ScrollCells(int[] lefts, int rows)
+    private ScrollCells(int[] lefts, int rows, ulong[]? hashes = null)
     {
         (_lefts, Rows) = (lefts, rows);
-        _hashes = new ulong[checked(Columns * rows)];
+        _hashes = hashes ?? new ulong[checked(Columns * rows)];
     }
 
     internal int Columns => _lefts.Length - 1;
@@ -99,7 +99,10 @@ internal sealed class ScrollCells
     }
 
     /// <summary>All hashes, column after column.</summary>
-    internal ulong[] ToArray() => (ulong[])_hashes.Clone();
+    internal ReadOnlySpan<ulong> All => _hashes;
+
+    /// <summary>A viewport with the same columns that shows something else.</summary>
+    internal ScrollCells With(ulong[] hashes) => new(_lefts, Rows, hashes);
 
     /// <summary>
     /// Reads the first viewport. Its columns, which all others share, begin where something goes straight down much of the
