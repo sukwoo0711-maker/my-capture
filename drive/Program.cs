@@ -65,16 +65,26 @@ internal static class Program
                     Thread.Sleep(150);
                 }
             });
+            Run("a flick of the wheel", browser, () => { Key(0x53); Thread.Sleep(500); for (int turned = 0; turned < 12; turned++) { Wheel(-1); Thread.Sleep(6); } });
             Run("key S, Enter", browser, () => { Key(0x53); Thread.Sleep(500); Key(0x0D); });
-            Run("key S, Enter held down", browser, () =>
+            Run("key S, Enter held down", browser, () => { Key(0x53); Thread.Sleep(500); Hold(0x0D, 1800); });
+            Run("key S held down, click", browser, () => { Hold(0x53, 1200); Thread.Sleep(400); Shot("S was held down"); Click(); });
+            Run("the shortcut held down, then a drag", browser, () =>
             {
-                Key(0x53);
-                Thread.Sleep(500);
-                Send(KeyOf(0x0D, false));
+                Key(0x1B);
+                Thread.Sleep(700);
+                Send(KeyOf(0x11, false));
+                Send(KeyOf(0x10, false));
+                Send(KeyOf(0x43, false));
                 Thread.Sleep(300);
-                for (int again = 0; again < 45; again++) { Send(KeyOf(0x0D, false)); Thread.Sleep(33); }
-                Send(KeyOf(0x0D, true));
-            });
+                // The other fingers leave the keyboard first.
+                Send(KeyOf(0x10, true));
+                Send(KeyOf(0x11, true));
+                Hold(0x43, 1000, isDown: true);
+                Thread.Sleep(500);
+                Shot("the shortcut was held down");
+                Drag(Part(browser));
+            }, coded: false, size: (618, 370));
             Run("key S, drag", browser, () => { Key(0x53); Thread.Sleep(500); Drag(Part(browser)); }, part: true);
             Run("drag a region, then the last region and S", browser, () =>
             {
@@ -88,7 +98,19 @@ internal static class Program
                 Shot("the last region");
                 Key(0x53);
             }, part: true, pictures: 2);
+            Run("the last region, S held down", browser, () =>
+            {
+                Drag(Part(browser));
+                WaitForNew(Pictures().Count, 15);
+                Thread.Sleep(2500);
+                OpenSelector(browser);
+                Key(0xBC);
+                Thread.Sleep(600);
+                Hold(0x53, 1500);
+            }, part: true, pictures: 2);
             Run("the mouse moves all the time", browser, () => { Key(0x53); Thread.Sleep(500); Click(); }, moves: true);
+            Run("the hand turns the wheel too, a notch at a time", browser, () => { Key(0x53); Thread.Sleep(500); Click(); }, turns: 1);
+            Run("the hand turns the wheel too, four notches at a time", browser, () => { Key(0x53); Thread.Sleep(500); Click(); }, turns: 4);
             Run("Enter after a second", browser, () => { Key(0x53); Thread.Sleep(500); Click(); Thread.Sleep(1100); Key(0x0D); }, whole: false);
             Run("Esc after a second", browser, () => { Key(0x53); Thread.Sleep(500); Click(); Thread.Sleep(1100); Key(0x1B); }, pictures: 0);
             Run("and once more", browser, () => { Key(0x53); Thread.Sleep(500); Click(); });
@@ -135,9 +157,9 @@ internal static class Program
 
     /// <summary>Opens the selector over a window, does what it is told, and looks at the picture that comes of it.</summary>
     private static void Run(string name, IntPtr window, Action act, bool part = false, bool coded = true, bool whole = true, int pictures = 1,
-        bool moves = false, bool pauses = false)
+        bool moves = false, bool pauses = false, int turns = 0, (int, int)? size = null)
     {
-        if (s_only.Length > 0 && !name.Contains(s_only, StringComparison.Ordinal)) return;
+        if (s_only.Length > 0 && !s_only.Split('|').Any(name.Contains)) return;
         Console.WriteLine($"== {name}");
         try
         {
@@ -152,12 +174,13 @@ internal static class Program
             else Move((980, 740));
 
             int before = Pictures().Count;
+            string typed = TitleOf(window);
             using var watch = new Watch();
             if (!OpenSelector(window)) { Fail("the selector did not open: " + Describe()); return; }
             using var done = new ManualResetEventSlim();
             act();
             var clock = Stopwatch.StartNew();
-            Thread? hand = moves ? new Thread(() => Fidget(window, done, pauses)) : null;
+            Thread? hand = moves ? new Thread(() => Fidget(window, done, pauses)) : turns > 0 ? new Thread(() => TurnToo(turns, done)) : null;
             hand?.Start();
             if (pictures == 0)
             {
@@ -180,8 +203,11 @@ internal static class Program
             Shot("the end");
             BitmapSource picture = Load(file);
             Console.WriteLine($"   {picture.PixelWidth}x{picture.PixelHeight}");
-            if (coded) Check(picture, whole, part);
+            if (coded) Check(picture, whole, part, turns > 0);
+            else if (size is { } asked) { if ((picture.PixelWidth, picture.PixelHeight) != asked) Fail($"not the region of {asked}"); }
             else if (picture.PixelHeight < 900) Fail("only the first view");
+            // The page puts what is typed into it into its title.
+            if (typed.StartsWith("E2E", StringComparison.Ordinal) && TitleOf(window) != typed) Fail($"typed into the page: {TitleOf(window)}");
             Send("picture " + name, picture, 420);
         }
         catch (Exception ex) { Fail(ex.ToString()); }
@@ -209,7 +235,7 @@ internal static class Program
     }
 
     // Every row has its number in black and white beside a magenta mark. Rows of the page go 1, 2, 3 …
-    private static void Check(BitmapSource picture, bool whole, bool part)
+    private static void Check(BitmapSource picture, bool whole, bool part, bool any)
     {
         int width = picture.PixelWidth, height = picture.PixelHeight;
         var pixels = new int[width * height];
@@ -237,6 +263,8 @@ internal static class Program
         bool isRow = numbers.SequenceEqual(Enumerable.Range(numbers[0], numbers.Count)), isEven = rows.Skip(2).Zip(rows.Skip(1)).All(p => p.First.Top - p.Second.Top == RowHeight || p.Second.Top == 0 || p.Second.High != 20);
         Console.WriteLine($"   rows {numbers[0]}..{last}, {numbers.Count} of them, in order {isRow}, evenly {isEven}, broken {broken}, lit up {lit}");
         if (!isRow || !isEven || broken > 0) Fail("rows are missing or repeated: " + string.Join(' ', numbers));
+        if (any) return;
+        if (!part && numbers[0] != 1) Fail($"begins at row {numbers[0]}");
         // What is below the region at the end of the page never comes into it.
         if (whole && last < (part ? Rows - 5 : Rows)) Fail($"ends at row {last} of {Rows}");
         if (!whole && last is <= 14 or Rows) Fail("not a part of the page");
@@ -254,7 +282,7 @@ internal static class Program
             html.Append($"Row {n}. {Words(n)}</div>");
         }
 
-        return html.Append("</main><button>+</button>").ToString();
+        return html.Append("</main><button>+</button><script>let keys='';addEventListener('keydown',e=>{if(e.key.length==1||e.key=='Enter'){keys+=e.key;document.title='E2E '+keys}})</script>").ToString();
     }
 
     private static string Words(int n) => string.Join(' ', Enumerable.Range(0, 4 + (n * 7 % 6)).Select(k => "alpha bravo delta echo golf hotel india kilo lima mike oscar papa quebec romeo sierra tango".Split(' ')[((n * 31) + (k * 17) + (n * k % 5)) % 16]));
@@ -298,6 +326,12 @@ internal static class Program
     {
         (int x, int y) = Middle(window);
         for (int move = 1; !done.Wait(pauses && move % 12 == 0 ? 1500 : 40); move++) Move((x + (move * 23 % 160) - 80, y + (move * 13 % 90) - 45));
+    }
+
+    // A hand that turns the wheel while the capture does so itself.
+    private static void TurnToo(int notches, ManualResetEventSlim done)
+    {
+        while (!done.Wait(800)) for (int turned = 0; turned < notches; turned++) { Wheel(-1); Thread.Sleep(40); }
     }
 
     // ---- the library
@@ -447,7 +481,24 @@ internal static class Program
         return name.ToString();
     }
 
+    private static string TitleOf(IntPtr window)
+    {
+        var title = new StringBuilder(512);
+        if (window != IntPtr.Zero) _ = GetWindowText(window, title, title.Capacity);
+        return title.ToString();
+    }
+
     // ---- input
+    /// <summary>Holds a key as a hand does: the keyboard repeats it after a moment.</summary>
+    private static void Hold(ushort key, int milliseconds, bool isDown = false)
+    {
+        var held = Stopwatch.StartNew();
+        if (!isDown) Send(KeyOf(key, false));
+        Thread.Sleep(300);
+        while (held.ElapsedMilliseconds < milliseconds) { Send(KeyOf(key, false)); Thread.Sleep(33); }
+        Send(KeyOf(key, true));
+    }
+
     private static void Key(ushort key) { Send(KeyOf(key, false)); Thread.Sleep(40); Send(KeyOf(key, true)); }
 
     private static void Chord(params ushort[] keys)
@@ -499,6 +550,7 @@ internal static class Program
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT point);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder text, int capacity);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] private static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, INPUT[] inputs, int size);

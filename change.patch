@@ -9155,16 +9155,16 @@ index d84ff20d8..78e160666 100644
                  CancelPractice(practice);
              NoteForegroundDismissal(native.CaptureExcluded);
 diff --git a/src/MyCapture.App/Capture/CaptureOverlayView.Elements.cs b/src/MyCapture.App/Capture/CaptureOverlayView.Elements.cs
-index a4a61c790..596f72509 100644
+index a4a61c790..9634bebc7 100644
 --- a/src/MyCapture.App/Capture/CaptureOverlayView.Elements.cs
 +++ b/src/MyCapture.App/Capture/CaptureOverlayView.Elements.cs
-@@ -58,7 +58,21 @@ internal sealed partial class CaptureOverlayView
+@@ -58,8 +58,28 @@ internal sealed partial class CaptureOverlayView
      {
          base.OnMouseWheel(e);
          if (!e.Handled && _modeBar?.Holds(e.OriginalSource as System.Windows.DependencyObject) != true)
 -            e.Handled = HandleElementWheel(e.Delta);
 +            e.Handled = HandleWheel(e.Delta);
-+    }
+     }
 +
 +    /// <summary>In the scroll mode the wheel says as clearly as a click which window is to scroll.</summary>
 +    internal bool HandleWheel(int delta)
@@ -9172,24 +9172,31 @@ index a4a61c790..596f72509 100644
 +        if (!_scrollMode) return HandleElementWheel(delta);
 +        if (_ended || _scrollPress.HasValue) return false;
 +        DismissStartGuide();
-+        _wheelRest ??= new WheelRest(Dispatcher, () =>
++        Rest.AfterWheel(() =>
 +        {
 +            if (!_ended && _scrollMode && _scrollPress is null) RequestScroll(ClampEdgePoint(UpdatePointer()));
 +        });
-+        _wheelRest.Turn();
 +        return true;
-     }
++    }
++
++    private void StartScroll(CaptureSelectorRequest request)
++    {
++        CaptureSelectorMode mode = Mode;
++        Rest.AfterKeys(() => { if (Mode == mode) OnBarActionRequested(request); });
++    }
++
      /// <summary>Enter and the pin key take the region on the screen, else the highlighted window or monitor.</summary>
      private void ConfirmHoveredOrSelected(bool pinRequested = false)
+     {
 diff --git a/src/MyCapture.App/Capture/CaptureOverlayView.cs b/src/MyCapture.App/Capture/CaptureOverlayView.cs
-index ee856d7b9..da434c765 100644
+index ee856d7b9..4265bca8e 100644
 --- a/src/MyCapture.App/Capture/CaptureOverlayView.cs
 +++ b/src/MyCapture.App/Capture/CaptureOverlayView.cs
 @@ -184,6 +184,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
      private string? _drawnToast;
      private PointD? _drawnToastPointer;
      private DispatcherTimer? _toastTimer;
-+    private WheelRest? _wheelRest;
++    private InputRest? _rest;
      private Pen _accentChipPen = null!;
      private Pen _detectedBorderPen = null!;
      private Pen _keylinePen = null!;
@@ -9197,7 +9204,7 @@ index ee856d7b9..da434c765 100644
          FeedbackTiming.DisplayTime(copied ? FeedbackKind.Confirmation : FeedbackKind.Warning, overContent: true)!.Value;
  
      internal TimeSpan? ToastIntervalForTest => _toastTimer?.IsEnabled == true ? _toastTimer.Interval : null;
-+    internal WheelRest? WheelRestForTest => _wheelRest;
++    internal InputRest Rest => _rest ??= new InputRest(Dispatcher);
  
      /// <summary>How long the start guide stays when the pointer does not move away.</summary>
      internal static readonly TimeSpan StartGuideDuration = TimeSpan.FromSeconds(8);
@@ -9216,7 +9223,7 @@ index ee856d7b9..da434c765 100644
 +            || _selection is not { } region
 +            || ScrolledAt(region.Center.Offset(_screenBounds.Left, _screenBounds.Top)) is not { } scrolled
 +            || ScrollCaptureTarget.RequestPlaced(scrolled.Window, scrolled.View, _screenBounds, region) is not { } request) return false;
-+        OnBarActionRequested(request);
++        StartScroll(request);
 +        return true;
 +    }
 +
@@ -9227,7 +9234,7 @@ index ee856d7b9..da434c765 100644
          _feedbackScheduler.Dispose();
          _toastTimer?.Stop();
          _toastTimer = null;
-+        _wheelRest?.Stop();
++        _rest?.Stop();
          _toastMessage = null;
          _windowCandidates = [];
          _hoverWindow = _selectedWindow = null;
@@ -9277,11 +9284,13 @@ index ee856d7b9..da434c765 100644
      private void ClearHover()
      {
          _elements?.Reset();
-@@ -1129,9 +1148,17 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
+@@ -1128,10 +1147,18 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
+     private void RequestScroll(PointD bitmapPoint, PointD? dragEnd = null)
      {
          if (ScrollCaptureTarget.Request(_hoverWindow, _hoverRegion, _screenBounds, bitmapPoint, dragEnd) is { } request)
-             OnBarActionRequested(request);
+-            OnBarActionRequested(request);
 -        else { _selection = null; QueueFeedback(); }
++            StartScroll(request);
 +        else
 +        {
 +            _selection = null;
@@ -9315,15 +9324,93 @@ index ee856d7b9..da434c765 100644
              _scrollPress = _dragAnchor = ClampEdgePoint(rawPoint);
              _interaction = InteractionMode.Create;
              _dragBeyondClick = false;
+@@ -2473,6 +2501,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
+     {
+         // A Korean IME in Hangul mode reports letters as ImeProcessed; C and T must still work.
+         Key key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
++        if (e.IsRepeat && NativeCaptureOverlay.ActsOnce(key)) { e.Handled = true; return; }
+         if (key == Key.F1 && modifiers == ModifierKeys.None && !_ended && !RecordingSelection)
+         {
+             ToggleKeyPanel();
+diff --git a/src/MyCapture.App/Capture/InputRest.cs b/src/MyCapture.App/Capture/InputRest.cs
+new file mode 100644
+index 000000000..b4135fa6e
+--- /dev/null
++++ b/src/MyCapture.App/Capture/InputRest.cs
+@@ -0,0 +1,64 @@
++using System.Windows.Threading;
++
++namespace MyCapture.App.Capture;
++
++/// <summary>
++/// Acts once the wheel has come to rest, or the key is up again. Otherwise the window behind the selector would get
++/// what is left of the turn, or of the glide of a touchpad, and the picture would begin further down. A key that is
++/// still down would type into that window, and Enter would end the capture that it has just started.
++/// </summary>
++internal sealed class InputRest
++{
++    // Longer than a finger takes to go back for the next turn.
++    internal static readonly TimeSpan WheelTime = TimeSpan.FromMilliseconds(400);
++    private static readonly TimeSpan KeyTime = TimeSpan.FromMilliseconds(15);
++
++    private readonly DispatcherTimer _timer;
++    private Action? _act;
++
++    internal InputRest(Dispatcher dispatcher)
++    {
++        // Notches that still wait in the queue come first.
++        _timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher);
++        _timer.Tick += (_, _) => Finish();
++    }
++
++    /// <summary>Whether Enter or S is down, the keys that start a scroll capture. The test assembly replaces it.</summary>
++    internal static Func<bool> ReadKeys { get; set; } = () => NativeSelectorInterop.GetAsyncKeyState(0x0D) < 0
++        || NativeSelectorInterop.GetAsyncKeyState(0x53) < 0;
++
++    internal Func<bool> IsKeyDown { get; set; } = () => ReadKeys();
++
++    internal bool IsWaiting => _act is not null;
++
++    internal void AfterWheel(Action act) => Wait(WheelTime, act);
++
++    /// <summary>At once, unless a key is down.</summary>
++    internal void AfterKeys(Action act)
++    {
++        if (IsKeyDown()) Wait(KeyTime, act);
++        else act();
++    }
++
++    private void Wait(TimeSpan time, Action act)
++    {
++        _timer.Stop();
++        (_timer.Interval, _act) = (time, act);
++        _timer.Start();
++    }
++
++    internal void Finish()
++    {
++        if (_act is not { } act) return;
++        _timer.Interval = KeyTime;
++        if (IsKeyDown()) return;
++        Stop();
++        act();
++    }
++
++    internal void Stop()
++    {
++        _timer.Stop();
++        _act = null;
++    }
++}
 diff --git a/src/MyCapture.App/Capture/NativeCaptureOverlay.Input.cs b/src/MyCapture.App/Capture/NativeCaptureOverlay.Input.cs
-index c61a34f5b..1554cce03 100644
+index c61a34f5b..c00428d43 100644
 --- a/src/MyCapture.App/Capture/NativeCaptureOverlay.Input.cs
 +++ b/src/MyCapture.App/Capture/NativeCaptureOverlay.Input.cs
 @@ -18,6 +18,7 @@ internal sealed partial class NativeCaptureOverlay
      private RectD? _refitBase, _refitResult;
      private CaptureModeBar? _modeBar;
      private DispatcherTimer? _toastTimer;
-+    private WheelRest? _wheelRest;
++    private InputRest? _rest;
      private System.Drawing.Size? _presetSize;
      private bool _textCaptureMode;
      private CaptureSelectorMode _mode;
@@ -9331,7 +9418,7 @@ index c61a34f5b..1554cce03 100644
      internal string Readout => CaptureOverlayView.FormatReadout(_selection.Width, _selection.Height, ActiveRatio);
      internal string? ToastMessage { get; private set; }
      internal TimeSpan? ToastInterval => _toastTimer?.IsEnabled == true ? _toastTimer.Interval : null;
-+    internal WheelRest? WheelRestForTest => _wheelRest;
++    internal InputRest Rest => _rest ??= new InputRest(_dispatcher);
  
      // The reusable chrome binds its bar only while a session owns it.
      internal CaptureModeBar ModeBar
@@ -9357,7 +9444,7 @@ index c61a34f5b..1554cce03 100644
 +        if (_dragging || Mode is not (CaptureSelectorMode.Capture or CaptureSelectorMode.Text) || Selection is not { } region
 +            || ScrolledAt(region.Center.Offset(_bounds.Left, _bounds.Top)) is not { } scrolled
 +            || ScrollCaptureTarget.RequestPlaced(scrolled.Window, scrolled.View, _bounds, region) is not { } request) return false;
-+        RequestAction(request);
++        StartScroll(request);
 +        return true;
 +    }
 +
@@ -9376,7 +9463,26 @@ index c61a34f5b..1554cce03 100644
          else SetSelection(Int32Rect.Empty);
          StopDragChromeTimer();
          _lastDragChrome = null;
-@@ -524,19 +539,7 @@ internal sealed partial class NativeCaptureOverlay
+@@ -316,9 +331,17 @@ internal sealed partial class NativeCaptureOverlay
+         SetSelection(new Int32Rect((int)pixels.X, (int)pixels.Y, (int)pixels.Width, (int)pixels.Height));
+     }
+ 
+-    internal bool HandleKey(Key key, ModifierKeys modifiers)
++    /// <summary>
++    /// The keys that act once each time they are pressed. Held down, a letter would switch there and back, and an
++    /// Enter from before the selector would confirm it.
++    /// </summary>
++    internal static bool ActsOnce(Key key) =>
++        key is Key.F1 or Key.Enter or Key.F or Key.R or Key.T or Key.C or Key.S or Key.D or Key.M;
++
++    internal bool HandleKey(Key key, ModifierKeys modifiers, bool isRepeat = false)
+     {
+         if (_closed) return false;
++        if (isRepeat && ActsOnce(key)) return true;
+         KeyboardFocusCue.NotifyKeyboardInput();
+         if (key == Key.F1 && modifiers == ModifierKeys.None && !RecordingSelection)
+         {
+@@ -524,19 +547,7 @@ internal sealed partial class NativeCaptureOverlay
          _hoverWholeMonitor = false;
          if (Mode == CaptureSelectorMode.Scroll)
          {
@@ -9397,7 +9503,7 @@ index c61a34f5b..1554cce03 100644
          }
          else if (DetectWindows && _windowSelected && !RecordingSelection && Mode is not (CaptureSelectorMode.Color or CaptureSelectorMode.Freeform) && Selection is null)
          {
-@@ -548,6 +551,22 @@ internal sealed partial class NativeCaptureOverlay
+@@ -548,6 +559,22 @@ internal sealed partial class NativeCaptureOverlay
          UpdateReveal();
      }
  
@@ -9420,16 +9526,24 @@ index c61a34f5b..1554cce03 100644
      private void ClearHover() { _elements?.Reset(); _hoverWindow = null; _hoverRegion = null; _hoverWholeMonitor = false; }
  
      private bool IsWindowClick(PointD point)
-@@ -562,9 +581,30 @@ internal sealed partial class NativeCaptureOverlay
+@@ -561,10 +588,33 @@ internal sealed partial class NativeCaptureOverlay
+     private void RequestScroll(PointD bitmapPoint, PointD? dragEnd = null)
      {
          if (ScrollCaptureTarget.Request(_hoverWindow, _hoverRegion, _bounds, bitmapPoint, dragEnd) is { } request)
-             RequestAction(request);
+-            RequestAction(request);
 -        else SetSelection(Int32Rect.Empty);
++            StartScroll(request);
 +        else
 +        {
 +            SetSelection(Int32Rect.Empty);
 +            ShowScrollHint();
 +        }
+     }
+ 
++    private void StartScroll(CaptureSelectorRequest request)
++    {
++        CaptureSelectorMode mode = Mode;
++        Rest.AfterKeys(() => { if (Mode == mode) RequestAction(request); });
 +    }
 +
 +    /// <summary>In the scroll mode the wheel says as clearly as a click which window is to scroll.</summary>
@@ -9438,14 +9552,10 @@ index c61a34f5b..1554cce03 100644
 +        if (Mode != CaptureSelectorMode.Scroll) return HandleElementWheel(delta);
 +        if (_closed || _dragging) return false;
 +        DismissStartGuide();
-+        _wheelRest ??= new WheelRest(_dispatcher, () =>
-+        {
-+            if (!_closed && Mode == CaptureSelectorMode.Scroll) ConfirmCurrent();
-+        });
-+        _wheelRest.Turn();
++        Rest.AfterWheel(() => { if (!_closed && Mode == CaptureSelectorMode.Scroll) ConfirmCurrent(); });
 +        return true;
-     }
- 
++    }
++
 +    private void ShowScrollHint() => ShowToast(ScrollCaptureTarget.SelectionHint(_hoverRegion),
 +        FeedbackKind.Warning, "MyCapture.Capture.Scroll");
 +
@@ -9465,7 +9575,7 @@ index 13ff6b509..9f9cac270 100644
      }
  }
 diff --git a/src/MyCapture.App/Capture/NativeCaptureOverlay.cs b/src/MyCapture.App/Capture/NativeCaptureOverlay.cs
-index 70010bd42..80b621f9f 100644
+index 70010bd42..fdcc3cd3e 100644
 --- a/src/MyCapture.App/Capture/NativeCaptureOverlay.cs
 +++ b/src/MyCapture.App/Capture/NativeCaptureOverlay.cs
 @@ -323,9 +323,11 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
@@ -9502,7 +9612,7 @@ index 70010bd42..80b621f9f 100644
          _startup = null;
          _toastTimer?.Stop();
          _toastTimer = null;
-+        _wheelRest?.Stop();
++        _rest?.Stop();
          StopHoverFrames();
          StopDragChromeTimer();
          _dragging = false;
@@ -9515,8 +9625,18 @@ index 70010bd42..80b621f9f 100644
                  break;
              case 0x0201: // WM_LBUTTONDOWN
                  KeyboardFocusCue.NotifyPointerInput();
+@@ -757,7 +762,8 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
+                 return IntPtr.Zero;
+             case 0x0100:
+                 if (wParam.ToInt32() is 0x10 or 0xA0 or 0xA1) { _ = Pointer(); _chrome?.Update(EffectivePointer, _selection); }
+-                if (HandleKey(System.Windows.Input.KeyInterop.KeyFromVirtualKey(ShortcutInput.VirtualKey(wParam, lParam)), System.Windows.Input.Keyboard.Modifiers))
++                if (HandleKey(System.Windows.Input.KeyInterop.KeyFromVirtualKey(ShortcutInput.VirtualKey(wParam, lParam)), System.Windows.Input.Keyboard.Modifiers,
++                    isRepeat: (lParam.ToInt64() & 0x40000000) != 0))
+                     return IntPtr.Zero;
+                 break;
+             case 0x0101:
 diff --git a/src/MyCapture.App/Capture/NativeSelectorChrome.cs b/src/MyCapture.App/Capture/NativeSelectorChrome.cs
-index 35aa9c634..a14c9970f 100644
+index 35aa9c634..d43871b49 100644
 --- a/src/MyCapture.App/Capture/NativeSelectorChrome.cs
 +++ b/src/MyCapture.App/Capture/NativeSelectorChrome.cs
 @@ -225,6 +225,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
@@ -9542,7 +9662,15 @@ index 35aa9c634..a14c9970f 100644
              if (corners is { } preference)
              {
                  // Windows 11 rounds the window and paints its edge; elsewhere the content draws a
-@@ -602,7 +608,8 @@ internal sealed partial class NativeSelectorChrome : IDisposable
+@@ -494,6 +500,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
+     {
+         if (_owner is not { } owner) return;
+         Key key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
++        if (e.IsRepeat && NativeCaptureOverlay.ActsOnce(key)) { e.Handled = true; return; }
+         if (key is not (Key.F1 or Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt
+             or Key.RightAlt or Key.System or Key.LWin or Key.RWin)) owner.DismissStartGuide();
+         if (key is Key.LeftShift or Key.RightShift)
+@@ -602,7 +609,8 @@ internal sealed partial class NativeSelectorChrome : IDisposable
          {
              CaptureSelectorMode.Freeform => owner.FreeformEditGuide ?? (_freeformGuide ??= UiText.Get("CaptureFreeform_Drawing")),
              CaptureSelectorMode.Color => _colorGuide ??= UiText.Get("CaptureGuide2_ClickColor") + "  ·  " + UiText.Get("CaptureGuide2_Esc"),
@@ -9552,6 +9680,18 @@ index 35aa9c634..a14c9970f 100644
              _ when owner.GuidesWindowClick => _windowGuide,
              _ => _defaultGuide,
          });
+diff --git a/src/MyCapture.App/Capture/NativeSelectorInterop.cs b/src/MyCapture.App/Capture/NativeSelectorInterop.cs
+index b377b7ab2..ddc69534f 100644
+--- a/src/MyCapture.App/Capture/NativeSelectorInterop.cs
++++ b/src/MyCapture.App/Capture/NativeSelectorInterop.cs
+@@ -70,6 +70,7 @@ internal static class NativeSelectorInterop
+     [DllImport("user32.dll")] internal static extern IntPtr SetCapture(IntPtr hwnd);
+     [DllImport("user32.dll")] internal static extern bool ReleaseCapture();
+     [DllImport("user32.dll")] internal static extern IntPtr GetCapture();
++    [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int key);
+     [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(IntPtr hwnd);
+     [DllImport("user32.dll")] internal static extern IntPtr SetFocus(IntPtr hwnd);
+     [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
 diff --git a/src/MyCapture.App/Capture/OverlayAdvancedCaptureEnvironment.cs b/src/MyCapture.App/Capture/OverlayAdvancedCaptureEnvironment.cs
 index a7c4b02fd..98e7ef304 100644
 --- a/src/MyCapture.App/Capture/OverlayAdvancedCaptureEnvironment.cs
@@ -9947,51 +10087,6 @@ index 01c683dd3..16fa27150 100644
          {
              return Available = false;
          }
-diff --git a/src/MyCapture.App/Capture/WheelRest.cs b/src/MyCapture.App/Capture/WheelRest.cs
-new file mode 100644
-index 000000000..57b8b2eaa
---- /dev/null
-+++ b/src/MyCapture.App/Capture/WheelRest.cs
-@@ -0,0 +1,39 @@
-+using System.Windows.Threading;
-+
-+namespace MyCapture.App.Capture;
-+
-+/// <summary>
-+/// Acts once the wheel has come to rest. Otherwise the window behind the selector would get what is left of the
-+/// turn, or of the glide of a touchpad, and the picture would begin further down.
-+/// </summary>
-+internal sealed class WheelRest
-+{
-+    // Longer than the time between the notches of a turn.
-+    internal static readonly TimeSpan Time = TimeSpan.FromMilliseconds(300);
-+
-+    private readonly DispatcherTimer _timer;
-+    private readonly Action _act;
-+
-+    internal WheelRest(Dispatcher dispatcher, Action act)
-+    {
-+        _act = act;
-+        // Notches that still wait in the queue come first.
-+        _timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = Time };
-+        _timer.Tick += (_, _) => Finish();
-+    }
-+
-+    internal void Turn()
-+    {
-+        _timer.Stop();
-+        _timer.Start();
-+    }
-+
-+    internal void Finish()
-+    {
-+        if (!_timer.IsEnabled) return;
-+        _timer.Stop();
-+        _act();
-+    }
-+
-+    internal void Stop() => _timer.Stop();
-+}
 diff --git a/src/MyCapture.App/Editing/AnnotationRenderer.Highlighter.cs b/src/MyCapture.App/Editing/AnnotationRenderer.Highlighter.cs
 index 82c1529c1..4fde46efc 100644
 --- a/src/MyCapture.App/Editing/AnnotationRenderer.Highlighter.cs

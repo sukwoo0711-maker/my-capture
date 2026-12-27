@@ -14,7 +14,7 @@ jobs:
       matrix:
         include:
           - { name: new, ref: 7b599566798d281ef9cb075b48c23acf06c6ca10, patch: change.patch, only: "" }
-          - { name: before, ref: 7b599566798d281ef9cb075b48c23acf06c6ca10, patch: before.patch, only: "key S," }
+          - { name: before, ref: 7b599566798d281ef9cb075b48c23acf06c6ca10, patch: before.patch, only: "key S, click|a flick|held down|the hand turns" }
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 45
