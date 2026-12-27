@@ -14,8 +14,10 @@ internal sealed class PointerShield
     private IntPtr _window;
     private NativeMethods.POINT _center;
 
-    internal bool Covers(NativeMethods.POINT point) => _window != IntPtr.Zero
-        && Math.Abs(point.X - _center.X) <= Reach && Math.Abs(point.Y - _center.Y) <= Reach;
+    internal static bool WithinReach(NativeMethods.POINT point, NativeMethods.POINT center) =>
+        Math.Abs((long)point.X - center.X) <= Reach && Math.Abs((long)point.Y - center.Y) <= Reach;
+
+    internal bool Covers(NativeMethods.POINT point) => _window != IntPtr.Zero && WithinReach(point, _center);
 
     /// <summary>The nearest places that it leaves open.</summary>
     internal NativeMethods.POINT[] Beside =>
@@ -44,4 +46,23 @@ internal sealed class PointerShield
         if (_window != IntPtr.Zero) NativeMethods.DestroyWindow(_window);
         _window = IntPtr.Zero;
     }
+}
+
+/// <summary>Whether a hand is moving the pointer, or lets it rest.</summary>
+internal sealed class PointerRest
+{
+    /// <summary>For how many milliseconds a pointer has to stay in its place before it rests.</summary>
+    internal const int Time = 250;
+
+    private NativeMethods.POINT _place;
+    private long _since = long.MinValue / 2;
+
+    internal bool IsMoving(NativeMethods.POINT now, bool isPressed, long time)
+    {
+        if (isPressed || !PointerShield.WithinReach(now, _place)) (_place, _since) = (now, time);
+        return time - _since < Time;
+    }
+
+    /// <summary>From now on it rests here: the capture has moved it itself, or is only beginning.</summary>
+    internal void At(NativeMethods.POINT place) => _place = place;
 }

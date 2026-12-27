@@ -225,6 +225,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
 
     internal bool CanReuse(NativeCaptureOverlay owner, bool magnifier) =>
         CanRetain && IsDetached && magnifier == (_magnifier is not null)
+        && (_pointerAreas.Length > 1) == (owner.ReadMonitors().Count > 1)
         && (_magnifier is null || owner.Frame is not { } frame
             || (_magnifier.PixelWidth == Math.Min(15, frame.PixelWidth) && _magnifier.PixelHeight == Math.Min(15, frame.PixelHeight)))
         && owner.ChromeArea.WorkArea == _workArea && (owner.ChromeArea.Scale > 0 ? owner.ChromeArea.Scale : 1) == _scale
@@ -369,8 +370,13 @@ internal sealed partial class NativeSelectorChrome : IDisposable
             IntPtr handle = new WindowInteropHelper(window).Handle;
             geometry.Handle = handle;
             geometry.Source = HwndSource.FromHwnd(handle);
+            // These small HWNDs follow the selection across displays. Resizing a GPU-backed
+            // WPF surface between adapters can stall even the desktop compositor. Set the
+            // mode once on these windows only, before the first paint or input sample.
+            if (_pointerAreas.Length > 1 && geometry.Source?.CompositionTarget is { } target)
+                target.RenderMode = RenderMode.SoftwareOnly;
             if (!interactive) WindowStyleFacade.SetClickThrough(handle, true);
-            HwndSource.FromHwnd(handle)?.AddHook(OnMessage);
+            geometry.Source?.AddHook(OnMessage);
             if (corners is { } preference)
             {
                 // Windows 11 rounds the window and paints its edge; elsewhere the content draws a
@@ -602,7 +608,8 @@ internal sealed partial class NativeSelectorChrome : IDisposable
         {
             CaptureSelectorMode.Freeform => owner.FreeformEditGuide ?? (_freeformGuide ??= UiText.Get("CaptureFreeform_Drawing")),
             CaptureSelectorMode.Color => _colorGuide ??= UiText.Get("CaptureGuide2_ClickColor") + "  ·  " + UiText.Get("CaptureGuide2_Esc"),
-            CaptureSelectorMode.Scroll => _scrollGuide ??= UiText.Get("CaptureGuide2_ClickScroll") + "  ·  " + UiText.Get("CaptureGuide2_Esc"),
+            CaptureSelectorMode.Scroll => _scrollGuide ??= UiText.Get("CaptureGuide2_ClickScroll") + "  ·  " + UiText.Get("CaptureGuide2_DragScroll")
+                + "  ·  " + UiText.Get("CaptureGuide2_Esc"),
             _ when owner.GuidesWindowClick => _windowGuide,
             _ => _defaultGuide,
         });

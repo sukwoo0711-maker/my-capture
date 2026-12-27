@@ -49,7 +49,7 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
     internal int Halt { get; init; }
 
     /// <summary>Before this time the window answers nothing.</summary>
-    internal int WakesAt { get; init; }
+    internal int WakesAt { get; set; }
 
     /// <summary>The window answers only to the real wheel.</summary>
     internal bool TakesNoMessages { get; init; }
@@ -93,6 +93,9 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
     /// <summary>When the user holds a key with which the wheel zooms.</summary>
     internal Func<int, bool> HoldsKey { get; init; } = _ => false;
 
+    /// <summary>When the user moves the mouse over the window.</summary>
+    internal Func<int, bool> MovesMouse { get; init; } = _ => false;
+
     /// <summary>The turn of the wheel that the window no longer takes.</summary>
     internal int RefusedTurn { get; init; }
 
@@ -122,6 +125,13 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
     private bool _isPointerHidden;
 
     internal int Looks { get; private set; }
+    internal int SampleMilliseconds { get; init; }
+
+    private sealed class WindowClock(ScrolledWindow window) : TimeProvider
+    {
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp() => window.Now;
+    }
 
     /// <summary>When the whole view was read, and where the page was.</summary>
     internal List<(int At, int Top)> Reads { get; } = [];
@@ -134,7 +144,7 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
     internal CaptureOutcome Run(ScrollStitchOptions? options = null, int maxFrames = 120,
         CancellationToken cancellation = default, CancellationToken finish = default)
     {
-        var service = new AdvancedCaptureService(this, new LastRegionStore(() => 10), this, new EndLog(Ended), Delay);
+        var service = new AdvancedCaptureService(this, new LastRegionStore(() => 10), this, new EndLog(Ended), Delay, new WindowClock(this));
         var target = new ScrollCaptureTarget(Handle, 0, Region, new PointD(Region.Left + Pointer.X, Region.Top + Pointer.Y));
         Task<CaptureOutcome> capture = service.CaptureScrollingAsync(Handle, Region, options ?? ScrollStitchOptions.Default,
             maxFrames, cancellation, target, finish);
@@ -179,6 +189,7 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
             foreach (Box box in Boxes) box.Content.Advance(Now, Glide);
             _seen.Add((Now, Page.Top + Height));
             OnTick?.Invoke();
+            if (MovesMouse(Now)) MovePointer();
             if (!_isPointerHidden) _pointedAt = Now;
         }
 
@@ -196,7 +207,7 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
     public bool ScrollDown(IntPtr targetWindow, PointD screenPoint, int notches)
     {
         ScrollDispatcher.VerifyAccess();
-        Assert.False(IsModifierDown);
+        Assert.False(IsModifierDown || IsPointerInUse);
         Assert.True(Region.Contains(screenPoint) && TargetMatches(targetWindow, screenPoint));
         int x = (int)(screenPoint.X - Region.Left), y = (int)(screenPoint.Y - Region.Top);
         bool isDropped = Turns.Count > 0 && Now - TurnedAt < Redraw;
@@ -219,6 +230,8 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
 
     public bool IsModifierDown => HoldsKey(Now);
 
+    public bool IsPointerInUse => HasPointer && MovesMouse(Now);
+
     public bool TakePointer(IntPtr targetWindow)
     {
         ScrollDispatcher.VerifyAccess();
@@ -239,7 +252,7 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
     {
         ScrollDispatcher.VerifyAccess();
         Assert.Equal(Handle, targetWindow);
-        return !_isPointerHidden && (_isPointerHidden = true);
+        return MovesMouse(Now) || (!_isPointerHidden && (_isPointerHidden = true));
     }
 
     /// <summary>The user moves the pointer a little, and the window sees it again.</summary>
@@ -249,10 +262,12 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
         (_isPointerHidden, _pointedAt) = (false, Now);
     }
 
+    internal bool IsLitUp => Now - _pointedAt < Dim;
+
     /// <summary>The row of the page that the pointer is over is in another colour.</summary>
     internal void LightUp(ScrollPainter window, int top)
     {
-        if (window.Rows == Height && Now - _pointedAt < Dim) window.Fill(0, (Pointer.Y + top) / 24 * 24 - top, Width, 24, 0xFFC8DCF0);
+        if (window.Rows == Height && IsLitUp) window.Fill(0, (Pointer.Y + top) / 24 * 24 - top, Width, 24, 0xFFC8DCF0);
     }
 
     public void ReturnPointer()
@@ -268,6 +283,7 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
         ScrollDispatcher.VerifyAccess();
         Looks++;
         OnLook?.Invoke();
+        if (SampleMilliseconds > 0) _ = Delay(TimeSpan.FromMilliseconds(SampleMilliseconds), CancellationToken.None);
         if (CannotLook) throw new InvalidOperationException("The screen cannot be read.");
         Assert.Equal((Region.Left, Region.Width, Stride), (bounds.Left, bounds.Width, stride));
         Assert.True(bounds.Top >= Region.Top && bounds.Bottom <= Region.Bottom);

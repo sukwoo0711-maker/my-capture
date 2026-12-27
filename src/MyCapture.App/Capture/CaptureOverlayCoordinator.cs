@@ -978,6 +978,8 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
             // Show closes its HWND before throwing. Its caller still owns the same capture
             // until it either finishes startup or installs the WPF replacement.
             if (_startingNative && ReferenceEquals(_nativeOverlay, native)) return;
+            if (native.Mode == CaptureSelectorMode.Scroll)
+                _log.LogInformation("Scroll selector closed");
             if (_practiceSelectors.Remove(native, out var practice) && !_practiceSelections.Remove(native))
                 CancelPractice(practice);
             NoteForegroundDismissal(native.CaptureExcluded);

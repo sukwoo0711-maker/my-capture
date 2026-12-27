@@ -48,6 +48,43 @@ public sealed class AdvancedCaptureScrollStepsTests
         }
     });
 
+    // As a list of WPF does: it goes on by whole lines, so that a notch moves some of them a row more than others.
+    [Theory]
+    [InlineData(17.25, 5)]
+    [InlineData(18.96, 3)]
+    [InlineData(19.96, 5)]
+    public void LinesThatAreNotAWholeNumberOfRowsHigh_AreAllInThePicture(double pitch, int wheelLines) => StaTestHost.Run(() =>
+    {
+        const int gone = 170, names = 40;
+        int unit = (int)Math.Ceiling(pitch);
+        var window = new ScrolledWindow(Height + gone * unit, Lines) { RowsPerNotch = wheelLines * unit, WheelLines = wheelLines, Glide = 0 };
+        AssertCompleted(window);
+        var bitmap = Assert.IsType<AdvancedSelection>(window.Opened).Frame.Bitmap;
+        byte[] picture = new byte[Width * bitmap.PixelHeight * 4];
+        bitmap.CopyPixels(picture, Width * 4, 0);
+        for (int line = 0, row = names; line < gone + (Height - names) / unit; line++)
+        {
+            byte[] words = ScrollPainter.Paint(line * unit, names + 14, Lines).Pixels[((names + 4) * Width * 4)..];
+            int found = Enumerable.Range(row, unit + 2).FirstOrDefault(at => picture.AsSpan(at * Width * 4).StartsWith(words));
+            Assert.True(found > 0, $"Line {line} is not whole after row {row}.");
+            row = found + 10;
+        }
+
+        int Place(int at) => names + (int)Math.Round(at * pitch);
+
+        void Lines(ScrollPainter paint, int top)
+        {
+            for (int at = 0; Place(at) < paint.Rows; at++)
+            {
+                paint.Text(12, Place(at) + 4, top / unit + at, 6);
+                paint.Text(120, Place(at) + 4, 3000 + (top / unit + at) * 7, 40);
+                paint.Fill(0, Place(at + 1) - 1, Width, 1, 0xFFDDE1E8);
+            }
+
+            Header(names)(paint, 0);
+        }
+    });
+
     // As apps from the Store do.
     [Fact]
     public void WindowThatTakesNoMessages_IsCapturedWithTheRealWheel() => StaTestHost.Run(() =>
@@ -210,20 +247,37 @@ public sealed class AdvancedCaptureScrollStepsTests
         AssertEnds(window, 0, "Text_D613D66285DC");
         window.AssertPicture(Height);
         Assert.Equal(1, window.PointerReturns);
-        Assert.InRange(window.Now, 0, 3000);
+        Assert.InRange(window.Now, 0, 5500);
     });
 
     [Theory]
     [InlineData(500, true)]
-    [InlineData(700, true)]
-    [InlineData(1500, true)]
-    [InlineData(3000, false)]
+    [InlineData(1100, true)]
+    [InlineData(3000, true)]
+    [InlineData(6000, false)]
     public void WindowThatWakesUpSlowly_IsWaitedFor(int wakesAt, bool isCaptured) => StaTestHost.Run(() =>
     {
         var window = new ScrolledWindow(PageRows, Page(), Header(60)) { WakesAt = wakesAt };
         if (isCaptured) AssertCompleted(window);
         else AssertEnds(window, 0, "Text_D613D66285DC");
         window.AssertPicture(isCaptured ? PageRows : Height);
+    });
+
+    // A page that starts something heavy on the way answers nothing until it is done, and then everything at once.
+    [Theory]
+    [InlineData(500)]
+    [InlineData(800)]
+    [InlineData(1100)]
+    public void WindowThatIsBusyForAWhile_IsStillCapturedToTheEnd(int busy) => StaTestHost.Run(() =>
+    {
+        var window = new ScrolledWindow(PageRows, Page(), Header(60));
+        window.OnRead = () =>
+        {
+            if (window.Turns.Count == 3 && window.WakesAt == 0) window.WakesAt = window.Now + busy;
+        };
+        AssertCompleted(window);
+        window.AssertPicture(PageRows);
+        Assert.NotEqual(0, window.WakesAt);
     });
 
     // Something else may change at the same time: nothing, a picture that is sharpened, or an advertisement
@@ -339,6 +393,53 @@ public sealed class AdvancedCaptureScrollStepsTests
         window.AssertPicture(Height + window.Page.Top);
         Assert.InRange(window.Page.Top, 100, PageRows / 2);
         Assert.InRange(window.Now, 5000, 15000);
+    });
+
+    // The real wheel needs the pointer, but nothing pulls it out of the user's hand.
+    [Theory]
+    [InlineData(1500, int.MaxValue)]
+    [InlineData(260, 1300)]
+    public void MouseThatMovesNowAndThen_HoldsBackTheRealWheel(int moves, int every) => StaTestHost.Run(() =>
+    {
+        var window = new ScrolledWindow(PageRows, Page(), Header(60)) { TakesNoMessages = true, MovesMouse = now => now % every < moves };
+        AssertCompleted(window);
+        window.AssertPicture(PageRows);
+        Assert.Equal((true, 1), (window.HasPointer, window.PointerReturns));
+    });
+
+    [Fact]
+    public void MouseThatNeverRests_OpensWhatIsThereWithAMessage() => StaTestHost.Run(() =>
+    {
+        var window = new ScrolledWindow(PageRows, Page(), Header(60)) { TakesNoMessages = true, MovesMouse = now => now > 2500 };
+        AssertEnds(window, 5, "Text_257BE22416F8");
+        window.AssertPicture(Height + window.Page.Top);
+        Assert.InRange(window.Page.Top, 100, PageRows / 2);
+        Assert.InRange(window.Now, 8000, 17500);
+    });
+
+    [Fact]
+    public void MouseThatNeverRests_DoesNotMatterToAWindowThatTakesMessages() => StaTestHost.Run(() =>
+    {
+        ScrolledWindow window = new(PageRows, Page(), Header(60)) { MovesMouse = _ => true }, still = new(PageRows, Page(), Header(60));
+        AssertCompleted(window);
+        window.AssertPicture(PageRows);
+        Assert.False(window.HasPointer);
+        AssertCompleted(still);
+        Assert.InRange(window.Now, still.Now, still.Now + 1000);
+    });
+
+    // Nothing lights up any more soon after the hand has stopped, and not when it moves a little later on.
+    [Fact]
+    public void MouseThatStopsMoving_IsWaitedForAgain() => StaTestHost.Run(() =>
+    {
+        var lit = new List<int>();
+        ScrolledWindow window = null!;
+        window = new ScrolledWindow(PageRows, Page(), Header(60))
+            { MovesMouse = now => now is < 1500 or (> 2200 and < 2300), OnRead = () => { if (window.IsLitUp) lit.Add(window.Now); } };
+        AssertCompleted(window);
+        window.AssertPicture(PageRows);
+        Assert.InRange(window.Now, 2700, 20000);
+        Assert.InRange(lit[^1], 800, 2000);
     });
 
     [Fact]

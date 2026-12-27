@@ -323,9 +323,11 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         if (Mode == CaptureSelectorMode.Scroll)
         {
             _anchor = Clamp(bitmapPoint);
+            _lastDragChrome = null;
             RefreshHoverAt(_anchor.Offset(_bounds.Left, _bounds.Top));
             _dragging = _hoverRegion.HasValue;
             _dragBeyondClick = false;
+            if (!_dragging) ShowScrollHint();
             return;
         }
         if (PickUpPlaced(Clamp(bitmapPoint))) return;
@@ -387,6 +389,8 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         if (Mode == CaptureSelectorMode.Scroll)
         {
             _dragging = false;
+            StopDragChromeTimer();
+            _lastDragChrome = null;
             PointD end = Clamp(bitmapPoint);
             RequestScroll(_anchor, _dragBeyondClick || !IsWindowClick(end) ? end : null);
             return;
@@ -471,7 +475,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
     {
         if (_chrome is null) return;
         if (Mode == CaptureSelectorMode.Color ||
-            (_dragging && Mode is (CaptureSelectorMode.Capture or CaptureSelectorMode.Text) &&
+            (_dragging && Mode is (CaptureSelectorMode.Capture or CaptureSelectorMode.Text or CaptureSelectorMode.Scroll) &&
              (Selection is not null || _lastDragChrome.HasValue || UseRectanglePreview)))
         {
             // Show the first corner before creating the preview STA or moving
@@ -726,7 +730,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 _ = NativeSelectorInterop.SetCursor(ModeCursor());
                 return new IntPtr(1);
             case 0x020A: // WM_MOUSEWHEEL: signed high word, 120 units per level.
-                if (HandleElementWheel(unchecked((short)((wParam.ToInt64() >> 16) & 0xffff)))) return IntPtr.Zero;
+                if (HandleWheel(unchecked((short)((wParam.ToInt64() >> 16) & 0xffff)))) return IntPtr.Zero;
                 break;
             case 0x0201: // WM_LBUTTONDOWN
                 KeyboardFocusCue.NotifyPointerInput();

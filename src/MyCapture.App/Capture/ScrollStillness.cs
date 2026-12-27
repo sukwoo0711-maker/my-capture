@@ -1,12 +1,14 @@
+using System.Threading;
 using System.Windows.Threading;
 using MyCapture.Core.Primitives;
 
 namespace MyCapture.App.Capture;
 
-/// <summary>Live captures use the owning dispatcher for input, sampling and frame acquisition.</summary>
+/// <summary>Input always belongs to the dispatcher. Only thread-safe pixel sources opt into worker reads.</summary>
 internal interface ILiveScrollSurface
 {
     Dispatcher ScrollDispatcher { get; }
+    ScrollPixelReader? ScrollPixels => null;
 
     /// <summary>Read a small top-down opaque BGRA rectangle into reusable storage.</summary>
     void CaptureScrollSample(RectD bounds, byte[] pixels, int stride);
@@ -57,19 +59,19 @@ internal sealed class ScrollStillness
     internal bool Moved => _most > Math.Max(_resting, Math.Min(MinColumns, _changed.Length) - 1);
 
     /// <summary>Right before the wheel turns.</summary>
-    internal void Start()
+    internal async Task StartAsync(CancellationToken cancellation)
     {
         // What was still changing when the page stood still last time will go on doing so.
         _resting = _changing * 2 <= _most ? _changing : 0;
         _changing = _most = 0;
-        if (Available) Read(_next);
+        if (Available) await ReadAsync(_next, cancellation);
     }
 
     /// <summary>Whether the view has moved and stood still since the last look.</summary>
-    internal bool Look()
+    internal async Task<bool> LookAsync(CancellationToken cancellation)
     {
         (_last, _next) = (_next, _last);
-        if (!Available || !Read(_next)) return false;
+        if (!Available || !await ReadAsync(_next, cancellation)) return false;
         _changing = CountChangedColumns();
         _most = Math.Max(_most, _changing);
         return Moved && _changing <= Math.Max(_most / 3, _resting);
@@ -96,14 +98,22 @@ internal sealed class ScrollStillness
         return count;
     }
 
-    private bool Read(byte[] destination)
+    private async Task<bool> ReadAsync(byte[] destination, CancellationToken cancellation)
     {
         try
         {
-            _surface.CaptureScrollSample(_band, destination, _stride);
+            cancellation.ThrowIfCancellationRequested();
+            if (_surface.ScrollPixels is { } reader)
+                await reader.ReadAsync(() =>
+                {
+                    _surface.CaptureScrollSample(_band, destination, _stride);
+                    return true;
+                }, cancellation);
+            else _surface.CaptureScrollSample(_band, destination, _stride);
+            cancellation.ThrowIfCancellationRequested();
             return true;
         }
-        catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
+        catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException or ScrollReadTimeoutException))
         {
             return Available = false;
         }

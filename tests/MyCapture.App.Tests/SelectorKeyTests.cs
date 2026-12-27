@@ -400,6 +400,88 @@ public sealed class SelectorKeyTests
         Assert.Empty(selector.Confirmed);
     });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APlacedRegionIsScrolledAtOnce(bool native) => StaTestHost.Run(() =>
+    {
+        // It starts 40 columns to the left of the window, and only the window scrolls.
+        using var selector = new Selector(native) { At = new PointD(1200, 700), Recent = () => [Entry(new RectD(-140, 220, 400, 200))] };
+        List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+        Assert.True(selector.Press(Key.OemComma));
+        Assert.Equal(new RectD(60, 120, 400, 200), selector.Selection);
+        Assert.True(selector.Press(Key.S));
+        CaptureSelectorRequest request = Assert.Single(requests);
+        Assert.Equal(CaptureSelectorAction.ScrollingCapture, request.Action);
+        Assert.Equal(Editor.Handle, request.ScrollTarget!.Handle);
+        Assert.Equal(new RectD(-100, 220, 360, 200), request.ScrollTarget.Region);
+        Assert.Equal(new PointD(80, 320), request.ScrollTarget.InputPoint);
+        Assert.Empty(selector.Confirmed);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APlacedRegionThatIsNotInOneWindowOnlyEntersTheScrollMode(bool native) => StaTestHost.Run(() =>
+    {
+        foreach (RectD region in new[]
+        {
+            Bounds,                      // The window is a sixth of it.
+            new(-250, 200, 300, 200),    // The pointer would be in the window; half of the region is not.
+            new(900, 700, 300, 200),     // On the desktop.
+            // In the window, and too low to find the page again after a turn.
+            new(100, 200, 300, ScrollStitchOptions.Default.MinOverlapRows),
+        })
+        {
+            using var selector = new Selector(native) { At = new PointD(1200, 700), Recent = () => [Entry(region)] };
+            List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+            Assert.True(selector.Press(Key.OemComma));
+            Assert.NotNull(selector.Selection);
+            Assert.True(selector.Press(Key.S));
+            Assert.Empty(requests);
+            Assert.Equal(CaptureSelectorMode.Scroll, selector.Mode);
+            Assert.Null(selector.Selection);
+        }
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheWheelScrollsTheWindowUnderThePointer(bool native) => StaTestHost.Run(() =>
+    {
+        using var selector = new Selector(native) { At = new PointD(300, 200) };
+        List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+        selector.Turn(-120);
+        Assert.Empty(requests);
+        Assert.True(selector.Press(Key.S));
+
+        // The desktop does not scroll, and the selector says so instead of doing nothing.
+        selector.At = new PointD(1200, 700);
+        selector.Turn(-120);
+        Assert.Empty(requests);
+        Assert.Equal(UiText.Get("Text_A57954F341E2"), selector.Toast);
+
+        // A turn in the middle of a drag belongs to nobody.
+        selector.At = new PointD(300, 200);
+        selector.Down();
+        selector.Turn(-120);
+        Assert.Empty(requests);
+        selector.At = new PointD(300, 201);
+        selector.Move();
+        selector.Up();
+        CaptureSelectorRequest clicked = Assert.Single(requests);
+
+        using var turned = new Selector(native) { At = new PointD(300, 200) };
+        requests = turned.OfferScrolling();
+        Assert.True(turned.Press(Key.S));
+        turned.Turn(-120);
+        CaptureSelectorRequest request = Assert.Single(requests);
+        Assert.Equal(Editor.Handle, request.ScrollTarget!.Handle);
+        Assert.Equal(Editor.ScreenBounds, request.ScrollTarget.Region);
+        Assert.Equal(new PointD(100, 300), request.ScrollTarget.InputPoint);
+        Assert.Equal(clicked.ScrollTarget!.Region, request.ScrollTarget.Region);
+    });
+
     [Fact]
     public void TheMoveCursorShowsOnlyInsideAPlacedRegion() => StaTestHost.Run(() =>
     {
@@ -687,6 +769,31 @@ public sealed class SelectorKeyTests
                 bool creating = typeof(CaptureOverlayView).GetField("_interaction", members)!.GetValue(Wpf)!.ToString() == "Create";
                 return creating ? (PointD)typeof(CaptureOverlayView).GetField("_dragAnchor", members)!.GetValue(Wpf)! : null;
             }
+        }
+
+        internal CaptureSelectorMode Mode => Native?.Mode ?? Wpf!.Mode;
+
+        /// <summary>Lets the selector hand over to a scrolling capture, and keeps what it asks for.</summary>
+        internal List<CaptureSelectorRequest> OfferScrolling()
+        {
+            var requests = new List<CaptureSelectorRequest>();
+            if (Native is { } native)
+            {
+                native.OffersOtherActions = true;
+                native.ActionRequested += (_, request) => requests.Add(request);
+            }
+            else
+            {
+                Wpf!.OffersOtherActions = true;
+                Wpf.ActionRequested += (_, request) => requests.Add(request);
+            }
+            return requests;
+        }
+
+        internal void Turn(int delta)
+        {
+            if (Native is { } native) _ = SendMessage(native.Handle, 0x020A, new IntPtr(delta << 16), IntPtr.Zero);
+            else Wpf!.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, delta) { RoutedEvent = Mouse.MouseWheelEvent });
         }
 
         internal void DetectWindows()

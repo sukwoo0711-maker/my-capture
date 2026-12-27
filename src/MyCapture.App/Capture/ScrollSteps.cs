@@ -24,11 +24,12 @@ internal sealed class ScrollTargetLostException : Exception { }
 /// <param name="reaches">Whether the wheel would still reach the captured window at a point.</param>
 /// <param name="read">Reads the view.</param>
 /// <param name="delay">Waits.</param>
+/// <param name="clock">Measures delays and screen reads on the same timeline.</param>
 internal sealed class ScrollSteps(
     ScrollFrameBridge frames, RectD region, PointD point, double likelyRows, ScrollStillness? stillness,
-    Func<PointD, int, Task> turn, Func<bool> takePointer, Func<TimeSpan> hidePointer, Func<PointD, bool> reaches,
-    Func<CancellationToken, BitmapSource> read,
-    Func<TimeSpan, CancellationToken, Task> delay)
+    Func<PointD, int, CancellationToken, Task> turn, Func<bool> takePointer, Func<TimeSpan> hidePointer, Func<PointD, bool> reaches,
+    Func<CancellationToken, Task<BitmapSource>> read,
+    Func<TimeSpan, CancellationToken, Task> delay, TimeProvider clock)
 {
     private const int FirstNotches = 3;
     private const int MostNotches = 12;
@@ -43,10 +44,10 @@ internal sealed class ScrollSteps(
     private static readonly TimeSpan FixedDelay = TimeSpan.FromMilliseconds(160);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(220);
     private static readonly TimeSpan LookInterval = TimeSpan.FromMilliseconds(25);
-    // Reading the screen takes time as well, so each lasts about half as long again.
-    private static readonly TimeSpan FirstAnswer = TimeSpan.FromMilliseconds(600);
-    private static readonly TimeSpan LongestAnswer = TimeSpan.FromMilliseconds(300);
-    private static readonly TimeSpan LongestMovement = TimeSpan.FromMilliseconds(500);
+    // A page that is starting something heavy, such as a running example, does not scroll for more than half a second.
+    private static readonly TimeSpan FirstAnswer = TimeSpan.FromMilliseconds(1200);
+    private static readonly TimeSpan LongestAnswer = TimeSpan.FromMilliseconds(600);
+    private static readonly TimeSpan LongestMovement = TimeSpan.FromMilliseconds(1000);
     private static readonly TimeSpan LoadDelay = TimeSpan.FromMilliseconds(200);
 
     private readonly List<double> _measured = [];
@@ -64,6 +65,8 @@ internal sealed class ScrollSteps(
     private int _stepsSinceTooFar;
     private bool _wasShort;
     private bool _isPainted = true;
+    // The user moved the pointer again during each of the waits for it.
+    private bool _keepsMoving;
     // How often a view had to be read again until the page had painted it.
     private int _latePaint;
     // The most that a step has shown so far of what came into view, or -1.
@@ -81,24 +84,24 @@ internal sealed class ScrollSteps(
     internal bool FollowsBox { get; private set; }
 
     /// <summary>Reads the view that the picture begins with.</summary>
-    internal async Task<ScrollAppendResult> BeginAsync(CancellationToken cancellation)
+    internal Task<ScrollAppendResult> BeginAsync(CancellationToken cancellation) => ReadAsync(0, null, cancellation);
+
+    internal int Taken { get; private set; }
+
+    internal async Task WaitForFirstImagesAsync(CancellationToken cancellation)
     {
-        ScrollAppendResult seeded = await ReadAsync(0, null, cancellation);
         int empty = frames.EmptyBoxes, looks = LooksAtFirst;
-        if (empty == 0) return seeded;
+        if (empty == 0) return;
         // The page may still be loading the images of this view, one after another. Other boxes stay empty.
         _looksToLearn = 0;
         for (int look = 0; look < looks; look++)
         {
             await delay(LoadDelay, cancellation);
-            frames.BeginAgain();
-            seeded = await ReadAsync(0, null, cancellation);
+            await ReadAsync(0, null, cancellation, replaceFirst: true);
             // The last one may have faded in.
             if (empty == 0) break;
             if (frames.EmptyBoxes < empty) (empty, look, looks) = (frames.EmptyBoxes, -1, MostLooks);
         }
-
-        return seeded;
     }
 
     /// <summary>Takes one step. <see cref="ScrollAppendKind.NoNewContent"/> is the end of the page.</summary>
@@ -107,7 +110,12 @@ internal sealed class ScrollSteps(
         ScrollAppendKind kind = await StepAsync(cancellation);
         // Many pages load an image only once it comes into view. What the next step takes out of view never comes
         // back, and after the last one nothing does.
-        if (kind is ScrollAppendKind.Appended) await WaitForImagesAsync(frames.HeaderRows + RowsPerNotch * _notches, cancellation);
+        if (kind is ScrollAppendKind.Appended)
+        {
+            // A later image refresh can be interrupted, but these rows already belong to the picture.
+            Taken++;
+            await WaitForImagesAsync(frames.HeaderRows + RowsPerNotch * _notches, cancellation);
+        }
         else if (kind is ScrollAppendKind.NoNewContent) await WaitForImagesAsync(region.Height, cancellation);
         return kind;
     }
@@ -311,8 +319,8 @@ internal sealed class ScrollSteps(
     private async Task<ScrollAppendResult> TurnAsync(PointD at, int notches, Func<ScrollMovement, bool> accept,
         CancellationToken cancellation)
     {
-        stillness?.Start();
-        await turn(at, notches);
+        if (stillness is not null) await stillness.StartAsync(cancellation);
+        await turn(at, notches, cancellation);
         (_turned, _turnedAt) = (notches, at);
         _mostDetail = -1;
         int expected = (int)Math.Round(RowsPerNotch * notches);
@@ -398,19 +406,25 @@ internal sealed class ScrollSteps(
     private async Task TurnBackAsync(CancellationToken cancellation)
     {
         if (_turned == 0) return;
-        stillness?.Start();
-        await turn(_turnedAt, -_turned);
+        if (stillness is not null) await stillness.StartAsync(cancellation);
+        await turn(_turnedAt, -_turned, cancellation);
         _turned = 0;
         await WaitUntilStillAsync(cancellation);
     }
 
-    private async Task<ScrollAppendResult> ReadAsync(int expected, Func<ScrollMovement, bool>? accept, CancellationToken cancellation)
+    private async Task<ScrollAppendResult> ReadAsync(int expected, Func<ScrollMovement, bool>? accept, CancellationToken cancellation,
+        bool replaceFirst = false)
     {
         cancellation.ThrowIfCancellationRequested();
-        // The user may be moving the pointer about.
-        for (int again = 0; again < MostHides && hidePointer() is { Ticks: > 0 } needed; again++) await delay(needed, cancellation);
+        // The user may be moving the pointer about. A hand that does not stop is not waited for on every view.
+        int waits = _keepsMoving ? 0 : MostHides;
+        TimeSpan needed = hidePointer();
+        for (; needed > TimeSpan.Zero && waits > 0; waits--, needed = hidePointer()) await delay(needed, cancellation);
+        _keepsMoving = needed > TimeSpan.Zero;
         cancellation.ThrowIfCancellationRequested();
-        return await frames.AppendAsync(read(cancellation), expected, accept, cancellation);
+        BitmapSource shot = await read(cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        return await frames.AppendAsync(shot, expected, accept, cancellation, replaceFirst);
     }
 
     // Returns false when nothing at all has moved.
@@ -421,12 +435,19 @@ internal sealed class ScrollSteps(
         // slow may be so again.
         TimeSpan waited = TimeSpan.Zero, limit = _measured.Count == 0 ? FirstAnswer * (_unanswered + 1)
             : _slowestAnswer * 2 > LongestAnswer ? _slowestAnswer * 2 : LongestAnswer;
+        long start = clock.GetTimestamp();
         for (bool moved = false; stillness is { Available: true } && waited < limit;)
         {
-            await delay(LookInterval, cancellation);
+            // Probe quickly while moving. A quiet window can be sampled less often without
+            // shortening the grace period for a slow first response.
+            TimeSpan interval = moved || waited < LookInterval * 4 ? LookInterval
+                : waited < LookInterval * 12 ? LookInterval * 2 : LookInterval * 4;
+            if (interval > limit - waited) interval = limit - waited;
+            if (interval < TimeSpan.FromMilliseconds(1)) interval = TimeSpan.FromMilliseconds(1);
+            await delay(interval, cancellation);
             cancellation.ThrowIfCancellationRequested();
-            waited += LookInterval;
-            still = stillness.Look() ? still + 1 : 0;
+            still = await stillness.LookAsync(cancellation) ? still + 1 : 0;
+            waited = clock.GetElapsedTime(start);
             if (still == 2) return true;
             if (moved || !stillness.Moved) continue;
             (moved, limit) = (true, waited + LongestMovement);

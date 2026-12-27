@@ -74,7 +74,8 @@ internal sealed class CaptureKeyPanel : Border
             if (context.ScrollMode || (context.CanDrag && !context.FreeformMode))
                 Add(UiText.Get("CaptureKeyPanel.Drag"), context.ScrollMode ? "CaptureScroll_Pane" : "CaptureKeyPanel.Region");
             if (context.WindowDetection) Add(UiText.Get("CaptureKeyPanel.Click"), "CaptureKeyPanel.Window");
-            if (context.ScrollMode) Add(UiText.Get("CaptureKeyPanel.Click") + " · Enter", "CaptureKeyPanel.ScrollWindow");
+            if (context.ScrollMode)
+                Add(UiText.Get("CaptureKeyPanel.Click") + " · " + UiText.Get("CaptureKeyPanel.ElementKeys") + " · Enter", "CaptureKeyPanel.ScrollWindow");
             if (context.ColorMode)
             {
                 Add(UiText.Get("CaptureKeyPanel.Click") + " · Enter", "CaptureKeyPanel.ColorCopy");
