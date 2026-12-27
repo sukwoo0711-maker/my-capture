@@ -1,0 +1,49 @@
+name: Scroll capture with real input
+
+on:
+  push:
+    branches: [claude/scroll-e2e]
+
+permissions:
+  contents: read
+
+jobs:
+  drive:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: new, ref: 7b599566798d281ef9cb075b48c23acf06c6ca10, patch: change.patch }
+          - { name: "7.0.0", ref: 3a97ebf9a83228636f1c4bd560579da5f61de4dd, patch: "" }
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+          path: tree
+          persist-credentials: false
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: tree/global.json
+      - name: Apply the change
+        if: matrix.patch != ''
+        shell: cmd
+        run: |
+          cd tree
+          git apply --index --whitespace=nowarn ..\${{ matrix.patch }} || exit /b 1
+      - name: Build
+        shell: cmd
+        run: |
+          cd tree
+          dotnet build src\MyCapture.App\MyCapture.App.csproj -c Release --nologo -v q || exit /b 1
+          cd ..
+          dotnet build drive\drive.csproj -c Release --nologo -v q || exit /b 1
+      - name: Use the app
+        shell: cmd
+        run: drive\bin\Release\net10.0-windows10.0.22000.0\drive.exe %CD%\tree\src\MyCapture.App\bin\Release\net10.0-windows10.0.22000.0\MyCapture.exe

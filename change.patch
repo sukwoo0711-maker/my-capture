@@ -1,0 +1,2978 @@
+diff --git a/src/MyCapture.App/App.xaml.cs b/src/MyCapture.App/App.xaml.cs
+index 3efa95678..b8bd08923 100644
+--- a/src/MyCapture.App/App.xaml.cs
++++ b/src/MyCapture.App/App.xaml.cs
+@@ -1203,11 +1203,13 @@ public partial class App : Application
+             return;
+         }
+ 
++        _log?.LogInformation("Scroll target selected");
+         WindowUnderCursor? window =
+             _services?.GetRequiredService<WindowTitleService>().ResolveAt(target.InputPoint);
+ 
+         if (!target.Matches(window))
+         {
++            _log?.LogInformation("Scroll target no longer matches");
+             ReportOutcome(
+                 CaptureOutcome.NothingToCapture(UiText.Get("Text_A57954F341E2")),
+                 UiText.Get("Text_4B4D91FFC215"));
+@@ -1216,13 +1218,13 @@ public partial class App : Application
+ 
+         var cancellation = new CancellationTokenSource();
+         _scrollCancellation = cancellation;
+-        _tray?.SetScrollingCaptureActive(true);
+-        _tray?.SetState(TrayIconState.Busy);
+ 
+         ScrollCaptureEscape? escape = null;
+         CaptureOutcome outcome;
+         try
+         {
++            _tray?.SetScrollingCaptureActive(true);
++            _tray?.SetState(TrayIconState.Busy);
+             var messages = _services?.GetService<NativeMessageWindow>();
+             escape = ScrollCaptureEscape.TryClaim(messages, CancelScrollingCapture);
+             using var finish = new CancellationTokenSource();
+@@ -1257,6 +1259,7 @@ public partial class App : Application
+             _tray?.SetScrollingCaptureActive(false);
+         }
+ 
++        _log?.LogInformation("Scroll session returned {Outcome}", (int)outcome.Kind);
+         ReportOutcome(outcome, UiText.Get("Text_4B4D91FFC215"));
+     }
+ 
+diff --git a/src/MyCapture.App/Capture/AdvancedCaptureService.cs b/src/MyCapture.App/Capture/AdvancedCaptureService.cs
+index 9faa2f6a8..0b6e276da 100644
+--- a/src/MyCapture.App/Capture/AdvancedCaptureService.cs
++++ b/src/MyCapture.App/Capture/AdvancedCaptureService.cs
+@@ -101,28 +101,35 @@ internal sealed class AdvancedCaptureService
+     private static readonly TimeSpan PointerDelay = TimeSpan.FromMilliseconds(40);
+     // Longer than a window takes to draw again.
+     private static readonly TimeSpan NotchDelay = TimeSpan.FromMilliseconds(15);
+-    // The user may be typing in another window. A key that stays down for longer is stuck.
+-    private static readonly TimeSpan KeyDelay = TimeSpan.FromMilliseconds(30);
+-    private const int MostKeyDelays = 300;
++    // The user may be typing in another window, or moving the mouse that the real wheel needs. A key that stays
++    // down for longer is stuck.
++    private static readonly TimeSpan InUseDelay = TimeSpan.FromMilliseconds(30);
++    private const int MostInUseDelays = 300;
++    // A long document may take many steps. Bound an individual step that adds no rows,
++    // including recovery turns, waiting for modifiers and a target that never repaints.
++    private static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(15);
+ 
+     private readonly IAdvancedCaptureEnvironment _environment;
+     private readonly LastRegionStore _lastRegions;
+     private readonly IScrollInputSink _scrollInput;
+     private readonly ILogger _log;
+     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
++    private readonly TimeProvider _clock;
+ 
+     internal AdvancedCaptureService(
+         IAdvancedCaptureEnvironment environment,
+         LastRegionStore lastRegions,
+         IScrollInputSink scrollInput,
+         ILogger log,
+-        Func<TimeSpan, CancellationToken, Task>? delay = null)
++        Func<TimeSpan, CancellationToken, Task>? delay = null,
++        TimeProvider? clock = null)
+     {
+         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
+         _lastRegions = lastRegions ?? throw new ArgumentNullException(nameof(lastRegions));
+         _scrollInput = scrollInput ?? throw new ArgumentNullException(nameof(scrollInput));
+         _log = log ?? throw new ArgumentNullException(nameof(log));
+         _delay = delay ?? Task.Delay;
++        _clock = clock ?? TimeProvider.System;
+     }
+ 
+     /// <summary>
+@@ -356,38 +363,60 @@ internal sealed class AdvancedCaptureService
+             if (sink is null) return CaptureOutcome.NothingToCapture(UiText.Get("Text_A57954F341E2"));
+             var source = new ScrollingSource(this, window?.Handle == targetWindow ? window : null, region, target, sink, targetWindow);
+             source.Start();
+-            async Task Turn(PointD at, int notches)
++            async Task Turn(PointD at, int notches, CancellationToken token)
+             {
+-                if (sink.ShowPointer(targetWindow, at)) await _delay(PointerDelay, cancellation);
+                 int part = sink.TurnsOneByOne ? Math.Sign(notches) : notches;
+-                for (int turned = 0; turned != notches; turned += part)
++                bool isShown = false;
++                for (int turned = 0, waited = 0; turned != notches;)
+                 {
+-                    if (turned != 0) await _delay(NotchDelay, cancellation);
+-                    for (int waited = 0; sink.IsModifierDown; waited++)
++                    token.ThrowIfCancellationRequested();
++                    if (sink.IsModifierDown || sink.IsPointerInUse)
+                     {
+-                        if (waited == MostKeyDelays) throw new ScrollTargetLostException();
+-                        await _delay(KeyDelay, cancellation);
++                        if (waited++ == MostInUseDelays) throw new ScrollTargetLostException();
++                        await _delay(InUseDelay, token);
++                        isShown = false;
++                        continue;
+                     }
+ 
+-                    if (!source.TargetMatches() || !sink.ScrollDown(targetWindow, at, part)) throw new ScrollTargetLostException();
++                    if (!isShown)
++                    {
++                        isShown = true;
++                        if (sink.ShowPointer(targetWindow, at))
++                        {
++                            await _delay(PointerDelay, token);
++                            continue;
++                        }
++                    }
++
++                    if (!source.TargetMatches()) throw new ScrollTargetLostException();
++                    token.ThrowIfCancellationRequested();
++                    if (!sink.ScrollDown(targetWindow, at, part))
++                    {
++                        // A key or the mouse may have got in at the last moment.
++                        if (sink.IsModifierDown || sink.IsPointerInUse) continue;
++                        throw new ScrollTargetLostException();
++                    }
++
++                    turned += part;
++                    if (turned != notches) await _delay(NotchDelay, token);
+                 }
+             }
+ 
+             var steps = new ScrollSteps(frames, region, input, LikelyScrollRows(region),
+                 live is null ? null : ScrollStillness.Create(live, region), Turn, () => sink.TakePointer(targetWindow),
+                 () => sink.HidePointer(targetWindow) ? sink.HasPointer ? ShortDim : LongDim : TimeSpan.Zero,
+-                at => sink.TargetMatches(targetWindow, at), token => CaptureScrollingFrame(region, source, token), _delay);
++                at => sink.TargetMatches(targetWindow, at), token => CaptureScrollingFrameAsync(region, source, live?.ScrollPixels, token), _delay, _clock);
+             ScrollEnd end;
+-            int taken;
+             try
+             {
+                 ScrollAppendResult seeded = await steps.BeginAsync(cancellation);
+                 cancellation.ThrowIfCancellationRequested();
+                 if (seeded.Kind == ScrollAppendKind.LimitReached) return CaptureOutcome.Failed(UiText.Get("Text_9E479FEB720B"));
+-                (end, taken) = await TakeStepsAsync(steps, maxFrames - 1, live is not null, cancellation, finish);
++                end = await TakeStepsAsync(steps, maxFrames - 1, live is not null, cancellation, finish);
+             }
+             finally { sink.ReturnPointer(); }
+ 
++            int taken = steps.Taken;
+             // Every end, so that a report of a capture that stopped early tells why.
+             _log.LogInformation(
+                 "Scrolling capture ended: {End} after {Steps} steps in {Milliseconds} ms, view {Width}x{Height}, " +
+@@ -395,6 +424,7 @@ internal sealed class AdvancedCaptureService
+                 (int)end, taken, (int)Stopwatch.GetElapsedTime(started).TotalMilliseconds, (int)region.Width, (int)region.Height,
+                 (int)Math.Round(steps.RowsPerNotch * 10), steps.FollowsBox, sink.HasPointer);
+             if (taken == 0 && end is ScrollEnd.TargetLost) return CaptureOutcome.Failed(UiText.Get("Text_B3B047802E13"));
++            if (taken == 0 && end is ScrollEnd.TimedOut) return CaptureOutcome.Failed(UiText.Get("ScrollCapture_Timeout"));
+             if (taken == 0 && end is ScrollEnd.SizeLimit) return CaptureOutcome.Failed(UiText.Get("Text_E33E531B40C6"));
+             return await OpenVerifiedPartialAsync(frames, end switch
+             {
+@@ -404,9 +434,17 @@ internal sealed class AdvancedCaptureService
+                 ScrollEnd.SizeLimit => UiText.Get("Text_45E6B157C051"),
+                 ScrollEnd.StepLimit => UiText.Format("Text_8C99A8AB9C4C", maxFrames),
+                 ScrollEnd.TargetLost => UiText.Get("Text_257BE22416F8"),
++                ScrollEnd.TimedOut => UiText.Get("ScrollCapture_TimeoutPartial"),
+                 _ => string.Empty,
+             }, cancellation, source);
+         }
++        catch (ScrollReadTimeoutException)
++        {
++            _log.LogWarning("Scrolling capture initial screen read timed out");
++            return cancellation.IsCancellationRequested
++                ? CaptureOutcome.Cancelled(UiText.Get("Text_04B54A7BED01"))
++                : CaptureOutcome.Failed(UiText.Get("ScrollCapture_Timeout"));
++        }
+         catch (ScrollTargetLostException)
+         {
+             return CaptureOutcome.NothingToCapture(UiText.Get("Text_A57954F341E2"));
+@@ -431,44 +469,60 @@ internal sealed class AdvancedCaptureService
+         SizeLimit = 3,
+         StepLimit = 4,
+         TargetLost = 5,
++        TimedOut = 6,
+     }
+ 
+-    private static async Task<(ScrollEnd End, int Taken)> TakeStepsAsync(ScrollSteps steps, int most, bool yields,
++    private static async Task<ScrollEnd> TakeStepsAsync(ScrollSteps steps, int most, bool yields,
+         CancellationToken cancellation, CancellationToken finish)
+     {
+-        // Enter may interrupt a repaint wait or overlap search. It must not
+-        // cancel final stitching or publish a viewport without verified overlap.
+-        using var acquisition = finish.CanBeCanceled
++        // Enter stops acquisition after the first verified frame. Only Esc cancels publication.
++        using var acquisition = finish.CanBeCanceled || yields
+             ? CancellationTokenSource.CreateLinkedTokenSource(cancellation, finish) : null;
+-        for (int taken = 0; taken < most; taken++)
++        CancellationToken token = acquisition?.Token ?? cancellation;
++        try
+         {
+-            // Give a pending Esc or tray cancellation priority over another wheel input,
+-            // even if work on a small frame completed before the await could yield.
+-            if (yields) await Dispatcher.Yield(DispatcherPriority.Background);
+-            cancellation.ThrowIfCancellationRequested();
+-            if (finish.IsCancellationRequested) return (ScrollEnd.Finished, taken);
+-            ScrollAppendKind step;
+-            try { step = await steps.NextAsync(acquisition?.Token ?? cancellation); }
+-            catch (OperationCanceledException) when (finish.IsCancellationRequested && !cancellation.IsCancellationRequested)
+-            {
+-                return (ScrollEnd.Finished, taken);
+-            }
+-            catch (ScrollTargetLostException)
++            if (yields) acquisition!.CancelAfter(StepTimeout);
++            await steps.WaitForFirstImagesAsync(token);
++            while (steps.Taken < most)
+             {
+-                return (ScrollEnd.TargetLost, taken);
++                // Give pending keyboard and tray events priority over another wheel input.
++                if (yields)
++                {
++                    acquisition!.CancelAfter(StepTimeout);
++                    await Dispatcher.CurrentDispatcher.InvokeAsync(static () => { }, DispatcherPriority.Background, token);
++                }
++                token.ThrowIfCancellationRequested();
++                ScrollAppendKind step = await steps.NextAsync(token);
++                token.ThrowIfCancellationRequested();
++                switch (step)
++                {
++                    case ScrollAppendKind.Appended: break;
++                    case ScrollAppendKind.NoOverlap: return ScrollEnd.NoOverlap;
++                    case ScrollAppendKind.LimitReached: return ScrollEnd.SizeLimit;
++                    default: return ScrollEnd.PageEnd;
++                }
+             }
+ 
++            return ScrollEnd.StepLimit;
++        }
++        catch (OperationCanceledException) when (finish.IsCancellationRequested && !cancellation.IsCancellationRequested)
++        {
++            return ScrollEnd.Finished;
++        }
++        catch (OperationCanceledException) when (acquisition?.IsCancellationRequested == true && !cancellation.IsCancellationRequested)
++        {
++            return ScrollEnd.TimedOut;
++        }
++        catch (ScrollReadTimeoutException)
++        {
+             cancellation.ThrowIfCancellationRequested();
+-            switch (step)
+-            {
+-                case ScrollAppendKind.Appended: break;
+-                case ScrollAppendKind.NoOverlap: return (ScrollEnd.NoOverlap, taken);
+-                case ScrollAppendKind.LimitReached: return (ScrollEnd.SizeLimit, taken);
+-                default: return (ScrollEnd.PageEnd, taken);
+-            }
++            return ScrollEnd.TimedOut;
++        }
++        catch (ScrollTargetLostException)
++        {
++            cancellation.ThrowIfCancellationRequested();
++            return ScrollEnd.TargetLost;
+         }
+-
+-        return (ScrollEnd.StepLimit, most);
+     }
+ 
+     /// <summary>How far one notch is likely to move the view: browsers scroll 100 pixels for the usual three lines.</summary>
+@@ -582,16 +636,23 @@ internal sealed class AdvancedCaptureService
+         catch (Exception error) when (error is not OutOfMemoryException) { return null; }
+     }
+ 
+-    private BitmapSource CaptureScrollingFrame(RectD region, ScrollingSource source, CancellationToken cancellation)
++    private async Task<BitmapSource> CaptureScrollingFrameAsync(RectD region, ScrollingSource source,
++        ScrollPixelReader? reader, CancellationToken cancellation)
+     {
+         // The page read runs beside the frame; the frame never waits for it.
+         source.Sample();
+         cancellation.ThrowIfCancellationRequested();
+-        if (!source.TargetMatches()) throw new ScrollTargetLostException();
+-        BitmapSource frame = _environment.CaptureRegion(region);
+-        source.FrameCaptured();
++        BitmapSource frame;
++        if (reader is not null)
++            frame = await reader.ReadAsync(() => _environment.CaptureRegion(region), cancellation, source.TargetMatches);
++        else
++        {
++            if (!source.TargetMatches()) throw new ScrollTargetLostException();
++            frame = _environment.CaptureRegion(region);
++        }
+         cancellation.ThrowIfCancellationRequested();
+         if (!source.TargetMatches()) throw new ScrollTargetLostException();
++        source.FrameCaptured();
+         return frame;
+     }
+ 
+diff --git a/src/MyCapture.App/Capture/CaptureKeyPanel.cs b/src/MyCapture.App/Capture/CaptureKeyPanel.cs
+index eed8565ed..8b04cc457 100644
+--- a/src/MyCapture.App/Capture/CaptureKeyPanel.cs
++++ b/src/MyCapture.App/Capture/CaptureKeyPanel.cs
+@@ -74,7 +74,8 @@ internal sealed class CaptureKeyPanel : Border
+             if (context.ScrollMode || (context.CanDrag && !context.FreeformMode))
+                 Add(UiText.Get("CaptureKeyPanel.Drag"), context.ScrollMode ? "CaptureScroll_Pane" : "CaptureKeyPanel.Region");
+             if (context.WindowDetection) Add(UiText.Get("CaptureKeyPanel.Click"), "CaptureKeyPanel.Window");
+-            if (context.ScrollMode) Add(UiText.Get("CaptureKeyPanel.Click") + " · Enter", "CaptureKeyPanel.ScrollWindow");
++            if (context.ScrollMode)
++                Add(UiText.Get("CaptureKeyPanel.Click") + " · " + UiText.Get("CaptureKeyPanel.ElementKeys") + " · Enter", "CaptureKeyPanel.ScrollWindow");
+             if (context.ColorMode)
+             {
+                 Add(UiText.Get("CaptureKeyPanel.Click") + " · Enter", "CaptureKeyPanel.ColorCopy");
+diff --git a/src/MyCapture.App/Capture/CaptureOverlayCoordinator.cs b/src/MyCapture.App/Capture/CaptureOverlayCoordinator.cs
+index d84ff20d8..78e160666 100644
+--- a/src/MyCapture.App/Capture/CaptureOverlayCoordinator.cs
++++ b/src/MyCapture.App/Capture/CaptureOverlayCoordinator.cs
+@@ -978,6 +978,8 @@ internal sealed class CaptureOverlayCoordinator : IDisposable
+             // Show closes its HWND before throwing. Its caller still owns the same capture
+             // until it either finishes startup or installs the WPF replacement.
+             if (_startingNative && ReferenceEquals(_nativeOverlay, native)) return;
++            if (native.Mode == CaptureSelectorMode.Scroll)
++                _log.LogInformation("Scroll selector closed");
+             if (_practiceSelectors.Remove(native, out var practice) && !_practiceSelections.Remove(native))
+                 CancelPractice(practice);
+             NoteForegroundDismissal(native.CaptureExcluded);
+diff --git a/src/MyCapture.App/Capture/CaptureOverlayView.Elements.cs b/src/MyCapture.App/Capture/CaptureOverlayView.Elements.cs
+index a4a61c790..5a90c6be8 100644
+--- a/src/MyCapture.App/Capture/CaptureOverlayView.Elements.cs
++++ b/src/MyCapture.App/Capture/CaptureOverlayView.Elements.cs
+@@ -58,7 +58,17 @@ internal sealed partial class CaptureOverlayView
+     {
+         base.OnMouseWheel(e);
+         if (!e.Handled && _modeBar?.Holds(e.OriginalSource as System.Windows.DependencyObject) != true)
+-            e.Handled = HandleElementWheel(e.Delta);
++            e.Handled = HandleWheel(e.Delta);
++    }
++
++    /// <summary>In the scroll mode the wheel says as clearly as a click which window is to scroll.</summary>
++    internal bool HandleWheel(int delta)
++    {
++        if (!_scrollMode) return HandleElementWheel(delta);
++        if (_ended || _scrollPress.HasValue) return false;
++        DismissStartGuide();
++        RequestScroll(ClampEdgePoint(UpdatePointer()));
++        return true;
+     }
+     /// <summary>Enter and the pin key take the region on the screen, else the highlighted window or monitor.</summary>
+     private void ConfirmHoveredOrSelected(bool pinRequested = false)
+diff --git a/src/MyCapture.App/Capture/CaptureOverlayView.cs b/src/MyCapture.App/Capture/CaptureOverlayView.cs
+index ee856d7b9..e9b0e0335 100644
+--- a/src/MyCapture.App/Capture/CaptureOverlayView.cs
++++ b/src/MyCapture.App/Capture/CaptureOverlayView.cs
+@@ -555,9 +555,21 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
+             || (mode == CaptureSelectorMode.Color && CopyColorText is null)
+             || (mode == CaptureSelectorMode.Scroll && !ScrollAvailable)
+             || (mode == CaptureSelectorMode.Freeform && !FreeformAvailable)) return;
++        if (mode == CaptureSelectorMode.Scroll && ScrollPlaced()) return;
+         if (mode != Mode || mode == CaptureSelectorMode.Capture) ChangeMode(mode);
+     }
+ 
++    /// <summary>A region that is already on the screen says what to scroll: the capture starts there at once.</summary>
++    private bool ScrollPlaced()
++    {
++        if (_interaction != InteractionMode.None || Mode is not (CaptureSelectorMode.Capture or CaptureSelectorMode.Text)
++            || _selection is not { } region
++            || ScrolledAt(region.Center.Offset(_screenBounds.Left, _screenBounds.Top)) is not { } scrolled
++            || ScrollCaptureTarget.RequestPlaced(scrolled.Window, scrolled.View, _screenBounds, region) is not { } request) return false;
++        OnBarActionRequested(request);
++        return true;
++    }
++
+     private void ChangeMode(CaptureSelectorMode mode, bool window = false)
+     {
+         RectD? rectangle = _drafts.SwitchRectangle(Mode, mode, _selection, window);
+@@ -770,20 +782,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
+         if (_scrollMode)
+         {
+             if (_scrollPress.HasValue) return false;
+-            // The scrolled viewport of the window under the pointer: its client area, never the desktop.
+-            if (!_ended && !_pointerOverBar
+-                && WindowDetectHitTest.FindTopmost(_windowCandidates, screenPoint, OwnWindowHandle) is { } scrolled
+-                && !WindowCandidateService.IsDesktopShell(scrolled, _windowCandidates))
+-            {
+-                if (_scrollBoundsHandle != scrolled.Handle)
+-                {
+-                    _scrollBoundsHandle = scrolled.Handle;
+-                    _scrollBounds = WindowTitleService.TryReadClientBounds(scrolled.Handle, out RectD client) && !client.IsEmpty
+-                        ? client : scrolled.ScreenBounds;
+-                }
+-                region = _scrollBounds is { } bounds ? WindowDetectHitTest.ToBitmapRegion(bounds, _screenBounds) : null;
+-                window = region is null ? null : scrolled;
+-            }
++            if (!_ended && !_pointerOverBar && ScrolledAt(screenPoint) is { } scrolled) (window, region) = scrolled;
+             bool scrollChanged = _hoverRegion != region || !ReferenceEquals(_hoverWindow, window) || _hoverWholeMonitor;
+             _hoverWindow = window;
+             _hoverRegion = region;
+@@ -813,6 +812,23 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
+         return changed;
+     }
+ 
++    /// <summary>
++    /// The window at a point of the screen, and the viewport in it that scrolls: its client area, read once per
++    /// window, never the desktop.
++    /// </summary>
++    private (WindowCandidate Window, RectD View)? ScrolledAt(PointD screenPoint)
++    {
++        if (WindowDetectHitTest.FindTopmost(_windowCandidates, screenPoint, OwnWindowHandle) is not { } window
++            || WindowCandidateService.IsDesktopShell(window, _windowCandidates)) return null;
++        if (_scrollBoundsHandle != window.Handle)
++        {
++            _scrollBoundsHandle = window.Handle;
++            _scrollBounds = WindowTitleService.TryReadClientBounds(window.Handle, out RectD client) && !client.IsEmpty
++                ? client : window.ScreenBounds;
++        }
++        return _scrollBounds is { } bounds && WindowDetectHitTest.ToBitmapRegion(bounds, _screenBounds) is { } view ? (window, view) : null;
++    }
++
+     private void ClearHover()
+     {
+         _elements?.Reset();
+@@ -1129,9 +1145,17 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
+     {
+         if (ScrollCaptureTarget.Request(_hoverWindow, _hoverRegion, _screenBounds, bitmapPoint, dragEnd) is { } request)
+             OnBarActionRequested(request);
+-        else { _selection = null; QueueFeedback(); }
++        else
++        {
++            _selection = null;
++            QueueFeedback();
++            ShowScrollHint();
++        }
+     }
+ 
++    private void ShowScrollHint() => ShowToast(ScrollCaptureTarget.SelectionHint(_hoverRegion),
++        FeedbackKind.Warning, "MyCapture.Capture.Scroll");
++
+     private void OnFullScreenRequested()
+     {
+         DismissStartGuide();
+@@ -2031,7 +2055,8 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
+             return parts;
+         }
+ 
+-        string drag = UiText.Get(_textCaptureMode ? "CaptureGuide2_DragText" : "CaptureGuide2_DragCapture");
++        string drag = UiText.Get(_scrollMode ? "CaptureGuide2_DragScroll"
++            : _textCaptureMode ? "CaptureGuide2_DragText" : "CaptureGuide2_DragCapture");
+         parts.Add((drag, [drag]));
+         if (cue == CaptureCueState.Drag) active = 0;
+         if (UsesWindowDetection)
+@@ -2342,7 +2367,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
+ 
+         if (_scrollMode)
+         {
+-            if (_hoverRegion is null) return true;
++            if (_hoverRegion is null) { ShowScrollHint(); return true; }
+             _scrollPress = _dragAnchor = ClampEdgePoint(rawPoint);
+             _interaction = InteractionMode.Create;
+             _dragBeyondClick = false;
+diff --git a/src/MyCapture.App/Capture/NativeCaptureOverlay.Input.cs b/src/MyCapture.App/Capture/NativeCaptureOverlay.Input.cs
+index c61a34f5b..d83d42471 100644
+--- a/src/MyCapture.App/Capture/NativeCaptureOverlay.Input.cs
++++ b/src/MyCapture.App/Capture/NativeCaptureOverlay.Input.cs
+@@ -181,7 +181,6 @@ internal sealed partial class NativeCaptureOverlay
+         DismissStartGuide();
+         if (mode == CaptureSelectorMode.Capture) _windowSelected = false;
+         SelectMode(mode);
+-        RefreshHover();
+         ReturnFocusAfterPointer();
+     }
+ 
+@@ -232,9 +231,20 @@ internal sealed partial class NativeCaptureOverlay
+             || (mode == CaptureSelectorMode.Color && CopyColorText is null)
+             || (mode == CaptureSelectorMode.Scroll && !ScrollAvailable)
+             || (mode == CaptureSelectorMode.Freeform && !FreeformAvailable)) return;
++        if (mode == CaptureSelectorMode.Scroll && ScrollPlaced()) return;
+         if (mode != Mode || mode == CaptureSelectorMode.Capture) ChangeMode(mode);
+     }
+ 
++    /// <summary>A region that is already on the screen says what to scroll: the capture starts there at once.</summary>
++    private bool ScrollPlaced()
++    {
++        if (_dragging || Mode is not (CaptureSelectorMode.Capture or CaptureSelectorMode.Text) || Selection is not { } region
++            || ScrolledAt(region.Center.Offset(_bounds.Left, _bounds.Top)) is not { } scrolled
++            || ScrollCaptureTarget.RequestPlaced(scrolled.Window, scrolled.View, _bounds, region) is not { } request) return false;
++        RequestAction(request);
++        return true;
++    }
++
+     private void ChangeMode(CaptureSelectorMode mode, bool window = false)
+     {
+         RectD? rectangle = _drafts.SwitchRectangle(Mode, mode, Selection, window);
+@@ -256,7 +266,10 @@ internal sealed partial class NativeCaptureOverlay
+         StopHoverFrames();
+         _shownHover = null;
+         _hoverGlide.Reset();
+-        if (rectangle is { } restored) SetSelection(restored);
++        // RefreshHover below will commit the scroll viewport. Clearing the old reveal first
++        // would also park and resize its WPF tab, then resize it again on the next WM_TIMER.
++        if (mode == CaptureSelectorMode.Scroll) _selection = Int32Rect.Empty;
++        else if (rectangle is { } restored) SetSelection(restored);
+         else SetSelection(Int32Rect.Empty);
+         StopDragChromeTimer();
+         _lastDragChrome = null;
+@@ -524,19 +537,7 @@ internal sealed partial class NativeCaptureOverlay
+         _hoverWholeMonitor = false;
+         if (Mode == CaptureSelectorMode.Scroll)
+         {
+-            // The scroll mode highlights the scrolled viewport of the window under the pointer:
+-            // its client area, read once per window, never the desktop.
+-            if (WindowDetectHitTest.FindTopmost(SourceWindows, pointer, Handle) is { } window
+-                && !WindowCandidateService.IsDesktopShell(window, SourceWindows))
+-            {
+-                if (_scrollBoundsHandle != window.Handle)
+-                {
+-                    _scrollBoundsHandle = window.Handle;
+-                    _scrollBounds = ReadScrollBounds(window.Handle) is { IsEmpty: false } client ? client : window.ScreenBounds;
+-                }
+-                _hoverWindow = window;
+-                _hoverRegion = _scrollBounds is { } bounds ? WindowDetectHitTest.ToBitmapRegion(bounds, _bounds) : null;
+-            }
++            if (ScrolledAt(pointer) is { } scrolled) (_hoverWindow, _hoverRegion) = scrolled;
+         }
+         else if (DetectWindows && _windowSelected && !RecordingSelection && Mode is not (CaptureSelectorMode.Color or CaptureSelectorMode.Freeform) && Selection is null)
+         {
+@@ -548,6 +549,22 @@ internal sealed partial class NativeCaptureOverlay
+         UpdateReveal();
+     }
+ 
++    /// <summary>
++    /// The window at a point of the screen, and the viewport in it that scrolls: its client area, read once per
++    /// window, never the desktop.
++    /// </summary>
++    private (WindowCandidate Window, RectD View)? ScrolledAt(PointD pointer)
++    {
++        if (WindowDetectHitTest.FindTopmost(SourceWindows, pointer, Handle) is not { } window
++            || WindowCandidateService.IsDesktopShell(window, SourceWindows)) return null;
++        if (_scrollBoundsHandle != window.Handle)
++        {
++            _scrollBoundsHandle = window.Handle;
++            _scrollBounds = ReadScrollBounds(window.Handle) is { IsEmpty: false } client ? client : window.ScreenBounds;
++        }
++        return _scrollBounds is { } bounds && WindowDetectHitTest.ToBitmapRegion(bounds, _bounds) is { } view ? (window, view) : null;
++    }
++
+     private void ClearHover() { _elements?.Reset(); _hoverWindow = null; _hoverRegion = null; _hoverWholeMonitor = false; }
+ 
+     private bool IsWindowClick(PointD point)
+@@ -562,9 +579,26 @@ internal sealed partial class NativeCaptureOverlay
+     {
+         if (ScrollCaptureTarget.Request(_hoverWindow, _hoverRegion, _bounds, bitmapPoint, dragEnd) is { } request)
+             RequestAction(request);
+-        else SetSelection(Int32Rect.Empty);
++        else
++        {
++            SetSelection(Int32Rect.Empty);
++            ShowScrollHint();
++        }
+     }
+ 
++    /// <summary>In the scroll mode the wheel says as clearly as a click which window is to scroll.</summary>
++    internal bool HandleWheel(int delta)
++    {
++        if (Mode != CaptureSelectorMode.Scroll) return HandleElementWheel(delta);
++        if (_closed || _dragging) return false;
++        DismissStartGuide();
++        ConfirmCurrent();
++        return true;
++    }
++
++    private void ShowScrollHint() => ShowToast(ScrollCaptureTarget.SelectionHint(_hoverRegion),
++        FeedbackKind.Warning, "MyCapture.Capture.Scroll");
++
+     private void RequestAction(CaptureSelectorRequest request)
+     {
+         if (_closed || _copyingColor || !OffersOtherActions || (RecordingSelection && request.Action != CaptureSelectorAction.Capture)) return;
+diff --git a/src/MyCapture.App/Capture/NativeCaptureOverlay.Keyboard.cs b/src/MyCapture.App/Capture/NativeCaptureOverlay.Keyboard.cs
+index 13ff6b509..9f9cac270 100644
+--- a/src/MyCapture.App/Capture/NativeCaptureOverlay.Keyboard.cs
++++ b/src/MyCapture.App/Capture/NativeCaptureOverlay.Keyboard.cs
+@@ -55,6 +55,6 @@ internal sealed partial class NativeCaptureOverlay
+ 
+     private void ReturnFocusAfterPointer()
+     {
+-        if (_chrome?.KeyboardActivation != true && InputManager.Current.MostRecentInputDevice is MouseDevice) Activate();
++        if (!_closed && _chrome?.KeyboardActivation != true && InputManager.Current.MostRecentInputDevice is MouseDevice) Activate();
+     }
+ }
+diff --git a/src/MyCapture.App/Capture/NativeCaptureOverlay.cs b/src/MyCapture.App/Capture/NativeCaptureOverlay.cs
+index 70010bd42..a72e6a0a5 100644
+--- a/src/MyCapture.App/Capture/NativeCaptureOverlay.cs
++++ b/src/MyCapture.App/Capture/NativeCaptureOverlay.cs
+@@ -323,9 +323,11 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
+         if (Mode == CaptureSelectorMode.Scroll)
+         {
+             _anchor = Clamp(bitmapPoint);
++            _lastDragChrome = null;
+             RefreshHoverAt(_anchor.Offset(_bounds.Left, _bounds.Top));
+             _dragging = _hoverRegion.HasValue;
+             _dragBeyondClick = false;
++            if (!_dragging) ShowScrollHint();
+             return;
+         }
+         if (PickUpPlaced(Clamp(bitmapPoint))) return;
+@@ -387,6 +389,8 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
+         if (Mode == CaptureSelectorMode.Scroll)
+         {
+             _dragging = false;
++            StopDragChromeTimer();
++            _lastDragChrome = null;
+             PointD end = Clamp(bitmapPoint);
+             RequestScroll(_anchor, _dragBeyondClick || !IsWindowClick(end) ? end : null);
+             return;
+@@ -471,7 +475,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
+     {
+         if (_chrome is null) return;
+         if (Mode == CaptureSelectorMode.Color ||
+-            (_dragging && Mode is (CaptureSelectorMode.Capture or CaptureSelectorMode.Text) &&
++            (_dragging && Mode is (CaptureSelectorMode.Capture or CaptureSelectorMode.Text or CaptureSelectorMode.Scroll) &&
+              (Selection is not null || _lastDragChrome.HasValue || UseRectanglePreview)))
+         {
+             // Show the first corner before creating the preview STA or moving
+@@ -726,7 +730,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
+                 _ = NativeSelectorInterop.SetCursor(ModeCursor());
+                 return new IntPtr(1);
+             case 0x020A: // WM_MOUSEWHEEL: signed high word, 120 units per level.
+-                if (HandleElementWheel(unchecked((short)((wParam.ToInt64() >> 16) & 0xffff)))) return IntPtr.Zero;
++                if (HandleWheel(unchecked((short)((wParam.ToInt64() >> 16) & 0xffff)))) return IntPtr.Zero;
+                 break;
+             case 0x0201: // WM_LBUTTONDOWN
+                 KeyboardFocusCue.NotifyPointerInput();
+diff --git a/src/MyCapture.App/Capture/NativeSelectorChrome.cs b/src/MyCapture.App/Capture/NativeSelectorChrome.cs
+index 35aa9c634..a14c9970f 100644
+--- a/src/MyCapture.App/Capture/NativeSelectorChrome.cs
++++ b/src/MyCapture.App/Capture/NativeSelectorChrome.cs
+@@ -225,6 +225,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
+ 
+     internal bool CanReuse(NativeCaptureOverlay owner, bool magnifier) =>
+         CanRetain && IsDetached && magnifier == (_magnifier is not null)
++        && (_pointerAreas.Length > 1) == (owner.ReadMonitors().Count > 1)
+         && (_magnifier is null || owner.Frame is not { } frame
+             || (_magnifier.PixelWidth == Math.Min(15, frame.PixelWidth) && _magnifier.PixelHeight == Math.Min(15, frame.PixelHeight)))
+         && owner.ChromeArea.WorkArea == _workArea && (owner.ChromeArea.Scale > 0 ? owner.ChromeArea.Scale : 1) == _scale
+@@ -369,8 +370,13 @@ internal sealed partial class NativeSelectorChrome : IDisposable
+             IntPtr handle = new WindowInteropHelper(window).Handle;
+             geometry.Handle = handle;
+             geometry.Source = HwndSource.FromHwnd(handle);
++            // These small HWNDs follow the selection across displays. Resizing a GPU-backed
++            // WPF surface between adapters can stall even the desktop compositor. Set the
++            // mode once on these windows only, before the first paint or input sample.
++            if (_pointerAreas.Length > 1 && geometry.Source?.CompositionTarget is { } target)
++                target.RenderMode = RenderMode.SoftwareOnly;
+             if (!interactive) WindowStyleFacade.SetClickThrough(handle, true);
+-            HwndSource.FromHwnd(handle)?.AddHook(OnMessage);
++            geometry.Source?.AddHook(OnMessage);
+             if (corners is { } preference)
+             {
+                 // Windows 11 rounds the window and paints its edge; elsewhere the content draws a
+@@ -602,7 +608,8 @@ internal sealed partial class NativeSelectorChrome : IDisposable
+         {
+             CaptureSelectorMode.Freeform => owner.FreeformEditGuide ?? (_freeformGuide ??= UiText.Get("CaptureFreeform_Drawing")),
+             CaptureSelectorMode.Color => _colorGuide ??= UiText.Get("CaptureGuide2_ClickColor") + "  ·  " + UiText.Get("CaptureGuide2_Esc"),
+-            CaptureSelectorMode.Scroll => _scrollGuide ??= UiText.Get("CaptureGuide2_ClickScroll") + "  ·  " + UiText.Get("CaptureGuide2_Esc"),
++            CaptureSelectorMode.Scroll => _scrollGuide ??= UiText.Get("CaptureGuide2_ClickScroll") + "  ·  " + UiText.Get("CaptureGuide2_DragScroll")
++                + "  ·  " + UiText.Get("CaptureGuide2_Esc"),
+             _ when owner.GuidesWindowClick => _windowGuide,
+             _ => _defaultGuide,
+         });
+diff --git a/src/MyCapture.App/Capture/OverlayAdvancedCaptureEnvironment.cs b/src/MyCapture.App/Capture/OverlayAdvancedCaptureEnvironment.cs
+index a7c4b02fd..98e7ef304 100644
+--- a/src/MyCapture.App/Capture/OverlayAdvancedCaptureEnvironment.cs
++++ b/src/MyCapture.App/Capture/OverlayAdvancedCaptureEnvironment.cs
+@@ -62,6 +62,7 @@ internal sealed class OverlayAdvancedCaptureEnvironment : IAdvancedCaptureEnviro
+     public double? ScaleAt(RectD screenBounds) => _coordinator.MonitorShowing(screenBounds)?.ScaleFactor;
+ 
+     public Dispatcher ScrollDispatcher { get; } = System.Windows.Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
++    public ScrollPixelReader ScrollPixels { get; } = new();
+ 
+     public void CaptureScrollSample(RectD bounds, byte[] pixels, int stride) =>
+         _coordinator.Engine.CaptureRegionInto(bounds, includeCursor: false, pixels, stride);
+diff --git a/src/MyCapture.App/Capture/ScrollCaptureTarget.cs b/src/MyCapture.App/Capture/ScrollCaptureTarget.cs
+index 27b80b3e1..fe00354e0 100644
+--- a/src/MyCapture.App/Capture/ScrollCaptureTarget.cs
++++ b/src/MyCapture.App/Capture/ScrollCaptureTarget.cs
+@@ -7,6 +7,9 @@ namespace MyCapture.App.Capture;
+ /// <summary>Keep the frozen window identity, capture rectangle and wheel destination together.</summary>
+ internal sealed record ScrollCaptureTarget(IntPtr Handle, uint ProcessId, RectD Region, PointD InputPoint)
+ {
++    internal static string SelectionHint(RectD? client) =>
++        UiText.Get(client.HasValue ? "ScrollCapture_TooSmall" : "Text_A57954F341E2");
++
+     internal static RectD DragRegion(RectD client, PointD press, PointD end)
+     {
+         if (!Inside(client, press)) return RectD.Empty;
+@@ -31,6 +34,18 @@ internal sealed record ScrollCaptureTarget(IntPtr Handle, uint ProcessId, RectD
+         };
+     }
+ 
++    /// <summary>
++    /// The same for a region that is already on the screen. Unless nearly all of it is in this window, nobody
++    /// has said yet what to scroll.
++    /// </summary>
++    internal static CaptureSelectorRequest? RequestPlaced(WindowCandidate window, RectD client, RectD desktop, RectD region)
++    {
++        double left = Math.Max(region.Left, client.Left), right = Math.Min(region.Right, client.Right);
++        double top = Math.Max(region.Top, client.Top), bottom = Math.Min(region.Bottom, client.Bottom);
++        return left < right && top < bottom && (right - left) * (bottom - top) >= region.Width * region.Height * 0.75
++            ? Request(window, client, desktop, new PointD(left, top), new PointD(right, bottom)) : null;
++    }
++
+     internal bool Matches(WindowUnderCursor? current) => current is not null && current.Handle == Handle
+         && (ProcessId == 0 || current.ProcessId == ProcessId)
+         && current.ScrollBounds.Contains(Region.TopLeft) && current.ScrollBounds.Contains(Region.BottomRight)
+diff --git a/src/MyCapture.App/Capture/ScrollFrameBridge.cs b/src/MyCapture.App/Capture/ScrollFrameBridge.cs
+index 21df65b3d..57fbc6d75 100644
+--- a/src/MyCapture.App/Capture/ScrollFrameBridge.cs
++++ b/src/MyCapture.App/Capture/ScrollFrameBridge.cs
+@@ -33,9 +33,6 @@ internal sealed class ScrollFrameBridge(ScrollStitcher stitcher, bool background
+     /// <inheritdoc cref="ScrollStitcher.EmptyBoxes"/>
+     internal int EmptyBoxes => stitcher.EmptyBoxes;
+ 
+-    /// <inheritdoc cref="ScrollStitcher.BeginAgain"/>
+-    internal void BeginAgain() => stitcher.BeginAgain();
+-
+     /// <inheritdoc cref="ScrollStitcher.CountMissing"/>
+     internal int CountMissing(int end) => stitcher.CountMissing(end);
+ 
+@@ -44,8 +41,16 @@ internal sealed class ScrollFrameBridge(ScrollStitcher stitcher, bool background
+ 
+     /// <inheritdoc cref="ScrollStitcher.Append(ScrollFrame, int, Func{ScrollMovement, bool}, CancellationToken)"/>
+     internal Task<ScrollAppendResult> AppendAsync(BitmapSource shot, int expectedRows, Func<ScrollMovement, bool>? accept,
+-        CancellationToken cancellation) =>
+-        ProcessAsync(shot, frame => stitcher.Append(frame, expectedRows, accept, cancellation), cancellation);
++        CancellationToken cancellation, bool replaceFirst = false) =>
++        ProcessAsync(shot, frame =>
++        {
++            if (!replaceFirst) return stitcher.Append(frame, expectedRows, accept, cancellation);
++            // Conversion and cancellation checks must finish before the previous seed is discarded.
++            // Replacing it once committed is indivisible, just like extending the canvas.
++            if (frame.Width != stitcher.Width || frame.Height != stitcher.Height) throw new ScrollTargetLostException();
++            stitcher.BeginAgain();
++            return stitcher.Append(frame);
++        }, cancellation);
+ 
+     internal Task<BitmapSource> FinishAsync(CancellationToken cancellation) =>
+         background ? Task.Run(() => ToBitmap(stitcher), cancellation) : Task.FromResult(ToBitmap(stitcher));
+diff --git a/src/MyCapture.App/Capture/ScrollPixelReader.cs b/src/MyCapture.App/Capture/ScrollPixelReader.cs
+new file mode 100644
+index 000000000..1ff3fa510
+--- /dev/null
++++ b/src/MyCapture.App/Capture/ScrollPixelReader.cs
+@@ -0,0 +1,60 @@
++using System.Threading;
++
++namespace MyCapture.App.Capture;
++
++/// <summary>Only the native pixel copy leaves the dispatcher. A cancelled driver call may
++/// finish later, but cannot publish a frame, move the pointer or race another screen read.</summary>
++internal sealed class ScrollPixelReader
++{
++    private readonly SemaphoreSlim _slot = new(1, 1);
++    private readonly TimeSpan _timeout;
++
++    internal ScrollPixelReader(TimeSpan? timeout = null) => _timeout = timeout ?? TimeSpan.FromSeconds(3);
++
++    internal async Task<T> ReadAsync<T>(Func<T> copy, CancellationToken cancellation, Func<bool>? stillCurrent = null)
++    {
++        // A previous cancelled capture may still own its native DC. Keep at most one copy
++        // in flight for this environment, including if the user immediately tries again.
++        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
++        lifetime.CancelAfter(_timeout);
++        CancellationToken token = lifetime.Token;
++        Task<T>? pending = null;
++        bool acquired = false;
++        try
++        {
++            await _slot.WaitAsync(token);
++            acquired = true;
++            token.ThrowIfCancellationRequested();
++            if (stillCurrent is not null && !stillCurrent()) throw new ScrollTargetLostException();
++            pending = Task.Run(() =>
++            {
++                try
++                {
++                    // Include the wait for a worker in the deadline. A copy that was still
++                    // queued when the UI gave up must never start on a later desktop.
++                    token.ThrowIfCancellationRequested();
++                    return copy();
++                }
++                finally { _slot.Release(); }
++            });
++            return await pending.WaitAsync(token).ConfigureAwait(false);
++        }
++        catch (OperationCanceledException)
++        {
++            // WaitAsync can release the UI before a synchronous OS read returns. Observe
++            // any late failure. The detached worker owns only its private pixel buffer.
++            _ = pending?.ContinueWith(static task => { _ = task.Exception; }, CancellationToken.None,
++                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
++            cancellation.ThrowIfCancellationRequested();
++            if (token.IsCancellationRequested) throw new ScrollReadTimeoutException();
++            throw;
++        }
++        finally
++        {
++            // Once scheduled, only the worker may release this slot, even on timeout.
++            if (acquired && pending is null) _slot.Release();
++        }
++    }
++}
++
++internal sealed class ScrollReadTimeoutException : TimeoutException { }
+diff --git a/src/MyCapture.App/Capture/ScrollSteps.cs b/src/MyCapture.App/Capture/ScrollSteps.cs
+index f991e50c8..b5d85f22d 100644
+--- a/src/MyCapture.App/Capture/ScrollSteps.cs
++++ b/src/MyCapture.App/Capture/ScrollSteps.cs
+@@ -24,11 +24,12 @@ internal sealed class ScrollTargetLostException : Exception { }
+ /// <param name="reaches">Whether the wheel would still reach the captured window at a point.</param>
+ /// <param name="read">Reads the view.</param>
+ /// <param name="delay">Waits.</param>
++/// <param name="clock">Measures delays and screen reads on the same timeline.</param>
+ internal sealed class ScrollSteps(
+     ScrollFrameBridge frames, RectD region, PointD point, double likelyRows, ScrollStillness? stillness,
+-    Func<PointD, int, Task> turn, Func<bool> takePointer, Func<TimeSpan> hidePointer, Func<PointD, bool> reaches,
+-    Func<CancellationToken, BitmapSource> read,
+-    Func<TimeSpan, CancellationToken, Task> delay)
++    Func<PointD, int, CancellationToken, Task> turn, Func<bool> takePointer, Func<TimeSpan> hidePointer, Func<PointD, bool> reaches,
++    Func<CancellationToken, Task<BitmapSource>> read,
++    Func<TimeSpan, CancellationToken, Task> delay, TimeProvider clock)
+ {
+     private const int FirstNotches = 3;
+     private const int MostNotches = 12;
+@@ -43,10 +44,10 @@ internal sealed class ScrollSteps(
+     private static readonly TimeSpan FixedDelay = TimeSpan.FromMilliseconds(160);
+     private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(220);
+     private static readonly TimeSpan LookInterval = TimeSpan.FromMilliseconds(25);
+-    // Reading the screen takes time as well, so each lasts about half as long again.
+-    private static readonly TimeSpan FirstAnswer = TimeSpan.FromMilliseconds(600);
+-    private static readonly TimeSpan LongestAnswer = TimeSpan.FromMilliseconds(300);
+-    private static readonly TimeSpan LongestMovement = TimeSpan.FromMilliseconds(500);
++    // A page that is starting something heavy, such as a running example, does not scroll for more than half a second.
++    private static readonly TimeSpan FirstAnswer = TimeSpan.FromMilliseconds(1200);
++    private static readonly TimeSpan LongestAnswer = TimeSpan.FromMilliseconds(600);
++    private static readonly TimeSpan LongestMovement = TimeSpan.FromMilliseconds(1000);
+     private static readonly TimeSpan LoadDelay = TimeSpan.FromMilliseconds(200);
+ 
+     private readonly List<double> _measured = [];
+@@ -81,24 +82,24 @@ internal sealed class ScrollSteps(
+     internal bool FollowsBox { get; private set; }
+ 
+     /// <summary>Reads the view that the picture begins with.</summary>
+-    internal async Task<ScrollAppendResult> BeginAsync(CancellationToken cancellation)
++    internal Task<ScrollAppendResult> BeginAsync(CancellationToken cancellation) => ReadAsync(0, null, cancellation);
++
++    internal int Taken { get; private set; }
++
++    internal async Task WaitForFirstImagesAsync(CancellationToken cancellation)
+     {
+-        ScrollAppendResult seeded = await ReadAsync(0, null, cancellation);
+         int empty = frames.EmptyBoxes, looks = LooksAtFirst;
+-        if (empty == 0) return seeded;
++        if (empty == 0) return;
+         // The page may still be loading the images of this view, one after another. Other boxes stay empty.
+         _looksToLearn = 0;
+         for (int look = 0; look < looks; look++)
+         {
+             await delay(LoadDelay, cancellation);
+-            frames.BeginAgain();
+-            seeded = await ReadAsync(0, null, cancellation);
++            await ReadAsync(0, null, cancellation, replaceFirst: true);
+             // The last one may have faded in.
+             if (empty == 0) break;
+             if (frames.EmptyBoxes < empty) (empty, look, looks) = (frames.EmptyBoxes, -1, MostLooks);
+         }
+-
+-        return seeded;
+     }
+ 
+     /// <summary>Takes one step. <see cref="ScrollAppendKind.NoNewContent"/> is the end of the page.</summary>
+@@ -107,7 +108,12 @@ internal sealed class ScrollSteps(
+         ScrollAppendKind kind = await StepAsync(cancellation);
+         // Many pages load an image only once it comes into view. What the next step takes out of view never comes
+         // back, and after the last one nothing does.
+-        if (kind is ScrollAppendKind.Appended) await WaitForImagesAsync(frames.HeaderRows + RowsPerNotch * _notches, cancellation);
++        if (kind is ScrollAppendKind.Appended)
++        {
++            // A later image refresh can be interrupted, but these rows already belong to the picture.
++            Taken++;
++            await WaitForImagesAsync(frames.HeaderRows + RowsPerNotch * _notches, cancellation);
++        }
+         else if (kind is ScrollAppendKind.NoNewContent) await WaitForImagesAsync(region.Height, cancellation);
+         return kind;
+     }
+@@ -311,8 +317,8 @@ internal sealed class ScrollSteps(
+     private async Task<ScrollAppendResult> TurnAsync(PointD at, int notches, Func<ScrollMovement, bool> accept,
+         CancellationToken cancellation)
+     {
+-        stillness?.Start();
+-        await turn(at, notches);
++        if (stillness is not null) await stillness.StartAsync(cancellation);
++        await turn(at, notches, cancellation);
+         (_turned, _turnedAt) = (notches, at);
+         _mostDetail = -1;
+         int expected = (int)Math.Round(RowsPerNotch * notches);
+@@ -398,19 +404,22 @@ internal sealed class ScrollSteps(
+     private async Task TurnBackAsync(CancellationToken cancellation)
+     {
+         if (_turned == 0) return;
+-        stillness?.Start();
+-        await turn(_turnedAt, -_turned);
++        if (stillness is not null) await stillness.StartAsync(cancellation);
++        await turn(_turnedAt, -_turned, cancellation);
+         _turned = 0;
+         await WaitUntilStillAsync(cancellation);
+     }
+ 
+-    private async Task<ScrollAppendResult> ReadAsync(int expected, Func<ScrollMovement, bool>? accept, CancellationToken cancellation)
++    private async Task<ScrollAppendResult> ReadAsync(int expected, Func<ScrollMovement, bool>? accept, CancellationToken cancellation,
++        bool replaceFirst = false)
+     {
+         cancellation.ThrowIfCancellationRequested();
+         // The user may be moving the pointer about.
+         for (int again = 0; again < MostHides && hidePointer() is { Ticks: > 0 } needed; again++) await delay(needed, cancellation);
+         cancellation.ThrowIfCancellationRequested();
+-        return await frames.AppendAsync(read(cancellation), expected, accept, cancellation);
++        BitmapSource shot = await read(cancellation);
++        cancellation.ThrowIfCancellationRequested();
++        return await frames.AppendAsync(shot, expected, accept, cancellation, replaceFirst);
+     }
+ 
+     // Returns false when nothing at all has moved.
+@@ -421,12 +430,19 @@ internal sealed class ScrollSteps(
+         // slow may be so again.
+         TimeSpan waited = TimeSpan.Zero, limit = _measured.Count == 0 ? FirstAnswer * (_unanswered + 1)
+             : _slowestAnswer * 2 > LongestAnswer ? _slowestAnswer * 2 : LongestAnswer;
++        long start = clock.GetTimestamp();
+         for (bool moved = false; stillness is { Available: true } && waited < limit;)
+         {
+-            await delay(LookInterval, cancellation);
++            // Probe quickly while moving. A quiet window can be sampled less often without
++            // shortening the grace period for a slow first response.
++            TimeSpan interval = moved || waited < LookInterval * 4 ? LookInterval
++                : waited < LookInterval * 12 ? LookInterval * 2 : LookInterval * 4;
++            if (interval > limit - waited) interval = limit - waited;
++            if (interval < TimeSpan.FromMilliseconds(1)) interval = TimeSpan.FromMilliseconds(1);
++            await delay(interval, cancellation);
+             cancellation.ThrowIfCancellationRequested();
+-            waited += LookInterval;
+-            still = stillness.Look() ? still + 1 : 0;
++            still = await stillness.LookAsync(cancellation) ? still + 1 : 0;
++            waited = clock.GetElapsedTime(start);
+             if (still == 2) return true;
+             if (moved || !stillness.Moved) continue;
+             (moved, limit) = (true, waited + LongestMovement);
+diff --git a/src/MyCapture.App/Capture/ScrollStillness.cs b/src/MyCapture.App/Capture/ScrollStillness.cs
+index 01c683dd3..16fa27150 100644
+--- a/src/MyCapture.App/Capture/ScrollStillness.cs
++++ b/src/MyCapture.App/Capture/ScrollStillness.cs
+@@ -1,12 +1,14 @@
++using System.Threading;
+ using System.Windows.Threading;
+ using MyCapture.Core.Primitives;
+ 
+ namespace MyCapture.App.Capture;
+ 
+-/// <summary>Live captures use the owning dispatcher for input, sampling and frame acquisition.</summary>
++/// <summary>Input always belongs to the dispatcher. Only thread-safe pixel sources opt into worker reads.</summary>
+ internal interface ILiveScrollSurface
+ {
+     Dispatcher ScrollDispatcher { get; }
++    ScrollPixelReader? ScrollPixels => null;
+ 
+     /// <summary>Read a small top-down opaque BGRA rectangle into reusable storage.</summary>
+     void CaptureScrollSample(RectD bounds, byte[] pixels, int stride);
+@@ -57,19 +59,19 @@ internal sealed class ScrollStillness
+     internal bool Moved => _most > Math.Max(_resting, Math.Min(MinColumns, _changed.Length) - 1);
+ 
+     /// <summary>Right before the wheel turns.</summary>
+-    internal void Start()
++    internal async Task StartAsync(CancellationToken cancellation)
+     {
+         // What was still changing when the page stood still last time will go on doing so.
+         _resting = _changing * 2 <= _most ? _changing : 0;
+         _changing = _most = 0;
+-        if (Available) Read(_next);
++        if (Available) await ReadAsync(_next, cancellation);
+     }
+ 
+     /// <summary>Whether the view has moved and stood still since the last look.</summary>
+-    internal bool Look()
++    internal async Task<bool> LookAsync(CancellationToken cancellation)
+     {
+         (_last, _next) = (_next, _last);
+-        if (!Available || !Read(_next)) return false;
++        if (!Available || !await ReadAsync(_next, cancellation)) return false;
+         _changing = CountChangedColumns();
+         _most = Math.Max(_most, _changing);
+         return Moved && _changing <= Math.Max(_most / 3, _resting);
+@@ -96,14 +98,22 @@ internal sealed class ScrollStillness
+         return count;
+     }
+ 
+-    private bool Read(byte[] destination)
++    private async Task<bool> ReadAsync(byte[] destination, CancellationToken cancellation)
+     {
+         try
+         {
+-            _surface.CaptureScrollSample(_band, destination, _stride);
++            cancellation.ThrowIfCancellationRequested();
++            if (_surface.ScrollPixels is { } reader)
++                await reader.ReadAsync(() =>
++                {
++                    _surface.CaptureScrollSample(_band, destination, _stride);
++                    return true;
++                }, cancellation);
++            else _surface.CaptureScrollSample(_band, destination, _stride);
++            cancellation.ThrowIfCancellationRequested();
+             return true;
+         }
+-        catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
++        catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException or ScrollReadTimeoutException))
+         {
+             return Available = false;
+         }
+diff --git a/src/MyCapture.App/Editing/AnnotationRenderer.Highlighter.cs b/src/MyCapture.App/Editing/AnnotationRenderer.Highlighter.cs
+index 82c1529c1..4fde46efc 100644
+--- a/src/MyCapture.App/Editing/AnnotationRenderer.Highlighter.cs
++++ b/src/MyCapture.App/Editing/AnnotationRenderer.Highlighter.cs
+@@ -58,7 +58,8 @@ internal sealed partial class AnnotationRenderer
+         }
+ 
+         if (_highlights.Count > 0 && page is not null) PageOf(page);
+-        else _page?.Clear();
++        else if (ReferenceEquals(_page?.Source, page)) _page?.Clear();
++        else _page = null;
+     }
+ 
+     /// <summary>Whether this pass paints <paramref name="item"/> before everything else rather than in its turn.</summary>
+diff --git a/src/MyCapture.App/Editing/AnnotationRenderer.cs b/src/MyCapture.App/Editing/AnnotationRenderer.cs
+index a4676a518..472cc496e 100644
+--- a/src/MyCapture.App/Editing/AnnotationRenderer.cs
++++ b/src/MyCapture.App/Editing/AnnotationRenderer.cs
+@@ -134,6 +134,7 @@ internal sealed partial class AnnotationRenderer
+ 
+         _pass++;
+         _zoom = zoom;
++        bool hadInk = _highlights.Count > 0;
+         FindHighlights(document, overlay ? null : blurSource);
+         try
+         {
+@@ -147,7 +148,7 @@ internal sealed partial class AnnotationRenderer
+             }
+         }
+ 
+-        DropUndrawnItemCaches();
++        DropUndrawnItemCaches(hadInk);
+     }
+ 
+     private void RenderItems(
+@@ -823,19 +824,21 @@ internal sealed partial class AnnotationRenderer
+     /// deleted or undone item does not keep its geometry alive, while an item a partial render
+     /// (a subset document) left out keeps it.
+     /// </summary>
+-    private void DropUndrawnItemCaches()
++    private void DropUndrawnItemCaches(bool hadInk)
+     {
+-        if (_pass % UndrawnPassesKept != 0)
+-        {
+-            return;
+-        }
+-
++        bool sweep = _pass % UndrawnPassesKept == 0;
++        if (!sweep && !hadInk) return;
++        bool drawsInk = !_plainInk && _highlights.Count > 0;
+         foreach ((AnnotationItem item, ItemCache cache) in _itemCaches)
+         {
+-            if (_pass - cache.Pass >= UndrawnPassesKept)
+-            {
++            // A trail can retain many bitmaps. Release missing strokes on the next
++            // render rather than keeping them for the geometry cache's grace period.
++            if ((cache is HighlightCache && (!drawsInk || cache.Pass != _pass))
++                || (sweep && _pass - cache.Pass >= UndrawnPassesKept))
+                 _itemCaches.Remove(item);
+-            }
++            else if (cache is ImageCache image && (!drawsInk || image.Pass != _pass
++                || (image.LastInkPass != 0 && image.LastInkPass != _pass)))
++                image.ClearInk();
+         }
+     }
+ 
+@@ -972,6 +975,7 @@ internal sealed partial class AnnotationRenderer
+         private HighlighterPage? _inked;
+         private readonly Dictionary<PenAnnotation, HighlightTrail> _trails = new(ReferenceEqualityComparer.Instance);
+         private PointD[] _strokeInPicture = [];
++        internal int LastInkPass { get; private set; }
+ 
+         /// <summary>The picture itself as a page for highlighter strokes over it.</summary>
+         internal HighlighterPage PageOf(BitmapSource picture) =>
+@@ -985,6 +989,7 @@ internal sealed partial class AnnotationRenderer
+         internal HighlightTrail TrailOf(PenAnnotation stroke, BitmapSource picture, ColorRgba ink, Point origin, double scale, int pass)
+         {
+             if (!_trails.TryGetValue(stroke, out HighlightTrail? trail)) _trails.Add(stroke, trail = new HighlightTrail());
++            LastInkPass = pass;
+             trail.Pass = pass;
+             ReadOnlySpan<PointD> points = stroke.Points.AsSpan();
+             if (_strokeInPicture.Length < points.Length) _strokeInPicture = new PointD[points.Length];
+@@ -994,6 +999,14 @@ internal sealed partial class AnnotationRenderer
+             return trail;
+         }
+ 
++        internal void ClearInk()
++        {
++            LastInkPass = 0;
++            _trails.Clear();
++            _inked = null;
++            _strokeInPicture = [];
++        }
++
+         internal void DropTrailsBefore(int pass)
+         {
+             foreach ((PenAnnotation stroke, HighlightTrail trail) in _trails)
+diff --git a/src/MyCapture.App/Editing/HighlighterPage.cs b/src/MyCapture.App/Editing/HighlighterPage.cs
+index 927d731a4..134ad112c 100644
+--- a/src/MyCapture.App/Editing/HighlighterPage.cs
++++ b/src/MyCapture.App/Editing/HighlighterPage.cs
+@@ -38,6 +38,10 @@ internal sealed class HighlighterPage
+     private readonly int _cellRows;
+     private readonly (float R, float G, float B)?[] _cells;
+     private readonly Dictionary<(int Column, int Row, ColorRgba Ink), Block> _blocks = [];
++    // Strokes own their blocks while visible. After eviction, keep only a weak
++    // lookup so another stroke on the same page can reuse a still-live brush.
++    private readonly Dictionary<(int Column, int Row, ColorRgba Ink), WeakReference<Block>> _evicted = [];
++    private int _pruneAt = BlocksKept;
+     private int _uses;
+ 
+     /// <param name="inkGaps">Whether ink also shows where <paramref name="source"/> is transparent.</param>
+@@ -111,7 +115,12 @@ internal sealed class HighlighterPage
+     }
+ 
+     /// <summary>Forgets the blocks, which no stroke uses any more.</summary>
+-    internal void Clear() => _blocks.Clear();
++    internal void Clear()
++    {
++        _blocks.Clear();
++        _evicted.Clear();
++        _pruneAt = BlocksKept;
++    }
+ 
+     internal Block BlockAt(int column, int row, ColorRgba ink)
+     {
+@@ -121,18 +130,29 @@ internal sealed class HighlighterPage
+             return block;
+         }
+ 
++        var address = (column, row, ink);
++        if (_evicted.Remove(address, out WeakReference<Block>? known)) known.TryGetTarget(out block);
+         if (_blocks.Count >= BlocksKept)
+         {
+             int half = _uses - (BlocksKept / 2);
+             foreach (((int, int, ColorRgba) key, Block old) in _blocks)
+             {
+-                if (old.Used <= half) _blocks.Remove(key);
++                if (old.Used > half) continue;
++                _blocks.Remove(key);
++                _evicted[key] = new WeakReference<Block>(old);
++            }
++
++            if (_evicted.Count >= _pruneAt)
++            {
++                foreach (var pair in _evicted)
++                    if (!pair.Value.TryGetTarget(out _)) _evicted.Remove(pair.Key);
++                _pruneAt = Math.Max(BlocksKept, _evicted.Count * 2);
+             }
+         }
+ 
+-        block = Build(column, row, ink);
++        block ??= Build(column, row, ink);
+         block.Used = ++_uses;
+-        _blocks.Add((column, row, ink), block);
++        _blocks.Add(address, block);
+         return block;
+     }
+ 
+diff --git a/src/MyCapture.App/Pinning/ClipboardRichTextRenderer.Selection.cs b/src/MyCapture.App/Pinning/ClipboardRichTextRenderer.Selection.cs
+new file mode 100644
+index 000000000..f653a99a0
+--- /dev/null
++++ b/src/MyCapture.App/Pinning/ClipboardRichTextRenderer.Selection.cs
+@@ -0,0 +1,154 @@
++using System.Windows;
++using System.Windows.Controls;
++using System.Windows.Controls.Primitives;
++using System.Windows.Documents;
++using System.Windows.Input;
++using System.Windows.Threading;
++using MyCapture.App.Accessibility;
++using MyCapture.Core.Pin;
++
++namespace MyCapture.App.Pinning;
++
++internal static partial class ClipboardRichTextRenderer
++{
++    /// <summary>
++    /// The first part is ready for F2 immediately. Add the rest to the same text container between
++    /// input events so the caret, partial selections and references to the first paragraphs survive.
++    /// </summary>
++    internal sealed class Selection
++    {
++        private const int Batch = 80;
++        private readonly Builder _builder;
++        private readonly int _count;
++        private readonly double _width;
++        private int _next;
++        private int _left = PinDocumentLayout.MaxFittedCharacters;
++        private DispatcherOperation? _pending;
++        private ScrollBar? _bar;
++
++        internal FlowDocument Document { get; }
++        internal bool Complete => _next == _count;
++
++        internal static Selection? Start(PinRichDocument source, double pageWidth)
++        {
++            // Nested blocks are grouped across boundaries. Combining marks need the document's own
++            // paginator before the text box takes it. Keep the original one-pass layout in both cases.
++            if (source.Blocks.Count <= 2 * Batch
++                || ScreenReaderState.ReadSystemFlag()
++                || source.Blocks.Any(static block => block.Quote != 0 || block.Indent != 0 || block.Background is not null
++                    || block.Kind is not (PinRichBlockKind.Paragraph or PinRichBlockKind.Heading))
++                || source.AllRuns().Any(static run => PinDocumentLayout.HasMarks(run.Text))) return null;
++            return new Selection(source, pageWidth);
++        }
++
++        private Selection(PinRichDocument source, double pageWidth)
++        {
++            PinDocumentStyle style = StyleOf(source);
++            _builder = new Builder(source, style);
++            _count = source.Blocks.Count;
++            _width = pageWidth - (2 * PinDocumentLayout.SidePadding);
++            Document = style.CreateDocument();
++            Append(Batch);
++        }
++
++        private void Append(int end)
++        {
++            List<Block> added = _builder.Blocks(_next, end, 0, 0, null);
++            if (_left > 0) PinDocumentLayout.Fit(added, _width, ref _left);
++            Document.Blocks.AddRange(added);
++            if (_next == 0) PinDocumentStyle.Begin(Document.Blocks);
++            _next = end;
++        }
++
++        internal void Attach(RichTextBox box)
++        {
++            box.Loaded += OnLoaded;
++            box.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnScrolled));
++            box.Unloaded += OnUnloaded;
++            CommandManager.AddPreviewExecutedHandler(box, BeforeCommand);
++        }
++
++        private void BeforeCommand(object sender, ExecutedRoutedEventArgs args)
++        {
++            if (args.Command == ApplicationCommands.SelectAll || args.Command == EditingCommands.MoveToDocumentEnd
++                || args.Command == EditingCommands.SelectToDocumentEnd || args.Command == ScrollBar.ScrollToEndCommand
++                || args.Command == ScrollBar.ScrollToBottomCommand)
++                Finish((RichTextBox)sender);
++        }
++
++        private void OnLoaded(object sender, RoutedEventArgs args)
++        {
++            var box = (RichTextBox)sender;
++            if (box.Template?.FindName("PART_ContentHost", box) is ScrollViewer scroll
++                && scroll.Template?.FindName("PART_VerticalScrollBar", scroll) is ScrollBar bar)
++            {
++                _bar = bar;
++                bar.MouseEnter += OnScrollBar;
++            }
++            ReadAhead(box);
++        }
++
++        // A thumb drag or a track click seeks to a fraction of the entire document.
++        private void OnScrollBar(object sender, MouseEventArgs args)
++        {
++            if (((ScrollBar)sender).TemplatedParent is ScrollViewer { TemplatedParent: RichTextBox box })
++                Finish(box);
++        }
++
++        private void OnScrolled(object sender, ScrollChangedEventArgs args) => ReadAhead((RichTextBox)sender);
++
++        private void OnUnloaded(object sender, RoutedEventArgs args)
++        {
++            _pending?.Abort();
++            _pending = null;
++            DetachBar();
++        }
++
++        private void DetachBar()
++        {
++            if (_bar is null) return;
++            _bar.MouseEnter -= OnScrollBar;
++            _bar = null;
++        }
++
++        private void ReadAhead(RichTextBox box)
++        {
++            if (Complete || !box.IsLoaded || _pending is not null || box.ViewportHeight <= 0
++                || box.VerticalOffset + (2 * box.ViewportHeight) < box.ExtentHeight) return;
++            _pending = box.Dispatcher.InvokeAsync(() =>
++            {
++                _pending = null;
++                if (!box.IsLoaded) return;
++                if (box.VerticalOffset > 0 && box.VerticalOffset + box.ViewportHeight >= box.ExtentHeight - 1)
++                {
++                    // ScrollToEnd may have reached the temporary end of the loaded part.
++                    Finish(box);
++                    box.ScrollToEnd();
++                }
++                else
++                {
++                    Extend(box, Math.Min(_next + Batch, _count));
++                }
++            }, DispatcherPriority.Background);
++        }
++
++        internal void Finish(RichTextBox box)
++        {
++            if (Complete) return;
++            _pending?.Abort();
++            _pending = null;
++            Extend(box, _count);
++        }
++
++        private void Extend(RichTextBox box, int end)
++        {
++            using (box.DeclareChangeBlock()) Append(end);
++            if (!Complete) return;
++            box.Loaded -= OnLoaded;
++            DetachBar();
++            box.RemoveHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnScrolled));
++            box.Unloaded -= OnUnloaded;
++            CommandManager.RemovePreviewExecutedHandler(box, BeforeCommand);
++        }
++    }
++}
+diff --git a/src/MyCapture.App/Pinning/ClipboardRichTextRenderer.cs b/src/MyCapture.App/Pinning/ClipboardRichTextRenderer.cs
+index 3519bd458..7cf1ab097 100644
+--- a/src/MyCapture.App/Pinning/ClipboardRichTextRenderer.cs
++++ b/src/MyCapture.App/Pinning/ClipboardRichTextRenderer.cs
+@@ -14,7 +14,7 @@ namespace MyCapture.App.Pinning;
+ /// Draws formatted clipboard text in its source's size, colours and font, with the rhythm of a Markdown pin.
+ /// Links and pictures of the source are text here; nothing is fetched or opened.
+ /// </summary>
+-internal static class ClipboardRichTextRenderer
++internal static partial class ClipboardRichTextRenderer
+ {
+     private const int MaxPreviewCharacters = 16_384;
+     private const int MaxTitleCharacters = 60;
+@@ -110,7 +110,7 @@ internal static class ClipboardRichTextRenderer
+         }
+ 
+         /// <summary>The blocks of [start, end), which are inside <paramref name="quote"/> quotations, <paramref name="depth"/> lists and a panel of <paramref name="fill"/>.</summary>
+-        private List<Block> Blocks(int start, int end, int quote, int depth, string? fill)
++        internal List<Block> Blocks(int start, int end, int quote, int depth, string? fill)
+         {
+             var blocks = new List<Block>();
+             bool isTitled = false;
+@@ -212,13 +212,13 @@ internal static class ClipboardRichTextRenderer
+                 case PinRichBlockKind.Code: return Code(block);
+             }
+             Paragraph paragraph = block.Kind == PinRichBlockKind.Heading ? style.Heading(block.Level) : style.Paragraph();
+-            AddRuns(paragraph, block.Runs);
++            double[] sizes = AddRuns(paragraph, block.Runs);
+             if (block.Marker is PinRichMarker.Checked or PinRichMarker.Unchecked) style.AddCheckBox(paragraph, block.Marker == PinRichMarker.Checked);
+             else if (block.Label is { } label) style.AddMarker(paragraph, new Run(label + " "));
+             else if (IsZero(block)) style.AddZero(paragraph);
+             else if (block.Marker == PinRichMarker.Bullet && MarkerOf(block.Marker, block.Indent) == TextMarkerStyle.None) style.AddRing(paragraph);
+             paragraph.TextAlignment = AlignmentOf(block.Alignment);
+-            SetLineHeight(paragraph, block.Runs);
++            SetLineHeight(paragraph, block.Runs, sizes);
+             return paragraph;
+         }
+ 
+@@ -232,7 +232,7 @@ internal static class ClipboardRichTextRenderer
+             return code;
+         }
+ 
+-        private void AddRuns(Paragraph paragraph, IReadOnlyList<PinRichRun> runs)
++        private double[] AddRuns(Paragraph paragraph, IReadOnlyList<PinRichRun> runs)
+         {
+             double[] sizes = SizesOf(runs, paragraph.FontSize);
+             for (int index = 0; index < runs.Count; index++)
+@@ -248,6 +248,7 @@ internal static class ClipboardRichTextRenderer
+                     start = end + 1;
+                 }
+             }
++            return sizes;
+         }
+ 
+         /// <summary>The size of the text of each run. Raised and lowered text goes by the text it stands beside.</summary>
+@@ -282,13 +283,16 @@ internal static class ClipboardRichTextRenderer
+                 run.TextEffects = effects;
+                 run.FontSize = size * RaisedSize;
+             }
+-            var lines = new TextDecorationCollection();
+-            if ((look & PinRichTextStyle.Underline) != 0) lines.Add(TextDecorations.Underline);
+-            if ((look & PinRichTextStyle.Strikethrough) != 0) lines.Add(TextDecorations.Strikethrough);
+-            // The effect moves only the letters.
+-            if (shift != 0)
+-                lines = new(lines.Select(line => new TextDecoration(line.Location, null, shift / RaisedSize, TextDecorationUnit.FontRenderingEmSize, TextDecorationUnit.FontRecommended)));
+-            if (lines.Count > 0) run.TextDecorations = lines;
++            if ((look & (PinRichTextStyle.Underline | PinRichTextStyle.Strikethrough)) != 0)
++            {
++                var lines = new TextDecorationCollection();
++                if ((look & PinRichTextStyle.Underline) != 0) lines.Add(TextDecorations.Underline);
++                if ((look & PinRichTextStyle.Strikethrough) != 0) lines.Add(TextDecorations.Strikethrough);
++                // The effect moves only the letters.
++                if (shift != 0)
++                    lines = new(lines.Select(line => new TextDecoration(line.Location, null, shift / RaisedSize, TextDecorationUnit.FontRenderingEmSize, TextDecorationUnit.FontRecommended)));
++                run.TextDecorations = lines;
++            }
+             if (source.Color is { } color) run.Foreground = Brush(color);
+             else if (source.Link is not null) run.Foreground = style.Link;
+             if (source.Background is { } background) run.Background = Brush(background);
+@@ -305,10 +309,9 @@ internal static class ClipboardRichTextRenderer
+         /// Text in one other size keeps the proportions of the usual lines. Where larger text shares a
+         /// paragraph with the usual one, each line is as tall as it needs.
+         /// </summary>
+-        private void SetLineHeight(Paragraph paragraph, IReadOnlyList<PinRichRun> runs)
++        private static void SetLineHeight(Paragraph paragraph, IReadOnlyList<PinRichRun> runs, double[] sizes)
+         {
+             double usual = paragraph.FontSize, largest = 0, smallest = double.MaxValue;
+-            double[] sizes = SizesOf(runs, usual);
+             for (int index = 0; index < sizes.Length; index++)
+             {
+                 if (string.IsNullOrWhiteSpace(runs[index].Text)) continue;
+@@ -333,8 +336,8 @@ internal static class ClipboardRichTextRenderer
+             foreach ((PinRichCell cell, int row, int column) in cells)
+             {
+                 Paragraph paragraph = style.Paragraph();
+-                AddRuns(paragraph, cell.Runs);
+-                SetLineHeight(paragraph, cell.Runs);
++                double[] sizes = AddRuns(paragraph, cell.Runs);
++                SetLineHeight(paragraph, cell.Runs, sizes);
+                 TextAlignment alignment = cell.Alignment is { } named ? AlignmentOf(named) : numeric[column] ? TextAlignment.Right : TextAlignment.Left;
+                 TableCell shown = style.Cell(paragraph, cell.IsHeader, alignment, firstColumn: column == 0, firstRow: row == 0);
+                 if (cell.Background is { } background) shown.Background = Brush(background);
+diff --git a/src/MyCapture.App/Pinning/PinDocumentLayout.cs b/src/MyCapture.App/Pinning/PinDocumentLayout.cs
+index 121a75a0f..8b519cf7d 100644
+--- a/src/MyCapture.App/Pinning/PinDocumentLayout.cs
++++ b/src/MyCapture.App/Pinning/PinDocumentLayout.cs
+@@ -31,7 +31,7 @@ internal static class PinDocumentLayout
+     // Wider than 9,600 characters, where WPF ends a line on any page.
+     private const double FontPageWidth = 200_000;
+     // Below the picture nothing has to match, and a very long text must not hold the window.
+-    private const int MaxFittedCharacters = 65_536;
++    internal const int MaxFittedCharacters = 65_536;
+ 
+     /// <summary>
+     /// The width that fits the document's longest line, up to the reading width. A table that would have its words and numbers
+@@ -100,7 +100,7 @@ internal static class PinDocumentLayout
+         _ => [],
+     });
+ 
+-    private static bool HasMarks(string text)
++    internal static bool HasMarks(string text)
+     {
+         for (int index = 0; index < text.Length; index++)
+             if (IsMark(text, index)) return true;
+@@ -200,9 +200,9 @@ internal static class PinDocumentLayout
+         return copy;
+     }
+ 
+-    private static void Fit(BlockCollection blocks, double width, ref int left)
++    internal static void Fit(IEnumerable<Block> blocks, double width, ref int left)
+     {
+-        foreach (Block block in blocks.Cast<Block>().ToArray())
++        foreach (Block block in blocks.ToArray())
+         {
+             if (left <= 0) return;
+             double inside = width - Sides(block);
+diff --git a/src/MyCapture.App/Pinning/PinTextSelectionView.cs b/src/MyCapture.App/Pinning/PinTextSelectionView.cs
+index 55aeea731..1aa6c00dc 100644
+--- a/src/MyCapture.App/Pinning/PinTextSelectionView.cs
++++ b/src/MyCapture.App/Pinning/PinTextSelectionView.cs
+@@ -29,6 +29,7 @@ internal sealed class PinTextSelectionView : Grid
+     private readonly int[] _characterStarts = [];
+     private readonly int[] _characterEnds = [];
+     private readonly PinTableSelection? _table;
++    private readonly ClipboardRichTextRenderer.Selection? _richSelection;
+     private readonly PinTableCellLayout? _tableLayout;
+     private (Point Origin, double DpiX, double DpiY, double Horizontal, double Vertical, double Zoom)? _tableSnapKey;
+     private readonly TextBlock? _tableLimit;
+@@ -200,10 +201,13 @@ internal sealed class PinTextSelectionView : Grid
+         }
+         else if (content.IsDocument)
+         {
+-            FlowDocument document = content.RichDocument is { } formatted ? ClipboardRichTextRenderer.CreateDocument(formatted)
+-                : ClipboardMarkdownRenderer.CreateDocument(_original, content.MermaidResults);
++            if (content.RichDocument is { } source)
++                _richSelection = ClipboardRichTextRenderer.Selection.Start(source, content.LayoutWidthDip);
++            FlowDocument document = _richSelection?.Document ?? (content.RichDocument is { } formatted
++                ? ClipboardRichTextRenderer.CreateDocument(formatted)
++                : ClipboardMarkdownRenderer.CreateDocument(_original, content.MermaidResults));
+             // The picture's own width and lines, also while a scroll bar covers part of the right margin.
+-            PinDocumentLayout.Fit(document, content.LayoutWidthDip);
++            if (_richSelection is null) PinDocumentLayout.Fit(document, content.LayoutWidthDip);
+             document.PageWidth = content.LayoutWidthDip;
+             MarkdownBox = new RichTextBox(document)
+             {
+@@ -224,6 +228,7 @@ internal sealed class PinTextSelectionView : Grid
+                 // one device pixel to the right of the picture.
+                 UseLayoutRounding = false,
+             };
++            _richSelection?.Attach(MarkdownBox);
+             FollowSystemSelectionColors(MarkdownBox);
+             ThemeFonts.ApplyText(MarkdownBox);
+             AutomationProperties.SetName(MarkdownBox, UiText.Get("Pin_SelectText"));
+@@ -329,7 +334,7 @@ internal sealed class PinTextSelectionView : Grid
+                 // inside the first/last Paragraph rather than the outer document boundaries.
+                 var first = markdown.Document.ContentStart.GetInsertionPosition(LogicalDirection.Forward);
+                 var last = markdown.Document.ContentEnd.GetInsertionPosition(LogicalDirection.Backward);
+-                if (markdown.Selection.Start.CompareTo(first) <= 0
++                if (_richSelection is not { Complete: false } && markdown.Selection.Start.CompareTo(first) <= 0
+                     && markdown.Selection.End.CompareTo(last) >= 0) return _original;
+                 return PinDocumentLayout.TextOf(markdown.Selection);
+             }
+@@ -489,7 +494,11 @@ internal sealed class PinTextSelectionView : Grid
+             SelectCells(0, 0, _table.Rows.Count - 1, _table.ColumnCount - 1);
+             _table.SelectAll();
+         }
+-        else if (MarkdownBox is not null) MarkdownBox.SelectAll();
++        else if (MarkdownBox is not null)
++        {
++            _richSelection?.Finish(MarkdownBox);
++            MarkdownBox.SelectAll();
++        }
+         else if (TextBox is not null)
+         {
+             TextBox.SelectAll();
+diff --git a/src/MyCapture.App/Recording/AnimatedGifWriter.cs b/src/MyCapture.App/Recording/AnimatedGifWriter.cs
+index 1703dbefb..4c05003c9 100644
+--- a/src/MyCapture.App/Recording/AnimatedGifWriter.cs
++++ b/src/MyCapture.App/Recording/AnimatedGifWriter.cs
+@@ -183,7 +183,7 @@ internal sealed class AnimatedGifWriter : IDisposable
+     /// </summary>
+     private byte[]? _canvas;
+     private GifBoundedCanvas? _bounded;
+-    private bool _boundedShown;
++    private GifBoundedCanvas.Candidate? _firstBounded;
+     private bool _boundedUnavailable;
+     private PendingImage? _pending;
+     private int _frameCount;
+@@ -460,7 +460,8 @@ internal sealed class AnimatedGifWriter : IDisposable
+         EncodedGifFrame parsed = ParseSingleFrame(update.Payload, bounds.Width, bounds.Height);
+         Append(update, parsed, delay);
+         _canvas = null;
+-        _boundedShown = false;
++        _firstBounded = null;
++        _bounded = null;
+         _frameCount++;
+     }
+ 
+@@ -495,6 +496,9 @@ internal sealed class AnimatedGifWriter : IDisposable
+             _output.WriteByte(Trailer);
+             _output.Flush();
+             _completed = true;
++            _canvas = null;
++            _firstBounded = null;
++            _bounded = null;
+         }
+         catch
+         {
+@@ -533,6 +537,7 @@ internal sealed class AnimatedGifWriter : IDisposable
+             _disposed = true;
+             _pending = null;
+             _canvas = null;
++            _firstBounded = null;
+             _bounded = null;
+             if (!_leaveOpen)
+             {
+@@ -593,7 +598,6 @@ internal sealed class AnimatedGifWriter : IDisposable
+     /// <summary>Writes the part of a whole-frame candidate that the error bound requires.</summary>
+     private GifFrameUpdate AddBoundedFrame(byte[] pixels, int stride, ushort delay, GifEncodedCandidate encoded)
+     {
+-        _bounded ??= new GifBoundedCanvas(_width, _height, screen: _encoder == GifImageEncoder.Screen);
+         GifBoundedCanvas.Candidate? candidate = encoded.Read;
+         if (candidate is null)
+         {
+@@ -601,9 +605,15 @@ internal sealed class AnimatedGifWriter : IDisposable
+             candidate = GifBoundedCanvas.ReadCandidate(unread, whole, checked(_width * _height));
+         }
+ 
+-        GifBoundedCanvas.Plan? plan = candidate is not null && _boundedShown
+-            ? _bounded.Choose(candidate, pixels, stride)
+-            : null;
++        // Identical frames have already been merged. Only a second distinct frame needs
++        // the full comparison buffers. _canvas owns the first source, packed without padding.
++        if (candidate is not null && _firstBounded is { } first)
++        {
++            _bounded = new GifBoundedCanvas(_width, _height, screen: _encoder == GifImageEncoder.Screen);
++            _bounded.Reset(first, _canvas!, _width * 4);
++            _firstBounded = null;
++        }
++        GifBoundedCanvas.Plan? plan = candidate is null ? null : _bounded?.Choose(candidate, pixels, stride);
+         GifFrameUpdate update;
+         if (plan is null)
+         {
+@@ -614,12 +624,16 @@ internal sealed class AnimatedGifWriter : IDisposable
+             if (candidate is null)
+             {
+                 _boundedUnavailable = true;
+-                _boundedShown = false;
++                _firstBounded = null;
++                _bounded = null;
++            }
++            else if (_bounded is null)
++            {
++                _firstBounded = candidate;
+             }
+             else
+             {
+                 _bounded.Reset(candidate, pixels, stride);
+-                _boundedShown = true;
+             }
+         }
+         else if (plan.Update.IsUnchanged)
+@@ -631,7 +645,7 @@ internal sealed class AnimatedGifWriter : IDisposable
+         {
+             update = plan.Update;
+             Append(update, ParseSingleFrame(update.Payload, update.Bounds.Width, update.Bounds.Height), delay);
+-            _bounded.Commit(plan);
++            _bounded!.Commit(plan);
+         }
+ 
+         RememberCanvas(pixels, stride, FullCanvas);
+diff --git a/src/MyCapture.Core/Capture/ScrollCells.cs b/src/MyCapture.Core/Capture/ScrollCells.cs
+index 6f84d7fc8..fa6fb3b6b 100644
+--- a/src/MyCapture.Core/Capture/ScrollCells.cs
++++ b/src/MyCapture.Core/Capture/ScrollCells.cs
+@@ -12,11 +12,13 @@ internal sealed class ScrollCells
+     // So many lines that have moved in one row or below each other begin what has moved.
+     private const int MinLines = 3;
+     // The most rows that a line is put higher or lower.
+-    private const int MaxMove = 2;
++    internal const int MaxMove = 2;
+ 
+     // The first pixel of each column, and the width of the view.
+     private readonly int[] _lefts;
+     private readonly ulong[] _hashes;
++    private sbyte[]? _offsets;
++    private byte[]? _rowBuffer;
+ 
+     private ScrollCells(int[] lefts, int rows, ulong[]? hashes = null)
+     {
+@@ -57,6 +59,27 @@ internal sealed class ScrollCells
+         return false;
+     }
+ 
++    /// <summary>What most of the cells show.</summary>
++    internal static ulong MostCommon(ReadOnlySpan<ulong> cells, Dictionary<ulong, int> runs)
++    {
++        // A strict majority wins regardless of ties. Most text columns have one
++        // background, so a vectorized count often avoids building the histogram.
++        ulong common = cells[0];
++        if (cells.Count(common) > cells.Length / 2) return common;
++        runs.Clear();
++        int most = 0;
++        while (cells.Length > 0)
++        {
++            int run = cells.IndexOfAnyExcept(cells[0]);
++            if (run < 0) run = cells.Length;
++            int total = CollectionsMarshal.GetValueRefOrAddDefault(runs, cells[0], out _) += run;
++            if (total > most) (most, common) = (total, cells[0]);
++            cells = cells[run..];
++        }
++
++        return common;
++    }
++
+     /// <summary>Whether a row shows the same in both viewports.</summary>
+     internal static bool SameRow(ScrollCells left, ScrollCells right, int row)
+     {
+@@ -135,6 +158,7 @@ internal sealed class ScrollCells
+     // Equal cells have equal hashes.
+     private ScrollCells Fill(ScrollFrame frame)
+     {
++        _offsets = null;
+         ReadOnlySpan<uint> pixels = MemoryMarshal.Cast<byte, uint>(frame.Pixels);
+         for (int row = 0; row < Rows; row++)
+         {
+@@ -164,29 +188,111 @@ internal sealed class ScrollCells
+     /// The viewport with the lines that have moved a little more or less than <paramref name="shift"/> put where the
+     /// others are. Between the bars at the top and the bottom, a line is moved as a whole.
+     /// </summary>
+-    internal (ScrollCells Cells, ScrollFrame Frame) Straighten(ScrollFrame frame, ScrollCells before, int shift, int top, int bottom)
++    internal ScrollCells Straighten(ScrollCells before, int shift, int top, int bottom, CancellationToken cancellation)
+     {
+-        var pixels = (byte[])frame.Pixels.Clone();
+-        ReadOnlySpan<uint> from = MemoryMarshal.Cast<byte, uint>(frame.Pixels);
+-        Span<uint> to = MemoryMarshal.Cast<byte, uint>(pixels.AsSpan());
+-        var straight = new ScrollCells(_lefts, Rows);
+-        _hashes.CopyTo(straight._hashes, 0);
+         var lines = new List<Line>();
+-        for (int column = 0; column < Columns; column++) FindLines(column, before, shift, top, bottom, lines);
+-        int[] moved = FindMovedColumns(lines);
+-        KeepWhole(lines, moved, bottom - shift);
++        if (bottom == 0) bottom = Rows;
++        FindAllLines();
++        // Below the last row from which something has moved, the earlier viewport may show something else.
++        int reach = FindReach(lines, shift);
++        int[] moved = FindMovedColumns(lines, reach - shift - MaxMove);
++        if (FindBar(before, shift, reach, moved) is var bar && bar < bottom)
++        {
++            bottom = bar;
++            FindAllLines();
++        }
++
++        KeepWhole(CollectionsMarshal.AsSpan(lines), moved, before, shift, bottom, cancellation);
++        // A byte per cell describes where to take the pixels from. The caller owns the input
++        // frame, and even a 4K frame no longer needs a second full BGRA buffer for a few lines.
++        ScrollCells? straight = null;
+         foreach (Line line in lines)
+         {
+-            if (line.Move is not { } move || move == 0 || moved[line.Column] <= 0) continue;
+-            int left = Left(line.Column), width = Left(line.Column + 1) - left, cell = line.Column * Rows;
++            if (line.Move is not { } move || move == 0 || moved[line.Column] <= 0 || line.First < Math.Abs(move)) continue;
++            if (straight is null)
++            {
++                straight = new ScrollCells(_lefts, Rows) { _offsets = new sbyte[_hashes.Length] };
++                _hashes.CopyTo(straight._hashes, 0);
++            }
++            int cell = line.Column * Rows;
+             for (int row = Math.Min(line.First, line.First + move); row <= Math.Max(line.Last, line.Last + move); row++)
+             {
+                 straight._hashes[cell + row] = _hashes[cell + row - move];
+-                from.Slice(((row - move) * frame.Width) + left, width).CopyTo(to[((row * frame.Width) + left)..]);
++                straight._offsets![cell + row] = (sbyte)move;
+             }
+         }
+ 
+-        return (straight, new ScrollFrame(frame.Width, frame.Height, pixels));
++        return straight ?? this;
++
++        void FindAllLines()
++        {
++            lines.Clear();
++            for (int column = 0; column < Columns; column++)
++            {
++                cancellation.ThrowIfCancellationRequested();
++                FindLines(column, before, shift, top, bottom, lines);
++            }
++        }
++    }
++
++    // The last row from which a few lines have moved. One may only happen to be the same.
++    private static int FindReach(List<Line> lines, int shift)
++    {
++        Span<int> last = stackalloc int[MinLines];
++        last.Clear();
++        foreach (Line line in lines)
++        {
++            if (line is not { Move: { } move, Stays: false }) continue;
++            int row = line.Last + shift + move;
++            for (int i = 0; i < last.Length; i++)
++                if (row > last[i]) (last[i], row) = (row, last[i]);
++        }
++
++        return last[^1];
++    }
++
++    // Where a bar begins that covers the page at the bottom, or else the end of the view. It has stayed below all that has
++    // moved. The lines of a list may be where others were, but have gone up as well.
++    private int FindBar(ScrollCells before, int shift, int reach, int[] moved)
++    {
++        int bar = Rows;
++        for (int column = 0; column < Columns; column++)
++        {
++            if (moved[column] <= 0) continue;
++            ReadOnlySpan<ulong> a = before.Column(column), b = Column(column);
++            for (int row = reach + 1; row < bar; row++)
++                if (b[row] != b[row - 1] && SameEdge(a, row, b, row) && !HasGone(a, b, row)) bar = row;
++        }
++
++        // It may be as plain as the page.
++        return bar;
++
++        bool HasGone(ReadOnlySpan<ulong> a, ReadOnlySpan<ulong> b, int row)
++        {
++            for (int to = Math.Max(1, row - shift - MaxMove); to <= row - shift + MaxMove; to++)
++                if (SameEdge(a, row, b, to)) return true;
++            return false;
++        }
++    }
++
++    internal bool HasOffsets => _offsets is not null;
++
++    internal int SourceRow(int column, int row) => _offsets is null ? row : row - _offsets[column * Rows + row];
++
++    // Only pane measurements and redraw detection need a contiguous row. Most cells go
++    // directly from the source to the canvas, and a borrowed row lasts until the next call.
++    internal ReadOnlySpan<byte> SourceLine(ReadOnlySpan<byte> pixels, int row)
++    {
++        int stride = _lefts[^1] * ScrollFrame.BytesPerPixel;
++        if (_offsets is null) return pixels.Slice(row * stride, stride);
++        _rowBuffer ??= GC.AllocateUninitializedArray<byte>(stride);
++        for (int column = 0; column < Columns; column++)
++        {
++            int left = Left(column) * ScrollFrame.BytesPerPixel;
++            int bytes = (Left(column + 1) * ScrollFrame.BytesPerPixel) - left;
++            pixels.Slice((SourceRow(column, row) * stride) + left, bytes).CopyTo(_rowBuffer.AsSpan(left));
++        }
++        return _rowBuffer;
+     }
+ 
+     /// <summary>
+@@ -233,45 +339,180 @@ internal sealed class ScrollCells
+             while (last + 1 < bottom && b[last + 1] != b[last]) last++;
+             if (last + MaxMove >= bottom) break;
+             int? move = null;
+-            foreach (int rows in (ReadOnlySpan<int>)[-MaxMove, MaxMove, -1, 1, 0])
+-                if (Matches(b, a, first, last, shift + rows, bottom)) move = rows;
++            foreach (int rows in (ReadOnlySpan<int>)[0, 1, -1, MaxMove, -MaxMove])
++            {
++                if (!Matches(b, a, first, last, shift + rows, bottom)) continue;
++                // A short stroke may match a dot on either side. Break ties with the
++                // surrounding pixels before falling back to the smallest correction.
++                move ??= rows;
++                if (Matches(b, a, Math.Max(top + 1, first - MaxMove), last + MaxMove, shift + rows, bottom))
++                {
++                    move = rows;
++                    break;
++                }
++            }
+             lines.Add(new Line(column, first, last, move, first + MaxMove < bottom - shift && Matches(b, a, first, last, 0, bottom)));
+         }
+     }
+ 
+-    // The end of the earlier viewport goes through a line of the page. The parts of the line that had not come up by then
+-    // go by as many rows as those beside them.
+-    private static void KeepWhole(List<Line> lines, int[] moved, int end)
++    // The earlier viewport shows only the beginning of what crosses the seam. That has to go on where it was, and all of it
++    // together, or a letter would come apart.
++    private void KeepWhole(Span<Line> lines, int[] moved, ScrollCells before, int shift, int bottom, CancellationToken cancellation)
+     {
+-        int[] cut = [.. Enumerable.Range(0, lines.Count).Where(index => moved[lines[index].Column] > 0 && lines[index].Last + MaxMove >= end)
+-            .OrderBy(index => lines[index].First)];
+-        var votes = new int[(MaxMove * 2) + 1];
+-        foreach (int index in cut)
++        const int choices = (MaxMove * 2) + 1;
++        int end = bottom - shift;
++        var cut = new List<int>();
++        for (int i = 0; i < lines.Length; i++)
++            if (moved[lines[i].Column] > 0 && lines[i].Last + (MaxMove * 3) >= end) cut.Add(i);
++        if (cut.Count == 0) return;
++
++        int[] groups = Join(lines, cut, cancellation);
++        var comesUp = new bool[Columns];
++        foreach (Line line in lines) comesUp[line.Column] |= line.Move is not null;
++        // For each place that a group could go to, how many of its parts the earlier viewport shows there, and how many it
++        // would have shown otherwise.
++        int[] shown = new int[cut.Count * choices], against = new int[cut.Count * choices];
++        var areas = new (int First, int Last, int Left, int Right)[cut.Count];
++        for (int i = 0; i < cut.Count; i++)
++        {
++            Line line = lines[cut[i]];
++            int group = groups[i], differs = 0, fits = 0;
++            // The parts come column after column.
++            areas[group] = areas[group] is { Last: > 0 } area ? (Math.Min(area.First, line.First), Math.Max(area.Last, line.Last), area.Left, line.Column)
++                : (line.First, line.Last, line.Column, line.Column);
++            // A column in which nothing has come up, such as a scroll bar, tells nothing.
++            if (!comesUp[line.Column]) continue;
++            for (int choice = 0; choice < choices; choice++)
++            {
++                if (Fits(line, choice - MaxMove) is not { } isSame) continue;
++                if (isSame) fits |= 1 << choice;
++                else differs |= 1 << choice;
++                // The empty rows above the part are not enough.
++                if (isSame && line.First < end - choice + MaxMove) shown[(group * choices) + choice]++;
++            }
++
++            // Something else, such as a card that floats there, tells nothing.
++            for (int choice = 0; choice < choices && fits != 0; choice++)
++                if ((differs >> choice & 1) != 0) against[(group * choices) + choice]++;
++        }
++
++        int[] telling = [.. Enumerable.Range(0, cut.Count).Where(group => against.AsSpan(group * choices, choices).ContainsAnyExcept(0))];
++        var moves = new int[cut.Count];
++        foreach (int group in groups.Distinct()) moves[group] = Choose(group);
++        for (int i = 0; i < cut.Count; i++)
++        {
++            Line line = lines[cut[i]];
++            if (line.Last + MaxMove >= end) lines[cut[i]] = line with { Move = moves[groups[i]] };
++        }
++
++        // Whether the earlier viewport shows the line, or that there was nothing yet, where it would have been. Null if
++        // that is below the viewport.
++        bool? Fits(Line line, int move)
++        {
++            int first = Math.Max(0, line.First - MaxMove), rows = Math.Min(line.Last + 1, end - move) - first;
++            return rows <= 0 ? null
++                : Column(line.Column).Slice(first, rows).SequenceEqual(before.Column(line.Column).Slice(first + shift + move, rows));
++        }
++
++        // Where a group itself does not tell, it goes with the nearest one beside it that does, such as a dash with a word.
++        int Choose(int group)
++        {
++            (int first, int last, int from, int to) = areas[group];
++            int[] beside = [.. telling.Where(other => areas[other].Last >= first && areas[other].First <= last)
++                .OrderBy(other => other == group ? int.MinValue : Math.Max(areas[other].Left - to, from - areas[other].Right))];
++            if (beside.Length == 0) return 0;
++            List<int> left = [MaxMove, MaxMove + 1, MaxMove - 1, MaxMove * 2, 0];
++            foreach (int other in beside) KeepBest(other);
++            return left[0] - MaxMove;
++
++            void KeepBest(int told)
++            {
++                (int, int) best = left.Min(Speaks);
++                left.RemoveAll(choice => Speaks(choice) != best);
++
++                (int Against, int Shown) Speaks(int choice) => (against[(told * choices) + choice], -shown[(told * choices) + choice]);
++            }
++        }
++    }
++
++    // Tells for each part that crosses the seam to which group it belongs. Those that touch in neighbouring columns do, as
++    // do the parts of a letter above each other. FindLines emits disjoint runs in column and row order, so a single sweep
++    // can match them without comparing every pair.
++    private int[] Join(ReadOnlySpan<Line> lines, List<int> cut, CancellationToken cancellation)
++    {
++        int[] parent = new int[cut.Count];
++        var runs = new Dictionary<ulong, int>();
++        ulong background = 0;
++        for (int i = 0, left = 0; i < cut.Count; i++)
++        {
++            if ((i & 255) == 0) cancellation.ThrowIfCancellationRequested();
++            parent[i] = i;
++            Line line = lines[cut[i]];
++            // The border of a table does not go with the words, but by itself.
++            bool isBorder = RunsOn(line);
++            while (left < i)
++            {
++                Line previous = lines[cut[left]];
++                if (previous.Column == line.Column || (previous.Column == line.Column - 1 && previous.Last + 1 >= line.First)) break;
++                left++;
++            }
++
++            for (int j = left; j < i; j++)
++            {
++                Line beside = lines[cut[j]];
++                if (beside.First > line.Last + 1 || beside.Column == line.Column) break;
++                if (RunsOn(beside) == isBorder) parent[Root(j)] = Root(i);
++            }
++
++            ReadOnlySpan<ulong> cells = Column(line.Column);
++            if (i == 0 || lines[cut[i - 1]].Column != line.Column)
++            {
++                background = MostCommon(cells, runs);
++                continue;
++            }
++
++            // A solid stroke has no edges in its middle.
++            Line above = lines[cut[i - 1]];
++            if (!isBorder && !RunsOn(above) && cells[above.Last] != background) parent[Root(i - 1)] = Root(i);
++        }
++
++        for (int i = 0; i < parent.Length; i++) parent[i] = Root(i);
++        return parent;
++
++        // Whether the columns beside this one show the same there. No letter is as wide as that, although two columns may show
++        // the same stroke of two letters. Above and below a border, the columns may differ by one that crosses it.
++        bool RunsOn(Line line)
++        {
++            bool isLeft = ShowsSame(line, line.Column - 1), isRight = ShowsSame(line, line.Column + 1);
++            return (isLeft && (isRight || ShowsSame(line, line.Column - 2))) || (isRight && ShowsSame(line, line.Column + 2));
++        }
++
++        bool ShowsSame(Line line, int column)
++        {
++            if (column < 0 || column >= Columns) return false;
++            // The last row of a line is the first one after it.
++            (int first, int rows) = line.First == line.Last ? (line.First - 1, 2) : (line.First, line.Last - line.First);
++            return Column(line.Column).Slice(first, rows).SequenceEqual(Column(column).Slice(first, rows));
++        }
++
++        int Root(int index)
+         {
+-            Line line = lines[index];
+-            // A few rows may be the same by chance.
+-            if (line.Move is { } own && Math.Min(line.Last + 1, end - own) - line.First > MinLines) continue;
+-            Array.Clear(votes);
+-            foreach (int other in cut)
+-                if (lines[other] is { Move: { } move } beside && beside.First <= line.Last && beside.Last >= line.First) votes[move + MaxMove]++;
+-            int most = votes.Max(), rows = votes.AsSpan().IndexOf(most) - MaxMove;
+-            // Nor do the parts of a letter above each other come apart.
+-            if (index > 0 && lines[index - 1] is { Move: { } upper } above && above.Column == line.Column
+-                && line.First - above.Last <= MinLines && votes[upper + MaxMove] > 0) rows = upper;
+-            if (most == 0)
++            int root = index;
++            while (parent[root] != root) root = parent[root];
++            while (parent[index] != root)
+             {
+-                // The next line begins below what the earlier viewport shows.
+-                if (line.First >= end || line.First < end - MaxMove) continue;
+-                rows = end - line.First;
++                int next = parent[index];
++                parent[index] = root;
++                index = next;
+             }
+ 
+-            lines[index] = line with { Move = rows };
++            return root;
+         }
+     }
+ 
+     // Tells for each column whether it has come up, which is more than 0, or has stayed, as a pane beside the page does.
+     // One that shows the same either way has come up if the nearest one that does not, to the left or to the right, has.
+-    private int[] FindMovedColumns(List<Line> lines)
++    private int[] FindMovedColumns(List<Line> lines, int end)
+     {
+         var inRow = new int[Rows];
+         foreach (Line line in lines)
+@@ -281,7 +522,7 @@ internal sealed class ScrollCells
+         for (int seen = 0; start < Rows && (seen += inRow[start]) < MinLines;) start++;
+         var counts = new int[Columns];
+         foreach (Line line in lines)
+-            if (line.First >= start && line.Stays == line.Move is null) counts[line.Column] += line.Stays ? -1 : 1;
++            if (line.First >= start && line.Last <= end && line.Stays == line.Move is null) counts[line.Column] += line.Stays ? -1 : 1;
+         var moved = new int[Columns];
+         for (int column = 0, left = 0; column < Columns; column++) moved[column] = left = counts[column] != 0 ? counts[column] : left;
+         for (int column = Columns - 1, right = 0; column >= 0; column--)
+diff --git a/src/MyCapture.Core/Capture/ScrollFloats.cs b/src/MyCapture.Core/Capture/ScrollFloats.cs
+index b5d9ddd5c..0f26b0677 100644
+--- a/src/MyCapture.Core/Capture/ScrollFloats.cs
++++ b/src/MyCapture.Core/Capture/ScrollFloats.cs
+@@ -561,6 +561,15 @@ internal sealed class ScrollFloats(double scale)
+     private int FindMovement(ReadOnlySpan<ulong> was, ReadOnlySpan<ulong> now, int guard, IReadOnlyList<ScrollShift> considered, out int likely)
+     {
+         likely = 0;
++        // If every shared row agrees, no other movement can explain more.
++        if (was[_shift..].SequenceEqual(now[..^_shift]))
++        {
++            int moved = 0;
++            for (int row = guard + 1; row < _end - _shift; row++)
++                if (now[row] != now[row - 1] && !SameEdge(was, row, now, row) && ++moved == 2) return _shift;
++            return 0;
++        }
++
+         int most = Count(was, now, _shift), best = most > 1 ? _shift : 0, stayed = 0, others = 0;
+         for (int row = guard + 1; row < _end; row++)
+         {
+diff --git a/src/MyCapture.Core/Capture/ScrollLayers.cs b/src/MyCapture.Core/Capture/ScrollLayers.cs
+index 0299c5b73..fb39846ed 100644
+--- a/src/MyCapture.Core/Capture/ScrollLayers.cs
++++ b/src/MyCapture.Core/Capture/ScrollLayers.cs
+@@ -210,7 +210,7 @@ internal sealed class ScrollLayers(double scale)
+         int reach = FindGuard(before, after), lastPage = -1;
+         for (int column = 0; column < columns; column++)
+         {
+-            Backgrounds[column] = MostCommon(after.Column(column)[Math.Min(Guard, _rows / 2)..]);
++            Backgrounds[column] = MostCommon(after.Column(column)[Math.Min(Guard, _rows / 2)..], _runs);
+             _stayedEnd[column] = Columns[column] == ScrollColumn.Pane && _movement[column] == 0 ? _paneEnd[column] : 0;
+             _lastEnd[column] = _rows;
+         }
+@@ -284,7 +284,7 @@ internal sealed class ScrollLayers(double scale)
+     // Returns the lowest row of the earlier viewport from which something moved.
+     private int FindGuard(ScrollCells before, ScrollCells after)
+     {
+-        int shared = _rows - _shift, reach = 0;
++        int shared = _rows - _shift;
+         _unchangedEnd = FindUnchangedEnd(before, after);
+         _coveredEnd = Math.Min(_unchangedEnd, PaneBottomBar);
+         Array.Clear(_movedInRow);
+@@ -295,12 +295,14 @@ internal sealed class ScrollLayers(double scale)
+             {
+                 if (b[row] == b[row - 1] || !SameEdge(b, row, a, row + _shift) || SameEdge(a, row, b, row)) continue;
+                 _movedInRow[row]++;
+-                reach = Math.Max(reach, row + _shift);
+             }
+         }
+ 
+-        int first = 0;
++        // A few edges may only happen to be the same, such as those of a number that goes up in a bar.
++        int first = 0, last = shared - 1;
+         for (int seen = 0; first < shared && (seen += _movedInRow[first]) < MinEvidence;) first++;
++        for (int seen = 0; last >= first && (seen += _movedInRow[last]) < MinEvidence;) last--;
++        int reach = last + _shift;
+         if (first == shared)
+         {
+             // An empty view does not tell what covers it. What has gone was not covered, and what the bar at the
+@@ -1142,7 +1144,10 @@ internal sealed class ScrollLayers(double scale)
+         Array.Fill(_sources, -1);
+         FindBeginning();
+         ForgetFloating(before, after, shown);
+-        ChooseWhereMoved(before, after, shown);
++        // With no drifting pane the source and destination have the same row.
++        // If it already matches, no block can vote to replace a single cell.
++        if (_paneEnd.AsSpan().ContainsAnyExcept(0) || !shown.SequenceEqual(after.All))
++            ChooseWhereMoved(before, after, shown);
+         ClearFloating(before, after, shown);
+         FindPlainRows(before, after, frame);
+         for (int column = 0; column < after.Columns; column++)
+@@ -1253,7 +1258,7 @@ internal sealed class ScrollLayers(double scale)
+         int count = 0;
+         for (int row = Guard; row < _rows; row++)
+             if (!_floats.Covers(column, row)) _openCells[count++] = cells[row];
+-        ulong background = count > 0 ? MostCommon(_openCells.AsSpan(0, count)) : Backgrounds[column];
++        ulong background = count > 0 ? MostCommon(_openCells.AsSpan(0, count), _runs) : Backgrounds[column];
+         return Guard + cells[Guard..].LastIndexOf(background);
+     }
+ 
+@@ -1456,7 +1461,7 @@ internal sealed class ScrollLayers(double scale)
+             if (bar || row >= end || !(IsFloating(first - 1, row) || IsFloating(last + 1, row))) plain += last - first + 1;
+             // What has come into view below the pane is not its background.
+             if (plain < most || (row >= end && stays <= last - first)) continue;
+-            long change = MeasureChange(frame, row, after.Left(first), after.Left(last + 1));
++            long change = MeasureChange(frame, after, row, after.Left(first), after.Left(last + 1));
+             // The colors change as much along a rounded corner at the bottom.
+             if (plain == most && (change > least || (change == least && common <= usual))) continue;
+             (most, least, usual, best) = (plain, change, common, row);
+@@ -1468,9 +1473,9 @@ internal sealed class ScrollLayers(double scale)
+     }
+ 
+     // How much the colors change along a row, from the pixel before the first to the one after the last.
+-    private static long MeasureChange(ScrollFrame frame, int row, int left, int right)
++    private static long MeasureChange(ScrollFrame frame, ScrollCells after, int row, int left, int right)
+     {
+-        ReadOnlySpan<byte> line = frame.Pixels.AsSpan(row * frame.Stride, frame.Stride);
++        ReadOnlySpan<byte> line = after.SourceLine(frame.Pixels, row);
+         long change = 0;
+         for (int x = Math.Max(1, left); x < Math.Min(right + 1, frame.Width); x++)
+         {
+@@ -1511,6 +1516,9 @@ internal sealed class ScrollLayers(double scale)
+                     }
+ 
+                     if (row < _first[column]) continue;
++                    // The same line, drawn a row higher or lower, has not changed. It may be behind the bar at the top now.
++                    if (after.HasOffsets && from < bar && (row < Top + MaxMove
++                        || (IsNear(b, row, p[place]) && IsNear(p, place, b[row])))) continue;
+                     // If the picture shows there what has stayed itself, or the bar at the bottom and a corner of the
+                     // window above it, that has to go.
+                     if (_floats.Stays(column, row) && from < bar && (_lastShift == _rows || p[place] != a[from] || a[from] != b[from] || a[from] == Backgrounds[column]))
+@@ -1540,6 +1548,9 @@ internal sealed class ScrollLayers(double scale)
+             }
+         }
+ 
++        bool IsNear(ReadOnlySpan<ulong> cells, int row, ulong cell) =>
++            cells[Math.Max(0, row - MaxMove)..Math.Min(_rows, row + MaxMove + 1)].Contains(cell);
++
+         SettleOpenBlocks(after.Columns, blocks);
+         for (int column = 0; column < after.Columns; column++)
+         {
+@@ -1634,21 +1645,4 @@ internal sealed class ScrollLayers(double scale)
+ 
+     private static bool IsDetail(ReadOnlySpan<ulong> cells, int row) =>
+         (row > 0 && cells[row - 1] != cells[row]) || (row + 1 < cells.Length && cells[row + 1] != cells[row]);
+-
+-    private ulong MostCommon(ReadOnlySpan<ulong> cells)
+-    {
+-        _runs.Clear();
+-        ulong common = cells[0];
+-        int most = 0;
+-        while (cells.Length > 0)
+-        {
+-            int run = cells.IndexOfAnyExcept(cells[0]);
+-            if (run < 0) run = cells.Length;
+-            int total = CollectionsMarshal.GetValueRefOrAddDefault(_runs, cells[0], out _) += run;
+-            if (total > most) (most, common) = (total, cells[0]);
+-            cells = cells[run..];
+-        }
+-
+-        return common;
+-    }
+ }
+diff --git a/src/MyCapture.Core/Capture/ScrollMotion.cs b/src/MyCapture.Core/Capture/ScrollMotion.cs
+index a86628ee4..1053369ba 100644
+--- a/src/MyCapture.Core/Capture/ScrollMotion.cs
++++ b/src/MyCapture.Core/Capture/ScrollMotion.cs
+@@ -1,3 +1,4 @@
++using System.Numerics;
+ using static MyCapture.Core.Capture.ScrollCells;
+ 
+ namespace MyCapture.Core.Capture;
+@@ -54,13 +55,11 @@ internal sealed class ScrollMotion
+     private const int MaxDifferent = 16;
+     // So many do not fit another movement by chance, even if a pane beside them lays itself out again.
+     private const int ManyBlocks = 16;
+-    private const int TableBits = 13;
+-    private const int TableMask = (1 << TableBits) - 1;
+-
+-    private readonly ulong[] _keys = new ulong[1 << TableBits];
+-    private readonly int[] _heads = new int[1 << TableBits];
+-    private readonly int[] _counts = new int[1 << TableBits];
+-    private readonly int[] _stamps = new int[1 << TableBits];
++    private ulong[] _keys = [];
++    private int[] _heads = [];
++    private int[] _counts = [];
++    private int[] _stamps = [];
++    private int _keyShift;
+     private readonly List<int> _touched = [];
+     private readonly List<ScrollShift> _found = [];
+     private int _stamp;
+@@ -124,6 +123,69 @@ internal sealed class ScrollMotion
+         Array.Clear(_votes);
+         Array.Clear(_ownVotes);
+         Array.Clear(_voters);
++        if (TryExactShift(before, after, limit, expected, cancellation) is > 0 and int exact)
++        {
++            ScrollShift match = Measure(before, after, exact, top, []);
++            _found.Add(match);
++            return match;
++        }
++
++        ScrollShift? found = Search(before, after, top, bottom, page, carried, kinds, expected, limit, cancellation);
++        // After a step of a row or two, a line that stayed would look like one that went a little less.
++        if (Uneven == 0 && found is { Rows: > MaxMove and int up } && HasUnevenLines(before, after, up, top)) Uneven = up;
++        return found;
++    }
++
++    // The lines of a table repeat too often to vote. Some of them have gone as far as the text, and others a row or two
++    // more or less. All those of a pane that stays beside the page would be as many rows off.
++    private static bool HasUnevenLines(ScrollCells before, ScrollCells after, int shift, int top)
++    {
++        int uneven = 0;
++        for (int column = 0; column < before.Columns && uneven < MinColumns; column++)
++        {
++            (int exact, int near, int others) = CountEdges(before, after, column, shift, top);
++            if (near > 1 && exact >= MinEvidence && near + exact > others * 4) uneven++;
++        }
++
++        return uneven >= MinColumns;
++    }
++
++    // How many of the edges in a column have gone exactly so far, a row or two more or less, or elsewhere.
++    private static (int Exact, int Near, int Others) CountEdges(ScrollCells before, ScrollCells after, int column, int shift, int top)
++    {
++        ReadOnlySpan<ulong> a = before.Column(column), b = after.Column(column);
++        int exact = 0, near = 0, others = 0;
++        for (int row = top + 1; row < b.Length - shift - MaxMove; row++)
++        {
++            if (b[row] == b[row - 1]) continue;
++            if (SameEdge(b, row, a, row + shift)) exact++;
++            else if (!IsNear(b, a, row, shift)) others++;
++            // A bar that has just stuck to the top went a little less as well, but nothing above it has moved.
++            else if (exact > 0) near++;
++        }
++
++        return (exact, near, others);
++
++        static bool IsNear(ReadOnlySpan<ulong> b, ReadOnlySpan<ulong> a, int row, int shift)
++        {
++            for (int more = 1; more <= MaxMove; more++)
++                if (SameEdge(b, row, a, row + shift - more) || SameEdge(b, row, a, row + shift + more)) return true;
++            return false;
++        }
++    }
++
++    private ScrollShift? Search(ScrollCells before, ScrollCells after, int top, int bottom, ReadOnlySpan<bool> page,
++        ReadOnlySpan<bool> carried, ReadOnlySpan<ScrollColumn> kinds, int expected, int limit, CancellationToken cancellation)
++    {
++        int rows = before.Rows;
++        // One column can contain a distinct pattern at every row. Linear probing
++        // must always have an empty slot, including on viewports over 8192 rows.
++        if (_keys.Length < rows * 2)
++        {
++            int size = (int)BitOperations.RoundUpToPowerOf2((uint)rows * 2);
++            _keyShift = 64 - BitOperations.Log2((uint)size);
++            (_keys, _heads, _counts, _stamps) = (new ulong[size], new int[size], new int[size], new int[size]);
++        }
+         bool changed = false;
+         for (int column = 0; column < before.Columns; column++)
+         {
+@@ -138,15 +200,46 @@ internal sealed class ScrollMotion
+             for (int shift = 1; shift <= limit; shift++)
+                 if (_votes[rows + shift] > _votes[rows + best] && !_found.Exists(f => f.Rows == shift)) best = shift;
+             if (best == 0) break;
+-            // A pattern cannot repeat after a single row, so what votes for the next movement has gone that far. Lines that do
+-            // have at least an 8th of the votes, a video that plays up to a 27th.
+-            int next = _found.Count > 0 || best < BandRows ? 0 : Math.Max(_votes[rows + best - 1], _votes[rows + best + 1]);
+-            if (next >= Math.Max(MinVotes * 2, _votes[rows + best] / 16) && _votes[rows + best] >= _votes.Take(rows).Max()) Uneven = best;
++            // An adjacent peak can be another baseline of the same text.
++            // A few votes in an otherwise different direction can also come from a video.
++            if (_found.Count == 0)
++            {
++                int adjacent = rows + best + (_votes[rows + best - 1] > _votes[rows + best + 1] ? -1 : 1);
++                int next = best < BandRows ? 0 : _votes[adjacent];
++                int forward = _votes[rows + best], back = _votes.Take(rows).Max();
++                // Some viewports have just one line that rounded differently. Continue
++                // correcting it if the previous view did, with independent column evidence.
++                int divisor = before.HasOffsets && _voters[adjacent] >= MinColumns ? 32 : 16;
++                if (forward >= back && next >= Math.Max(MinVotes * 2, forward / divisor)) Uneven = best;
++                if (back > forward || (expected > 0 && Math.Abs(best - expected) > Math.Max(2, expected / 16)))
++                {
++                    int close = NeighbouringShift(rows, limit, expected, forward);
++                    if (close > 0 && (Uneven == 0 || Misfit(close) <= Misfit(best))) Uneven = close;
++                }
++            }
+ 
+             _found.Add(Measure(before, after, best, top, []));
+         }
+ 
++        double Misfit(int shift)
++        {
++            int all = 0, others = 0;
++            for (int column = 0; column < before.Columns; column++)
++            {
++                (int exact, int near, int other) = CountEdges(before, after, column, shift, top);
++                (all, others) = (all + exact + near + other, others + other);
++            }
++
++            return others / Math.Max(1.0, all);
++        }
++
++        // A column that stopped a row or two before the page has other edges than the page.
++        if (Uneven > 0 && HasUnevenLines(before, after, Uneven, top)) Uneven = MiddleOf(Uneven);
++
+         int known = _found.FindIndex(f => f.Rows == expected);
++        // Where lines are not a whole number of rows high, a step can be a row off what its notches add up to.
++        if (known < 0 && expected > 0) known = _found.FindIndex(f => Math.Abs(f.Rows - expected) <= MaxMove);
++        if (known >= 0) expected = _found[known].Rows;
+         ScrollShift? steady = known >= 0 ? _found[known]
+             : expected > 0 && expected <= limit ? Measure(before, after, expected, top, []) : null;
+         ScrollShift? chosen = Choose(before, after, steady, top);
+@@ -187,6 +280,86 @@ internal sealed class ScrollMotion
+         return chosen is { Rows: < 0, Columns: >= MinColumns } ? chosen : hidden;
+     }
+ 
++    // Neighbouring distances often have as many votes. The one in the middle of all that they explain leaves the least
++    // to be corrected, which would otherwise add up from step to step.
++    private int MiddleOf(int uneven)
++    {
++        List<ScrollShift> close = _found.FindAll(f => Math.Abs(f.Rows - uneven) <= MaxMove);
++        if (!close.Exists(f => f.Rows == uneven)) return uneven;
++        close.Sort((a, b) => a.Rows.CompareTo(b.Rows));
++        int left = close.Sum(f => f.Explained) / 2, at = 0;
++        while (at < close.Count - 1 && left >= close[at].Explained) left -= close[at++].Explained;
++        return close[at].Rows;
++    }
++
++    // Rounding a fractional line height can split evidence across three consecutive
++    // distances. A repeated phrase a line below may then beat any one of them. Only
++    // propose a correction here. The corrected viewport still has to pass Find again.
++    private int NeighbouringShift(int rows, int limit, int expected, int strongest)
++    {
++        int best = 0, support = 0;
++        if (expected < 0) return 0;
++        int tolerance = expected > 0 ? Math.Max(2, expected / 16) : limit;
++        for (int shift = Math.Max(BandRows, expected - tolerance); shift <= Math.Min(limit, rows - 2); shift++)
++        {
++            if (shift > (long)expected + tolerance) break;
++            int at = rows + shift, own = _votes[at], left = _votes[at - 1], right = _votes[at + 1];
++            if (_voters[at] < MinColumns || own < MinVotes * 2 || Math.Max(left, right) < Math.Max(MinVotes * 2, own / 4)) continue;
++            int total = left + own + right;
++            if (total > support || (total == support && own > _votes[rows + best])) (best, support) = (shift, total);
++        }
++
++        if (best == 0 || support <= strongest) return 0;
++        for (int at = 1; at < rows; at++)
++            if (_votes[at - 1] + _votes[at] + _votes[at + 1] >= support) return 0;
++        return best;
++    }
++
++    // A page can move as one exact rectangle, sometimes beside a fixed navigation pane.
++    // Require independent, unique strips and then verify the entire overlap.
++    // Repetition, a redraw, a reverse match or a different expected step uses the full search.
++    private static int TryExactShift(ScrollCells before, ScrollCells after, int limit, int expected, CancellationToken cancellation)
++    {
++        const int depth = 32;
++        if (before.Rows < depth * 4 || before.Columns < MinColumns * 2 || expected < 0) return 0;
++        int required = Math.Max(MinColumns, before.Columns / 8);
++        int shift = 0, count = 0;
++        for (int column = 0; column < before.Columns && count < required; column++)
++        {
++            cancellation.ThrowIfCancellationRequested();
++            ReadOnlySpan<ulong> a = before.Column(column), b = after.Column(column), strip = b[..depth];
++            if (a[..depth].SequenceEqual(strip) || (column > 0 && strip.SequenceEqual(after.Column(column - 1)[..depth]))) continue;
++            int edges = 0;
++            for (int row = 1; row < depth && edges < MinEvidence; row++)
++                if (strip[row] != strip[row - 1]) edges++;
++            if (edges < MinEvidence) continue;
++            int at = a.IndexOf(strip);
++            if (at < BandRows || at > limit || at * 2 >= a.Length || (expected > 0 && at != expected)) return 0;
++            if (a[(at + 1)..].IndexOf(strip) >= 0 || b[1..].IndexOf(strip) >= 0 || b.IndexOf(a[..depth]) >= 0) return 0;
++            if (shift != 0 && shift != at) return 0;
++            shift = at;
++            count++;
++        }
++        if (count < required) return 0;
++        int first = before.Columns, last = -1;
++        bool pastPage = false;
++        for (int column = 0; column < before.Columns; column++)
++        {
++            ReadOnlySpan<ulong> a = before.Column(column), b = after.Column(column);
++            if (a.SequenceEqual(b))
++            {
++                if (last >= 0 && !a[shift..].SequenceEqual(b[..^shift])) pastPage = true;
++                continue;
++            }
++            if (pastPage || !a[shift..].SequenceEqual(b[..^shift])) return 0;
++            first = Math.Min(first, column);
++            last = column;
++        }
++
++        // A small scrolling box or independently moving panes need the general search.
++        return (last - first + 1) * 2 >= before.Columns ? shift : 0;
++    }
++
+     private ScrollShift? Choose(ScrollCells before, ScrollCells after, ScrollShift? steady, int top)
+     {
+         int rows = before.Rows, back = 0;
+@@ -315,8 +488,8 @@ internal sealed class ScrollMotion
+ 
+     private int Slot(ulong key)
+     {
+-        int slot = (int)(key >> (64 - TableBits));
+-        while (_stamps[slot] == _stamp && _keys[slot] != key) slot = (slot + 1) & TableMask;
++        int slot = (int)(key >> _keyShift);
++        while (_stamps[slot] == _stamp && _keys[slot] != key) slot = (slot + 1) & (_keys.Length - 1);
+         return slot;
+     }
+ 
+@@ -389,7 +562,7 @@ internal sealed class ScrollMotion
+     internal static ScrollMovement Describe(ScrollCells before, ScrollCells after, ScrollShift shift, int bottom, ScrollLayers layers)
+     {
+         ReadOnlySpan<bool> page = layers.KnownPage, open = layers.OpenPage, carried = layers.Carried;
+-        int columns = before.Columns, top = layers.Covered, most = 0, pageMoved = 0, pageStayed = 0;
++        int columns = before.Columns, top = layers.Covered, most = 0, pageMoved = 0, pageStayed = 0, explained = 0, unexplained = 0;
+         // A bar may stick to the top at any time. One at the bottom is known once the page has moved.
+         int first = Math.Max(top + 1, before.Rows / 5), end = page.Length > 0 ? bottom : before.Rows - before.Rows / 8;
+         var found = new (int Moved, int First, int End)[columns];
+@@ -404,6 +577,7 @@ internal sealed class ScrollMotion
+                 bool stayed = SameEdge(a, row, b, row);
+                 if (!SameEdge(b, row, a, row + shift.Rows))
+                 {
++                    if (!stayed && isPage) unexplained++;
+                     // What has not come here with the page may be a banner that has only now come up.
+                     if (stayed && row >= first && row + shift.Rows < end && (carried.Length == 0 || carried[column * b.Length + row])) stayedHere++;
+                 }
+@@ -415,6 +589,7 @@ internal sealed class ScrollMotion
+             }
+ 
+             found[column] = (moved, upperRow, lowerRow);
++            if (isPage) explained += moved;
+             most = Math.Max(most, moved);
+             // Each column counts once. A picture beside the text has far more edges than the text.
+             if (isPage && stayedHere > moved) pageStayed++;
+@@ -436,7 +611,8 @@ internal sealed class ScrollMotion
+         bool isWholePage = firstPage >= 0 && (Math.Min(right, endPage) - Math.Max(left, firstPage)) * 8 >= (endPage - firstPage) * 7
+             && (upper - top) * 8 <= before.Rows && (Math.Min(bottom, before.Rows) - lower) * 8 <= before.Rows;
+         bool isFramed = IsFramed(before, after, shift.Rows, first, end, upper, lower, open);
+-        (int around, int beside, int edged) = CountStopped(before, after, shift.Rows, first, bottom, layers);
++        bool alignedPage = isWholePage && pageMoved >= MinColumns && pageStayed == 0 && unexplained * 16 <= explained;
++        (int around, int beside, int edged) = CountStopped(before, after, shift.Rows, first, bottom, layers, alignedPage);
+         (int above, int below) = FindWhatStays(before, after, shift.Rows, left, upper, right, lower);
+         bool isBox = around >= MinColumns || (!isWholePage && (pageStayed > pageMoved || (page.Length == 0 && (shift.IsInnerBox || isFramed))));
+         return new ScrollMovement(shift.Rows, !isBox,
+@@ -478,7 +654,7 @@ internal sealed class ScrollMotion
+     // and so the columns with nothing else count on their own. So do those with no more than a line below
+     // what moved, when it goes across the page. That may also be a banner that has only now come up.
+     private static (int Around, int Beside, int Edged) CountStopped(ScrollCells before, ScrollCells after, int shift,
+-        int first, int bottom, ScrollLayers layers)
++        int first, int bottom, ScrollLayers layers, bool alignedPage)
+     {
+         ReadOnlySpan<bool> open = layers.OpenPage, carried = layers.Carried;
+         (int around, int beside, int high, int lined, int all) = (0, 0, 0, 0, 0);
+@@ -497,6 +673,11 @@ internal sealed class ScrollMotion
+                 }
+                 else if (!Repeats(a, b, row, shift))
+                 {
++                    // For a step over half the visible page, a narrow band can be outside
++                    // the overlap in both directions. The same text there may be a repeat
++                    // that neither viewport can verify. It cannot by itself frame a box
++                    // when the whole visible overlap aligns with the known page.
++                    if (alignedPage && row + shift >= b.Length && row - shift <= layers.Top) continue;
+                     if (row >= layers.FirstNew) fresh += row < bottom ? 1 : 0;
+                     else if (!carried[column * b.Length + row]) continue;
+                     else if (row <= first) upper++;
+diff --git a/src/MyCapture.Core/Capture/ScrollRedraw.cs b/src/MyCapture.Core/Capture/ScrollRedraw.cs
+index bff0192b2..276d9109d 100644
+--- a/src/MyCapture.Core/Capture/ScrollRedraw.cs
++++ b/src/MyCapture.Core/Capture/ScrollRedraw.cs
+@@ -39,7 +39,7 @@ internal static class ScrollRedraw
+         ScrollCells after, int top, int bottom, ReadOnlySpan<bool> page, int expected, int minOverlap)
+     {
+         int rows = after.Rows, best = -1, most = 0, others = 0;
+-        int[] was = Measure(picture, before), now = Measure(frame.Pixels, after);
++        int[] was = Measure(picture, before, fromCanvas: true), now = Measure(frame.Pixels, after, fromCanvas: false);
+         // Something else was there than the picture shows.
+         for (int cell = 0; cell < was.Length; cell++)
+             if (shown[cell] != before.All[cell]) was[cell] = Unknown;
+@@ -112,14 +112,15 @@ internal static class ScrollRedraw
+     }
+ 
+     // How bright each cell is, summed up over its pixels.
+-    private static int[] Measure(ReadOnlySpan<byte> pixels, ScrollCells cells)
++    private static int[] Measure(ReadOnlySpan<byte> pixels, ScrollCells cells, bool fromCanvas)
+     {
+         ReadOnlySpan<uint> all = MemoryMarshal.Cast<byte, uint>(pixels);
+         var sums = new int[cells.All.Length];
+         int width = cells.Left(cells.Columns);
+         for (int row = 0; row < cells.Rows; row++)
+         {
+-            ReadOnlySpan<uint> line = all.Slice(row * width, width);
++            ReadOnlySpan<uint> line = fromCanvas ? all.Slice(row * width, width)
++                : MemoryMarshal.Cast<byte, uint>(cells.SourceLine(pixels, row));
+             for (int column = 0, cell = row; column < cells.Columns; column++, cell += cells.Rows)
+             {
+                 int sum = 0;
+diff --git a/src/MyCapture.Core/Capture/ScrollStitcher.cs b/src/MyCapture.Core/Capture/ScrollStitcher.cs
+index c52193884..fd7193447 100644
+--- a/src/MyCapture.Core/Capture/ScrollStitcher.cs
++++ b/src/MyCapture.Core/Capture/ScrollStitcher.cs
+@@ -271,7 +271,7 @@ public sealed class ScrollStitcher
+ 
+             if (same is not null || _motion.Uneven > 0)
+             {
+-                (cells, frame) = drawn.Straighten(frame, before, same is null ? _motion.Uneven : 0, _layers.Top, bottom);
++                cells = drawn.Straighten(before, same is null ? _motion.Uneven : 0, _layers.Top, _layers.BottomBar, cancellation);
+                 if (same is null) found = Find();
+             }
+ 
+@@ -355,8 +355,11 @@ public sealed class ScrollStitcher
+     {
+         long bytes = (long)_stride * height;
+         if (_canvas.Length >= bytes) return;
+-        long capacity = Math.Min(Math.Max(bytes, _canvas.Length * 2L), Math.Max(bytes, _options.MaxOutputBytes));
+-        byte[] canvas = GC.AllocateUninitializedArray<byte>((int)Math.Min(capacity, Array.MaxLength));
++        // Avoid a second near-limit allocation and full copy for just the last few rows.
++        long limit = Math.Min(_options.MaxOutputBytes / _stride, _options.MaxOutputHeight) * _stride;
++        long capacity = Math.Max(bytes, _canvas.Length * 2L);
++        if (capacity >= limit - limit / 50) capacity = limit;
++        byte[] canvas = GC.AllocateUninitializedArray<byte>((int)capacity);
+         _canvas.AsSpan(0, _height * _stride).CopyTo(canvas);
+         _canvas = canvas;
+     }
+@@ -371,6 +374,11 @@ public sealed class ScrollStitcher
+         _height += shift;
+         for (int column = 0; column < after.Columns; column++)
+         {
++            if (after.HasOffsets)
++            {
++                for (int row = shared; row < rows; row++)
++                    if (after.SourceRow(column, row) != row) CopyCell(frame, after, column, row, _height - rows + row);
++            }
+             Span<ulong> shown = _shown.AsSpan(column * rows, rows);
+             for (int row = 0; row < shift; row++)
+                 if (shown[row] == ScrollLayers.Hidden) _missing.Add((column, _height - shift - rows + row));
+@@ -499,7 +507,7 @@ public sealed class ScrollStitcher
+             {
+                 if (!HasChanged(before, after, column, row)) continue;
+                 ReadOnlySpan<byte> shown = PictureCell(after, column, row);
+-                ReadOnlySpan<byte> now = frame.Pixels.AsSpan(row * _stride + after.Left(column) * ScrollFrame.BytesPerPixel, shown.Length);
++                ReadOnlySpan<byte> now = frame.Pixels.AsSpan(after.SourceRow(column, row) * _stride + after.Left(column) * ScrollFrame.BytesPerPixel, shown.Length);
+                 for (int at = 0; at < now.Length; at++)
+                     if (Math.Abs(now[at] - shown[at]) > MaxFaint) return false;
+             }
+@@ -562,7 +570,7 @@ public sealed class ScrollStitcher
+     private void CopyCell(ScrollFrame frame, ScrollCells cells, int column, int frameRow, int canvasRow)
+     {
+         int left = cells.Left(column), width = cells.Left(column + 1) - left;
+-        MemoryMarshal.Cast<byte, uint>(frame.Pixels.AsSpan(frameRow * _stride, _stride)).Slice(left, width)
++        MemoryMarshal.Cast<byte, uint>(frame.Pixels.AsSpan(cells.SourceRow(column, frameRow) * _stride, _stride)).Slice(left, width)
+             .CopyTo(MemoryMarshal.Cast<byte, uint>(_canvas.AsSpan(canvasRow * _stride, _stride))[left..]);
+     }
+ }
+diff --git a/src/MyCapture.Core/Localization/Strings.en.resx b/src/MyCapture.Core/Localization/Strings.en.resx
+index 8c08350d2..4a7bd9e25 100644
+--- a/src/MyCapture.Core/Localization/Strings.en.resx
++++ b/src/MyCapture.Core/Localization/Strings.en.resx
+@@ -1509,6 +1509,8 @@ This cannot be undone.</value>
+   </data>
+   <data name="ScrollCapture_CancelHintEsc" xml:space="preserve"><value>To cancel, press Esc or choose Cancel scrolling capture from the tray menu.</value></data>
+   <data name="ScrollCapture_FinishHint" xml:space="preserve"><value>Press Enter to save the portion stitched so far.</value></data>
++  <data name="ScrollCapture_Timeout" xml:space="preserve"><value>Scrolling capture timed out. Try again when the window responds.</value></data>
++  <data name="ScrollCapture_TimeoutPartial" xml:space="preserve"><value>Scrolling capture timed out. Only the part already stitched together was opened.</value></data>
+   <data name="Text_8300472A5BE3" xml:space="preserve">
+     <value>Save a PNG at its original resolution in the configured quick save folder.</value>
+     <comment>src\MyCapture.App\Pinning\PinWindow.cs</comment>
+@@ -4115,7 +4117,7 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
+   <data name="CaptureGuide2_RegionOnly" xml:space="preserve"><value>Select region</value></data>
+   <data name="CaptureBar_Window" xml:space="preserve"><value>Select window</value></data>
+   <data name="CaptureBar_WindowHelp" xml:space="preserve"><value>Click the window under the pointer to capture it. Click the desktop to capture that monitor.</value></data>
+-  <data name="CaptureBar_ScrollHelp" xml:space="preserve"><value>Switches to scrolling capture. Click the window to scroll to start the capture.</value></data>
++  <data name="CaptureBar_ScrollHelp" xml:space="preserve"><value>Switches to scrolling capture. Click a window or drag over the region to scroll. A region that is already selected starts at once.</value></data>
+   <data name="CaptureBar_Delay" xml:space="preserve"><value>Delayed capture</value></data>
+   <data name="CaptureBar_DelayHelp" xml:space="preserve"><value>Captures the screen again a set time after you choose the area. Choose no delay, 3, 5 or 10 seconds.</value></data>
+   <data name="CaptureBar_DelayArmed" xml:space="preserve"><value>{0}s</value></data>
+@@ -4142,7 +4144,8 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
+   <data name="CaptureGuide2_ClickWindowText" xml:space="preserve"><value>Click: Copy text from window</value></data>
+   <data name="CaptureGuide2_ClickMonitorText" xml:space="preserve"><value>Click: Copy text from monitor</value></data>
+   <data name="CaptureGuide2_ClickColor" xml:space="preserve"><value>Click or Enter: Copy color</value></data>
+-  <data name="CaptureGuide2_ClickScroll" xml:space="preserve"><value>Click a window · Drag to select a scrolling area</value></data>
++  <data name="CaptureGuide2_ClickScroll" xml:space="preserve"><value>Click: Scroll-capture window</value></data>
++  <data name="CaptureGuide2_DragScroll" xml:space="preserve"><value>Drag: Scroll-capture region</value></data>
+   <data name="CaptureGuide2_DelaySuffix" xml:space="preserve"><value>Capture after {0} {0:plural:second|seconds}</value></data>
+   <data name="CaptureGuide2_Esc" xml:space="preserve"><value>Esc: Cancel</value></data>
+   <data name="CaptureGuide2_IntroTitle" xml:space="preserve"><value>How to capture</value></data>
+@@ -6177,4 +6180,5 @@ Delete to remove  ·  Enter to save separately  ·  Ctrl+Enter to combine  ·  F
+   <data name="Batch.Limit" xml:space="preserve"><value>You can save up to 50 images in one batch.</value></data>
+   <data name="Batch.ReviewTitle" xml:space="preserve"><value>Continuous capture · {0} saved</value></data>
+   <data name="Batch.Loading" xml:space="preserve"><value>Loading images</value></data>
++  <data name="ScrollCapture_TooSmall" xml:space="preserve"><value>The scroll area is too small. Drag to select a larger area.</value></data>
+ </root>
+diff --git a/src/MyCapture.Core/Localization/Strings.resx b/src/MyCapture.Core/Localization/Strings.resx
+index 0f7e68886..45bd96a79 100644
+--- a/src/MyCapture.Core/Localization/Strings.resx
++++ b/src/MyCapture.Core/Localization/Strings.resx
+@@ -1509,6 +1509,8 @@
+   </data>
+   <data name="ScrollCapture_CancelHintEsc" xml:space="preserve"><value>취소하려면 Esc 키를 누르거나 트레이 메뉴에서 ‘스크롤 캡처 취소’를 선택하십시오.</value></data>
+   <data name="ScrollCapture_FinishHint" xml:space="preserve"><value>Enter를 누르면 이어 붙인 부분까지 저장합니다.</value></data>
++  <data name="ScrollCapture_Timeout" xml:space="preserve"><value>화면 응답이 늦어 스크롤 캡처를 중단했습니다. 창이 응답하면 다시 시도하십시오.</value></data>
++  <data name="ScrollCapture_TimeoutPartial" xml:space="preserve"><value>화면 응답이 늦어 이어 붙인 부분까지만 열었습니다.</value></data>
+   <data name="Text_8300472A5BE3" xml:space="preserve">
+     <value>설정된 빠른 저장 폴더에 원본 해상도의 PNG 파일로 저장합니다.</value>
+     <comment>src\MyCapture.App\Pinning\PinWindow.cs</comment>
+@@ -4115,7 +4117,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
+   <data name="CaptureGuide2_RegionOnly" xml:space="preserve"><value>영역 선택</value></data>
+   <data name="CaptureBar_Window" xml:space="preserve"><value>창 선택</value></data>
+   <data name="CaptureBar_WindowHelp" xml:space="preserve"><value>포인터 아래의 창을 클릭하면 캡처합니다. 바탕 화면을 클릭하면 해당 모니터를 캡처합니다.</value></data>
+-  <data name="CaptureBar_ScrollHelp" xml:space="preserve"><value>스크롤 캡처 모드로 전환합니다. 스크롤할 창을 클릭하면 캡처를 시작합니다.</value></data>
++  <data name="CaptureBar_ScrollHelp" xml:space="preserve"><value>스크롤 캡처 모드로 전환합니다. 스크롤할 창을 클릭하거나 영역을 드래그하면 캡처를 시작합니다. 선택해 둔 영역이 있으면 그 영역에서 바로 시작합니다.</value></data>
+   <data name="CaptureBar_Delay" xml:space="preserve"><value>지연 캡처</value></data>
+   <data name="CaptureBar_DelayHelp" xml:space="preserve"><value>영역을 정한 뒤 지정한 시간이 지나면 화면을 다시 캡처합니다. 지연 없음, 3초, 5초, 10초 중에서 선택합니다.</value></data>
+   <data name="CaptureBar_DelayArmed" xml:space="preserve"><value>{0}초</value></data>
+@@ -4142,7 +4144,8 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
+   <data name="CaptureGuide2_ClickWindowText" xml:space="preserve"><value>클릭: 창 텍스트 복사</value></data>
+   <data name="CaptureGuide2_ClickMonitorText" xml:space="preserve"><value>클릭: 모니터 텍스트 복사</value></data>
+   <data name="CaptureGuide2_ClickColor" xml:space="preserve"><value>클릭 또는 Enter: 색상 복사</value></data>
+-  <data name="CaptureGuide2_ClickScroll" xml:space="preserve"><value>클릭으로 창 선택 · 드래그로 스크롤 영역 지정</value></data>
++  <data name="CaptureGuide2_ClickScroll" xml:space="preserve"><value>클릭: 창 스크롤 캡처</value></data>
++  <data name="CaptureGuide2_DragScroll" xml:space="preserve"><value>드래그: 영역 스크롤 캡처</value></data>
+   <data name="CaptureGuide2_DelaySuffix" xml:space="preserve"><value>{0}초 뒤 캡처</value></data>
+   <data name="CaptureGuide2_Esc" xml:space="preserve"><value>Esc: 취소</value></data>
+   <data name="CaptureGuide2_IntroTitle" xml:space="preserve"><value>캡처 방법</value></data>
+@@ -6177,4 +6180,5 @@ Delete 삭제  ·  Enter 각각 저장  ·  Ctrl+Enter 합치기  ·  F6 도구
+   <data name="Batch.Limit" xml:space="preserve"><value>한 번에 50장까지 저장할 수 있습니다.</value></data>
+   <data name="Batch.ReviewTitle" xml:space="preserve"><value>연속 캡처 결과 · {0}장</value></data>
+   <data name="Batch.Loading" xml:space="preserve"><value>이미지 불러오는 중</value></data>
++  <data name="ScrollCapture_TooSmall" xml:space="preserve"><value>스크롤 영역이 너무 작습니다. 더 넓게 드래그하십시오.</value></data>
+ </root>
+diff --git a/src/MyCapture.Core/Queue/CaptureQueue.RecoverableRemoval.cs b/src/MyCapture.Core/Queue/CaptureQueue.RecoverableRemoval.cs
+index e484de62b..f54167f19 100644
+--- a/src/MyCapture.Core/Queue/CaptureQueue.RecoverableRemoval.cs
++++ b/src/MyCapture.Core/Queue/CaptureQueue.RecoverableRemoval.cs
+@@ -324,18 +324,8 @@ public sealed partial class CaptureQueue
+                 .OrderBy(record => record.RetentionReference).Take(AutomaticRemovalBatch).ToArray();
+         }
+         // Re-evaluate the current item cap and ownership after waiting for the publication slot.
+-        var excluded = _records.Where(record => !Available(record)).Select(record => record.Id).ToHashSet();
+-        var selected = new List<CaptureRecord>();
+-        int count = HistoryCount;
+-        while (count > _limits.MaxItems && selected.Count < AutomaticRemovalBatch)
+-        {
+-            CaptureRecord? victim = FindOldestUnpinned(excluded);
+-            if (victim is null) break;
+-            selected.Add(victim);
+-            excluded.Add(victim.Id);
+-            count--;
+-        }
+-        return selected.ToArray();
++        return CapacityCandidates(AutomaticRemovalBatch, record => requested.Contains(record.Id)
++            && (canRemove?.Invoke(record.Id) ?? true));
+     }
+ 
+     private bool TryRollback(ICaptureRemovalTransaction transaction, CaptureRecord record)
+diff --git a/src/MyCapture.Core/Queue/CaptureQueue.RemovalPreview.cs b/src/MyCapture.Core/Queue/CaptureQueue.RemovalPreview.cs
+index 8cbe53d0c..c8c8fcb3e 100644
+--- a/src/MyCapture.Core/Queue/CaptureQueue.RemovalPreview.cs
++++ b/src/MyCapture.Core/Queue/CaptureQueue.RemovalPreview.cs
+@@ -34,7 +34,7 @@ public sealed partial class CaptureQueue
+         int excess = Math.Min(Math.Max(0, history - limits.MaxItems), removable.Count);
+         CaptureRecord[] oldest = excess == 0 ? [] : removable.OrderBy(record => record.EvictionReference)
+             .ThenBy(record => record.CreatedAt).Take(excess).ToArray();
+-        // Cleanup never takes the newest capture as its last one; see FindOldestUnpinned.
++        // Cleanup never takes the newest capture as its last one; see CapacityCandidates.
+         if (excess > 0 && ReferenceEquals(oldest[^1], newest)) oldest = oldest[..^1];
+ 
+         DateTimeOffset cutoff = now - CaptureRetention.TimeToLive(limits);
+diff --git a/src/MyCapture.Core/Queue/CaptureQueue.cs b/src/MyCapture.Core/Queue/CaptureQueue.cs
+index 0f301602f..7ee14d601 100644
+--- a/src/MyCapture.Core/Queue/CaptureQueue.cs
++++ b/src/MyCapture.Core/Queue/CaptureQueue.cs
+@@ -1069,16 +1069,8 @@ public sealed partial class CaptureQueue
+ 
+         if (PrepareRemoval is not null && ScheduleAutomaticRemoval is not null)
+         {
+-            var excluded = new HashSet<Guid>();
+-            int count = HistoryCount;
+-            while (count > _limits.MaxItems && excluded.Count < 10_000)
+-            {
+-                CaptureRecord? candidate = FindOldestUnpinned(excluded);
+-                if (candidate is null) break;
+-                excluded.Add(candidate.Id);
+-                count--;
+-            }
+-            if (excluded.Count > 0) ScheduleAutomaticRemoval(excluded.ToArray(), "capacity");
++            CaptureRecord[] plan = CapacityCandidates(10_000);
++            if (plan.Length > 0) ScheduleAutomaticRemoval(Array.ConvertAll(plan, record => record.Id), "capacity");
+             UpdatePinPressureFlag();
+             return;
+         }
+@@ -1088,7 +1080,8 @@ public sealed partial class CaptureQueue
+         var failed = new HashSet<Guid>();
+         while (IsOverCapacity() && guard++ < 10_000)
+         {
+-            CaptureRecord? victim = FindOldestUnpinned(failed);
++            // This path invokes user callbacks after each record. Re-read the live queue each time.
++            CaptureRecord? victim = CapacityCandidates(1, record => !failed.Contains(record.Id)).FirstOrDefault();
+             if (victim is null)
+             {
+                 // Everything remaining is pinned. Stop rather than violating an
+@@ -1156,43 +1149,37 @@ public sealed partial class CaptureQueue
+     private static long SaturatingAdd(long left, long right) =>
+         left > long.MaxValue - Math.Max(0, right) ? long.MaxValue : left + Math.Max(0, right);
+ 
+-    private CaptureRecord? FindOldestUnpinned(HashSet<Guid>? excluded = null)
++    // Select once per scheduling pass or publication reservation, never once per victim.
++    // The oldest activity wins, with creation time and finally gallery order breaking ties.
++    private CaptureRecord[] CapacityCandidates(int maximum, Func<CaptureRecord, bool>? allowed = null)
+     {
+-        var candidates = new List<CaptureRecord>();
+-        CaptureRecord? soleUnpinned = null;
+-        int unpinnedCount = 0;
++        int take = Math.Min(maximum, HistoryCount - _limits.MaxItems);
++        if (take <= 0) return [];
++        CaptureRecord? newest = null, oldest = null;
++        int eligible = 0;
++        List<CaptureRecord>? candidates = take == 1 ? null : new();
+         foreach (CaptureRecord record in _records)
+         {
+-            if (record.IsPinned || record.FolderId is not null)
+-            {
+-                continue;
+-            }
+-
+-            unpinnedCount++;
+-            soleUnpinned = record;
+-            if (!IsEvictionLeased(record.Id) && !(excluded?.Contains(record.Id) ?? false))
+-            {
+-                candidates.Add(record);
+-            }
+-        }
+-
+-        // A new capture inserted ahead of older pins is the user's current working result; do
+-        // not make it disappear immediately just because those pins consume the cap. The only
+-        // unpinned capture can still be evicted when it is an older item explicitly unpinned to
+-        // relieve pressure. A queue containing only one oversized capture also stays useful.
+-        CaptureRecord? newest = _records.FirstOrDefault(record => record.FolderId is null);
+-        if ((unpinnedCount == 1
+-             && soleUnpinned is not null
+-             && ReferenceEquals(newest, soleUnpinned))
+-            || (candidates.Count == 1 && ReferenceEquals(newest, candidates[0])))
+-        {
+-            return null;
+-        }
+-
+-        return candidates
+-            .OrderBy(record => record.EvictionReference)
+-            .ThenBy(record => record.CreatedAt)
+-            .FirstOrDefault();
++            if (record.FolderId is not null) continue;
++            newest ??= record;
++            if (record.IsPinned || IsEvictionLeased(record.Id) || (allowed is not null && !allowed(record))) continue;
++            eligible++;
++            if (candidates is not null) candidates.Add(record);
++            else if (oldest is null || record.EvictionReference < oldest.EvictionReference
++                || (record.EvictionReference == oldest.EvictionReference && record.CreatedAt < oldest.CreatedAt))
++                oldest = record;
++        }
++
++        // The only available capture stays if it is the newest. An older capture
++        // explicitly unpinned to relieve pressure is still eligible.
++        if (candidates is null)
++            return oldest is null || (eligible == 1 && ReferenceEquals(oldest, newest)) ? [] : [oldest];
++
++        CaptureRecord[] selected = candidates.OrderBy(record => record.EvictionReference)
++            .ThenBy(record => record.CreatedAt).Take(take).ToArray();
++        if (selected.Length > 0 && selected.Length == eligible && ReferenceEquals(selected[^1], newest))
++            return selected[..^1];
++        return selected;
+     }
+ 
+     private bool IsEvictionLeased(Guid id)
+diff --git a/src/MyCapture.Platform/Capture/PointerShield.cs b/src/MyCapture.Platform/Capture/PointerShield.cs
+index 350a339aa..48a92596a 100644
+--- a/src/MyCapture.Platform/Capture/PointerShield.cs
++++ b/src/MyCapture.Platform/Capture/PointerShield.cs
+@@ -14,8 +14,10 @@ internal sealed class PointerShield
+     private IntPtr _window;
+     private NativeMethods.POINT _center;
+ 
+-    internal bool Covers(NativeMethods.POINT point) => _window != IntPtr.Zero
+-        && Math.Abs(point.X - _center.X) <= Reach && Math.Abs(point.Y - _center.Y) <= Reach;
++    internal static bool WithinReach(NativeMethods.POINT point, NativeMethods.POINT center) =>
++        Math.Abs((long)point.X - center.X) <= Reach && Math.Abs((long)point.Y - center.Y) <= Reach;
++
++    internal bool Covers(NativeMethods.POINT point) => _window != IntPtr.Zero && WithinReach(point, _center);
+ 
+     /// <summary>The nearest places that it leaves open.</summary>
+     internal NativeMethods.POINT[] Beside =>
+@@ -45,3 +47,22 @@ internal sealed class PointerShield
+         _window = IntPtr.Zero;
+     }
+ }
++
++/// <summary>Whether a hand is moving the pointer, or lets it rest.</summary>
++internal sealed class PointerRest
++{
++    /// <summary>For how many milliseconds a pointer has to stay in its place before it rests.</summary>
++    internal const int Time = 250;
++
++    private NativeMethods.POINT _place;
++    private long _since = long.MinValue / 2;
++
++    internal bool IsMoving(NativeMethods.POINT now, bool isPressed, long time)
++    {
++        if (isPressed || !PointerShield.WithinReach(now, _place)) (_place, _since) = (now, time);
++        return time - _since < Time;
++    }
++
++    /// <summary>From now on it rests here: the capture has moved it itself, or is only beginning.</summary>
++    internal void At(NativeMethods.POINT place) => _place = place;
++}
+diff --git a/src/MyCapture.Platform/Capture/ScrollInputSink.cs b/src/MyCapture.Platform/Capture/ScrollInputSink.cs
+index 886b38c1d..af81e0302 100644
+--- a/src/MyCapture.Platform/Capture/ScrollInputSink.cs
++++ b/src/MyCapture.Platform/Capture/ScrollInputSink.cs
+@@ -30,6 +30,9 @@ public interface IScrollInputSink
+     /// <summary>Whether a key is down with which the wheel zooms or scrolls to the side instead.</summary>
+     bool IsModifierDown => false;
+ 
++    /// <summary>Whether the user is moving the pointer that the real wheel needs, or holds a button.</summary>
++    bool IsPointerInUse => false;
++
+     /// <summary>
+     /// Puts the pointer where the real wheel is about to turn. True when the window has not seen it there until
+     /// now, and needs a moment: many windows drop a wheel that comes before the pointer.
+@@ -38,7 +41,7 @@ public interface IScrollInputSink
+ 
+     /// <summary>
+     /// Hides the pointer from the window below it, so that nothing lights up or opens there. True when the
+-    /// window has seen it until now, and needs a moment.
++    /// window has seen it until now, and needs a moment. While the user moves it, it stays in sight.
+     /// </summary>
+     bool HidePointer(IntPtr targetWindow) => false;
+ 
+@@ -53,17 +56,26 @@ public interface IScrollInputSink
+ /// still belongs to the originally selected top-level window. This avoids global SendInput
+ /// accidentally scrolling the tray or another app while the user invokes cancellation.
+ /// Apps from the Store take no such message, and WPF scrolls only what the pointer is over. They get
+-/// the real wheel, and only while the pointer is over the selected window.
++/// the real wheel: the pointer is taken there, unless the user needs it, and is put back afterwards.
+ /// </summary>
+ public sealed class NativeScrollInputSink : IScrollInputSink
+ {
++    private const int RightButton = 0x02;
+     // The app's sink is a singleton. Never carry a captured pane into the next gesture.
+     private readonly IntPtr _pane;
+-    // Where the pointer was before the first turn, and where the last one left it.
+-    private (NativeMethods.POINT Before, NativeMethods.POINT Last)? _pointer;
++    private readonly PointerRest _rest = new();
++    // Where the user left the pointer that the capture has moved since.
++    private NativeMethods.POINT? _before;
++    // The first turn fetches the pointer from wherever it is. Whoever then takes it out of the window needs it
++    // for something else, and that ends the capture.
++    private bool _hasPlaced;
+ 
+     public NativeScrollInputSink() { }
+-    private NativeScrollInputSink(IntPtr pane) => _pane = pane;
++    private NativeScrollInputSink(IntPtr pane)
++    {
++        _pane = pane;
++        if (NativeMethods.GetCursorPos(out NativeMethods.POINT point)) _rest.At(point);
++    }
+ 
+     public bool HasPointer { get; private set; }
+ 
+@@ -72,6 +84,8 @@ public sealed class NativeScrollInputSink : IScrollInputSink
+     // Windows look at the keyboard, whatever the message says.
+     public bool IsModifierDown => IsDown(NativeMethods.VK_CONTROL) || IsDown(NativeMethods.VK_SHIFT) || IsDown(NativeMethods.VK_MENU);
+ 
++    public bool IsPointerInUse => HasPointer && NativeMethods.GetCursorPos(out NativeMethods.POINT now) && IsInUse(now);
++
+     internal PointerShield Shield { get; } = new();
+ 
+     public IScrollInputSink? BindTarget(IntPtr targetWindow, PointD screenPoint)
+@@ -148,53 +162,74 @@ public sealed class NativeScrollInputSink : IScrollInputSink
+     {
+         if (_pane == IntPtr.Zero || HasPointer) return false;
+         // With the other settings, the wheel scrolls the active window instead of the one under the pointer.
+-        return HasPointer = NativeMethods.GetForegroundWindow() == targetWindow
++        return HasPointer = CanRouteWheel(targetWindow);
++    }
++
++    private static bool CanRouteWheel(IntPtr targetWindow) =>
++        NativeMethods.GetForegroundWindow() == targetWindow
+             || (NativeMethods.SystemParametersInfo(NativeMethods.SPI_GETMOUSEWHEELROUTING, 0, out uint routing, 0)
+                 && routing == NativeMethods.MOUSEWHEEL_ROUTING_MOUSE_POS);
++
++    public bool HidePointer(IntPtr targetWindow)
++    {
++        if (_pane == IntPtr.Zero || !NativeMethods.GetCursorPos(out NativeMethods.POINT now) || !IsOver(targetWindow, now)) return false;
++        if (IsInUse(now)) return true;
++        if (Shield.Covers(now) || !Shield.Put(now)) return false;
++        _rest.At(now);
++        return true;
+     }
+ 
+-    public bool HidePointer(IntPtr targetWindow) => _pane != IntPtr.Zero
+-        && NativeMethods.GetCursorPos(out NativeMethods.POINT now) && !Shield.Covers(now)
+-        && IsOver(targetWindow, now) && Shield.Put(now);
++    // Nothing pulls the pointer out of the user's hand, or gets between it and what they are about to click.
++    // Where they leave it is where it goes back to.
++    private bool IsInUse(NativeMethods.POINT now)
++    {
++        if (!_rest.IsMoving(now, IsDown(NativeMethods.VK_LBUTTON) || IsDown(RightButton), Environment.TickCount64)) return false;
++        _before = null;
++        Shield.Remove();
++        return true;
++    }
+ 
+     public void ReturnPointer()
+     {
+-        if (_pointer is { } pointer && NativeMethods.GetCursorPos(out NativeMethods.POINT now) && IsSame(now, pointer.Last))
+-            NativeMethods.SetCursorPos(pointer.Before.X, pointer.Before.Y);
+-        _pointer = null;
++        if (_before is { } before && NativeMethods.GetCursorPos(out NativeMethods.POINT now) && !IsInUse(now))
++            NativeMethods.SetCursorPos(before.X, before.Y);
++        _before = null;
+         Shield.Remove();
+     }
+ 
+-    public bool ShowPointer(IntPtr targetWindow, PointD screenPoint) => HasPointer
++    public bool ShowPointer(IntPtr targetWindow, PointD screenPoint) => HasPointer && CanRouteWheel(targetWindow)
+         && ResolvePane(targetWindow, screenPoint, out NativeMethods.POINT point) != IntPtr.Zero
+         && PlacePointer(targetWindow, point, out bool isNew) && isNew;
+ 
+     private bool PlacePointer(IntPtr targetWindow, NativeMethods.POINT point, out bool isNew)
+     {
+         isNew = false;
+-        if (!NativeMethods.GetCursorPos(out NativeMethods.POINT now)) return false;
+-        NativeMethods.POINT before = _pointer?.Before ?? now;
+-        // The user needs the pointer somewhere else.
+-        if (_pointer is { } pointer && !IsSame(now, pointer.Last) && !IsOver(targetWindow, now)) return false;
++        if (!NativeMethods.GetCursorPos(out NativeMethods.POINT now) || IsInUse(now)) return false;
++        if (_hasPlaced && !IsOver(targetWindow, now)) return false;
++        NativeMethods.POINT before = _before ?? now;
+         isNew = !IsSame(now, point) || Shield.Covers(now);
+         Shield.Remove();
+         // Only a pointer that moves tells the window that it is there again. Moved by the input of a mouse, it would
+         // also light up what the window scrolls past it.
+         if (isNew && !(NativeMethods.SetCursorPos(point.X + 1, point.Y) && NativeMethods.SetCursorPos(point.X, point.Y)
+             && NativeMethods.GetCursorPos(out now))) return false;
+-        _pointer = (before, now);
+-        return IsOver(targetWindow, now);
++        _before = before;
++        _rest.At(now);
++        return _hasPlaced = IsOver(targetWindow, now);
+     }
+ 
+     private bool TurnRealWheel(IntPtr targetWindow, NativeMethods.POINT point, int notches)
+     {
+-        if (!PlacePointer(targetWindow, point, out _)) return false;
++        if (!CanRouteWheel(targetWindow) || !PlacePointer(targetWindow, point, out _)) return false;
+         var turn = new NativeMethods.INPUT { type = NativeMethods.INPUT_MOUSE };
+         turn.mi.dwFlags = NativeMethods.MOUSEEVENTF_WHEEL;
+         turn.mi.mouseData = unchecked((uint)(Math.Sign(notches) * NativeMethods.WHEEL_DELTA));
+         NativeMethods.INPUT[] turns = [.. Enumerable.Repeat(turn, Math.Abs(notches))];
+-        NativeMethods.SendInput((uint)turns.Length, turns, Marshal.SizeOf<NativeMethods.INPUT>());
+-        return true;
++        // The foreground, routing setting or child under the pointer can change between turns.
++        // Do not retry a partially delivered batch: that would scroll some rows twice.
++        if (!NativeMethods.GetCursorPos(out var now) || !PointerShield.WithinReach(now, point)
++            || ResolvePane(targetWindow, now) == IntPtr.Zero || IsModifierDown || !CanRouteWheel(targetWindow)) return false;
++        return NativeMethods.SendInput((uint)turns.Length, turns, Marshal.SizeOf<NativeMethods.INPUT>()) == turns.Length;
+     }
+ 
+     private static bool IsDown(int key) => NativeMethods.GetAsyncKeyState(key) < 0;
