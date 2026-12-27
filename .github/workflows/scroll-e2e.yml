@@ -13,7 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: new, ref: 7b599566798d281ef9cb075b48c23acf06c6ca10, patch: change.patch }
+          - { name: new, ref: 7b599566798d281ef9cb075b48c23acf06c6ca10, patch: change.patch, only: "" }
+          - { name: before, ref: 7b599566798d281ef9cb075b48c23acf06c6ca10, patch: before.patch, only: "key S," }
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 45
@@ -45,4 +46,4 @@ jobs:
           dotnet build drive\drive.csproj -c Release --nologo -v q || exit /b 1
       - name: Use the app
         shell: cmd
-        run: drive\bin\Release\net10.0-windows10.0.22000.0\drive.exe %CD%\tree\src\MyCapture.App\bin\Release\net10.0-windows10.0.22000.0\MyCapture.exe
+        run: drive\bin\Release\net10.0-windows10.0.22000.0\drive.exe %CD%\tree\src\MyCapture.App\bin\Release\net10.0-windows10.0.22000.0\MyCapture.exe "${{ matrix.only }}"

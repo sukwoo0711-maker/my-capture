@@ -55,7 +55,26 @@ internal static class Program
             Run("key S, click", browser, () => { Key(0x53); Thread.Sleep(700); Shot("after S"); Click(); });
             Run("button, click", browser, () => { PressButton(); Thread.Sleep(700); Shot("after the button"); Move(Middle(browser)); Thread.Sleep(400); Click(); });
             Run("key S, wheel", browser, () => { Key(0x53); Thread.Sleep(500); Wheel(-1); });
+            Run("key S, several turns of the wheel", browser, () =>
+            {
+                Key(0x53);
+                Thread.Sleep(500);
+                foreach (int notches in new[] { 5, 4, 3 })
+                {
+                    for (int turned = 0; turned < notches; turned++) { Wheel(-1); Thread.Sleep(50); }
+                    Thread.Sleep(150);
+                }
+            });
             Run("key S, Enter", browser, () => { Key(0x53); Thread.Sleep(500); Key(0x0D); });
+            Run("key S, Enter held down", browser, () =>
+            {
+                Key(0x53);
+                Thread.Sleep(500);
+                Send(KeyOf(0x0D, false));
+                Thread.Sleep(300);
+                for (int again = 0; again < 45; again++) { Send(KeyOf(0x0D, false)); Thread.Sleep(33); }
+                Send(KeyOf(0x0D, true));
+            });
             Run("key S, drag", browser, () => { Key(0x53); Thread.Sleep(500); Drag(Part(browser)); }, part: true);
             Run("drag a region, then the last region and S", browser, () =>
             {
