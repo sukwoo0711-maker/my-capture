@@ -39,7 +39,7 @@ internal static class ScrollRedraw
         ScrollCells after, int top, int bottom, ReadOnlySpan<bool> page, int expected, int minOverlap)
     {
         int rows = after.Rows, best = -1, most = 0, others = 0;
-        int[] was = Measure(picture, before), now = Measure(frame.Pixels, after);
+        int[] was = Measure(picture, before, fromCanvas: true), now = Measure(frame.Pixels, after, fromCanvas: false);
         // Something else was there than the picture shows.
         for (int cell = 0; cell < was.Length; cell++)
             if (shown[cell] != before.All[cell]) was[cell] = Unknown;
@@ -112,14 +112,15 @@ internal static class ScrollRedraw
     }
 
     // How bright each cell is, summed up over its pixels.
-    private static int[] Measure(ReadOnlySpan<byte> pixels, ScrollCells cells)
+    private static int[] Measure(ReadOnlySpan<byte> pixels, ScrollCells cells, bool fromCanvas)
     {
         ReadOnlySpan<uint> all = MemoryMarshal.Cast<byte, uint>(pixels);
         var sums = new int[cells.All.Length];
         int width = cells.Left(cells.Columns);
         for (int row = 0; row < cells.Rows; row++)
         {
-            ReadOnlySpan<uint> line = all.Slice(row * width, width);
+            ReadOnlySpan<uint> line = fromCanvas ? all.Slice(row * width, width)
+                : MemoryMarshal.Cast<byte, uint>(cells.SourceLine(pixels, row));
             for (int column = 0, cell = row; column < cells.Columns; column++, cell += cells.Rows)
             {
                 int sum = 0;

@@ -33,9 +33,6 @@ internal sealed class ScrollFrameBridge(ScrollStitcher stitcher, bool background
     /// <inheritdoc cref="ScrollStitcher.EmptyBoxes"/>
     internal int EmptyBoxes => stitcher.EmptyBoxes;
 
-    /// <inheritdoc cref="ScrollStitcher.BeginAgain"/>
-    internal void BeginAgain() => stitcher.BeginAgain();
-
     /// <inheritdoc cref="ScrollStitcher.CountMissing"/>
     internal int CountMissing(int end) => stitcher.CountMissing(end);
 
@@ -44,8 +41,16 @@ internal sealed class ScrollFrameBridge(ScrollStitcher stitcher, bool background
 
     /// <inheritdoc cref="ScrollStitcher.Append(ScrollFrame, int, Func{ScrollMovement, bool}, CancellationToken)"/>
     internal Task<ScrollAppendResult> AppendAsync(BitmapSource shot, int expectedRows, Func<ScrollMovement, bool>? accept,
-        CancellationToken cancellation) =>
-        ProcessAsync(shot, frame => stitcher.Append(frame, expectedRows, accept, cancellation), cancellation);
+        CancellationToken cancellation, bool replaceFirst = false) =>
+        ProcessAsync(shot, frame =>
+        {
+            if (!replaceFirst) return stitcher.Append(frame, expectedRows, accept, cancellation);
+            // Conversion and cancellation checks must finish before the previous seed is discarded.
+            // Replacing it once committed is indivisible, just like extending the canvas.
+            if (frame.Width != stitcher.Width || frame.Height != stitcher.Height) throw new ScrollTargetLostException();
+            stitcher.BeginAgain();
+            return stitcher.Append(frame);
+        }, cancellation);
 
     internal Task<BitmapSource> FinishAsync(CancellationToken cancellation) =>
         background ? Task.Run(() => ToBitmap(stitcher), cancellation) : Task.FromResult(ToBitmap(stitcher));

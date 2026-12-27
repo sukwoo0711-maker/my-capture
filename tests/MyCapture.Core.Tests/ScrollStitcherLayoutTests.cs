@@ -151,7 +151,7 @@ public sealed class ScrollStitcherLayoutTests
     };
 
     // The rows that a notch of the wheel moves the page by, and those that are left for the last step.
-    private static readonly (int Notch, int Last)[] Wheels = [(43, 97), (60, 16), (77, 163), (100, 230), (300, 120)];
+    private static readonly (int Notch, int Last)[] Wheels = [(43, 97), (60, 2), (60, 16), (77, 163), (100, 230), (300, 120)];
 
     public static TheoryData<string> LayoutNames => [.. Layouts.Keys];
 

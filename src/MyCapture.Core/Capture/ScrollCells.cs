@@ -12,11 +12,13 @@ internal sealed class ScrollCells
     // So many lines that have moved in one row or below each other begin what has moved.
     private const int MinLines = 3;
     // The most rows that a line is put higher or lower.
-    private const int MaxMove = 2;
+    internal const int MaxMove = 2;
 
     // The first pixel of each column, and the width of the view.
     private readonly int[] _lefts;
     private readonly ulong[] _hashes;
+    private sbyte[]? _offsets;
+    private byte[]? _rowBuffer;
 
     private ScrollCells(int[] lefts, int rows, ulong[]? hashes = null)
     {
@@ -55,6 +57,27 @@ internal sealed class ScrollCells
         for (int row = 1; row < after.Length - shift; row++)
             if (SameEdge(after, row, after, edge) && SameEdge(after, row, before, row + shift)) return true;
         return false;
+    }
+
+    /// <summary>What most of the cells show.</summary>
+    internal static ulong MostCommon(ReadOnlySpan<ulong> cells, Dictionary<ulong, int> runs)
+    {
+        // A strict majority wins regardless of ties. Most text columns have one
+        // background, so a vectorized count often avoids building the histogram.
+        ulong common = cells[0];
+        if (cells.Count(common) > cells.Length / 2) return common;
+        runs.Clear();
+        int most = 0;
+        while (cells.Length > 0)
+        {
+            int run = cells.IndexOfAnyExcept(cells[0]);
+            if (run < 0) run = cells.Length;
+            int total = CollectionsMarshal.GetValueRefOrAddDefault(runs, cells[0], out _) += run;
+            if (total > most) (most, common) = (total, cells[0]);
+            cells = cells[run..];
+        }
+
+        return common;
     }
 
     /// <summary>Whether a row shows the same in both viewports.</summary>
@@ -135,6 +158,7 @@ internal sealed class ScrollCells
     // Equal cells have equal hashes.
     private ScrollCells Fill(ScrollFrame frame)
     {
+        _offsets = null;
         ReadOnlySpan<uint> pixels = MemoryMarshal.Cast<byte, uint>(frame.Pixels);
         for (int row = 0; row < Rows; row++)
         {
@@ -164,29 +188,111 @@ internal sealed class ScrollCells
     /// The viewport with the lines that have moved a little more or less than <paramref name="shift"/> put where the
     /// others are. Between the bars at the top and the bottom, a line is moved as a whole.
     /// </summary>
-    internal (ScrollCells Cells, ScrollFrame Frame) Straighten(ScrollFrame frame, ScrollCells before, int shift, int top, int bottom)
+    internal ScrollCells Straighten(ScrollCells before, int shift, int top, int bottom, CancellationToken cancellation)
     {
-        var pixels = (byte[])frame.Pixels.Clone();
-        ReadOnlySpan<uint> from = MemoryMarshal.Cast<byte, uint>(frame.Pixels);
-        Span<uint> to = MemoryMarshal.Cast<byte, uint>(pixels.AsSpan());
-        var straight = new ScrollCells(_lefts, Rows);
-        _hashes.CopyTo(straight._hashes, 0);
         var lines = new List<Line>();
-        for (int column = 0; column < Columns; column++) FindLines(column, before, shift, top, bottom, lines);
-        int[] moved = FindMovedColumns(lines);
-        KeepWhole(lines, moved, bottom - shift);
+        if (bottom == 0) bottom = Rows;
+        FindAllLines();
+        // Below the last row from which something has moved, the earlier viewport may show something else.
+        int reach = FindReach(lines, shift);
+        int[] moved = FindMovedColumns(lines, reach - shift - MaxMove);
+        if (FindBar(before, shift, reach, moved) is var bar && bar < bottom)
+        {
+            bottom = bar;
+            FindAllLines();
+        }
+
+        KeepWhole(CollectionsMarshal.AsSpan(lines), moved, before, shift, bottom, cancellation);
+        // A byte per cell describes where to take the pixels from. The caller owns the input
+        // frame, and even a 4K frame no longer needs a second full BGRA buffer for a few lines.
+        ScrollCells? straight = null;
         foreach (Line line in lines)
         {
-            if (line.Move is not { } move || move == 0 || moved[line.Column] <= 0) continue;
-            int left = Left(line.Column), width = Left(line.Column + 1) - left, cell = line.Column * Rows;
+            if (line.Move is not { } move || move == 0 || moved[line.Column] <= 0 || line.First < Math.Abs(move)) continue;
+            if (straight is null)
+            {
+                straight = new ScrollCells(_lefts, Rows) { _offsets = new sbyte[_hashes.Length] };
+                _hashes.CopyTo(straight._hashes, 0);
+            }
+            int cell = line.Column * Rows;
             for (int row = Math.Min(line.First, line.First + move); row <= Math.Max(line.Last, line.Last + move); row++)
             {
                 straight._hashes[cell + row] = _hashes[cell + row - move];
-                from.Slice(((row - move) * frame.Width) + left, width).CopyTo(to[((row * frame.Width) + left)..]);
+                straight._offsets![cell + row] = (sbyte)move;
             }
         }
 
-        return (straight, new ScrollFrame(frame.Width, frame.Height, pixels));
+        return straight ?? this;
+
+        void FindAllLines()
+        {
+            lines.Clear();
+            for (int column = 0; column < Columns; column++)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                FindLines(column, before, shift, top, bottom, lines);
+            }
+        }
+    }
+
+    // The last row from which a few lines have moved. One may only happen to be the same.
+    private static int FindReach(List<Line> lines, int shift)
+    {
+        Span<int> last = stackalloc int[MinLines];
+        last.Clear();
+        foreach (Line line in lines)
+        {
+            if (line is not { Move: { } move, Stays: false }) continue;
+            int row = line.Last + shift + move;
+            for (int i = 0; i < last.Length; i++)
+                if (row > last[i]) (last[i], row) = (row, last[i]);
+        }
+
+        return last[^1];
+    }
+
+    // Where a bar begins that covers the page at the bottom, or else the end of the view. It has stayed below all that has
+    // moved. The lines of a list may be where others were, but have gone up as well.
+    private int FindBar(ScrollCells before, int shift, int reach, int[] moved)
+    {
+        int bar = Rows;
+        for (int column = 0; column < Columns; column++)
+        {
+            if (moved[column] <= 0) continue;
+            ReadOnlySpan<ulong> a = before.Column(column), b = Column(column);
+            for (int row = reach + 1; row < bar; row++)
+                if (b[row] != b[row - 1] && SameEdge(a, row, b, row) && !HasGone(a, b, row)) bar = row;
+        }
+
+        // It may be as plain as the page.
+        return bar;
+
+        bool HasGone(ReadOnlySpan<ulong> a, ReadOnlySpan<ulong> b, int row)
+        {
+            for (int to = Math.Max(1, row - shift - MaxMove); to <= row - shift + MaxMove; to++)
+                if (SameEdge(a, row, b, to)) return true;
+            return false;
+        }
+    }
+
+    internal bool HasOffsets => _offsets is not null;
+
+    internal int SourceRow(int column, int row) => _offsets is null ? row : row - _offsets[column * Rows + row];
+
+    // Only pane measurements and redraw detection need a contiguous row. Most cells go
+    // directly from the source to the canvas, and a borrowed row lasts until the next call.
+    internal ReadOnlySpan<byte> SourceLine(ReadOnlySpan<byte> pixels, int row)
+    {
+        int stride = _lefts[^1] * ScrollFrame.BytesPerPixel;
+        if (_offsets is null) return pixels.Slice(row * stride, stride);
+        _rowBuffer ??= GC.AllocateUninitializedArray<byte>(stride);
+        for (int column = 0; column < Columns; column++)
+        {
+            int left = Left(column) * ScrollFrame.BytesPerPixel;
+            int bytes = (Left(column + 1) * ScrollFrame.BytesPerPixel) - left;
+            pixels.Slice((SourceRow(column, row) * stride) + left, bytes).CopyTo(_rowBuffer.AsSpan(left));
+        }
+        return _rowBuffer;
     }
 
     /// <summary>
@@ -233,45 +339,180 @@ internal sealed class ScrollCells
             while (last + 1 < bottom && b[last + 1] != b[last]) last++;
             if (last + MaxMove >= bottom) break;
             int? move = null;
-            foreach (int rows in (ReadOnlySpan<int>)[-MaxMove, MaxMove, -1, 1, 0])
-                if (Matches(b, a, first, last, shift + rows, bottom)) move = rows;
+            foreach (int rows in (ReadOnlySpan<int>)[0, 1, -1, MaxMove, -MaxMove])
+            {
+                if (!Matches(b, a, first, last, shift + rows, bottom)) continue;
+                // A short stroke may match a dot on either side. Break ties with the
+                // surrounding pixels before falling back to the smallest correction.
+                move ??= rows;
+                if (Matches(b, a, Math.Max(top + 1, first - MaxMove), last + MaxMove, shift + rows, bottom))
+                {
+                    move = rows;
+                    break;
+                }
+            }
             lines.Add(new Line(column, first, last, move, first + MaxMove < bottom - shift && Matches(b, a, first, last, 0, bottom)));
         }
     }
 
-    // The end of the earlier viewport goes through a line of the page. The parts of the line that had not come up by then
-    // go by as many rows as those beside them.
-    private static void KeepWhole(List<Line> lines, int[] moved, int end)
+    // The earlier viewport shows only the beginning of what crosses the seam. That has to go on where it was, and all of it
+    // together, or a letter would come apart.
+    private void KeepWhole(Span<Line> lines, int[] moved, ScrollCells before, int shift, int bottom, CancellationToken cancellation)
     {
-        int[] cut = [.. Enumerable.Range(0, lines.Count).Where(index => moved[lines[index].Column] > 0 && lines[index].Last + MaxMove >= end)
-            .OrderBy(index => lines[index].First)];
-        var votes = new int[(MaxMove * 2) + 1];
-        foreach (int index in cut)
+        const int choices = (MaxMove * 2) + 1;
+        int end = bottom - shift;
+        var cut = new List<int>();
+        for (int i = 0; i < lines.Length; i++)
+            if (moved[lines[i].Column] > 0 && lines[i].Last + (MaxMove * 3) >= end) cut.Add(i);
+        if (cut.Count == 0) return;
+
+        int[] groups = Join(lines, cut, cancellation);
+        var comesUp = new bool[Columns];
+        foreach (Line line in lines) comesUp[line.Column] |= line.Move is not null;
+        // For each place that a group could go to, how many of its parts the earlier viewport shows there, and how many it
+        // would have shown otherwise.
+        int[] shown = new int[cut.Count * choices], against = new int[cut.Count * choices];
+        var areas = new (int First, int Last, int Left, int Right)[cut.Count];
+        for (int i = 0; i < cut.Count; i++)
         {
-            Line line = lines[index];
-            // A few rows may be the same by chance.
-            if (line.Move is { } own && Math.Min(line.Last + 1, end - own) - line.First > MinLines) continue;
-            Array.Clear(votes);
-            foreach (int other in cut)
-                if (lines[other] is { Move: { } move } beside && beside.First <= line.Last && beside.Last >= line.First) votes[move + MaxMove]++;
-            int most = votes.Max(), rows = votes.AsSpan().IndexOf(most) - MaxMove;
-            // Nor do the parts of a letter above each other come apart.
-            if (index > 0 && lines[index - 1] is { Move: { } upper } above && above.Column == line.Column
-                && line.First - above.Last <= MinLines && votes[upper + MaxMove] > 0) rows = upper;
-            if (most == 0)
+            Line line = lines[cut[i]];
+            int group = groups[i], differs = 0, fits = 0;
+            // The parts come column after column.
+            areas[group] = areas[group] is { Last: > 0 } area ? (Math.Min(area.First, line.First), Math.Max(area.Last, line.Last), area.Left, line.Column)
+                : (line.First, line.Last, line.Column, line.Column);
+            // A column in which nothing has come up, such as a scroll bar, tells nothing.
+            if (!comesUp[line.Column]) continue;
+            for (int choice = 0; choice < choices; choice++)
             {
-                // The next line begins below what the earlier viewport shows.
-                if (line.First >= end || line.First < end - MaxMove) continue;
-                rows = end - line.First;
+                if (Fits(line, choice - MaxMove) is not { } isSame) continue;
+                if (isSame) fits |= 1 << choice;
+                else differs |= 1 << choice;
+                // The empty rows above the part are not enough.
+                if (isSame && line.First < end - choice + MaxMove) shown[(group * choices) + choice]++;
             }
 
-            lines[index] = line with { Move = rows };
+            // Something else, such as a card that floats there, tells nothing.
+            for (int choice = 0; choice < choices && fits != 0; choice++)
+                if ((differs >> choice & 1) != 0) against[(group * choices) + choice]++;
+        }
+
+        int[] telling = [.. Enumerable.Range(0, cut.Count).Where(group => against.AsSpan(group * choices, choices).ContainsAnyExcept(0))];
+        var moves = new int[cut.Count];
+        foreach (int group in groups.Distinct()) moves[group] = Choose(group);
+        for (int i = 0; i < cut.Count; i++)
+        {
+            Line line = lines[cut[i]];
+            if (line.Last + MaxMove >= end) lines[cut[i]] = line with { Move = moves[groups[i]] };
+        }
+
+        // Whether the earlier viewport shows the line, or that there was nothing yet, where it would have been. Null if
+        // that is below the viewport.
+        bool? Fits(Line line, int move)
+        {
+            int first = Math.Max(0, line.First - MaxMove), rows = Math.Min(line.Last + 1, end - move) - first;
+            return rows <= 0 ? null
+                : Column(line.Column).Slice(first, rows).SequenceEqual(before.Column(line.Column).Slice(first + shift + move, rows));
+        }
+
+        // Where a group itself does not tell, it goes with the nearest one beside it that does, such as a dash with a word.
+        int Choose(int group)
+        {
+            (int first, int last, int from, int to) = areas[group];
+            int[] beside = [.. telling.Where(other => areas[other].Last >= first && areas[other].First <= last)
+                .OrderBy(other => other == group ? int.MinValue : Math.Max(areas[other].Left - to, from - areas[other].Right))];
+            if (beside.Length == 0) return 0;
+            List<int> left = [MaxMove, MaxMove + 1, MaxMove - 1, MaxMove * 2, 0];
+            foreach (int other in beside) KeepBest(other);
+            return left[0] - MaxMove;
+
+            void KeepBest(int told)
+            {
+                (int, int) best = left.Min(Speaks);
+                left.RemoveAll(choice => Speaks(choice) != best);
+
+                (int Against, int Shown) Speaks(int choice) => (against[(told * choices) + choice], -shown[(told * choices) + choice]);
+            }
+        }
+    }
+
+    // Tells for each part that crosses the seam to which group it belongs. Those that touch in neighbouring columns do, as
+    // do the parts of a letter above each other. FindLines emits disjoint runs in column and row order, so a single sweep
+    // can match them without comparing every pair.
+    private int[] Join(ReadOnlySpan<Line> lines, List<int> cut, CancellationToken cancellation)
+    {
+        int[] parent = new int[cut.Count];
+        var runs = new Dictionary<ulong, int>();
+        ulong background = 0;
+        for (int i = 0, left = 0; i < cut.Count; i++)
+        {
+            if ((i & 255) == 0) cancellation.ThrowIfCancellationRequested();
+            parent[i] = i;
+            Line line = lines[cut[i]];
+            // The border of a table does not go with the words, but by itself.
+            bool isBorder = RunsOn(line);
+            while (left < i)
+            {
+                Line previous = lines[cut[left]];
+                if (previous.Column == line.Column || (previous.Column == line.Column - 1 && previous.Last + 1 >= line.First)) break;
+                left++;
+            }
+
+            for (int j = left; j < i; j++)
+            {
+                Line beside = lines[cut[j]];
+                if (beside.First > line.Last + 1 || beside.Column == line.Column) break;
+                if (RunsOn(beside) == isBorder) parent[Root(j)] = Root(i);
+            }
+
+            ReadOnlySpan<ulong> cells = Column(line.Column);
+            if (i == 0 || lines[cut[i - 1]].Column != line.Column)
+            {
+                background = MostCommon(cells, runs);
+                continue;
+            }
+
+            // A solid stroke has no edges in its middle.
+            Line above = lines[cut[i - 1]];
+            if (!isBorder && !RunsOn(above) && cells[above.Last] != background) parent[Root(i - 1)] = Root(i);
+        }
+
+        for (int i = 0; i < parent.Length; i++) parent[i] = Root(i);
+        return parent;
+
+        // Whether the columns beside this one show the same there. No letter is as wide as that, although two columns may show
+        // the same stroke of two letters. Above and below a border, the columns may differ by one that crosses it.
+        bool RunsOn(Line line)
+        {
+            bool isLeft = ShowsSame(line, line.Column - 1), isRight = ShowsSame(line, line.Column + 1);
+            return (isLeft && (isRight || ShowsSame(line, line.Column - 2))) || (isRight && ShowsSame(line, line.Column + 2));
+        }
+
+        bool ShowsSame(Line line, int column)
+        {
+            if (column < 0 || column >= Columns) return false;
+            // The last row of a line is the first one after it.
+            (int first, int rows) = line.First == line.Last ? (line.First - 1, 2) : (line.First, line.Last - line.First);
+            return Column(line.Column).Slice(first, rows).SequenceEqual(Column(column).Slice(first, rows));
+        }
+
+        int Root(int index)
+        {
+            int root = index;
+            while (parent[root] != root) root = parent[root];
+            while (parent[index] != root)
+            {
+                int next = parent[index];
+                parent[index] = root;
+                index = next;
+            }
+
+            return root;
         }
     }
 
     // Tells for each column whether it has come up, which is more than 0, or has stayed, as a pane beside the page does.
     // One that shows the same either way has come up if the nearest one that does not, to the left or to the right, has.
-    private int[] FindMovedColumns(List<Line> lines)
+    private int[] FindMovedColumns(List<Line> lines, int end)
     {
         var inRow = new int[Rows];
         foreach (Line line in lines)
@@ -281,7 +522,7 @@ internal sealed class ScrollCells
         for (int seen = 0; start < Rows && (seen += inRow[start]) < MinLines;) start++;
         var counts = new int[Columns];
         foreach (Line line in lines)
-            if (line.First >= start && line.Stays == line.Move is null) counts[line.Column] += line.Stays ? -1 : 1;
+            if (line.First >= start && line.Last <= end && line.Stays == line.Move is null) counts[line.Column] += line.Stays ? -1 : 1;
         var moved = new int[Columns];
         for (int column = 0, left = 0; column < Columns; column++) moved[column] = left = counts[column] != 0 ? counts[column] : left;
         for (int column = Columns - 1, right = 0; column >= 0; column--)

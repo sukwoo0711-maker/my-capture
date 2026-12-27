@@ -271,7 +271,7 @@ public sealed class ScrollStitcher
 
             if (same is not null || _motion.Uneven > 0)
             {
-                (cells, frame) = drawn.Straighten(frame, before, same is null ? _motion.Uneven : 0, _layers.Top, bottom);
+                cells = drawn.Straighten(before, same is null ? _motion.Uneven : 0, _layers.Top, _layers.BottomBar, cancellation);
                 if (same is null) found = Find();
             }
 
@@ -355,8 +355,11 @@ public sealed class ScrollStitcher
     {
         long bytes = (long)_stride * height;
         if (_canvas.Length >= bytes) return;
-        long capacity = Math.Min(Math.Max(bytes, _canvas.Length * 2L), Math.Max(bytes, _options.MaxOutputBytes));
-        byte[] canvas = GC.AllocateUninitializedArray<byte>((int)Math.Min(capacity, Array.MaxLength));
+        // Avoid a second near-limit allocation and full copy for just the last few rows.
+        long limit = Math.Min(_options.MaxOutputBytes / _stride, _options.MaxOutputHeight) * _stride;
+        long capacity = Math.Max(bytes, _canvas.Length * 2L);
+        if (capacity >= limit - limit / 50) capacity = limit;
+        byte[] canvas = GC.AllocateUninitializedArray<byte>((int)capacity);
         _canvas.AsSpan(0, _height * _stride).CopyTo(canvas);
         _canvas = canvas;
     }
@@ -371,6 +374,11 @@ public sealed class ScrollStitcher
         _height += shift;
         for (int column = 0; column < after.Columns; column++)
         {
+            if (after.HasOffsets)
+            {
+                for (int row = shared; row < rows; row++)
+                    if (after.SourceRow(column, row) != row) CopyCell(frame, after, column, row, _height - rows + row);
+            }
             Span<ulong> shown = _shown.AsSpan(column * rows, rows);
             for (int row = 0; row < shift; row++)
                 if (shown[row] == ScrollLayers.Hidden) _missing.Add((column, _height - shift - rows + row));
@@ -499,7 +507,7 @@ public sealed class ScrollStitcher
             {
                 if (!HasChanged(before, after, column, row)) continue;
                 ReadOnlySpan<byte> shown = PictureCell(after, column, row);
-                ReadOnlySpan<byte> now = frame.Pixels.AsSpan(row * _stride + after.Left(column) * ScrollFrame.BytesPerPixel, shown.Length);
+                ReadOnlySpan<byte> now = frame.Pixels.AsSpan(after.SourceRow(column, row) * _stride + after.Left(column) * ScrollFrame.BytesPerPixel, shown.Length);
                 for (int at = 0; at < now.Length; at++)
                     if (Math.Abs(now[at] - shown[at]) > MaxFaint) return false;
             }
@@ -562,7 +570,7 @@ public sealed class ScrollStitcher
     private void CopyCell(ScrollFrame frame, ScrollCells cells, int column, int frameRow, int canvasRow)
     {
         int left = cells.Left(column), width = cells.Left(column + 1) - left;
-        MemoryMarshal.Cast<byte, uint>(frame.Pixels.AsSpan(frameRow * _stride, _stride)).Slice(left, width)
+        MemoryMarshal.Cast<byte, uint>(frame.Pixels.AsSpan(cells.SourceRow(column, frameRow) * _stride, _stride)).Slice(left, width)
             .CopyTo(MemoryMarshal.Cast<byte, uint>(_canvas.AsSpan(canvasRow * _stride, _stride))[left..]);
     }
 }

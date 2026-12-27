@@ -15,13 +15,13 @@ public sealed class AdvancedCaptureScrollRepaintTests
     private const int PageRows = 3000;
 
     [Theory]
-    [InlineData(0, 100, 0, 2500)]
-    [InlineData(30, 100, 0, 3000)]
+    [InlineData(0, 100, 0, 3100)]
+    [InlineData(30, 100, 0, 3600)]
     [InlineData(280, 100, 0, 6000)]
     [InlineData(550, 100, 0, 9500)]
-    [InlineData(20, 0, 0, 1800)]
-    [InlineData(20, 300, 0, 4700)]
-    [InlineData(20, 100, 40, 4000)]
+    [InlineData(20, 0, 0, 2400)]
+    [InlineData(20, 300, 0, 5300)]
+    [InlineData(20, 100, 40, 4600)]
     public void View_IsReadAsSoonAsThePageStandsStill(int answer, int glide, int halt, int longest) => StaTestHost.Run(() =>
     {
         var window = new ScrolledWindow(PageRows, Page(), Header(60)) { Answer = answer, Glide = glide, Halt = halt };
@@ -32,7 +32,7 @@ public sealed class AdvancedCaptureScrollRepaintTests
     });
 
     [Theory]
-    [InlineData(900, 0)]
+    [InlineData(1800, 0)]
     [InlineData(100, 60)]
     [InlineData(100, 120)]
     [InlineData(100, 400)]
@@ -52,7 +52,7 @@ public sealed class AdvancedCaptureScrollRepaintTests
         AssertCompleted(window);
         window.AssertPart(PageRows, 0, 592);
         window.AssertPart(PageRows, 768, Width);
-        Assert.InRange(window.Now, 0, 3200);
+        Assert.InRange(window.Now, 0, 3800);
     });
 
     [Theory]
@@ -184,6 +184,134 @@ public sealed class AdvancedCaptureScrollRepaintTests
             Assert.Equal(1, window.Ended["End"]);
             window.AssertPicture(rows);
         }
+    });
+
+    [Theory]
+    [InlineData("cover")]
+    [InlineData("finish")]
+    [InlineData("escape")]
+    public void FirstExtension_SurvivesAnInterruptedImageRefresh(string action) => StaTestHost.Run(() =>
+    {
+        using var finish = new CancellationTokenSource();
+        using var cancel = new CancellationTokenSource();
+        ScrolledWindow window = null!;
+        window = new ScrolledWindow(PageRows, Page(440), Header(60), Pictures(row => row < window.Painted))
+        {
+            PaintsLate = 400,
+            IsCovered = (_, _) => action == "cover" && window.Reads.Count == 2 && window.Now > window.Reads[1].At,
+        };
+        window.OnTick = () =>
+        {
+            if (window.Reads.Count != 2) return;
+            if (action == "finish") finish.Cancel();
+            if (action == "escape") cancel.Cancel();
+        };
+        CaptureOutcome outcome = window.Run(cancellation: cancel.Token, finish: finish.Token);
+        Assert.Equal(1, window.PointerReturns);
+        Assert.Single(window.Turns);
+        Assert.Equal(2, window.Reads.Count);
+        if (action == "escape")
+        {
+            Assert.Equal(CaptureOutcomeKind.Cancelled, outcome.Kind);
+            Assert.Null(window.Opened);
+            return;
+        }
+        Assert.True(outcome.IsCompleted);
+        Assert.Equal((action == "cover" ? 5 : 1, 1), (window.Ended["End"], window.Ended["Steps"]));
+        window.AssertPicture(700, Page(440), Header(60), Pictures(row => row < Height));
+    });
+
+    [Theory]
+    [InlineData("notches")]
+    [InlineData("modifier")]
+    [InlineData("firstImage")]
+    [InlineData("replace")]
+    public void Enter_StopsWithinABurstOrFirstFrameRefresh(string during) => StaTestHost.Run(() =>
+    {
+        using var finish = new CancellationTokenSource();
+        bool hasImage = during is "firstImage" or "replace";
+        var window = new ScrolledWindow(PageRows, Page(hasImage ? 440 : 40), Header(60),
+            hasImage ? Pictures(_ => false) : (_, _) => { })
+        {
+            Redraw = 10, WheelLines = 1, RowsPerNotch = 50,
+            HoldsKey = now => during == "modifier" && now < 2000,
+        };
+        window.OnTick = () =>
+        {
+            if (during != "replace" && window.Reads.Count == 1 &&
+                (during != "notches" || window.Turns.Count == 1)) finish.Cancel();
+        };
+        window.OnRead = () => { if (during == "replace" && window.Reads.Count == 1) finish.Cancel(); };
+        CaptureOutcome outcome = window.Run(finish: finish.Token);
+        Assert.True(outcome.IsCompleted);
+        Assert.Equal((1, 0), (window.Ended["End"], window.Ended["Steps"]));
+        Assert.Equal(during == "notches" ? 1 : 0, window.Turns.Count);
+        Assert.Equal(during == "replace" ? 2 : 1, window.Reads.Count);
+        Assert.True(window.Now < 500);
+        Assert.Equal(1, window.PointerReturns);
+        window.AssertPicture(Height);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FinishDuringTheInitialRead_KeepsTheSeedUnlessEscapeWins(bool escape) => StaTestHost.Run(() =>
+    {
+        using var finish = new CancellationTokenSource();
+        using var cancel = new CancellationTokenSource();
+        var window = new ScrolledWindow(PageRows, Page(440), Header(60), Pictures(_ => false));
+        window.OnRead = () =>
+        {
+            finish.Cancel();
+            if (escape) cancel.Cancel();
+        };
+        CaptureOutcome result = window.Run(cancellation: cancel.Token, finish: finish.Token);
+        Assert.Empty(window.Turns);
+        Assert.Single(window.Reads);
+        Assert.Equal(1, window.PointerReturns);
+        if (escape)
+        {
+            Assert.Equal(CaptureOutcomeKind.Cancelled, result.Kind);
+            Assert.Null(window.Opened);
+        }
+        else
+        {
+            Assert.True(result.IsCompleted);
+            Assert.Equal(1, window.Ended["End"]);
+            window.AssertPicture(Height);
+        }
+    });
+
+    [Fact]
+    public void IdleWindow_BacksOffSamplingButAllowsALateFirstMovement() => StaTestHost.Run(() =>
+    {
+        var idle = new ScrolledWindow(Height, Page(), Header(60));
+        Assert.True(idle.Run().IsCompleted);
+        Assert.InRange(idle.Looks, 3, 70);
+        idle.AssertPicture(Height);
+
+        var slow = new ScrolledWindow(PageRows, Page(), Header(60)) { WakesAt = 2300 };
+        AssertCompleted(slow);
+        slow.AssertPicture(PageRows);
+    });
+
+    [Fact]
+    public void SlowSample_UsesTheResponseBudgetAndStillReadsTheFinalRepaint() => StaTestHost.Run(() =>
+    {
+        var idle = new ScrolledWindow(Height, Page(), Header(60)) { SampleMilliseconds = 80 };
+        Assert.True(idle.Run().IsCompleted);
+        Assert.InRange(idle.Now, 5400, 6000);
+        Assert.InRange(idle.Looks, 3, 36);
+        Assert.Equal(4, idle.Reads.Count);
+        idle.AssertPicture(Height);
+
+        ScrolledWindow page = null!;
+        page = new ScrolledWindow(PageRows, Page(), (paint, _) =>
+        {
+            if (page.Turns.Count > 0 && page.Now - page.TurnedAt < 300) paint.Fill(0, 400, Width, 200, 0xFFFFFFFF);
+        }, Header(60)) { SampleMilliseconds = 80 };
+        AssertCompleted(page);
+        page.AssertPicture(PageRows, Page(), Header(60));
     });
 
     [Fact]

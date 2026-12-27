@@ -561,6 +561,15 @@ internal sealed class ScrollFloats(double scale)
     private int FindMovement(ReadOnlySpan<ulong> was, ReadOnlySpan<ulong> now, int guard, IReadOnlyList<ScrollShift> considered, out int likely)
     {
         likely = 0;
+        // If every shared row agrees, no other movement can explain more.
+        if (was[_shift..].SequenceEqual(now[..^_shift]))
+        {
+            int moved = 0;
+            for (int row = guard + 1; row < _end - _shift; row++)
+                if (now[row] != now[row - 1] && !SameEdge(was, row, now, row) && ++moved == 2) return _shift;
+            return 0;
+        }
+
         int most = Count(was, now, _shift), best = most > 1 ? _shift : 0, stayed = 0, others = 0;
         for (int row = guard + 1; row < _end; row++)
         {

@@ -70,7 +70,7 @@ public sealed class ScrollStitcherStickyTests
         });
     }
 
-    // Lines that a program draws at fractions of a pixel go a row less than others as well.
+    // Lines that a program draws at fractions of a pixel go a row or two less than others as well.
     [Theory]
     [InlineData("menu", 100)]
     [InlineData("menu on the color of the page", 100)]
@@ -80,15 +80,22 @@ public sealed class ScrollStitcherStickyTests
     [InlineData("menus on both sides", 100)]
     [InlineData("card", 90)]
     [InlineData("contents", 100)]
-    public void WhatStaysARowBeforeThePageStopsAppearsOnce(string name, int stick)
+    [InlineData("column that waits at its end", 100)]
+    [InlineData("bar", 60, 2)]
+    [InlineData("bar on the color of the page", 60, 2)]
+    [InlineData("bar above the page beside a menu", 60, 2)]
+    [InlineData("titles", 0, 2)]
+    [InlineData("titles close to each other", 0, 2)]
+    public void WhatStaysARowOrTwoBeforeThePageStopsAppearsOnce(string name, int stick, int least = 1)
     {
         Layout layout = Layouts[name];
         foreach (int notch in Notches)
-        {
-            int row = stick + Math.Clamp(Height / 4 / notch, 1, 3) * notch - 1;
-            AssertCaptured(layout.Shown(row), layout.Picture(row), notch, 163, right: layout.Right, reason: $"row {row}, notch {notch}",
-                empty: name == "short menu" ? 200 / 16 : 0);
-        }
+            for (int less = least; less <= 2; less++)
+            {
+                int row = stick + Math.Clamp(Height / 4 / notch, 1, 3) * notch - less;
+                AssertCaptured(layout.Shown(row), layout.Picture(row), notch, 163, right: layout.Right, reason: $"row {row}, notch {notch}",
+                    empty: name == "short menu" ? 200 / 16 : 0);
+            }
     }
 
     [Theory]

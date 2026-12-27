@@ -1,3 +1,4 @@
+using System.Numerics;
 using static MyCapture.Core.Capture.ScrollCells;
 
 namespace MyCapture.Core.Capture;
@@ -54,13 +55,11 @@ internal sealed class ScrollMotion
     private const int MaxDifferent = 16;
     // So many do not fit another movement by chance, even if a pane beside them lays itself out again.
     private const int ManyBlocks = 16;
-    private const int TableBits = 13;
-    private const int TableMask = (1 << TableBits) - 1;
-
-    private readonly ulong[] _keys = new ulong[1 << TableBits];
-    private readonly int[] _heads = new int[1 << TableBits];
-    private readonly int[] _counts = new int[1 << TableBits];
-    private readonly int[] _stamps = new int[1 << TableBits];
+    private ulong[] _keys = [];
+    private int[] _heads = [];
+    private int[] _counts = [];
+    private int[] _stamps = [];
+    private int _keyShift;
     private readonly List<int> _touched = [];
     private readonly List<ScrollShift> _found = [];
     private int _stamp;
@@ -124,6 +123,69 @@ internal sealed class ScrollMotion
         Array.Clear(_votes);
         Array.Clear(_ownVotes);
         Array.Clear(_voters);
+        if (TryExactShift(before, after, limit, expected, cancellation) is > 0 and int exact)
+        {
+            ScrollShift match = Measure(before, after, exact, top, []);
+            _found.Add(match);
+            return match;
+        }
+
+        ScrollShift? found = Search(before, after, top, bottom, page, carried, kinds, expected, limit, cancellation);
+        // After a step of a row or two, a line that stayed would look like one that went a little less.
+        if (Uneven == 0 && found is { Rows: > MaxMove and int up } && HasUnevenLines(before, after, up, top)) Uneven = up;
+        return found;
+    }
+
+    // The lines of a table repeat too often to vote. Some of them have gone as far as the text, and others a row or two
+    // more or less. All those of a pane that stays beside the page would be as many rows off.
+    private static bool HasUnevenLines(ScrollCells before, ScrollCells after, int shift, int top)
+    {
+        int uneven = 0;
+        for (int column = 0; column < before.Columns && uneven < MinColumns; column++)
+        {
+            (int exact, int near, int others) = CountEdges(before, after, column, shift, top);
+            if (near > 1 && exact >= MinEvidence && near + exact > others * 4) uneven++;
+        }
+
+        return uneven >= MinColumns;
+    }
+
+    // How many of the edges in a column have gone exactly so far, a row or two more or less, or elsewhere.
+    private static (int Exact, int Near, int Others) CountEdges(ScrollCells before, ScrollCells after, int column, int shift, int top)
+    {
+        ReadOnlySpan<ulong> a = before.Column(column), b = after.Column(column);
+        int exact = 0, near = 0, others = 0;
+        for (int row = top + 1; row < b.Length - shift - MaxMove; row++)
+        {
+            if (b[row] == b[row - 1]) continue;
+            if (SameEdge(b, row, a, row + shift)) exact++;
+            else if (!IsNear(b, a, row, shift)) others++;
+            // A bar that has just stuck to the top went a little less as well, but nothing above it has moved.
+            else if (exact > 0) near++;
+        }
+
+        return (exact, near, others);
+
+        static bool IsNear(ReadOnlySpan<ulong> b, ReadOnlySpan<ulong> a, int row, int shift)
+        {
+            for (int more = 1; more <= MaxMove; more++)
+                if (SameEdge(b, row, a, row + shift - more) || SameEdge(b, row, a, row + shift + more)) return true;
+            return false;
+        }
+    }
+
+    private ScrollShift? Search(ScrollCells before, ScrollCells after, int top, int bottom, ReadOnlySpan<bool> page,
+        ReadOnlySpan<bool> carried, ReadOnlySpan<ScrollColumn> kinds, int expected, int limit, CancellationToken cancellation)
+    {
+        int rows = before.Rows;
+        // One column can contain a distinct pattern at every row. Linear probing
+        // must always have an empty slot, including on viewports over 8192 rows.
+        if (_keys.Length < rows * 2)
+        {
+            int size = (int)BitOperations.RoundUpToPowerOf2((uint)rows * 2);
+            _keyShift = 64 - BitOperations.Log2((uint)size);
+            (_keys, _heads, _counts, _stamps) = (new ulong[size], new int[size], new int[size], new int[size]);
+        }
         bool changed = false;
         for (int column = 0; column < before.Columns; column++)
         {
@@ -138,15 +200,46 @@ internal sealed class ScrollMotion
             for (int shift = 1; shift <= limit; shift++)
                 if (_votes[rows + shift] > _votes[rows + best] && !_found.Exists(f => f.Rows == shift)) best = shift;
             if (best == 0) break;
-            // A pattern cannot repeat after a single row, so what votes for the next movement has gone that far. Lines that do
-            // have at least an 8th of the votes, a video that plays up to a 27th.
-            int next = _found.Count > 0 || best < BandRows ? 0 : Math.Max(_votes[rows + best - 1], _votes[rows + best + 1]);
-            if (next >= Math.Max(MinVotes * 2, _votes[rows + best] / 16) && _votes[rows + best] >= _votes.Take(rows).Max()) Uneven = best;
+            // An adjacent peak can be another baseline of the same text.
+            // A few votes in an otherwise different direction can also come from a video.
+            if (_found.Count == 0)
+            {
+                int adjacent = rows + best + (_votes[rows + best - 1] > _votes[rows + best + 1] ? -1 : 1);
+                int next = best < BandRows ? 0 : _votes[adjacent];
+                int forward = _votes[rows + best], back = _votes.Take(rows).Max();
+                // Some viewports have just one line that rounded differently. Continue
+                // correcting it if the previous view did, with independent column evidence.
+                int divisor = before.HasOffsets && _voters[adjacent] >= MinColumns ? 32 : 16;
+                if (forward >= back && next >= Math.Max(MinVotes * 2, forward / divisor)) Uneven = best;
+                if (back > forward || (expected > 0 && Math.Abs(best - expected) > Math.Max(2, expected / 16)))
+                {
+                    int close = NeighbouringShift(rows, limit, expected, forward);
+                    if (close > 0 && (Uneven == 0 || Misfit(close) <= Misfit(best))) Uneven = close;
+                }
+            }
 
             _found.Add(Measure(before, after, best, top, []));
         }
 
+        double Misfit(int shift)
+        {
+            int all = 0, others = 0;
+            for (int column = 0; column < before.Columns; column++)
+            {
+                (int exact, int near, int other) = CountEdges(before, after, column, shift, top);
+                (all, others) = (all + exact + near + other, others + other);
+            }
+
+            return others / Math.Max(1.0, all);
+        }
+
+        // A column that stopped a row or two before the page has other edges than the page.
+        if (Uneven > 0 && HasUnevenLines(before, after, Uneven, top)) Uneven = MiddleOf(Uneven);
+
         int known = _found.FindIndex(f => f.Rows == expected);
+        // Where lines are not a whole number of rows high, a step can be a row off what its notches add up to.
+        if (known < 0 && expected > 0) known = _found.FindIndex(f => Math.Abs(f.Rows - expected) <= MaxMove);
+        if (known >= 0) expected = _found[known].Rows;
         ScrollShift? steady = known >= 0 ? _found[known]
             : expected > 0 && expected <= limit ? Measure(before, after, expected, top, []) : null;
         ScrollShift? chosen = Choose(before, after, steady, top);
@@ -185,6 +278,86 @@ internal sealed class ScrollMotion
         if (StayedPut(before, after, top, page, kinds, hidden?.Rows ?? 0) || ChangedInStrip(before, after, top, bottom, page, carried)
             || ChangedWhereEmpty(before, after, top, bottom, page, carried)) return default(ScrollShift);
         return chosen is { Rows: < 0, Columns: >= MinColumns } ? chosen : hidden;
+    }
+
+    // Neighbouring distances often have as many votes. The one in the middle of all that they explain leaves the least
+    // to be corrected, which would otherwise add up from step to step.
+    private int MiddleOf(int uneven)
+    {
+        List<ScrollShift> close = _found.FindAll(f => Math.Abs(f.Rows - uneven) <= MaxMove);
+        if (!close.Exists(f => f.Rows == uneven)) return uneven;
+        close.Sort((a, b) => a.Rows.CompareTo(b.Rows));
+        int left = close.Sum(f => f.Explained) / 2, at = 0;
+        while (at < close.Count - 1 && left >= close[at].Explained) left -= close[at++].Explained;
+        return close[at].Rows;
+    }
+
+    // Rounding a fractional line height can split evidence across three consecutive
+    // distances. A repeated phrase a line below may then beat any one of them. Only
+    // propose a correction here. The corrected viewport still has to pass Find again.
+    private int NeighbouringShift(int rows, int limit, int expected, int strongest)
+    {
+        int best = 0, support = 0;
+        if (expected < 0) return 0;
+        int tolerance = expected > 0 ? Math.Max(2, expected / 16) : limit;
+        for (int shift = Math.Max(BandRows, expected - tolerance); shift <= Math.Min(limit, rows - 2); shift++)
+        {
+            if (shift > (long)expected + tolerance) break;
+            int at = rows + shift, own = _votes[at], left = _votes[at - 1], right = _votes[at + 1];
+            if (_voters[at] < MinColumns || own < MinVotes * 2 || Math.Max(left, right) < Math.Max(MinVotes * 2, own / 4)) continue;
+            int total = left + own + right;
+            if (total > support || (total == support && own > _votes[rows + best])) (best, support) = (shift, total);
+        }
+
+        if (best == 0 || support <= strongest) return 0;
+        for (int at = 1; at < rows; at++)
+            if (_votes[at - 1] + _votes[at] + _votes[at + 1] >= support) return 0;
+        return best;
+    }
+
+    // A page can move as one exact rectangle, sometimes beside a fixed navigation pane.
+    // Require independent, unique strips and then verify the entire overlap.
+    // Repetition, a redraw, a reverse match or a different expected step uses the full search.
+    private static int TryExactShift(ScrollCells before, ScrollCells after, int limit, int expected, CancellationToken cancellation)
+    {
+        const int depth = 32;
+        if (before.Rows < depth * 4 || before.Columns < MinColumns * 2 || expected < 0) return 0;
+        int required = Math.Max(MinColumns, before.Columns / 8);
+        int shift = 0, count = 0;
+        for (int column = 0; column < before.Columns && count < required; column++)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            ReadOnlySpan<ulong> a = before.Column(column), b = after.Column(column), strip = b[..depth];
+            if (a[..depth].SequenceEqual(strip) || (column > 0 && strip.SequenceEqual(after.Column(column - 1)[..depth]))) continue;
+            int edges = 0;
+            for (int row = 1; row < depth && edges < MinEvidence; row++)
+                if (strip[row] != strip[row - 1]) edges++;
+            if (edges < MinEvidence) continue;
+            int at = a.IndexOf(strip);
+            if (at < BandRows || at > limit || at * 2 >= a.Length || (expected > 0 && at != expected)) return 0;
+            if (a[(at + 1)..].IndexOf(strip) >= 0 || b[1..].IndexOf(strip) >= 0 || b.IndexOf(a[..depth]) >= 0) return 0;
+            if (shift != 0 && shift != at) return 0;
+            shift = at;
+            count++;
+        }
+        if (count < required) return 0;
+        int first = before.Columns, last = -1;
+        bool pastPage = false;
+        for (int column = 0; column < before.Columns; column++)
+        {
+            ReadOnlySpan<ulong> a = before.Column(column), b = after.Column(column);
+            if (a.SequenceEqual(b))
+            {
+                if (last >= 0 && !a[shift..].SequenceEqual(b[..^shift])) pastPage = true;
+                continue;
+            }
+            if (pastPage || !a[shift..].SequenceEqual(b[..^shift])) return 0;
+            first = Math.Min(first, column);
+            last = column;
+        }
+
+        // A small scrolling box or independently moving panes need the general search.
+        return (last - first + 1) * 2 >= before.Columns ? shift : 0;
     }
 
     private ScrollShift? Choose(ScrollCells before, ScrollCells after, ScrollShift? steady, int top)
@@ -315,8 +488,8 @@ internal sealed class ScrollMotion
 
     private int Slot(ulong key)
     {
-        int slot = (int)(key >> (64 - TableBits));
-        while (_stamps[slot] == _stamp && _keys[slot] != key) slot = (slot + 1) & TableMask;
+        int slot = (int)(key >> _keyShift);
+        while (_stamps[slot] == _stamp && _keys[slot] != key) slot = (slot + 1) & (_keys.Length - 1);
         return slot;
     }
 
@@ -389,7 +562,7 @@ internal sealed class ScrollMotion
     internal static ScrollMovement Describe(ScrollCells before, ScrollCells after, ScrollShift shift, int bottom, ScrollLayers layers)
     {
         ReadOnlySpan<bool> page = layers.KnownPage, open = layers.OpenPage, carried = layers.Carried;
-        int columns = before.Columns, top = layers.Covered, most = 0, pageMoved = 0, pageStayed = 0;
+        int columns = before.Columns, top = layers.Covered, most = 0, pageMoved = 0, pageStayed = 0, explained = 0, unexplained = 0;
         // A bar may stick to the top at any time. One at the bottom is known once the page has moved.
         int first = Math.Max(top + 1, before.Rows / 5), end = page.Length > 0 ? bottom : before.Rows - before.Rows / 8;
         var found = new (int Moved, int First, int End)[columns];
@@ -404,6 +577,7 @@ internal sealed class ScrollMotion
                 bool stayed = SameEdge(a, row, b, row);
                 if (!SameEdge(b, row, a, row + shift.Rows))
                 {
+                    if (!stayed && isPage) unexplained++;
                     // What has not come here with the page may be a banner that has only now come up.
                     if (stayed && row >= first && row + shift.Rows < end && (carried.Length == 0 || carried[column * b.Length + row])) stayedHere++;
                 }
@@ -415,6 +589,7 @@ internal sealed class ScrollMotion
             }
 
             found[column] = (moved, upperRow, lowerRow);
+            if (isPage) explained += moved;
             most = Math.Max(most, moved);
             // Each column counts once. A picture beside the text has far more edges than the text.
             if (isPage && stayedHere > moved) pageStayed++;
@@ -436,7 +611,8 @@ internal sealed class ScrollMotion
         bool isWholePage = firstPage >= 0 && (Math.Min(right, endPage) - Math.Max(left, firstPage)) * 8 >= (endPage - firstPage) * 7
             && (upper - top) * 8 <= before.Rows && (Math.Min(bottom, before.Rows) - lower) * 8 <= before.Rows;
         bool isFramed = IsFramed(before, after, shift.Rows, first, end, upper, lower, open);
-        (int around, int beside, int edged) = CountStopped(before, after, shift.Rows, first, bottom, layers);
+        bool alignedPage = isWholePage && pageMoved >= MinColumns && pageStayed == 0 && unexplained * 16 <= explained;
+        (int around, int beside, int edged) = CountStopped(before, after, shift.Rows, first, bottom, layers, alignedPage);
         (int above, int below) = FindWhatStays(before, after, shift.Rows, left, upper, right, lower);
         bool isBox = around >= MinColumns || (!isWholePage && (pageStayed > pageMoved || (page.Length == 0 && (shift.IsInnerBox || isFramed))));
         return new ScrollMovement(shift.Rows, !isBox,
@@ -478,7 +654,7 @@ internal sealed class ScrollMotion
     // and so the columns with nothing else count on their own. So do those with no more than a line below
     // what moved, when it goes across the page. That may also be a banner that has only now come up.
     private static (int Around, int Beside, int Edged) CountStopped(ScrollCells before, ScrollCells after, int shift,
-        int first, int bottom, ScrollLayers layers)
+        int first, int bottom, ScrollLayers layers, bool alignedPage)
     {
         ReadOnlySpan<bool> open = layers.OpenPage, carried = layers.Carried;
         (int around, int beside, int high, int lined, int all) = (0, 0, 0, 0, 0);
@@ -497,6 +673,11 @@ internal sealed class ScrollMotion
                 }
                 else if (!Repeats(a, b, row, shift))
                 {
+                    // For a step over half the visible page, a narrow band can be outside
+                    // the overlap in both directions. The same text there may be a repeat
+                    // that neither viewport can verify. It cannot by itself frame a box
+                    // when the whole visible overlap aligns with the known page.
+                    if (alignedPage && row + shift >= b.Length && row - shift <= layers.Top) continue;
                     if (row >= layers.FirstNew) fresh += row < bottom ? 1 : 0;
                     else if (!carried[column * b.Length + row]) continue;
                     else if (row <= first) upper++;

@@ -1236,6 +1236,86 @@ public sealed class ScrollStitcherPageTests
         AssertSame(Paint(0, Height + 200, Page()), stitcher);
     }
 
+    [Theory]
+    [InlineData(384, 512, 187)]
+    [InlineData(8, 9300, 6)]
+    public void UniqueRowsStayIntactEvenOnATallNarrowScreen(int width, int height, int step)
+    {
+        // A step smaller than a band exercises the general pattern table, including more
+        // than 8192 distinct keys in a single column.
+        int stride = width * ScrollFrame.BytesPerPixel;
+        var pixels = new byte[(height + step) * stride];
+        new Random(8721).NextBytes(pixels);
+        for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+        var stitcher = new ScrollStitcher(width, ScrollStitchOptions.Default);
+        var first = new ScrollFrame(width, height, pixels[..(height * stride)]);
+        var next = new ScrollFrame(width, height, pixels[(step * stride)..]);
+        Assert.Equal(ScrollAppendKind.Seeded, stitcher.Append(first).Kind);
+        Assert.Equal(ScrollAppendKind.Appended, stitcher.Append(next).Kind);
+        Assert.True(stitcher.GetImagePixels().SequenceEqual(pixels));
+        Assert.True(next.Pixels.AsSpan().SequenceEqual(pixels.AsSpan(step * stride)));
+        Assert.Equal(ScrollAppendKind.NoNewContent, stitcher.Append(next).Kind);
+        Assert.True(stitcher.GetImagePixels().SequenceEqual(pixels));
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(91, false)]
+    [InlineData(0, true)]
+    [InlineData(91, true)]
+    public void ADecoyAtTheLeftCannotDecideTheDistanceOfThePage(int expected, bool repainted)
+    {
+        const int width = 640, height = 480, actual = 134, other = 91;
+        int stride = width * ScrollFrame.BytesPerPixel;
+        var pixels = new byte[(height + actual) * stride];
+        new Random(81).NextBytes(pixels);
+        for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+        byte[] next = pixels[(actual * stride)..];
+        // The left quarter either repeats in the source or is repainted independently.
+        for (int row = 0; row < 32; row++)
+        {
+            Span<byte> earlier = pixels.AsSpan((other + row) * stride, stride / 4);
+            Span<byte> later = next.AsSpan(row * stride, stride / 4);
+            if (repainted) earlier.CopyTo(later);
+            else later.CopyTo(earlier);
+        }
+        var stitcher = new ScrollStitcher(width, ScrollStitchOptions.Default);
+        stitcher.Append(new ScrollFrame(width, height, pixels[..(height * stride)]));
+        ScrollAppendResult result = stitcher.Append(new ScrollFrame(width, height, next), expected, null, default);
+        Assert.Equal((ScrollAppendKind.Appended, actual), (result.Kind, result.AppendedRows));
+        ReadOnlySpan<byte> joined = stitcher.GetImagePixels();
+        if (!repainted) Assert.True(joined.SequenceEqual(pixels));
+        // In the repainted area the old and new views differ. No pixel may come from a different row.
+        Assert.True(joined[..(actual * stride)].SequenceEqual(pixels.AsSpan(0, actual * stride)));
+        ReadOnlySpan<uint> output = MemoryMarshal.Cast<byte, uint>(joined[(actual * stride)..]);
+        ReadOnlySpan<uint> old = MemoryMarshal.Cast<byte, uint>(pixels.AsSpan(actual * stride));
+        ReadOnlySpan<uint> current = MemoryMarshal.Cast<byte, uint>(next);
+        Assert.Equal(current.Length, output.Length);
+        for (int i = 0; i < output.Length; i++)
+            if (output[i] != old[i] && output[i] != current[i]) Assert.Fail($"Wrong source for pixel {i}.");
+    }
+
+    [Fact]
+    public void ARejectedStepNearTheByteLimitKeepsTheLastCompleteImage()
+    {
+        const int width = 320, rows = 200, step = 73;
+        int stride = width * ScrollFrame.BytesPerPixel;
+        var pixels = new byte[(rows + (3 * step)) * stride];
+        new Random(29).NextBytes(pixels);
+        for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+        int limit = (rows + (2 * step)) * stride;
+        var options = ScrollStitchOptions.Default with { MaxOutputBytes = limit + stride - 1 };
+        var stitcher = new ScrollStitcher(width, options);
+        for (int n = 0; n <= 3; n++)
+        {
+            int at = n * step * stride;
+            var frame = new ScrollFrame(width, rows, pixels[at..(at + (rows * stride))]);
+            Assert.Equal(n switch { 0 => ScrollAppendKind.Seeded, 3 => ScrollAppendKind.LimitReached, _ => ScrollAppendKind.Appended },
+                stitcher.Append(frame).Kind);
+        }
+        Assert.True(stitcher.GetImagePixels().SequenceEqual(pixels.AsSpan(0, limit)));
+    }
+
     [Fact]
     public void AViewOfAnotherSizeIsRefused()
     {

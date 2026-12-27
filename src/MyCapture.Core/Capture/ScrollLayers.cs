@@ -210,7 +210,7 @@ internal sealed class ScrollLayers(double scale)
         int reach = FindGuard(before, after), lastPage = -1;
         for (int column = 0; column < columns; column++)
         {
-            Backgrounds[column] = MostCommon(after.Column(column)[Math.Min(Guard, _rows / 2)..]);
+            Backgrounds[column] = MostCommon(after.Column(column)[Math.Min(Guard, _rows / 2)..], _runs);
             _stayedEnd[column] = Columns[column] == ScrollColumn.Pane && _movement[column] == 0 ? _paneEnd[column] : 0;
             _lastEnd[column] = _rows;
         }
@@ -284,7 +284,7 @@ internal sealed class ScrollLayers(double scale)
     // Returns the lowest row of the earlier viewport from which something moved.
     private int FindGuard(ScrollCells before, ScrollCells after)
     {
-        int shared = _rows - _shift, reach = 0;
+        int shared = _rows - _shift;
         _unchangedEnd = FindUnchangedEnd(before, after);
         _coveredEnd = Math.Min(_unchangedEnd, PaneBottomBar);
         Array.Clear(_movedInRow);
@@ -295,12 +295,14 @@ internal sealed class ScrollLayers(double scale)
             {
                 if (b[row] == b[row - 1] || !SameEdge(b, row, a, row + _shift) || SameEdge(a, row, b, row)) continue;
                 _movedInRow[row]++;
-                reach = Math.Max(reach, row + _shift);
             }
         }
 
-        int first = 0;
+        // A few edges may only happen to be the same, such as those of a number that goes up in a bar.
+        int first = 0, last = shared - 1;
         for (int seen = 0; first < shared && (seen += _movedInRow[first]) < MinEvidence;) first++;
+        for (int seen = 0; last >= first && (seen += _movedInRow[last]) < MinEvidence;) last--;
+        int reach = last + _shift;
         if (first == shared)
         {
             // An empty view does not tell what covers it. What has gone was not covered, and what the bar at the
@@ -1142,7 +1144,10 @@ internal sealed class ScrollLayers(double scale)
         Array.Fill(_sources, -1);
         FindBeginning();
         ForgetFloating(before, after, shown);
-        ChooseWhereMoved(before, after, shown);
+        // With no drifting pane the source and destination have the same row.
+        // If it already matches, no block can vote to replace a single cell.
+        if (_paneEnd.AsSpan().ContainsAnyExcept(0) || !shown.SequenceEqual(after.All))
+            ChooseWhereMoved(before, after, shown);
         ClearFloating(before, after, shown);
         FindPlainRows(before, after, frame);
         for (int column = 0; column < after.Columns; column++)
@@ -1253,7 +1258,7 @@ internal sealed class ScrollLayers(double scale)
         int count = 0;
         for (int row = Guard; row < _rows; row++)
             if (!_floats.Covers(column, row)) _openCells[count++] = cells[row];
-        ulong background = count > 0 ? MostCommon(_openCells.AsSpan(0, count)) : Backgrounds[column];
+        ulong background = count > 0 ? MostCommon(_openCells.AsSpan(0, count), _runs) : Backgrounds[column];
         return Guard + cells[Guard..].LastIndexOf(background);
     }
 
@@ -1456,7 +1461,7 @@ internal sealed class ScrollLayers(double scale)
             if (bar || row >= end || !(IsFloating(first - 1, row) || IsFloating(last + 1, row))) plain += last - first + 1;
             // What has come into view below the pane is not its background.
             if (plain < most || (row >= end && stays <= last - first)) continue;
-            long change = MeasureChange(frame, row, after.Left(first), after.Left(last + 1));
+            long change = MeasureChange(frame, after, row, after.Left(first), after.Left(last + 1));
             // The colors change as much along a rounded corner at the bottom.
             if (plain == most && (change > least || (change == least && common <= usual))) continue;
             (most, least, usual, best) = (plain, change, common, row);
@@ -1468,9 +1473,9 @@ internal sealed class ScrollLayers(double scale)
     }
 
     // How much the colors change along a row, from the pixel before the first to the one after the last.
-    private static long MeasureChange(ScrollFrame frame, int row, int left, int right)
+    private static long MeasureChange(ScrollFrame frame, ScrollCells after, int row, int left, int right)
     {
-        ReadOnlySpan<byte> line = frame.Pixels.AsSpan(row * frame.Stride, frame.Stride);
+        ReadOnlySpan<byte> line = after.SourceLine(frame.Pixels, row);
         long change = 0;
         for (int x = Math.Max(1, left); x < Math.Min(right + 1, frame.Width); x++)
         {
@@ -1511,6 +1516,9 @@ internal sealed class ScrollLayers(double scale)
                     }
 
                     if (row < _first[column]) continue;
+                    // The same line, drawn a row higher or lower, has not changed. It may be behind the bar at the top now.
+                    if (after.HasOffsets && from < bar && (row < Top + MaxMove
+                        || (IsNear(b, row, p[place]) && IsNear(p, place, b[row])))) continue;
                     // If the picture shows there what has stayed itself, or the bar at the bottom and a corner of the
                     // window above it, that has to go.
                     if (_floats.Stays(column, row) && from < bar && (_lastShift == _rows || p[place] != a[from] || a[from] != b[from] || a[from] == Backgrounds[column]))
@@ -1539,6 +1547,9 @@ internal sealed class ScrollLayers(double scale)
                 if (_blocks[index] is Verdict.Keep or Verdict.Take) _queue.Enqueue(index);
             }
         }
+
+        bool IsNear(ReadOnlySpan<ulong> cells, int row, ulong cell) =>
+            cells[Math.Max(0, row - MaxMove)..Math.Min(_rows, row + MaxMove + 1)].Contains(cell);
 
         SettleOpenBlocks(after.Columns, blocks);
         for (int column = 0; column < after.Columns; column++)
@@ -1634,21 +1645,4 @@ internal sealed class ScrollLayers(double scale)
 
     private static bool IsDetail(ReadOnlySpan<ulong> cells, int row) =>
         (row > 0 && cells[row - 1] != cells[row]) || (row + 1 < cells.Length && cells[row + 1] != cells[row]);
-
-    private ulong MostCommon(ReadOnlySpan<ulong> cells)
-    {
-        _runs.Clear();
-        ulong common = cells[0];
-        int most = 0;
-        while (cells.Length > 0)
-        {
-            int run = cells.IndexOfAnyExcept(cells[0]);
-            if (run < 0) run = cells.Length;
-            int total = CollectionsMarshal.GetValueRefOrAddDefault(_runs, cells[0], out _) += run;
-            if (total > most) (most, common) = (total, cells[0]);
-            cells = cells[run..];
-        }
-
-        return common;
-    }
 }
