@@ -29,6 +29,7 @@ internal sealed class PinTextSelectionView : Grid
     private readonly int[] _characterStarts = [];
     private readonly int[] _characterEnds = [];
     private readonly PinTableSelection? _table;
+    private readonly ClipboardRichTextRenderer.Selection? _richSelection;
     private readonly PinTableCellLayout? _tableLayout;
     private (Point Origin, double DpiX, double DpiY, double Horizontal, double Vertical, double Zoom)? _tableSnapKey;
     private readonly TextBlock? _tableLimit;
@@ -200,10 +201,13 @@ internal sealed class PinTextSelectionView : Grid
         }
         else if (content.IsDocument)
         {
-            FlowDocument document = content.RichDocument is { } formatted ? ClipboardRichTextRenderer.CreateDocument(formatted)
-                : ClipboardMarkdownRenderer.CreateDocument(_original, content.MermaidResults);
+            if (content.RichDocument is { } source)
+                _richSelection = ClipboardRichTextRenderer.Selection.Start(source, content.LayoutWidthDip);
+            FlowDocument document = _richSelection?.Document ?? (content.RichDocument is { } formatted
+                ? ClipboardRichTextRenderer.CreateDocument(formatted)
+                : ClipboardMarkdownRenderer.CreateDocument(_original, content.MermaidResults));
             // The picture's own width and lines, also while a scroll bar covers part of the right margin.
-            PinDocumentLayout.Fit(document, content.LayoutWidthDip);
+            if (_richSelection is null) PinDocumentLayout.Fit(document, content.LayoutWidthDip);
             document.PageWidth = content.LayoutWidthDip;
             MarkdownBox = new RichTextBox(document)
             {
@@ -224,6 +228,7 @@ internal sealed class PinTextSelectionView : Grid
                 // one device pixel to the right of the picture.
                 UseLayoutRounding = false,
             };
+            _richSelection?.Attach(MarkdownBox);
             FollowSystemSelectionColors(MarkdownBox);
             ThemeFonts.ApplyText(MarkdownBox);
             AutomationProperties.SetName(MarkdownBox, UiText.Get("Pin_SelectText"));
@@ -329,7 +334,7 @@ internal sealed class PinTextSelectionView : Grid
                 // inside the first/last Paragraph rather than the outer document boundaries.
                 var first = markdown.Document.ContentStart.GetInsertionPosition(LogicalDirection.Forward);
                 var last = markdown.Document.ContentEnd.GetInsertionPosition(LogicalDirection.Backward);
-                if (markdown.Selection.Start.CompareTo(first) <= 0
+                if (_richSelection is not { Complete: false } && markdown.Selection.Start.CompareTo(first) <= 0
                     && markdown.Selection.End.CompareTo(last) >= 0) return _original;
                 return PinDocumentLayout.TextOf(markdown.Selection);
             }
@@ -489,7 +494,11 @@ internal sealed class PinTextSelectionView : Grid
             SelectCells(0, 0, _table.Rows.Count - 1, _table.ColumnCount - 1);
             _table.SelectAll();
         }
-        else if (MarkdownBox is not null) MarkdownBox.SelectAll();
+        else if (MarkdownBox is not null)
+        {
+            _richSelection?.Finish(MarkdownBox);
+            MarkdownBox.SelectAll();
+        }
         else if (TextBox is not null)
         {
             TextBox.SelectAll();

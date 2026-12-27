@@ -38,6 +38,10 @@ internal sealed class HighlighterPage
     private readonly int _cellRows;
     private readonly (float R, float G, float B)?[] _cells;
     private readonly Dictionary<(int Column, int Row, ColorRgba Ink), Block> _blocks = [];
+    // Strokes own their blocks while visible. After eviction, keep only a weak
+    // lookup so another stroke on the same page can reuse a still-live brush.
+    private readonly Dictionary<(int Column, int Row, ColorRgba Ink), WeakReference<Block>> _evicted = [];
+    private int _pruneAt = BlocksKept;
     private int _uses;
 
     /// <param name="inkGaps">Whether ink also shows where <paramref name="source"/> is transparent.</param>
@@ -111,7 +115,12 @@ internal sealed class HighlighterPage
     }
 
     /// <summary>Forgets the blocks, which no stroke uses any more.</summary>
-    internal void Clear() => _blocks.Clear();
+    internal void Clear()
+    {
+        _blocks.Clear();
+        _evicted.Clear();
+        _pruneAt = BlocksKept;
+    }
 
     internal Block BlockAt(int column, int row, ColorRgba ink)
     {
@@ -121,18 +130,29 @@ internal sealed class HighlighterPage
             return block;
         }
 
+        var address = (column, row, ink);
+        if (_evicted.Remove(address, out WeakReference<Block>? known)) known.TryGetTarget(out block);
         if (_blocks.Count >= BlocksKept)
         {
             int half = _uses - (BlocksKept / 2);
             foreach (((int, int, ColorRgba) key, Block old) in _blocks)
             {
-                if (old.Used <= half) _blocks.Remove(key);
+                if (old.Used > half) continue;
+                _blocks.Remove(key);
+                _evicted[key] = new WeakReference<Block>(old);
+            }
+
+            if (_evicted.Count >= _pruneAt)
+            {
+                foreach (var pair in _evicted)
+                    if (!pair.Value.TryGetTarget(out _)) _evicted.Remove(pair.Key);
+                _pruneAt = Math.Max(BlocksKept, _evicted.Count * 2);
             }
         }
 
-        block = Build(column, row, ink);
+        block ??= Build(column, row, ink);
         block.Used = ++_uses;
-        _blocks.Add((column, row, ink), block);
+        _blocks.Add(address, block);
         return block;
     }
 

@@ -14,7 +14,7 @@ namespace MyCapture.App.Pinning;
 /// Draws formatted clipboard text in its source's size, colours and font, with the rhythm of a Markdown pin.
 /// Links and pictures of the source are text here; nothing is fetched or opened.
 /// </summary>
-internal static class ClipboardRichTextRenderer
+internal static partial class ClipboardRichTextRenderer
 {
     private const int MaxPreviewCharacters = 16_384;
     private const int MaxTitleCharacters = 60;
@@ -110,7 +110,7 @@ internal static class ClipboardRichTextRenderer
         }
 
         /// <summary>The blocks of [start, end), which are inside <paramref name="quote"/> quotations, <paramref name="depth"/> lists and a panel of <paramref name="fill"/>.</summary>
-        private List<Block> Blocks(int start, int end, int quote, int depth, string? fill)
+        internal List<Block> Blocks(int start, int end, int quote, int depth, string? fill)
         {
             var blocks = new List<Block>();
             bool isTitled = false;
@@ -212,13 +212,13 @@ internal static class ClipboardRichTextRenderer
                 case PinRichBlockKind.Code: return Code(block);
             }
             Paragraph paragraph = block.Kind == PinRichBlockKind.Heading ? style.Heading(block.Level) : style.Paragraph();
-            AddRuns(paragraph, block.Runs);
+            double[] sizes = AddRuns(paragraph, block.Runs);
             if (block.Marker is PinRichMarker.Checked or PinRichMarker.Unchecked) style.AddCheckBox(paragraph, block.Marker == PinRichMarker.Checked);
             else if (block.Label is { } label) style.AddMarker(paragraph, new Run(label + " "));
             else if (IsZero(block)) style.AddZero(paragraph);
             else if (block.Marker == PinRichMarker.Bullet && MarkerOf(block.Marker, block.Indent) == TextMarkerStyle.None) style.AddRing(paragraph);
             paragraph.TextAlignment = AlignmentOf(block.Alignment);
-            SetLineHeight(paragraph, block.Runs);
+            SetLineHeight(paragraph, block.Runs, sizes);
             return paragraph;
         }
 
@@ -232,7 +232,7 @@ internal static class ClipboardRichTextRenderer
             return code;
         }
 
-        private void AddRuns(Paragraph paragraph, IReadOnlyList<PinRichRun> runs)
+        private double[] AddRuns(Paragraph paragraph, IReadOnlyList<PinRichRun> runs)
         {
             double[] sizes = SizesOf(runs, paragraph.FontSize);
             for (int index = 0; index < runs.Count; index++)
@@ -248,6 +248,7 @@ internal static class ClipboardRichTextRenderer
                     start = end + 1;
                 }
             }
+            return sizes;
         }
 
         /// <summary>The size of the text of each run. Raised and lowered text goes by the text it stands beside.</summary>
@@ -282,13 +283,16 @@ internal static class ClipboardRichTextRenderer
                 run.TextEffects = effects;
                 run.FontSize = size * RaisedSize;
             }
-            var lines = new TextDecorationCollection();
-            if ((look & PinRichTextStyle.Underline) != 0) lines.Add(TextDecorations.Underline);
-            if ((look & PinRichTextStyle.Strikethrough) != 0) lines.Add(TextDecorations.Strikethrough);
-            // The effect moves only the letters.
-            if (shift != 0)
-                lines = new(lines.Select(line => new TextDecoration(line.Location, null, shift / RaisedSize, TextDecorationUnit.FontRenderingEmSize, TextDecorationUnit.FontRecommended)));
-            if (lines.Count > 0) run.TextDecorations = lines;
+            if ((look & (PinRichTextStyle.Underline | PinRichTextStyle.Strikethrough)) != 0)
+            {
+                var lines = new TextDecorationCollection();
+                if ((look & PinRichTextStyle.Underline) != 0) lines.Add(TextDecorations.Underline);
+                if ((look & PinRichTextStyle.Strikethrough) != 0) lines.Add(TextDecorations.Strikethrough);
+                // The effect moves only the letters.
+                if (shift != 0)
+                    lines = new(lines.Select(line => new TextDecoration(line.Location, null, shift / RaisedSize, TextDecorationUnit.FontRenderingEmSize, TextDecorationUnit.FontRecommended)));
+                run.TextDecorations = lines;
+            }
             if (source.Color is { } color) run.Foreground = Brush(color);
             else if (source.Link is not null) run.Foreground = style.Link;
             if (source.Background is { } background) run.Background = Brush(background);
@@ -305,10 +309,9 @@ internal static class ClipboardRichTextRenderer
         /// Text in one other size keeps the proportions of the usual lines. Where larger text shares a
         /// paragraph with the usual one, each line is as tall as it needs.
         /// </summary>
-        private void SetLineHeight(Paragraph paragraph, IReadOnlyList<PinRichRun> runs)
+        private static void SetLineHeight(Paragraph paragraph, IReadOnlyList<PinRichRun> runs, double[] sizes)
         {
             double usual = paragraph.FontSize, largest = 0, smallest = double.MaxValue;
-            double[] sizes = SizesOf(runs, usual);
             for (int index = 0; index < sizes.Length; index++)
             {
                 if (string.IsNullOrWhiteSpace(runs[index].Text)) continue;
@@ -333,8 +336,8 @@ internal static class ClipboardRichTextRenderer
             foreach ((PinRichCell cell, int row, int column) in cells)
             {
                 Paragraph paragraph = style.Paragraph();
-                AddRuns(paragraph, cell.Runs);
-                SetLineHeight(paragraph, cell.Runs);
+                double[] sizes = AddRuns(paragraph, cell.Runs);
+                SetLineHeight(paragraph, cell.Runs, sizes);
                 TextAlignment alignment = cell.Alignment is { } named ? AlignmentOf(named) : numeric[column] ? TextAlignment.Right : TextAlignment.Left;
                 TableCell shown = style.Cell(paragraph, cell.IsHeader, alignment, firstColumn: column == 0, firstRow: row == 0);
                 if (cell.Background is { } background) shown.Background = Brush(background);

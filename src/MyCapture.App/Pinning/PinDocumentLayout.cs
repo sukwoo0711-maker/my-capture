@@ -31,7 +31,7 @@ internal static class PinDocumentLayout
     // Wider than 9,600 characters, where WPF ends a line on any page.
     private const double FontPageWidth = 200_000;
     // Below the picture nothing has to match, and a very long text must not hold the window.
-    private const int MaxFittedCharacters = 65_536;
+    internal const int MaxFittedCharacters = 65_536;
 
     /// <summary>
     /// The width that fits the document's longest line, up to the reading width. A table that would have its words and numbers
@@ -100,7 +100,7 @@ internal static class PinDocumentLayout
         _ => [],
     });
 
-    private static bool HasMarks(string text)
+    internal static bool HasMarks(string text)
     {
         for (int index = 0; index < text.Length; index++)
             if (IsMark(text, index)) return true;
@@ -200,9 +200,9 @@ internal static class PinDocumentLayout
         return copy;
     }
 
-    private static void Fit(BlockCollection blocks, double width, ref int left)
+    internal static void Fit(IEnumerable<Block> blocks, double width, ref int left)
     {
-        foreach (Block block in blocks.Cast<Block>().ToArray())
+        foreach (Block block in blocks.ToArray())
         {
             if (left <= 0) return;
             double inside = width - Sides(block);

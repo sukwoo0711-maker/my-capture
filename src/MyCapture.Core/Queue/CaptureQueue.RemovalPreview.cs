@@ -34,7 +34,7 @@ public sealed partial class CaptureQueue
         int excess = Math.Min(Math.Max(0, history - limits.MaxItems), removable.Count);
         CaptureRecord[] oldest = excess == 0 ? [] : removable.OrderBy(record => record.EvictionReference)
             .ThenBy(record => record.CreatedAt).Take(excess).ToArray();
-        // Cleanup never takes the newest capture as its last one; see FindOldestUnpinned.
+        // Cleanup never takes the newest capture as its last one; see CapacityCandidates.
         if (excess > 0 && ReferenceEquals(oldest[^1], newest)) oldest = oldest[..^1];
 
         DateTimeOffset cutoff = now - CaptureRetention.TimeToLive(limits);

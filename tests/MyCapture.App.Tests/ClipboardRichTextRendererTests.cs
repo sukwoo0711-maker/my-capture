@@ -35,6 +35,93 @@ public sealed class ClipboardRichTextRendererTests
         }
     });
 
+    [Theory]
+    [InlineData("select")]
+    [InlineData("end")]
+    [InlineData("scroll")]
+    [InlineData("command")]
+    [InlineData("pending")]
+    [InlineData("reload")]
+    public void LongRichPinsReachTheRealEndAndKeepTheSelectedWords(string action) => StaTestHost.Run(() =>
+    {
+        string[] lines = Enumerable.Range(1, 450).Select(i => $"{i:0000} 회의 기록입니다. 다음 작업과 담당자를 확인하고 진행 상황을 기록합니다.").ToArray();
+        string text = string.Join("\r\n", lines);
+        var source = new PinRichDocument(lines.Select(line => new PinRichBlock(PinRichBlockKind.Paragraph,
+            [new PinRichRun(line) { Style = PinRichTextStyle.Bold }])).ToArray());
+        PinContent content = PinContent.FromRichText(ClipboardRichTextRenderer.Render(source, 1), text, source);
+        var view = new PinTextSelectionView(content);
+        var box = view.MarkdownBox!;
+        FlowDocument document = box.Document;
+        var first = Assert.IsType<Paragraph>(document.Blocks.FirstBlock);
+        if (document.Blocks.Count < lines.Length)
+        {
+            box.Selection.Select(document.ContentStart, document.ContentEnd);
+            Assert.Contains(lines[0], view.SelectedOriginalText);
+            Assert.DoesNotContain(lines[^1], view.SelectedOriginalText);
+            box.Selection.Select(first.ContentStart, first.ContentStart);
+        }
+
+        var window = new Window
+        {
+            Content = view, Width = content.LayoutWidthDip, Height = 440, Left = -32000, Top = -32000,
+            WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowActivated = false, ShowInTaskbar = false,
+        };
+        try
+        {
+            if (action == "select") view.SelectAll();
+            window.Show();
+            Drain();
+            if (action == "scroll")
+            {
+                box.Selection.Select(first.ContentStart, first.ContentEnd);
+                int before = document.Blocks.Count;
+                box.ScrollToVerticalOffset(box.ExtentHeight - (1.5 * box.ViewportHeight));
+                Drain();
+                Assert.True(document.Blocks.Count > before || before == lines.Length);
+                Assert.Equal(lines[0], view.SelectedOriginalText);
+                view.SetZoom(1.25);
+                Drain();
+                box.ScrollToEnd();
+                Drain();
+                Assert.True(box.VerticalOffset + box.ViewportHeight >= box.ExtentHeight - 1);
+            }
+            if (action is "pending" or "reload")
+            {
+                box.ScrollToVerticalOffset(box.ExtentHeight - (1.5 * box.ViewportHeight));
+                box.UpdateLayout();
+                if (action == "reload")
+                {
+                    int atUnload = document.Blocks.Count;
+                    window.Content = null;
+                    Drain();
+                    Assert.Equal(atUnload, document.Blocks.Count);
+                    window.Content = view;
+                }
+                view.SelectAll();
+                Drain();
+                Assert.Equal(text, view.SelectedOriginalText);
+            }
+            if (action == "end") EditingCommands.MoveToDocumentEnd.Execute(null, box);
+            if (action == "command") ApplicationCommands.SelectAll.Execute(null, box);
+            Assert.Same(first, document.Blocks.FirstBlock);
+            Assert.Equal(lines.Length, document.Blocks.Count);
+            if (action == "select" || action == "command") Assert.Equal(text, view.SelectedOriginalText);
+            var last = Assert.IsType<Paragraph>(document.Blocks.LastBlock);
+            Assert.Equal(FontWeights.Bold, last.Inlines.FirstInline!.FontWeight);
+            box.Selection.Select(last.ContentStart, last.ContentEnd);
+            Assert.Equal(lines[^1], view.SelectedOriginalText);
+            view.SelectAll();
+            Assert.Equal(text, view.SelectedOriginalText);
+            FlowDocument reference = ClipboardRichTextRenderer.CreateDocument(source);
+            PinDocumentLayout.Fit(reference, content.LayoutWidthDip);
+            Assert.Equal(new TextRange(reference.ContentStart, reference.ContentEnd).Text,
+                new TextRange(document.ContentStart, document.ContentEnd).Text);
+        }
+        finally { window.Close(); }
+
+        void Drain() => view.Dispatcher.Invoke(static () => { }, DispatcherPriority.ContextIdle);
+    });
+
     [Fact]
     public void SelectedWordsStayReadable() => StaTestHost.Run(() =>
     {

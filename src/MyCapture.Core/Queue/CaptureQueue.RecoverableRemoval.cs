@@ -324,18 +324,8 @@ public sealed partial class CaptureQueue
                 .OrderBy(record => record.RetentionReference).Take(AutomaticRemovalBatch).ToArray();
         }
         // Re-evaluate the current item cap and ownership after waiting for the publication slot.
-        var excluded = _records.Where(record => !Available(record)).Select(record => record.Id).ToHashSet();
-        var selected = new List<CaptureRecord>();
-        int count = HistoryCount;
-        while (count > _limits.MaxItems && selected.Count < AutomaticRemovalBatch)
-        {
-            CaptureRecord? victim = FindOldestUnpinned(excluded);
-            if (victim is null) break;
-            selected.Add(victim);
-            excluded.Add(victim.Id);
-            count--;
-        }
-        return selected.ToArray();
+        return CapacityCandidates(AutomaticRemovalBatch, record => requested.Contains(record.Id)
+            && (canRemove?.Invoke(record.Id) ?? true));
     }
 
     private bool TryRollback(ICaptureRemovalTransaction transaction, CaptureRecord record)

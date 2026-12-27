@@ -1069,16 +1069,8 @@ public sealed partial class CaptureQueue
 
         if (PrepareRemoval is not null && ScheduleAutomaticRemoval is not null)
         {
-            var excluded = new HashSet<Guid>();
-            int count = HistoryCount;
-            while (count > _limits.MaxItems && excluded.Count < 10_000)
-            {
-                CaptureRecord? candidate = FindOldestUnpinned(excluded);
-                if (candidate is null) break;
-                excluded.Add(candidate.Id);
-                count--;
-            }
-            if (excluded.Count > 0) ScheduleAutomaticRemoval(excluded.ToArray(), "capacity");
+            CaptureRecord[] plan = CapacityCandidates(10_000);
+            if (plan.Length > 0) ScheduleAutomaticRemoval(Array.ConvertAll(plan, record => record.Id), "capacity");
             UpdatePinPressureFlag();
             return;
         }
@@ -1088,7 +1080,8 @@ public sealed partial class CaptureQueue
         var failed = new HashSet<Guid>();
         while (IsOverCapacity() && guard++ < 10_000)
         {
-            CaptureRecord? victim = FindOldestUnpinned(failed);
+            // This path invokes user callbacks after each record. Re-read the live queue each time.
+            CaptureRecord? victim = CapacityCandidates(1, record => !failed.Contains(record.Id)).FirstOrDefault();
             if (victim is null)
             {
                 // Everything remaining is pinned. Stop rather than violating an
@@ -1156,43 +1149,37 @@ public sealed partial class CaptureQueue
     private static long SaturatingAdd(long left, long right) =>
         left > long.MaxValue - Math.Max(0, right) ? long.MaxValue : left + Math.Max(0, right);
 
-    private CaptureRecord? FindOldestUnpinned(HashSet<Guid>? excluded = null)
+    // Select once per scheduling pass or publication reservation, never once per victim.
+    // The oldest activity wins, with creation time and finally gallery order breaking ties.
+    private CaptureRecord[] CapacityCandidates(int maximum, Func<CaptureRecord, bool>? allowed = null)
     {
-        var candidates = new List<CaptureRecord>();
-        CaptureRecord? soleUnpinned = null;
-        int unpinnedCount = 0;
+        int take = Math.Min(maximum, HistoryCount - _limits.MaxItems);
+        if (take <= 0) return [];
+        CaptureRecord? newest = null, oldest = null;
+        int eligible = 0;
+        List<CaptureRecord>? candidates = take == 1 ? null : new();
         foreach (CaptureRecord record in _records)
         {
-            if (record.IsPinned || record.FolderId is not null)
-            {
-                continue;
-            }
-
-            unpinnedCount++;
-            soleUnpinned = record;
-            if (!IsEvictionLeased(record.Id) && !(excluded?.Contains(record.Id) ?? false))
-            {
-                candidates.Add(record);
-            }
+            if (record.FolderId is not null) continue;
+            newest ??= record;
+            if (record.IsPinned || IsEvictionLeased(record.Id) || (allowed is not null && !allowed(record))) continue;
+            eligible++;
+            if (candidates is not null) candidates.Add(record);
+            else if (oldest is null || record.EvictionReference < oldest.EvictionReference
+                || (record.EvictionReference == oldest.EvictionReference && record.CreatedAt < oldest.CreatedAt))
+                oldest = record;
         }
 
-        // A new capture inserted ahead of older pins is the user's current working result; do
-        // not make it disappear immediately just because those pins consume the cap. The only
-        // unpinned capture can still be evicted when it is an older item explicitly unpinned to
-        // relieve pressure. A queue containing only one oversized capture also stays useful.
-        CaptureRecord? newest = _records.FirstOrDefault(record => record.FolderId is null);
-        if ((unpinnedCount == 1
-             && soleUnpinned is not null
-             && ReferenceEquals(newest, soleUnpinned))
-            || (candidates.Count == 1 && ReferenceEquals(newest, candidates[0])))
-        {
-            return null;
-        }
+        // The only available capture stays if it is the newest. An older capture
+        // explicitly unpinned to relieve pressure is still eligible.
+        if (candidates is null)
+            return oldest is null || (eligible == 1 && ReferenceEquals(oldest, newest)) ? [] : [oldest];
 
-        return candidates
-            .OrderBy(record => record.EvictionReference)
-            .ThenBy(record => record.CreatedAt)
-            .FirstOrDefault();
+        CaptureRecord[] selected = candidates.OrderBy(record => record.EvictionReference)
+            .ThenBy(record => record.CreatedAt).Take(take).ToArray();
+        if (selected.Length > 0 && selected.Length == eligible && ReferenceEquals(selected[^1], newest))
+            return selected[..^1];
+        return selected;
     }
 
     private bool IsEvictionLeased(Guid id)
