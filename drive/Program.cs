@@ -210,10 +210,13 @@ internal static class Program
             rows.Add((number, top, y - top));
         }
 
+        // Where the capture was ended early, the view ends within a row.
+        if (!whole && rows[^1].High != 20) rows.RemoveAt(rows.Count - 1);
+        int lit = rows.Count(r => At(width - 60, r.Top + 2) == 0xEEF4FF);
         int last = rows[^1].Number, broken = rows.Count(r => r.High != 20 && r.Top != 0 && r.Top + r.High != height);
         var numbers = rows.Select(r => r.Number).ToList();
         bool isRow = numbers.SequenceEqual(Enumerable.Range(numbers[0], numbers.Count)), isEven = rows.Skip(2).Zip(rows.Skip(1)).All(p => p.First.Top - p.Second.Top == RowHeight || p.Second.Top == 0 || p.Second.High != 20);
-        Console.WriteLine($"   rows {numbers[0]}..{last}, {numbers.Count} of them, in order {isRow}, evenly {isEven}, broken {broken}");
+        Console.WriteLine($"   rows {numbers[0]}..{last}, {numbers.Count} of them, in order {isRow}, evenly {isEven}, broken {broken}, lit up {lit}");
         if (!isRow || !isEven || broken > 0) Fail("rows are missing or repeated: " + string.Join(' ', numbers));
         // What is below the region at the end of the page never comes into it.
         if (whole && last < (part ? Rows - 5 : Rows)) Fail($"ends at row {last} of {Rows}");

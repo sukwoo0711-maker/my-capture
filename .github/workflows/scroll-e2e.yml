@@ -14,7 +14,6 @@ jobs:
       matrix:
         include:
           - { name: new, ref: 7b599566798d281ef9cb075b48c23acf06c6ca10, patch: change.patch }
-          - { name: "7.0.0", ref: 3a97ebf9a83228636f1c4bd560579da5f61de4dd, patch: "" }
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 45

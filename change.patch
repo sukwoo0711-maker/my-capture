@@ -812,7 +812,7 @@ index 000000000..1ff3fa510
 +
 +internal sealed class ScrollReadTimeoutException : TimeoutException { }
 diff --git a/src/MyCapture.App/Capture/ScrollSteps.cs b/src/MyCapture.App/Capture/ScrollSteps.cs
-index f991e50c8..b5d85f22d 100644
+index f991e50c8..d7bcf8e7f 100644
 --- a/src/MyCapture.App/Capture/ScrollSteps.cs
 +++ b/src/MyCapture.App/Capture/ScrollSteps.cs
 @@ -24,11 +24,12 @@ internal sealed class ScrollTargetLostException : Exception { }
@@ -846,7 +846,16 @@ index f991e50c8..b5d85f22d 100644
      private static readonly TimeSpan LoadDelay = TimeSpan.FromMilliseconds(200);
  
      private readonly List<double> _measured = [];
-@@ -81,24 +82,24 @@ internal sealed class ScrollSteps(
+@@ -64,6 +65,8 @@ internal sealed class ScrollSteps(
+     private int _stepsSinceTooFar;
+     private bool _wasShort;
+     private bool _isPainted = true;
++    // The user moved the pointer again during each of the waits for it.
++    private bool _keepsMoving;
+     // How often a view had to be read again until the page had painted it.
+     private int _latePaint;
+     // The most that a step has shown so far of what came into view, or -1.
+@@ -81,24 +84,24 @@ internal sealed class ScrollSteps(
      internal bool FollowsBox { get; private set; }
  
      /// <summary>Reads the view that the picture begins with.</summary>
@@ -878,7 +887,7 @@ index f991e50c8..b5d85f22d 100644
      }
  
      /// <summary>Takes one step. <see cref="ScrollAppendKind.NoNewContent"/> is the end of the page.</summary>
-@@ -107,7 +108,12 @@ internal sealed class ScrollSteps(
+@@ -107,7 +110,12 @@ internal sealed class ScrollSteps(
          ScrollAppendKind kind = await StepAsync(cancellation);
          // Many pages load an image only once it comes into view. What the next step takes out of view never comes
          // back, and after the last one nothing does.
@@ -892,7 +901,7 @@ index f991e50c8..b5d85f22d 100644
          else if (kind is ScrollAppendKind.NoNewContent) await WaitForImagesAsync(region.Height, cancellation);
          return kind;
      }
-@@ -311,8 +317,8 @@ internal sealed class ScrollSteps(
+@@ -311,8 +319,8 @@ internal sealed class ScrollSteps(
      private async Task<ScrollAppendResult> TurnAsync(PointD at, int notches, Func<ScrollMovement, bool> accept,
          CancellationToken cancellation)
      {
@@ -903,7 +912,7 @@ index f991e50c8..b5d85f22d 100644
          (_turned, _turnedAt) = (notches, at);
          _mostDetail = -1;
          int expected = (int)Math.Round(RowsPerNotch * notches);
-@@ -398,19 +404,22 @@ internal sealed class ScrollSteps(
+@@ -398,19 +406,25 @@ internal sealed class ScrollSteps(
      private async Task TurnBackAsync(CancellationToken cancellation)
      {
          if (_turned == 0) return;
@@ -920,17 +929,22 @@ index f991e50c8..b5d85f22d 100644
 +        bool replaceFirst = false)
      {
          cancellation.ThrowIfCancellationRequested();
-         // The user may be moving the pointer about.
-         for (int again = 0; again < MostHides && hidePointer() is { Ticks: > 0 } needed; again++) await delay(needed, cancellation);
+-        // The user may be moving the pointer about.
+-        for (int again = 0; again < MostHides && hidePointer() is { Ticks: > 0 } needed; again++) await delay(needed, cancellation);
++        // The user may be moving the pointer about. A hand that does not stop is not waited for on every view.
++        int waits = _keepsMoving ? 0 : MostHides;
++        TimeSpan needed = hidePointer();
++        for (; needed > TimeSpan.Zero && waits > 0; waits--, needed = hidePointer()) await delay(needed, cancellation);
++        _keepsMoving = needed > TimeSpan.Zero;
++        cancellation.ThrowIfCancellationRequested();
++        BitmapSource shot = await read(cancellation);
          cancellation.ThrowIfCancellationRequested();
 -        return await frames.AppendAsync(read(cancellation), expected, accept, cancellation);
-+        BitmapSource shot = await read(cancellation);
-+        cancellation.ThrowIfCancellationRequested();
 +        return await frames.AppendAsync(shot, expected, accept, cancellation, replaceFirst);
      }
  
      // Returns false when nothing at all has moved.
-@@ -421,12 +430,19 @@ internal sealed class ScrollSteps(
+@@ -421,12 +435,19 @@ internal sealed class ScrollSteps(
          // slow may be so again.
          TimeSpan waited = TimeSpan.Zero, limit = _measured.Count == 0 ? FirstAnswer * (_unanswered + 1)
              : _slowestAnswer * 2 > LongestAnswer ? _slowestAnswer * 2 : LongestAnswer;
