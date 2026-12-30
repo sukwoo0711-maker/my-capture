@@ -55,6 +55,6 @@ internal sealed partial class NativeCaptureOverlay
 
     private void ReturnFocusAfterPointer()
     {
-        if (_chrome?.KeyboardActivation != true && InputManager.Current.MostRecentInputDevice is MouseDevice) Activate();
+        if (!_closed && _chrome?.KeyboardActivation != true && InputManager.Current.MostRecentInputDevice is MouseDevice) Activate();
     }
 }

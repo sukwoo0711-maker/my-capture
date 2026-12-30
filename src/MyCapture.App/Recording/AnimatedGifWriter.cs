@@ -183,7 +183,7 @@ internal sealed class AnimatedGifWriter : IDisposable
     /// </summary>
     private byte[]? _canvas;
     private GifBoundedCanvas? _bounded;
-    private bool _boundedShown;
+    private GifBoundedCanvas.Candidate? _firstBounded;
     private bool _boundedUnavailable;
     private PendingImage? _pending;
     private int _frameCount;
@@ -460,7 +460,8 @@ internal sealed class AnimatedGifWriter : IDisposable
         EncodedGifFrame parsed = ParseSingleFrame(update.Payload, bounds.Width, bounds.Height);
         Append(update, parsed, delay);
         _canvas = null;
-        _boundedShown = false;
+        _firstBounded = null;
+        _bounded = null;
         _frameCount++;
     }
 
@@ -495,6 +496,9 @@ internal sealed class AnimatedGifWriter : IDisposable
             _output.WriteByte(Trailer);
             _output.Flush();
             _completed = true;
+            _canvas = null;
+            _firstBounded = null;
+            _bounded = null;
         }
         catch
         {
@@ -533,6 +537,7 @@ internal sealed class AnimatedGifWriter : IDisposable
             _disposed = true;
             _pending = null;
             _canvas = null;
+            _firstBounded = null;
             _bounded = null;
             if (!_leaveOpen)
             {
@@ -593,7 +598,6 @@ internal sealed class AnimatedGifWriter : IDisposable
     /// <summary>Writes the part of a whole-frame candidate that the error bound requires.</summary>
     private GifFrameUpdate AddBoundedFrame(byte[] pixels, int stride, ushort delay, GifEncodedCandidate encoded)
     {
-        _bounded ??= new GifBoundedCanvas(_width, _height, screen: _encoder == GifImageEncoder.Screen);
         GifBoundedCanvas.Candidate? candidate = encoded.Read;
         if (candidate is null)
         {
@@ -601,9 +605,15 @@ internal sealed class AnimatedGifWriter : IDisposable
             candidate = GifBoundedCanvas.ReadCandidate(unread, whole, checked(_width * _height));
         }
 
-        GifBoundedCanvas.Plan? plan = candidate is not null && _boundedShown
-            ? _bounded.Choose(candidate, pixels, stride)
-            : null;
+        // Identical frames have already been merged. Only a second distinct frame needs
+        // the full comparison buffers. _canvas owns the first source, packed without padding.
+        if (candidate is not null && _firstBounded is { } first)
+        {
+            _bounded = new GifBoundedCanvas(_width, _height, screen: _encoder == GifImageEncoder.Screen);
+            _bounded.Reset(first, _canvas!, _width * 4);
+            _firstBounded = null;
+        }
+        GifBoundedCanvas.Plan? plan = candidate is null ? null : _bounded?.Choose(candidate, pixels, stride);
         GifFrameUpdate update;
         if (plan is null)
         {
@@ -614,12 +624,16 @@ internal sealed class AnimatedGifWriter : IDisposable
             if (candidate is null)
             {
                 _boundedUnavailable = true;
-                _boundedShown = false;
+                _firstBounded = null;
+                _bounded = null;
+            }
+            else if (_bounded is null)
+            {
+                _firstBounded = candidate;
             }
             else
             {
                 _bounded.Reset(candidate, pixels, stride);
-                _boundedShown = true;
             }
         }
         else if (plan.Update.IsUnchanged)
@@ -631,7 +645,7 @@ internal sealed class AnimatedGifWriter : IDisposable
         {
             update = plan.Update;
             Append(update, ParseSingleFrame(update.Payload, update.Bounds.Width, update.Bounds.Height), delay);
-            _bounded.Commit(plan);
+            _bounded!.Commit(plan);
         }
 
         RememberCanvas(pixels, stride, FullCanvas);

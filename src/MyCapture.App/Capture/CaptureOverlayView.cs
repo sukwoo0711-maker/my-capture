@@ -555,11 +555,24 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             || (mode == CaptureSelectorMode.Color && CopyColorText is null)
             || (mode == CaptureSelectorMode.Scroll && !ScrollAvailable)
             || (mode == CaptureSelectorMode.Freeform && !FreeformAvailable)) return;
+        if (mode == CaptureSelectorMode.Scroll && ScrollPlaced()) return;
         if (mode != Mode || mode == CaptureSelectorMode.Capture) ChangeMode(mode);
+    }
+
+    /// <summary>A region that is already on the screen says what to scroll: the capture starts there at once.</summary>
+    private bool ScrollPlaced()
+    {
+        if (_interaction != InteractionMode.None || Mode is not (CaptureSelectorMode.Capture or CaptureSelectorMode.Text)
+            || _selection is not { } region
+            || ScrolledAt(region.Center.Offset(_screenBounds.Left, _screenBounds.Top)) is not { } scrolled
+            || ScrollCaptureTarget.RequestPlaced(scrolled.Window, scrolled.View, _screenBounds, region) is not { } request) return false;
+        StartScroll(request);
+        return true;
     }
 
     private void ChangeMode(CaptureSelectorMode mode, bool window = false)
     {
+        _scrollStart?.Stop();
         RectD? rectangle = _drafts.SwitchRectangle(Mode, mode, _selection, window);
         // A queued rectangle release must never confirm the restored tool's selection.
         _pendingConfirmation?.Abort();
@@ -611,6 +624,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         _released = true;
         ThemeService.CaptureGuideChanged -= OnGuidePaletteChanged;
         _ended = true;
+        _scrollStart?.Stop();
         _elements?.Dispose(); _elements = null; CreateElementSource = null;
         EndPointerInteraction();
         _feedbackScheduler.Dispose();
@@ -770,20 +784,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         if (_scrollMode)
         {
             if (_scrollPress.HasValue) return false;
-            // The scrolled viewport of the window under the pointer: its client area, never the desktop.
-            if (!_ended && !_pointerOverBar
-                && WindowDetectHitTest.FindTopmost(_windowCandidates, screenPoint, OwnWindowHandle) is { } scrolled
-                && !WindowCandidateService.IsDesktopShell(scrolled, _windowCandidates))
-            {
-                if (_scrollBoundsHandle != scrolled.Handle)
-                {
-                    _scrollBoundsHandle = scrolled.Handle;
-                    _scrollBounds = WindowTitleService.TryReadClientBounds(scrolled.Handle, out RectD client) && !client.IsEmpty
-                        ? client : scrolled.ScreenBounds;
-                }
-                region = _scrollBounds is { } bounds ? WindowDetectHitTest.ToBitmapRegion(bounds, _screenBounds) : null;
-                window = region is null ? null : scrolled;
-            }
+            if (!_ended && !_pointerOverBar && ScrolledAt(screenPoint) is { } scrolled) (window, region) = scrolled;
             bool scrollChanged = _hoverRegion != region || !ReferenceEquals(_hoverWindow, window) || _hoverWholeMonitor;
             _hoverWindow = window;
             _hoverRegion = region;
@@ -811,6 +812,23 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         _hoverRegion = region;
         _hoverWholeMonitor = wholeMonitor;
         return changed;
+    }
+
+    /// <summary>
+    /// The window at a point of the screen, and the viewport in it that scrolls: its client area, read once per
+    /// window, never the desktop.
+    /// </summary>
+    private (WindowCandidate Window, RectD View)? ScrolledAt(PointD screenPoint)
+    {
+        if (WindowDetectHitTest.FindTopmost(_windowCandidates, screenPoint, OwnWindowHandle) is not { } window
+            || WindowCandidateService.IsDesktopShell(window, _windowCandidates)) return null;
+        if (_scrollBoundsHandle != window.Handle)
+        {
+            _scrollBoundsHandle = window.Handle;
+            _scrollBounds = WindowTitleService.TryReadClientBounds(window.Handle, out RectD client) && !client.IsEmpty
+                ? client : window.ScreenBounds;
+        }
+        return _scrollBounds is { } bounds && WindowDetectHitTest.ToBitmapRegion(bounds, _screenBounds) is { } view ? (window, view) : null;
     }
 
     private void ClearHover()
@@ -1125,12 +1143,35 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     }
 
     /// <summary>Scrolls the window under <paramref name="bitmapPoint"/>: the selector ends and the owner runs it.</summary>
-    private void RequestScroll(PointD bitmapPoint, PointD? dragEnd = null)
+    private void RequestScroll(PointD bitmapPoint, PointD? dragEnd = null, bool wheel = false)
     {
         if (ScrollCaptureTarget.Request(_hoverWindow, _hoverRegion, _screenBounds, bitmapPoint, dragEnd) is { } request)
-            OnBarActionRequested(request);
-        else { _selection = null; QueueFeedback(); }
+            StartScroll(request, wheel);
+        else
+        {
+            _scrollStart?.Stop();
+            _selection = null;
+            QueueFeedback();
+            ShowScrollHint();
+        }
     }
+
+    private ScrollStartDelay? _scrollStart;
+    internal ScrollStartDelay ScrollStart => _scrollStart ??= new(Dispatcher, () =>
+        ShowToast(UiText.Get("ScrollCapture_StartExpired"), FeedbackKind.Warning, "MyCapture.Capture.Scroll"));
+
+    private void StartScroll(CaptureSelectorRequest request, bool wheel = false)
+    {
+        RectD? selected = _selection;
+        ScrollStart.Begin(wheel, ReadCursor, point => ScrolledAt(point)?.Window.Handle == request.ScrollTarget?.Handle, () =>
+        {
+            if (_ended || _scrollPress.HasValue || _selection != selected) return;
+            OnBarActionRequested(request);
+        });
+    }
+
+    private void ShowScrollHint() => ShowToast(ScrollCaptureTarget.SelectionHint(_hoverRegion),
+        FeedbackKind.Warning, "MyCapture.Capture.Scroll");
 
     private void OnFullScreenRequested()
     {
@@ -2031,7 +2072,8 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             return parts;
         }
 
-        string drag = UiText.Get(_textCaptureMode ? "CaptureGuide2_DragText" : "CaptureGuide2_DragCapture");
+        string drag = UiText.Get(_scrollMode ? "CaptureGuide2_DragScroll"
+            : _textCaptureMode ? "CaptureGuide2_DragText" : "CaptureGuide2_DragCapture");
         parts.Add((drag, [drag]));
         if (cue == CaptureCueState.Drag) active = 0;
         if (UsesWindowDetection)
@@ -2325,6 +2367,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             return false;
         }
 
+        _scrollStart?.Stop();
         DismissStartGuide();
         PointD rawPoint = UpdatePointer(input);
         // The mode bar's own buttons handle their presses; its padding and gaps must not start a capture.
@@ -2342,7 +2385,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
 
         if (_scrollMode)
         {
-            if (_hoverRegion is null) return true;
+            if (_hoverRegion is null) { ShowScrollHint(); return true; }
             _scrollPress = _dragAnchor = ClampEdgePoint(rawPoint);
             _interaction = InteractionMode.Create;
             _dragBeyondClick = false;
@@ -2473,6 +2516,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     {
         // A Korean IME in Hangul mode reports letters as ImeProcessed; C and T must still work.
         Key key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+        if (e.IsRepeat && ScrollStartDelay.StartsCapture(key)) { e.Handled = true; return; }
         if (key == Key.F1 && modifiers == ModifierKeys.None && !_ended && !RecordingSelection)
         {
             ToggleKeyPanel();

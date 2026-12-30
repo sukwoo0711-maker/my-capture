@@ -181,7 +181,6 @@ internal sealed partial class NativeCaptureOverlay
         DismissStartGuide();
         if (mode == CaptureSelectorMode.Capture) _windowSelected = false;
         SelectMode(mode);
-        RefreshHover();
         ReturnFocusAfterPointer();
     }
 
@@ -232,11 +231,23 @@ internal sealed partial class NativeCaptureOverlay
             || (mode == CaptureSelectorMode.Color && CopyColorText is null)
             || (mode == CaptureSelectorMode.Scroll && !ScrollAvailable)
             || (mode == CaptureSelectorMode.Freeform && !FreeformAvailable)) return;
+        if (mode == CaptureSelectorMode.Scroll && ScrollPlaced()) return;
         if (mode != Mode || mode == CaptureSelectorMode.Capture) ChangeMode(mode);
+    }
+
+    /// <summary>A region that is already on the screen says what to scroll: the capture starts there at once.</summary>
+    private bool ScrollPlaced()
+    {
+        if (_dragging || Mode is not (CaptureSelectorMode.Capture or CaptureSelectorMode.Text) || Selection is not { } region
+            || ScrolledAt(region.Center.Offset(_bounds.Left, _bounds.Top)) is not { } scrolled
+            || ScrollCaptureTarget.RequestPlaced(scrolled.Window, scrolled.View, _bounds, region) is not { } request) return false;
+        StartScroll(request);
+        return true;
     }
 
     private void ChangeMode(CaptureSelectorMode mode, bool window = false)
     {
+        _scrollStart?.Stop();
         RectD? rectangle = _drafts.SwitchRectangle(Mode, mode, Selection, window);
         // End the old gesture before releasing the mouse. WM_CAPTURECHANGED and the pending
         // button-up must neither discard the parked stroke nor finish another tool's selection.
@@ -256,7 +267,10 @@ internal sealed partial class NativeCaptureOverlay
         StopHoverFrames();
         _shownHover = null;
         _hoverGlide.Reset();
-        if (rectangle is { } restored) SetSelection(restored);
+        // RefreshHover below will commit the scroll viewport. Clearing the old reveal first
+        // would also park and resize its WPF tab, then resize it again on the next WM_TIMER.
+        if (mode == CaptureSelectorMode.Scroll) _selection = Int32Rect.Empty;
+        else if (rectangle is { } restored) SetSelection(restored);
         else SetSelection(Int32Rect.Empty);
         StopDragChromeTimer();
         _lastDragChrome = null;
@@ -524,19 +538,7 @@ internal sealed partial class NativeCaptureOverlay
         _hoverWholeMonitor = false;
         if (Mode == CaptureSelectorMode.Scroll)
         {
-            // The scroll mode highlights the scrolled viewport of the window under the pointer:
-            // its client area, read once per window, never the desktop.
-            if (WindowDetectHitTest.FindTopmost(SourceWindows, pointer, Handle) is { } window
-                && !WindowCandidateService.IsDesktopShell(window, SourceWindows))
-            {
-                if (_scrollBoundsHandle != window.Handle)
-                {
-                    _scrollBoundsHandle = window.Handle;
-                    _scrollBounds = ReadScrollBounds(window.Handle) is { IsEmpty: false } client ? client : window.ScreenBounds;
-                }
-                _hoverWindow = window;
-                _hoverRegion = _scrollBounds is { } bounds ? WindowDetectHitTest.ToBitmapRegion(bounds, _bounds) : null;
-            }
+            if (ScrolledAt(pointer) is { } scrolled) (_hoverWindow, _hoverRegion) = scrolled;
         }
         else if (DetectWindows && _windowSelected && !RecordingSelection && Mode is not (CaptureSelectorMode.Color or CaptureSelectorMode.Freeform) && Selection is null)
         {
@@ -546,6 +548,22 @@ internal sealed partial class NativeCaptureOverlay
         }
         TrackElements(pointer);
         UpdateReveal();
+    }
+
+    /// <summary>
+    /// The window at a point of the screen, and the viewport in it that scrolls: its client area, read once per
+    /// window, never the desktop.
+    /// </summary>
+    private (WindowCandidate Window, RectD View)? ScrolledAt(PointD pointer)
+    {
+        if (WindowDetectHitTest.FindTopmost(SourceWindows, pointer, Handle) is not { } window
+            || WindowCandidateService.IsDesktopShell(window, SourceWindows)) return null;
+        if (_scrollBoundsHandle != window.Handle)
+        {
+            _scrollBoundsHandle = window.Handle;
+            _scrollBounds = ReadScrollBounds(window.Handle) is { IsEmpty: false } client ? client : window.ScreenBounds;
+        }
+        return _scrollBounds is { } bounds && WindowDetectHitTest.ToBitmapRegion(bounds, _bounds) is { } view ? (window, view) : null;
     }
 
     private void ClearHover() { _elements?.Reset(); _hoverWindow = null; _hoverRegion = null; _hoverWholeMonitor = false; }
@@ -558,12 +576,45 @@ internal sealed partial class NativeCaptureOverlay
     }
 
     /// <summary>Scrolls the window under <paramref name="bitmapPoint"/>: the selector closes and the app runs the loop.</summary>
-    private void RequestScroll(PointD bitmapPoint, PointD? dragEnd = null)
+    private void RequestScroll(PointD bitmapPoint, PointD? dragEnd = null, bool wheel = false)
     {
         if (ScrollCaptureTarget.Request(_hoverWindow, _hoverRegion, _bounds, bitmapPoint, dragEnd) is { } request)
-            RequestAction(request);
-        else SetSelection(Int32Rect.Empty);
+            StartScroll(request, wheel);
+        else
+        {
+            _scrollStart?.Stop();
+            SetSelection(Int32Rect.Empty);
+            ShowScrollHint();
+        }
     }
+
+    private ScrollStartDelay? _scrollStart;
+    internal ScrollStartDelay ScrollStart => _scrollStart ??= new(_dispatcher, () =>
+        ShowToast(UiText.Get("ScrollCapture_StartExpired"), FeedbackKind.Warning, "MyCapture.Capture.Scroll"));
+
+    private void StartScroll(CaptureSelectorRequest request, bool wheel = false)
+    {
+        RectD? selected = Selection;
+        ScrollStart.Begin(wheel, ReadCursor, point => ScrolledAt(point)?.Window.Handle == request.ScrollTarget?.Handle, () =>
+        {
+            if (_closed || _dragging || Selection != selected) return;
+            RequestAction(request);
+        });
+    }
+
+    /// <summary>In the scroll mode the wheel says as clearly as a click which window is to scroll.</summary>
+    internal bool HandleWheel(int delta)
+    {
+        if (Mode != CaptureSelectorMode.Scroll) return HandleElementWheel(delta);
+        if (_closed || _dragging || delta == 0) return false;
+        DismissStartGuide();
+        RefreshHover();
+        RequestScroll(Clamp(EffectivePointer.Offset(-_bounds.Left, -_bounds.Top)), wheel: true);
+        return true;
+    }
+
+    private void ShowScrollHint() => ShowToast(ScrollCaptureTarget.SelectionHint(_hoverRegion),
+        FeedbackKind.Warning, "MyCapture.Capture.Scroll");
 
     private void RequestAction(CaptureSelectorRequest request)
     {

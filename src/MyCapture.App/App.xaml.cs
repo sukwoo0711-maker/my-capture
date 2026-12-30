@@ -1203,11 +1203,13 @@ public partial class App : Application
             return;
         }
 
+        _log?.LogInformation("Scroll target selected");
         WindowUnderCursor? window =
             _services?.GetRequiredService<WindowTitleService>().ResolveAt(target.InputPoint);
 
         if (!target.Matches(window))
         {
+            _log?.LogInformation("Scroll target no longer matches");
             ReportOutcome(
                 CaptureOutcome.NothingToCapture(UiText.Get("Text_A57954F341E2")),
                 UiText.Get("Text_4B4D91FFC215"));
@@ -1216,13 +1218,13 @@ public partial class App : Application
 
         var cancellation = new CancellationTokenSource();
         _scrollCancellation = cancellation;
-        _tray?.SetScrollingCaptureActive(true);
-        _tray?.SetState(TrayIconState.Busy);
 
         ScrollCaptureEscape? escape = null;
         CaptureOutcome outcome;
         try
         {
+            _tray?.SetScrollingCaptureActive(true);
+            _tray?.SetState(TrayIconState.Busy);
             var messages = _services?.GetService<NativeMessageWindow>();
             escape = ScrollCaptureEscape.TryClaim(messages, CancelScrollingCapture);
             using var finish = new CancellationTokenSource();
@@ -1237,7 +1239,6 @@ public partial class App : Application
                 target.Handle,
                 target.Region,
                 Core.Capture.ScrollStitchOptions.Default,
-                maxFrames: 40,
                 cancellation: cancellation.Token,
                 target: target, finish: finish.Token);
         }
@@ -1258,6 +1259,7 @@ public partial class App : Application
             _tray?.SetScrollingCaptureActive(false);
         }
 
+        _log?.LogInformation("Scroll session returned {Outcome}", (int)outcome.Kind);
         ReportOutcome(outcome, UiText.Get("Text_4B4D91FFC215"));
     }
 

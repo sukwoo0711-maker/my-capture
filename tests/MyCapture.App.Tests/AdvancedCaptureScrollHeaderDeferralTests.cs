@@ -60,11 +60,11 @@ public sealed class AdvancedCaptureScrollHeaderDeferralTests
         selection.Frame.Bitmap.CopyPixels(actual, Stride, 0);
         Assert.Equal(document, actual);
 
-        // Both paths finish after two scroll inputs. Only the regression path needs
-        // an additional capture and completed-task delay for the first slow repaint.
-        Assert.Equal(2, sink.Calls);
-        Assert.Equal(frames.Length, environment.CaptureCalls);
-        Assert.Equal(duplicateBeforeMove ? 4 : 3, delayCalls);
+        // One input moves the page and two find its end, each of those with a second look.
+        // Only the regression path looks twice after the first one, whose repaint was slow.
+        Assert.Equal(3, sink.Calls);
+        Assert.Equal(duplicateBeforeMove ? 7 : 6, environment.CaptureCalls);
+        Assert.Equal(duplicateBeforeMove ? 6 : 5, delayCalls);
     }
 
     private static byte[] DocumentPixels(int height)

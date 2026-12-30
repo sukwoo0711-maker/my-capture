@@ -7,6 +7,9 @@ namespace MyCapture.App.Capture;
 /// <summary>Keep the frozen window identity, capture rectangle and wheel destination together.</summary>
 internal sealed record ScrollCaptureTarget(IntPtr Handle, uint ProcessId, RectD Region, PointD InputPoint)
 {
+    internal static string SelectionHint(RectD? client) =>
+        UiText.Get(client.HasValue ? "ScrollCapture_TooSmall" : "Text_A57954F341E2");
+
     internal static RectD DragRegion(RectD client, PointD press, PointD end)
     {
         if (!Inside(client, press)) return RectD.Empty;
@@ -29,6 +32,18 @@ internal sealed record ScrollCaptureTarget(IntPtr Handle, uint ProcessId, RectD 
         {
             ScrollTarget = new ScrollCaptureTarget(window.Handle, window.ProcessId, region, point),
         };
+    }
+
+    /// <summary>
+    /// The same for a region that is already on the screen. Unless nearly all of it is in this window, nobody
+    /// has said yet what to scroll.
+    /// </summary>
+    internal static CaptureSelectorRequest? RequestPlaced(WindowCandidate window, RectD client, RectD desktop, RectD region)
+    {
+        double left = Math.Max(region.Left, client.Left), right = Math.Min(region.Right, client.Right);
+        double top = Math.Max(region.Top, client.Top), bottom = Math.Min(region.Bottom, client.Bottom);
+        return left < right && top < bottom && (right - left) * (bottom - top) >= region.Width * region.Height * 0.75
+            ? Request(window, client, desktop, new PointD(left, top), new PointD(right, bottom)) : null;
     }
 
     internal bool Matches(WindowUnderCursor? current) => current is not null && current.Handle == Handle

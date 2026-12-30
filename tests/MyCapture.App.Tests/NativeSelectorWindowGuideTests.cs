@@ -117,10 +117,10 @@ public sealed class NativeSelectorWindowGuideTests
         Assert.Equal(CaptureSelectorMode.Scroll, scroll.Mode);
         scrollChrome.Update(pointer, scroll.DisplayedRegionForTest);
         Assert.False(scroll.GuidesWindowClick);
-        Assert.Equal(UiText.Get("CaptureGuide2_ClickScroll") + "  ·  " + UiText.Get("CaptureGuide2_Esc"),
-            scrollChrome.GuideTextForTest);
-        Assert.Equal(MeasureGuideWidth(scrollChrome, UiText.Get("CaptureGuide2_ClickScroll") + "  ·  "
-            + UiText.Get("CaptureGuide2_Esc")), scrollChrome.GuideWidthForTest);
+        string scrollGuide = UiText.Get("CaptureGuide2_ClickScroll") + "  ·  " + UiText.Get("CaptureGuide2_DragScroll")
+            + "  ·  " + UiText.Get("CaptureGuide2_Esc");
+        Assert.Equal(scrollGuide, scrollChrome.GuideTextForTest);
+        Assert.Equal(MeasureGuideWidth(scrollChrome, scrollGuide), scrollChrome.GuideWidthForTest);
     });
 
     [Fact]

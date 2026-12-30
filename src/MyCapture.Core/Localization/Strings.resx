@@ -413,7 +413,7 @@
     <comment>src\MyCapture.App\Recording\RecordingControlWindow.cs</comment>
   </data>
   <data name="Text_257BE22416F8" xml:space="preserve">
-    <value>스크롤 입력이 거부되어 검증된 부분까지만 열었습니다.</value>
+    <value>창을 더 스크롤할 수 없어 이어 붙인 부분까지만 열었습니다.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_258AD4B095A1" xml:space="preserve">
@@ -745,7 +745,7 @@
     <comment>src\MyCapture.App\Updates\UpdateStrings.cs</comment>
   </data>
   <data name="Text_45E6B157C051" xml:space="preserve">
-    <value>안전 크기 한도에 도달해 검증된 부분까지만 열었습니다.</value>
+    <value>최대 크기에 도달해 그 부분까지만 열었습니다.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_4601577BA0F6" xml:space="preserve">
@@ -1509,6 +1509,9 @@
   </data>
   <data name="ScrollCapture_CancelHintEsc" xml:space="preserve"><value>취소하려면 Esc 키를 누르거나 트레이 메뉴에서 ‘스크롤 캡처 취소’를 선택하십시오.</value></data>
   <data name="ScrollCapture_FinishHint" xml:space="preserve"><value>Enter를 누르면 이어 붙인 부분까지 저장합니다.</value></data>
+  <data name="ScrollCapture_StartExpired" xml:space="preserve"><value>S 또는 Enter 키를 놓고 스크롤 캡처를 다시 시작하십시오.</value></data>
+  <data name="ScrollCapture_Timeout" xml:space="preserve"><value>화면 응답이 늦어 스크롤 캡처를 중단했습니다. 창이 응답하면 다시 시도하십시오.</value></data>
+  <data name="ScrollCapture_TimeoutPartial" xml:space="preserve"><value>화면 응답이 늦어 이어 붙인 부분까지만 열었습니다.</value></data>
   <data name="Text_8300472A5BE3" xml:space="preserve">
     <value>설정된 빠른 저장 폴더에 원본 해상도의 PNG 파일로 저장합니다.</value>
     <comment>src\MyCapture.App\Pinning\PinWindow.cs</comment>
@@ -1618,7 +1621,7 @@
     <comment>src\MyCapture.App\Editing\AnnotationEditorControl.cs</comment>
   </data>
   <data name="Text_8C99A8AB9C4C" xml:space="preserve">
-    <value>최대 {0}프레임 안전 한도에 도달해 검증된 부분까지만 열었습니다.</value>
+    <value>화면 {0}장까지 이어 붙이고 그 부분까지만 열었습니다.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_8D1A750C9351" xml:space="preserve">
@@ -2521,7 +2524,7 @@
     <comment>src\MyCapture.App\Recording\VideoEditorWindow.cs</comment>
   </data>
   <data name="Text_D613D66285DC" xml:space="preserve">
-    <value>추가로 스크롤할 콘텐츠를 찾지 못했습니다.</value>
+    <value>스크롤되지 않아 보이는 화면만 열었습니다.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_D6580A6EEFB2" xml:space="preserve">
@@ -4115,7 +4118,7 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="CaptureGuide2_RegionOnly" xml:space="preserve"><value>영역 선택</value></data>
   <data name="CaptureBar_Window" xml:space="preserve"><value>창 선택</value></data>
   <data name="CaptureBar_WindowHelp" xml:space="preserve"><value>포인터 아래의 창을 클릭하면 캡처합니다. 바탕 화면을 클릭하면 해당 모니터를 캡처합니다.</value></data>
-  <data name="CaptureBar_ScrollHelp" xml:space="preserve"><value>스크롤 캡처 모드로 전환합니다. 스크롤할 창을 클릭하면 캡처를 시작합니다.</value></data>
+  <data name="CaptureBar_ScrollHelp" xml:space="preserve"><value>스크롤 캡처 모드로 전환합니다. 스크롤할 창을 클릭하거나 영역을 드래그하면 캡처를 시작합니다. 선택해 둔 영역이 있으면 그 영역에서 바로 시작합니다.</value></data>
   <data name="CaptureBar_Delay" xml:space="preserve"><value>지연 캡처</value></data>
   <data name="CaptureBar_DelayHelp" xml:space="preserve"><value>영역을 정한 뒤 지정한 시간이 지나면 화면을 다시 캡처합니다. 지연 없음, 3초, 5초, 10초 중에서 선택합니다.</value></data>
   <data name="CaptureBar_DelayArmed" xml:space="preserve"><value>{0}초</value></data>
@@ -4142,7 +4145,8 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="CaptureGuide2_ClickWindowText" xml:space="preserve"><value>클릭: 창 텍스트 복사</value></data>
   <data name="CaptureGuide2_ClickMonitorText" xml:space="preserve"><value>클릭: 모니터 텍스트 복사</value></data>
   <data name="CaptureGuide2_ClickColor" xml:space="preserve"><value>클릭 또는 Enter: 색상 복사</value></data>
-  <data name="CaptureGuide2_ClickScroll" xml:space="preserve"><value>클릭으로 창 선택 · 드래그로 스크롤 영역 지정</value></data>
+  <data name="CaptureGuide2_ClickScroll" xml:space="preserve"><value>클릭: 창 스크롤 캡처</value></data>
+  <data name="CaptureGuide2_DragScroll" xml:space="preserve"><value>드래그: 영역 스크롤 캡처</value></data>
   <data name="CaptureGuide2_DelaySuffix" xml:space="preserve"><value>{0}초 뒤 캡처</value></data>
   <data name="CaptureGuide2_Esc" xml:space="preserve"><value>Esc: 취소</value></data>
   <data name="CaptureGuide2_IntroTitle" xml:space="preserve"><value>캡처 방법</value></data>
@@ -6177,4 +6181,5 @@ Delete 삭제  ·  Enter 각각 저장  ·  Ctrl+Enter 합치기  ·  F6 도구 
   <data name="Batch.Limit" xml:space="preserve"><value>한 번에 50장까지 저장할 수 있습니다.</value></data>
   <data name="Batch.ReviewTitle" xml:space="preserve"><value>연속 캡처 결과 · {0}장</value></data>
   <data name="Batch.Loading" xml:space="preserve"><value>이미지 불러오는 중</value></data>
+  <data name="ScrollCapture_TooSmall" xml:space="preserve"><value>스크롤 영역이 너무 작습니다. 더 넓게 드래그하십시오.</value></data>
 </root>

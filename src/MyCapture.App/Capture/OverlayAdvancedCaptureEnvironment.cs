@@ -53,12 +53,16 @@ internal sealed class OverlayAdvancedCaptureEnvironment : IAdvancedCaptureEnviro
         return new FrozenFrame(bitmap, effective, singleMonitor, stopwatch.Elapsed.TotalMilliseconds);
     }
 
+    // The pointer stays in place while the page moves, so a tall picture of the page never shows it.
     public BitmapSource CaptureRegion(RectD screenBounds) =>
-        _coordinator.Engine.CaptureRegion(screenBounds, _includeCursor());
+        _coordinator.Engine.CaptureRegion(screenBounds, includeCursor: false);
+
+    public int WheelLines => System.Windows.SystemParameters.WheelScrollLines;
 
     public double? ScaleAt(RectD screenBounds) => _coordinator.MonitorShowing(screenBounds)?.ScaleFactor;
 
     public Dispatcher ScrollDispatcher { get; } = System.Windows.Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
+    public ScrollPixelReader ScrollPixels { get; } = new();
 
     public void CaptureScrollSample(RectD bounds, byte[] pixels, int stride) =>
         _coordinator.Engine.CaptureRegionInto(bounds, includeCursor: false, pixels, stride);

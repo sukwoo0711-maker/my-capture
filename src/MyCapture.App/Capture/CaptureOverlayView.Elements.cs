@@ -58,7 +58,17 @@ internal sealed partial class CaptureOverlayView
     {
         base.OnMouseWheel(e);
         if (!e.Handled && _modeBar?.Holds(e.OriginalSource as System.Windows.DependencyObject) != true)
-            e.Handled = HandleElementWheel(e.Delta);
+            e.Handled = HandleWheel(e.Delta);
+    }
+
+    /// <summary>In the scroll mode the wheel says as clearly as a click which window is to scroll.</summary>
+    internal bool HandleWheel(int delta)
+    {
+        if (!_scrollMode) return HandleElementWheel(delta);
+        if (_ended || _scrollPress.HasValue || delta == 0) return false;
+        DismissStartGuide();
+        RequestScroll(ClampEdgePoint(UpdatePointer()), wheel: true);
+        return true;
     }
     /// <summary>Enter and the pin key take the region on the screen, else the highlighted window or monitor.</summary>
     private void ConfirmHoveredOrSelected(bool pinRequested = false)

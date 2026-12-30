@@ -350,6 +350,26 @@ public sealed class HighlighterRenderingTests
     });
 
     [Fact]
+    public void RepeatedSweeps_ReuseLiveBlocksWithoutSharingAcrossInkOrSource() => StaTestHost.Run(() =>
+    {
+        const int wide = 2048, high = 1536;
+        BitmapSource page = Bitmap(wide, high, static (_, _) => 240);
+        var inked = new HighlighterPage(page, inkGaps: true);
+        var blocks = new List<HighlighterPage.Block>();
+        for (int row = 0; row < inked.Rows; row++)
+            for (int column = 0; column < inked.Columns; column++)
+                blocks.Add(inked.BlockAt(column, row, Yellow));
+        Assert.Equal(96, blocks.Count);
+        for (int row = 0; row < inked.Rows; row++)
+            for (int column = 0; column < inked.Columns; column++)
+                Assert.Same(blocks[row * inked.Columns + column], inked.BlockAt(column, row, Yellow));
+        Assert.NotSame(blocks[0], inked.BlockAt(0, 0, Green));
+        Assert.NotSame(blocks[0], new HighlighterPage(page, inkGaps: false).BlockAt(0, 0, Yellow));
+        inked.Clear();
+        Assert.NotSame(blocks[0], inked.BlockAt(0, 0, Yellow));
+    });
+
+    [Fact]
     public void StrokesThatMoveTogetherKeepTheirInkedPages() => StaTestHost.Run(() =>
     {
         // Far more of the page than is kept for strokes to come: selecting everything and dragging it

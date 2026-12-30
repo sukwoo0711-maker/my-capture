@@ -66,6 +66,41 @@ public sealed class CaptureQueueRemovalPreviewTests
         Assert.All(new[] { overLimit, expired, both }, rounds => Assert.InRange(rounds, 20, 150));
     }
 
+    [Fact]
+    public void CapacityPlan_PreservesStableAgeOrderAndSkipsFoldersPinsAndLeases()
+    {
+        DirectoryInfo root = TestRecycleBin.CreateTempSubdirectory("mycapture-capacity-plan-");
+        var paths = AppPaths.CreateForRoot(root.FullName);
+        var queue = new CaptureQueue(paths, new QueueSettings { MaxItems = 5000 }, NullLogger<CaptureQueue>.Instance);
+        var created = new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero);
+        var records = Enumerable.Range(0, 256).Select(index => new CaptureRecord
+        {
+            Id = Guid.NewGuid(),
+            CreatedAt = created.AddHours(index / 3),
+            UpdatedAt = created.AddHours(100 + index % 4),
+            IsPinned = index % 5 == 0,
+            FolderId = index % 7 == 0 ? Guid.NewGuid() : null,
+        }).ToArray();
+        foreach (CaptureRecord record in records) queue.Add(record);
+        Guid editing = records[1].Id;
+        using var lease = queue.AcquireEvictionLease(editing);
+        queue.PrepareRemoval = (_, _) => throw new InvalidOperationException("Scheduling must not touch files");
+        IReadOnlyList<Guid> planned = [];
+        queue.ScheduleAutomaticRemoval = (ids, reason) =>
+        {
+            Assert.Equal("capacity", reason);
+            planned = ids;
+        };
+        const int excess = 130;
+        Guid[] expected = queue.Records.Where(item => !item.IsPinned && item.FolderId is null && item.Id != editing)
+            .OrderBy(item => item.EvictionReference).ThenBy(item => item.CreatedAt)
+            .Take(excess).Select(item => item.Id).ToArray();
+        queue.UpdateLimits(new QueueSettings { MaxItems = queue.HistoryCount - excess });
+        Assert.Equal(expected, planned);
+        Assert.Equal(records.Length, queue.Count);
+        Assert.Empty(root.EnumerateFileSystemInfos());
+    }
+
     private sealed class Recycled : ICaptureRemovalTransaction
     {
         public bool Rollback() => true;

@@ -504,10 +504,13 @@ internal static partial class NativeMethods
     internal static partial uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
     internal const int GWL_EXSTYLE = -20;
+    internal const long WS_EX_TOPMOST = 0x00000008L;
     internal const long WS_EX_TRANSPARENT = 0x00000020L;
     internal const long WS_EX_NOACTIVATE = 0x08000000L;
     internal const long WS_EX_LAYERED = 0x00080000L;
     internal const long WS_EX_TOOLWINDOW = 0x00000080L;
+    internal const long WS_EX_NOREDIRECTIONBITMAP = 0x00200000L;
+    internal const uint WS_POPUP = 0x80000000;
 
     [LibraryImport("user32.dll")]
     internal static partial short GetAsyncKeyState(int virtKey);
@@ -598,6 +601,8 @@ internal static partial class NativeMethods
     internal const uint WM_MOUSEWHEEL = 0x020A;
     internal const uint INPUT_MOUSE = 0;
     internal const uint MOUSEEVENTF_WHEEL = 0x0800;
+    internal const uint SPI_GETMOUSEWHEELROUTING = 0x201C;
+    internal const uint MOUSEWHEEL_ROUTING_MOUSE_POS = 2;
 
     /// <summary>One wheel notch, as reported by WHEEL_DELTA.</summary>
     internal const int WHEEL_DELTA = 120;
@@ -622,6 +627,27 @@ internal static partial class NativeMethods
 
     [LibraryImport("user32.dll", SetLastError = true)]
     internal static partial uint SendInput(uint cInputs, [In] INPUT[] pInputs, int cbSize);
+
+    [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SystemParametersInfo(uint action, uint param, out uint value, uint flags);
+
+    [LibraryImport("user32.dll")]
+    internal static partial IntPtr GetForegroundWindow();
+
+    [LibraryImport("user32.dll", EntryPoint = "CreateWindowExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial IntPtr CreateWindowEx(uint exStyle, string className, string? windowName, uint style,
+        int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool DestroyWindow(IntPtr hWnd);
+
+    internal const int SW_SHOWNA = 8;
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool ShowWindow(IntPtr hWnd, int command);
 
     // ----- Recording keep-awake -----
 

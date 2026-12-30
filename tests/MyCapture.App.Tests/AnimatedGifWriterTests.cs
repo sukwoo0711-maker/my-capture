@@ -458,6 +458,43 @@ public sealed class AnimatedGifWriterTests
         Assert.Equal([(4, 3), (4, 3), (4, 3), (4, 3)], parsed.FrameDimensions);
     });
 
+    [Theory]
+    [InlineData((int)GifImageEncoder.Screen)]
+    [InlineData((int)GifImageEncoder.Wic)]
+    public void FirstChangeAfterAStillHoldUsesTheWritersPackedCopy(int imageEncoder) => RunSta(() =>
+    {
+        const int width = 88, height = 64;
+        byte[] original = SolidPixels(width, height, 60, 70, 90);
+        Paint(original, width, 20, 10, 8, 22, 235, 215, 5);
+        byte[] changed = (byte[])original.Clone();
+        Paint(changed, width, 23, 30, 8, 12, 4, 134, 98);
+
+        byte[] expected = Render(0, repeat: false);
+        byte[] actual = Render(12, repeat: true);
+        Assert.Equal(expected, actual);
+        Assert.Equal([30, 10], ParseAnimation(actual).FrameDelays);
+
+        byte[] Render(int padding, bool repeat)
+        {
+            using var stream = new MemoryStream();
+            using var writer = new AnimatedGifWriter(stream, width, height, 10, leaveOpen: true, encoder: (GifImageEncoder)imageEncoder);
+            int stride = (width * 4) + padding;
+            var input = new byte[stride * height];
+            for (int row = 0; row < height; row++)
+                Buffer.BlockCopy(original, row * width * 4, input, row * stride, width * 4);
+            writer.AddFrame(input, stride, repeat ? 10 : 30);
+            if (repeat)
+            {
+                input[width * 4] = 55;
+                Assert.True(writer.AddFrame(input, stride, 20).IsUnchanged);
+            }
+            Array.Fill(input, (byte)0);
+            writer.AddFrame(changed, width * 4, 10);
+            writer.Complete();
+            return stream.ToArray();
+        }
+    });
+
     [Fact]
     public void ReplayedUpdates_WithOtherDelays_EqualAFreshRender() => RunSta(() =>
     {

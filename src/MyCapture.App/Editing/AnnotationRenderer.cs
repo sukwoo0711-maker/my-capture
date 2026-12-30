@@ -134,6 +134,7 @@ internal sealed partial class AnnotationRenderer
 
         _pass++;
         _zoom = zoom;
+        bool hadInk = _highlights.Count > 0;
         FindHighlights(document, overlay ? null : blurSource);
         try
         {
@@ -147,7 +148,7 @@ internal sealed partial class AnnotationRenderer
             }
         }
 
-        DropUndrawnItemCaches();
+        DropUndrawnItemCaches(hadInk);
     }
 
     private void RenderItems(
@@ -823,19 +824,21 @@ internal sealed partial class AnnotationRenderer
     /// deleted or undone item does not keep its geometry alive, while an item a partial render
     /// (a subset document) left out keeps it.
     /// </summary>
-    private void DropUndrawnItemCaches()
+    private void DropUndrawnItemCaches(bool hadInk)
     {
-        if (_pass % UndrawnPassesKept != 0)
-        {
-            return;
-        }
-
+        bool sweep = _pass % UndrawnPassesKept == 0;
+        if (!sweep && !hadInk) return;
+        bool drawsInk = !_plainInk && _highlights.Count > 0;
         foreach ((AnnotationItem item, ItemCache cache) in _itemCaches)
         {
-            if (_pass - cache.Pass >= UndrawnPassesKept)
-            {
+            // A trail can retain many bitmaps. Release missing strokes on the next
+            // render rather than keeping them for the geometry cache's grace period.
+            if ((cache is HighlightCache && (!drawsInk || cache.Pass != _pass))
+                || (sweep && _pass - cache.Pass >= UndrawnPassesKept))
                 _itemCaches.Remove(item);
-            }
+            else if (cache is ImageCache image && (!drawsInk || image.Pass != _pass
+                || (image.LastInkPass != 0 && image.LastInkPass != _pass)))
+                image.ClearInk();
         }
     }
 
@@ -972,6 +975,7 @@ internal sealed partial class AnnotationRenderer
         private HighlighterPage? _inked;
         private readonly Dictionary<PenAnnotation, HighlightTrail> _trails = new(ReferenceEqualityComparer.Instance);
         private PointD[] _strokeInPicture = [];
+        internal int LastInkPass { get; private set; }
 
         /// <summary>The picture itself as a page for highlighter strokes over it.</summary>
         internal HighlighterPage PageOf(BitmapSource picture) =>
@@ -985,6 +989,7 @@ internal sealed partial class AnnotationRenderer
         internal HighlightTrail TrailOf(PenAnnotation stroke, BitmapSource picture, ColorRgba ink, Point origin, double scale, int pass)
         {
             if (!_trails.TryGetValue(stroke, out HighlightTrail? trail)) _trails.Add(stroke, trail = new HighlightTrail());
+            LastInkPass = pass;
             trail.Pass = pass;
             ReadOnlySpan<PointD> points = stroke.Points.AsSpan();
             if (_strokeInPicture.Length < points.Length) _strokeInPicture = new PointD[points.Length];
@@ -992,6 +997,14 @@ internal sealed partial class AnnotationRenderer
                 _strokeInPicture[i] = new PointD((points[i].X - origin.X) / scale, (points[i].Y - origin.Y) / scale);
             trail.Follow(_strokeInPicture.AsSpan(0, points.Length), stroke.StrokeThickness / scale, ink, PageOf(picture));
             return trail;
+        }
+
+        internal void ClearInk()
+        {
+            LastInkPass = 0;
+            _trails.Clear();
+            _inked = null;
+            _strokeInPicture = [];
         }
 
         internal void DropTrailsBefore(int pass)

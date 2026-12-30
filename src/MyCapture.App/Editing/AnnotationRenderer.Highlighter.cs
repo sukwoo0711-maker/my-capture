@@ -58,7 +58,8 @@ internal sealed partial class AnnotationRenderer
         }
 
         if (_highlights.Count > 0 && page is not null) PageOf(page);
-        else _page?.Clear();
+        else if (ReferenceEquals(_page?.Source, page)) _page?.Clear();
+        else _page = null;
     }
 
     /// <summary>Whether this pass paints <paramref name="item"/> before everything else rather than in its turn.</summary>

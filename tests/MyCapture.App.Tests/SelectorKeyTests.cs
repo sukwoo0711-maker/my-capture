@@ -400,6 +400,198 @@ public sealed class SelectorKeyTests
         Assert.Empty(selector.Confirmed);
     });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APlacedRegionIsScrolledAtOnce(bool native) => StaTestHost.Run(() =>
+    {
+        // It starts 40 columns to the left of the window, and only the window scrolls.
+        using var selector = new Selector(native) { At = new PointD(1200, 700), Recent = () => [Entry(new RectD(-140, 220, 400, 200))] };
+        List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+        Assert.True(selector.Press(Key.OemComma));
+        Assert.Equal(new RectD(60, 120, 400, 200), selector.Selection);
+        Assert.True(selector.Press(Key.S));
+        CaptureSelectorRequest request = Assert.Single(requests);
+        Assert.Equal(CaptureSelectorAction.ScrollingCapture, request.Action);
+        Assert.Equal(Editor.Handle, request.ScrollTarget!.Handle);
+        Assert.Equal(new RectD(-100, 220, 360, 200), request.ScrollTarget.Region);
+        Assert.Equal(new PointD(80, 320), request.ScrollTarget.InputPoint);
+        Assert.Empty(selector.Confirmed);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APlacedRegionThatIsNotInOneWindowOnlyEntersTheScrollMode(bool native) => StaTestHost.Run(() =>
+    {
+        foreach (RectD region in new[]
+        {
+            Bounds,                      // The window is a sixth of it.
+            new(-250, 200, 300, 200),    // The pointer would be in the window; half of the region is not.
+            new(900, 700, 300, 200),     // On the desktop.
+            // In the window, and too low to find the page again after a turn.
+            new(100, 200, 300, ScrollStitchOptions.Default.MinOverlapRows),
+        })
+        {
+            using var selector = new Selector(native) { At = new PointD(1200, 700), Recent = () => [Entry(region)] };
+            List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+            Assert.True(selector.Press(Key.OemComma));
+            Assert.NotNull(selector.Selection);
+            Assert.True(selector.Press(Key.S));
+            Assert.Empty(requests);
+            Assert.Equal(CaptureSelectorMode.Scroll, selector.Mode);
+            Assert.Null(selector.Selection);
+        }
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheWheelScrollsTheWindowUnderThePointer(bool native) => StaTestHost.Run(() =>
+    {
+        using var selector = new Selector(native) { At = new PointD(300, 200) };
+        List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+        selector.Turn(-120);
+        Assert.Empty(requests);
+        Assert.True(selector.Press(Key.S));
+
+        // The desktop does not scroll, and the selector says so instead of doing nothing.
+        selector.At = new PointD(1200, 700);
+        selector.Turn(-120);
+        Assert.Empty(requests);
+        Assert.Equal(UiText.Get("Text_A57954F341E2"), selector.Toast);
+
+        // A turn in the middle of a drag belongs to nobody.
+        selector.At = new PointD(300, 200);
+        selector.Down();
+        selector.Turn(-120);
+        Assert.Empty(requests);
+        selector.At = new PointD(300, 201);
+        selector.Move();
+        selector.Up();
+        CaptureSelectorRequest clicked = Assert.Single(requests);
+
+        using var turned = new Selector(native) { At = new PointD(300, 200) };
+        requests = turned.OfferScrolling();
+        Assert.True(turned.Press(Key.S));
+        for (int i = 0; i < 12; i++) turned.Turn(-120);
+        Assert.Empty(requests);
+        Assert.True(turned.ScrollStart.IsPending);
+        WaitForScrollStart(turned);
+        CaptureSelectorRequest request = Assert.Single(requests);
+        Assert.Equal(Editor.Handle, request.ScrollTarget!.Handle);
+        Assert.Equal(Editor.ScreenBounds, request.ScrollTarget.Region);
+        Assert.Equal(new PointD(100, 300), request.ScrollTarget.InputPoint);
+        Assert.Equal(clicked.ScrollTarget!.Region, request.ScrollTarget.Region);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AScrollStartCannotFollowThePointerOrOutliveTheSelection(bool native) => StaTestHost.Run(() =>
+    {
+        using var selector = new Selector(native) { At = new PointD(300, 200) };
+        List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+        Assert.True(selector.Press(Key.S));
+        selector.Turn(-120);
+        Assert.True(selector.ScrollStart.IsPending);
+        selector.At = new PointD(1200, 700);
+        WaitForScrollStart(selector);
+        Assert.Empty(requests);
+
+        selector.At = new PointD(300, 200);
+        selector.Turn(-120);
+        Assert.True(selector.ScrollStart.IsPending);
+        Assert.True(selector.Press(Key.S));
+        Assert.False(selector.ScrollStart.IsPending);
+        Assert.True(selector.Press(Key.S));
+        selector.Turn(-120);
+        Assert.True(selector.ScrollStart.IsPending);
+        Assert.True(selector.Press(Key.Escape));
+        Assert.False(selector.ScrollStart.IsPending);
+        Assert.Empty(requests);
+    });
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public void StartingKeyIsReleasedBeforeHandingOffToTheCapture(bool native, bool placed) => StaTestHost.Run(() =>
+    {
+        using var selector = new Selector(native) { At = new PointD(300, 200), Recent = () => [Entry(new RectD(-100, 220, 360, 200))] };
+        List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+        if (placed) Assert.True(selector.Press(Key.OemComma));
+        else Assert.True(selector.Press(Key.S));
+        bool held = true;
+        selector.ScrollStart.KeyDown = () => held;
+        Assert.True(selector.Press(placed ? Key.S : Key.Enter));
+        Assert.True(selector.ScrollStart.IsPending);
+        Assert.Empty(requests);
+        if (selector.Native is { } overlay)
+        {
+            _ = SendMessage(overlay.Handle, 0x0100, new IntPtr(placed ? 0x53 : 0x0D), new IntPtr(0x40000001));
+            Assert.True(selector.ScrollStart.IsPending);
+        }
+        held = false;
+        WaitForScrollStart(selector);
+        Assert.Equal(Editor.Handle, Assert.Single(requests).ScrollTarget!.Handle);
+    });
+
+    [Fact]
+    public void AStuckStartKeyTimesOutAndTheSelectorRemainsUsable() => StaTestHost.Run(() =>
+    {
+        using var selector = new Selector(true) { At = new PointD(300, 200) };
+        List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+        Assert.True(selector.Press(Key.S));
+        selector.ScrollStart.KeyDown = () => true;
+        Assert.True(selector.Press(Key.Enter));
+        Assert.True(selector.ScrollStart.IsPending);
+        WaitForScrollStart(selector, 9);
+        Assert.Empty(requests);
+        Assert.Equal(UiText.Get("ScrollCapture_StartExpired"), selector.Toast);
+        selector.ScrollStart.KeyDown = () => false;
+        Assert.True(selector.Press(Key.Enter));
+        Assert.Equal(Editor.Handle, Assert.Single(requests).ScrollTarget!.Handle);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AClickSupersedesThePendingWheelWithoutASecondStart(bool native) => StaTestHost.Run(() =>
+    {
+        using var selector = new Selector(native) { At = new PointD(300, 200) };
+        List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+        Assert.True(selector.Press(Key.S));
+        selector.Turn(-120);
+        Assert.True(selector.ScrollStart.IsPending);
+        selector.Down();
+        Assert.False(selector.ScrollStart.IsPending);
+        selector.Up();
+        Assert.Equal(Editor.Handle, Assert.Single(requests).ScrollTarget!.Handle);
+        Assert.False(selector.ScrollStart.IsPending);
+    });
+
+    [Fact]
+    public void HeldSDoesNotToggleTheNativeSelectorBackToRectangle() => StaTestHost.Run(() =>
+    {
+        using var selector = new Selector(true) { At = new PointD(300, 200) };
+        List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+        Assert.True(selector.Press(Key.S));
+        _ = SendMessage(selector.Native!.Handle, 0x0100, new IntPtr(0x53), new IntPtr(0x40000001));
+        Assert.Equal(CaptureSelectorMode.Scroll, selector.Mode);
+        Assert.Empty(requests);
+    });
+
+    private static void WaitForScrollStart(Selector selector, int timeoutSeconds = 3)
+    {
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            Pump();
+            return !selector.ScrollStart.IsPending;
+        }, TimeSpan.FromSeconds(timeoutSeconds)));
+    }
+
     [Fact]
     public void TheMoveCursorShowsOnlyInsideAPlacedRegion() => StaTestHost.Run(() =>
     {
@@ -687,6 +879,33 @@ public sealed class SelectorKeyTests
                 bool creating = typeof(CaptureOverlayView).GetField("_interaction", members)!.GetValue(Wpf)!.ToString() == "Create";
                 return creating ? (PointD)typeof(CaptureOverlayView).GetField("_dragAnchor", members)!.GetValue(Wpf)! : null;
             }
+        }
+
+        internal CaptureSelectorMode Mode => Native?.Mode ?? Wpf!.Mode;
+        internal ScrollStartDelay ScrollStart => Native?.ScrollStart ?? Wpf!.ScrollStart;
+
+        /// <summary>Lets the selector hand over to a scrolling capture, and keeps what it asks for.</summary>
+        internal List<CaptureSelectorRequest> OfferScrolling()
+        {
+            ScrollStart.KeyDown = () => false;
+            var requests = new List<CaptureSelectorRequest>();
+            if (Native is { } native)
+            {
+                native.OffersOtherActions = true;
+                native.ActionRequested += (_, request) => requests.Add(request);
+            }
+            else
+            {
+                Wpf!.OffersOtherActions = true;
+                Wpf.ActionRequested += (_, request) => requests.Add(request);
+            }
+            return requests;
+        }
+
+        internal void Turn(int delta)
+        {
+            if (Native is { } native) _ = SendMessage(native.Handle, 0x020A, new IntPtr(delta << 16), IntPtr.Zero);
+            else Wpf!.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, delta) { RoutedEvent = Mouse.MouseWheelEvent });
         }
 
         internal void DetectWindows()

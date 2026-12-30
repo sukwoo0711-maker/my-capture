@@ -413,7 +413,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Recording\RecordingControlWindow.cs</comment>
   </data>
   <data name="Text_257BE22416F8" xml:space="preserve">
-    <value>Scroll input was rejected. Only the verified portion was opened.</value>
+    <value>The window could not be scrolled further, so only the part already stitched together was opened.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_258AD4B095A1" xml:space="preserve">
@@ -745,7 +745,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Updates\UpdateStrings.cs</comment>
   </data>
   <data name="Text_45E6B157C051" xml:space="preserve">
-    <value>The safe size limit was reached. Only the verified portion was opened.</value>
+    <value>The largest picture size was reached, so only the part up to there was opened.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_4601577BA0F6" xml:space="preserve">
@@ -1509,6 +1509,9 @@ This cannot be undone.</value>
   </data>
   <data name="ScrollCapture_CancelHintEsc" xml:space="preserve"><value>To cancel, press Esc or choose Cancel scrolling capture from the tray menu.</value></data>
   <data name="ScrollCapture_FinishHint" xml:space="preserve"><value>Press Enter to save the portion stitched so far.</value></data>
+  <data name="ScrollCapture_StartExpired" xml:space="preserve"><value>Release S or Enter and start scrolling capture again.</value></data>
+  <data name="ScrollCapture_Timeout" xml:space="preserve"><value>Scrolling capture timed out. Try again when the window responds.</value></data>
+  <data name="ScrollCapture_TimeoutPartial" xml:space="preserve"><value>Scrolling capture timed out. Only the part already stitched together was opened.</value></data>
   <data name="Text_8300472A5BE3" xml:space="preserve">
     <value>Save a PNG at its original resolution in the configured quick save folder.</value>
     <comment>src\MyCapture.App\Pinning\PinWindow.cs</comment>
@@ -1618,7 +1621,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Editing\AnnotationEditorControl.cs</comment>
   </data>
   <data name="Text_8C99A8AB9C4C" xml:space="preserve">
-    <value>The limit of {0} frames was reached. Only the verified portion was opened.</value>
+    <value>The limit of {0} screens was reached, so only the part up to there was opened.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_8D1A750C9351" xml:space="preserve">
@@ -2521,7 +2524,7 @@ This cannot be undone.</value>
     <comment>src\MyCapture.App\Recording\VideoEditorWindow.cs</comment>
   </data>
   <data name="Text_D613D66285DC" xml:space="preserve">
-    <value>No more scrollable content was found.</value>
+    <value>The window did not scroll, so only the visible screen was opened.</value>
     <comment>src\MyCapture.App\Capture\AdvancedCaptureService.cs</comment>
   </data>
   <data name="Text_D6580A6EEFB2" xml:space="preserve">
@@ -4115,7 +4118,7 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="CaptureGuide2_RegionOnly" xml:space="preserve"><value>Select region</value></data>
   <data name="CaptureBar_Window" xml:space="preserve"><value>Select window</value></data>
   <data name="CaptureBar_WindowHelp" xml:space="preserve"><value>Click the window under the pointer to capture it. Click the desktop to capture that monitor.</value></data>
-  <data name="CaptureBar_ScrollHelp" xml:space="preserve"><value>Switches to scrolling capture. Click the window to scroll to start the capture.</value></data>
+  <data name="CaptureBar_ScrollHelp" xml:space="preserve"><value>Switches to scrolling capture. Click a window or drag over the region to scroll. A region that is already selected starts at once.</value></data>
   <data name="CaptureBar_Delay" xml:space="preserve"><value>Delayed capture</value></data>
   <data name="CaptureBar_DelayHelp" xml:space="preserve"><value>Captures the screen again a set time after you choose the area. Choose no delay, 3, 5 or 10 seconds.</value></data>
   <data name="CaptureBar_DelayArmed" xml:space="preserve"><value>{0}s</value></data>
@@ -4142,7 +4145,8 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="CaptureGuide2_ClickWindowText" xml:space="preserve"><value>Click: Copy text from window</value></data>
   <data name="CaptureGuide2_ClickMonitorText" xml:space="preserve"><value>Click: Copy text from monitor</value></data>
   <data name="CaptureGuide2_ClickColor" xml:space="preserve"><value>Click or Enter: Copy color</value></data>
-  <data name="CaptureGuide2_ClickScroll" xml:space="preserve"><value>Click a window · Drag to select a scrolling area</value></data>
+  <data name="CaptureGuide2_ClickScroll" xml:space="preserve"><value>Click: Scroll-capture window</value></data>
+  <data name="CaptureGuide2_DragScroll" xml:space="preserve"><value>Drag: Scroll-capture region</value></data>
   <data name="CaptureGuide2_DelaySuffix" xml:space="preserve"><value>Capture after {0} {0:plural:second|seconds}</value></data>
   <data name="CaptureGuide2_Esc" xml:space="preserve"><value>Esc: Cancel</value></data>
   <data name="CaptureGuide2_IntroTitle" xml:space="preserve"><value>How to capture</value></data>
@@ -6177,4 +6181,5 @@ Delete to remove  ·  Enter to save separately  ·  Ctrl+Enter to combine  ·  F
   <data name="Batch.Limit" xml:space="preserve"><value>You can save up to 50 images in one batch.</value></data>
   <data name="Batch.ReviewTitle" xml:space="preserve"><value>Continuous capture · {0} saved</value></data>
   <data name="Batch.Loading" xml:space="preserve"><value>Loading images</value></data>
+  <data name="ScrollCapture_TooSmall" xml:space="preserve"><value>The scroll area is too small. Drag to select a larger area.</value></data>
 </root>
