@@ -56,13 +56,34 @@ internal sealed class PointerRest
 
     private NativeMethods.POINT _place;
     private long _since = long.MinValue / 2;
+    private bool _atStart;
+    private NativeMethods.POINT? _returnTo;
+
+    // A toolbar click can start a capture outside its window. Only that untouched
+    // starting position may be fetched, even if the first posted wheel failed late.
+    internal bool CanFetch(NativeMethods.POINT now) => _atStart && IsHere(now);
+
+    internal NativeMethods.POINT? ReturnTo(NativeMethods.POINT now) => IsHere(now) ? _returnTo : null;
+
+    private bool IsHere(NativeMethods.POINT now) => now.X == _place.X && now.Y == _place.Y;
 
     internal bool IsMoving(NativeMethods.POINT now, bool isPressed, long time)
     {
+        // Small tremors need not delay the wheel, but they do revoke permission to
+        // move the pointer across windows or put it back after the user took it.
+        if (isPressed || !IsHere(now)) (_atStart, _returnTo) = (false, null);
         if (isPressed || !PointerShield.WithinReach(now, _place)) (_place, _since) = (now, time);
         return time - _since < Time;
     }
 
-    /// <summary>From now on it rests here: the capture has moved it itself, or is only beginning.</summary>
-    internal void At(NativeMethods.POINT place) => _place = place;
+    internal void At(NativeMethods.POINT place) => (_place, _atStart, _returnTo) = (place, true, null);
+
+    // Track each successful move, including a nudge if the second OS call fails.
+    internal bool Move(NativeMethods.POINT from, NativeMethods.POINT destination, Func<int, int, bool> setPosition)
+    {
+        if (!setPosition(destination.X, destination.Y)) return false;
+        _returnTo ??= from;
+        (_place, _atStart) = (destination, false);
+        return true;
+    }
 }

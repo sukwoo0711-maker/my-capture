@@ -89,6 +89,10 @@ public sealed class ScrollPaneWindowTests
                 Assert.Equal((list, list), (message.Window, OtherProgramFinds(place)));
                 Assert.InRange(Math.Abs(place.X - click.X) + Math.Abs(place.Y - click.Y), 1, 12);
 
+                // Waiting for a modifier to be released must not leave a click shield behind.
+                capture.UncoverPointer();
+                Assert.Equal(list, OtherProgramFinds(click));
+                Assert.True(capture.Shield.Put(new() { X = (int)click.X, Y = (int)click.Y }));
                 capture.ReturnPointer();
                 Assert.Equal(list, OtherProgramFinds(click));
                 Assert.True(capture.ScrollDown(root, click, 3));

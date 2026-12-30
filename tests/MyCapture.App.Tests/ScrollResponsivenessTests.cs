@@ -165,6 +165,57 @@ public sealed class ScrollResponsivenessTests
     }
 
     [Fact]
+    public void OnlyAnUntouchedToolbarPositionMayBeFetchedForTheFirstRealWheel()
+    {
+        NativePoint toolbar = new() { X = -120, Y = 27 }, outside = new() { X = 910, Y = 470 };
+        var rest = new PointerRest();
+        rest.At(toolbar);
+        Assert.True(rest.CanFetch(toolbar));
+        Assert.False(rest.CanFetch(outside));
+        Assert.True(rest.IsMoving(outside, false, 1000));
+        // A posted wheel had no effect. The user is now at rest in another app.
+        Assert.False(rest.IsMoving(outside, false, 1000 + PointerRest.Time));
+        Assert.False(rest.CanFetch(outside));
+        Assert.False(rest.CanFetch(toolbar));
+        Assert.Null(rest.ReturnTo(outside));
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(20, false)]
+    [InlineData(0, true)]
+    public void AClickOrMovementRevokesTheReturnToTheToolbar(int shift, bool pressed)
+    {
+        NativePoint start = new() { X = 30, Y = 40 }, first = new() { X = 70, Y = 700 }, next = new() { X = 150, Y = 800 };
+        var rest = new PointerRest();
+        rest.At(start);
+        Assert.True(rest.Move(start, first, (_, _) => true));
+        Assert.False(rest.CanFetch(first));
+        Assert.True(rest.Move(first, next, (_, _) => true));
+        Assert.Equal(start, rest.ReturnTo(next));
+        NativePoint user = new() { X = next.X + shift, Y = next.Y };
+        rest.IsMoving(user, pressed, 2000);
+        Assert.False(rest.IsMoving(user, false, 2000 + PointerRest.Time));
+        Assert.Null(rest.ReturnTo(user));
+        Assert.Null(rest.ReturnTo(next));
+        // A later wheel in the captured pane may return only to the new resting place.
+        Assert.True(rest.Move(user, first, (_, _) => true));
+        Assert.Equal(user, rest.ReturnTo(first));
+    }
+
+    [Fact]
+    public void FailedSecondMoveCanReturnFromTheNudgeButNeverFromAUserPosition()
+    {
+        NativePoint start = new() { X = -40, Y = 80 }, nudge = new() { X = -39, Y = 80 };
+        var rest = new PointerRest();
+        rest.At(start);
+        Assert.True(rest.Move(start, nudge, (x, y) => x == nudge.X && y == nudge.Y));
+        Assert.False(rest.Move(nudge, start, (_, _) => false));
+        Assert.Equal(start, rest.ReturnTo(nudge));
+        Assert.Null(rest.ReturnTo(new() { X = -38, Y = 80 }));
+    }
+
+    [Fact]
     public void PointerThatMovesSlowlyDoesNotRest()
     {
         var rest = new PointerRest();

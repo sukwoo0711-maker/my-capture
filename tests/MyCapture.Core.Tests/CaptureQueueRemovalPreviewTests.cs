@@ -69,7 +69,8 @@ public sealed class CaptureQueueRemovalPreviewTests
     [Fact]
     public void CapacityPlan_PreservesStableAgeOrderAndSkipsFoldersPinsAndLeases()
     {
-        var paths = AppPaths.CreateForRoot(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        DirectoryInfo root = TestRecycleBin.CreateTempSubdirectory("mycapture-capacity-plan-");
+        var paths = AppPaths.CreateForRoot(root.FullName);
         var queue = new CaptureQueue(paths, new QueueSettings { MaxItems = 5000 }, NullLogger<CaptureQueue>.Instance);
         var created = new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero);
         var records = Enumerable.Range(0, 256).Select(index => new CaptureRecord
@@ -97,7 +98,7 @@ public sealed class CaptureQueueRemovalPreviewTests
         queue.UpdateLimits(new QueueSettings { MaxItems = queue.HistoryCount - excess });
         Assert.Equal(expected, planned);
         Assert.Equal(records.Length, queue.Count);
-        Assert.False(Directory.Exists(paths.CapturesRoot));
+        Assert.Empty(root.EnumerateFileSystemInfos());
     }
 
     private sealed class Recycled : ICaptureRemovalTransaction

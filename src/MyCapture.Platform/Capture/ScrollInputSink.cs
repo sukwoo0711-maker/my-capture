@@ -45,6 +45,9 @@ public interface IScrollInputSink
     /// </summary>
     bool HidePointer(IntPtr targetWindow) => false;
 
+    /// <summary>Allow clicks while the capture waits for user input, without moving the pointer.</summary>
+    void UncoverPointer() { }
+
     /// <summary>
     /// The window sees the pointer again. It is back where it was taken from, unless the user has moved it since.
     /// </summary>
@@ -60,15 +63,10 @@ public interface IScrollInputSink
 /// </summary>
 public sealed class NativeScrollInputSink : IScrollInputSink
 {
-    private const int RightButton = 0x02;
+    private const int RightButton = 0x02, MiddleButton = 0x04, XButton1 = 0x05, XButton2 = 0x06;
     // The app's sink is a singleton. Never carry a captured pane into the next gesture.
     private readonly IntPtr _pane;
     private readonly PointerRest _rest = new();
-    // Where the user left the pointer that the capture has moved since.
-    private NativeMethods.POINT? _before;
-    // The first turn fetches the pointer from wherever it is. Whoever then takes it out of the window needs it
-    // for something else, and that ends the capture.
-    private bool _hasPlaced;
 
     public NativeScrollInputSink() { }
     private NativeScrollInputSink(IntPtr pane)
@@ -172,10 +170,15 @@ public sealed class NativeScrollInputSink : IScrollInputSink
 
     public bool HidePointer(IntPtr targetWindow)
     {
-        if (_pane == IntPtr.Zero || !NativeMethods.GetCursorPos(out NativeMethods.POINT now) || !IsOver(targetWindow, now)) return false;
-        if (IsInUse(now)) return true;
+        if (_pane == IntPtr.Zero || !NativeMethods.GetCursorPos(out NativeMethods.POINT now)) return false;
+        bool moving = IsInUse(now);
+        if (!IsOver(targetWindow, now))
+        {
+            Shield.Remove();
+            return false;
+        }
+        if (moving) return true;
         if (Shield.Covers(now) || !Shield.Put(now)) return false;
-        _rest.At(now);
         return true;
     }
 
@@ -183,17 +186,25 @@ public sealed class NativeScrollInputSink : IScrollInputSink
     // Where they leave it is where it goes back to.
     private bool IsInUse(NativeMethods.POINT now)
     {
-        if (!_rest.IsMoving(now, IsDown(NativeMethods.VK_LBUTTON) || IsDown(RightButton), Environment.TickCount64)) return false;
-        _before = null;
+        bool pressed = IsDown(NativeMethods.VK_LBUTTON) || IsDown(RightButton) || IsDown(MiddleButton)
+            || IsDown(XButton1) || IsDown(XButton2);
+        if (!_rest.IsMoving(now, pressed, Environment.TickCount64)) return false;
         Shield.Remove();
         return true;
     }
 
+    public void UncoverPointer()
+    {
+        Shield.Remove();
+        // A held modifier short-circuits the usual mouse check.
+        if (NativeMethods.GetCursorPos(out var now)) IsInUse(now);
+    }
+
     public void ReturnPointer()
     {
-        if (_before is { } before && NativeMethods.GetCursorPos(out NativeMethods.POINT now) && !IsInUse(now))
+        if (HasPointer && NativeMethods.GetCursorPos(out NativeMethods.POINT now) && !IsInUse(now)
+            && _rest.ReturnTo(now) is { } before && !IsSame(now, before))
             NativeMethods.SetCursorPos(before.X, before.Y);
-        _before = null;
         Shield.Remove();
     }
 
@@ -205,17 +216,22 @@ public sealed class NativeScrollInputSink : IScrollInputSink
     {
         isNew = false;
         if (!NativeMethods.GetCursorPos(out NativeMethods.POINT now) || IsInUse(now)) return false;
-        if (_hasPlaced && !IsOver(targetWindow, now)) return false;
-        NativeMethods.POINT before = _before ?? now;
-        isNew = !IsSame(now, point) || Shield.Covers(now);
+        if (!_rest.CanFetch(now) && !IsOver(targetWindow, now)) return false;
+        bool stationary = IsSame(now, point);
+        isNew = !stationary || Shield.Covers(now);
         Shield.Remove();
-        // Only a pointer that moves tells the window that it is there again. Moved by the input of a mouse, it would
-        // also light up what the window scrolls past it.
-        if (isNew && !(NativeMethods.SetCursorPos(point.X + 1, point.Y) && NativeMethods.SetCursorPos(point.X, point.Y)
-            && NativeMethods.GetCursorPos(out now))) return false;
-        _before = before;
-        _rest.At(now);
-        return _hasPlaced = IsOver(targetWindow, now);
+        // Only an uncovered, stationary pointer needs a nudge to tell the window
+        // it is there again. Keep both positions inside the bound pane.
+        if (isNew && stationary)
+        {
+            var beside = new NativeMethods.POINT { X = point.X + 1, Y = point.Y };
+            if (ResolvePane(targetWindow, beside) == IntPtr.Zero) beside.X = point.X - 1;
+            if (ResolvePane(targetWindow, beside) != IntPtr.Zero
+                && !_rest.Move(now, beside, NativeMethods.SetCursorPos)) return false;
+        }
+        if (isNew && (!_rest.Move(now, point, NativeMethods.SetCursorPos)
+            || !NativeMethods.GetCursorPos(out now) || !IsSame(now, point))) return false;
+        return IsOver(targetWindow, point);
     }
 
     private bool TurnRealWheel(IntPtr targetWindow, NativeMethods.POINT point, int notches)
@@ -227,7 +243,7 @@ public sealed class NativeScrollInputSink : IScrollInputSink
         NativeMethods.INPUT[] turns = [.. Enumerable.Repeat(turn, Math.Abs(notches))];
         // The foreground, routing setting or child under the pointer can change between turns.
         // Do not retry a partially delivered batch: that would scroll some rows twice.
-        if (!NativeMethods.GetCursorPos(out var now) || !PointerShield.WithinReach(now, point)
+        if (!NativeMethods.GetCursorPos(out var now) || IsInUse(now) || !PointerShield.WithinReach(now, point)
             || ResolvePane(targetWindow, now) == IntPtr.Zero || IsModifierDown || !CanRouteWheel(targetWindow)) return false;
         return NativeMethods.SendInput((uint)turns.Length, turns, Marshal.SizeOf<NativeMethods.INPUT>()) == turns.Length;
     }

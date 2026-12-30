@@ -386,6 +386,32 @@ public sealed class AdvancedCaptureScrollStepsTests
     });
 
     [Fact]
+    public void AKeyPressedDuringTheTurnAndReleasedImmediatelyStillYieldsBeforeRetry() => StaTestHost.Run(() =>
+    {
+        int refused = -1, retried = -1;
+        ScrolledWindow window = null!;
+        window = new ScrolledWindow(PageRows, Page(), Header(60))
+        {
+            RefusedTurn = 2,
+            HoldsKey = now =>
+            {
+                if (window.Turns.Count != 2) return false;
+                if (refused < 0)
+                {
+                    refused = now;
+                    return true;
+                }
+                if (retried < 0) retried = now;
+                return false;
+            },
+        };
+        AssertCompleted(window);
+        Assert.True(refused >= 0 && retried > refused);
+        Assert.Equal(1, window.PointerUncovers);
+        window.AssertPicture(PageRows);
+    });
+
+    [Fact]
     public void KeyThatStaysDown_OpensWhatIsThereWithAMessage() => StaTestHost.Run(() =>
     {
         var window = new ScrolledWindow(PageRows, Page(), Header(60)) { HoldsKey = now => now > 500 };

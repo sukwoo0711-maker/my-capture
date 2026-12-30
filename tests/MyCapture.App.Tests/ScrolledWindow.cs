@@ -118,6 +118,7 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
 
     /// <summary>How often the capture gave the pointer back.</summary>
     internal int PointerReturns { get; private set; }
+    internal int PointerUncovers { get; private set; }
 
     // When the window last saw the pointer, and when it came back.
     private int _pointedAt;
@@ -268,6 +269,12 @@ internal sealed class ScrolledWindow(int pageRows, params ScrollLayer[] layers)
     internal void LightUp(ScrollPainter window, int top)
     {
         if (window.Rows == Height && IsLitUp) window.Fill(0, (Pointer.Y + top) / 24 * 24 - top, Width, 24, 0xFFC8DCF0);
+    }
+
+    public void UncoverPointer()
+    {
+        PointerUncovers++;
+        MovePointer();
     }
 
     public void ReturnPointer()

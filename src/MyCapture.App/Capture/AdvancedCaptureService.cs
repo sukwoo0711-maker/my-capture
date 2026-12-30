@@ -367,17 +367,26 @@ internal sealed class AdvancedCaptureService
             {
                 int part = sink.TurnsOneByOne ? Math.Sign(notches) : notches;
                 bool isShown = false;
-                for (int turned = 0, waited = 0; turned != notches;)
+                int waited = 0;
+                async Task WaitForInputAsync()
+                {
+                    sink.UncoverPointer();
+                    if (waited++ == MostInUseDelays) throw new ScrollTargetLostException();
+                    await _delay(InUseDelay, token);
+                    isShown = false;
+                }
+
+                for (int turned = 0; turned != notches;)
                 {
                     token.ThrowIfCancellationRequested();
                     if (sink.IsModifierDown || sink.IsPointerInUse)
                     {
-                        if (waited++ == MostInUseDelays) throw new ScrollTargetLostException();
-                        await _delay(InUseDelay, token);
-                        isShown = false;
+                        await WaitForInputAsync();
                         continue;
                     }
 
+                    if (!source.TargetMatches()) throw new ScrollTargetLostException();
+                    token.ThrowIfCancellationRequested();
                     if (!isShown)
                     {
                         isShown = true;
@@ -388,13 +397,14 @@ internal sealed class AdvancedCaptureService
                         }
                     }
 
-                    if (!source.TargetMatches()) throw new ScrollTargetLostException();
                     token.ThrowIfCancellationRequested();
                     if (!sink.ScrollDown(targetWindow, at, part))
                     {
-                        // A key or the mouse may have got in at the last moment.
-                        if (sink.IsModifierDown || sink.IsPointerInUse) continue;
-                        throw new ScrollTargetLostException();
+                        // A key or the mouse may have got in at the last moment. Even if
+                        // released before the next check, yield and count this retry.
+                        if (!sink.IsModifierDown && !sink.IsPointerInUse) throw new ScrollTargetLostException();
+                        await WaitForInputAsync();
+                        continue;
                     }
 
                     turned += part;
