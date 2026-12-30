@@ -500,6 +500,7 @@ internal sealed partial class NativeSelectorChrome : IDisposable
     {
         if (_owner is not { } owner) return;
         Key key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+        if (e.IsRepeat && ScrollStartDelay.StartsCapture(key)) { e.Handled = true; return; }
         if (key is not (Key.F1 or Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt
             or Key.RightAlt or Key.System or Key.LWin or Key.RWin)) owner.DismissStartGuide();
         if (key is Key.LeftShift or Key.RightShift)

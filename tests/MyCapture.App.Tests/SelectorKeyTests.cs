@@ -474,13 +474,123 @@ public sealed class SelectorKeyTests
         using var turned = new Selector(native) { At = new PointD(300, 200) };
         requests = turned.OfferScrolling();
         Assert.True(turned.Press(Key.S));
-        turned.Turn(-120);
+        for (int i = 0; i < 12; i++) turned.Turn(-120);
+        Assert.Empty(requests);
+        Assert.True(turned.ScrollStart.IsPending);
+        WaitForScrollStart(turned);
         CaptureSelectorRequest request = Assert.Single(requests);
         Assert.Equal(Editor.Handle, request.ScrollTarget!.Handle);
         Assert.Equal(Editor.ScreenBounds, request.ScrollTarget.Region);
         Assert.Equal(new PointD(100, 300), request.ScrollTarget.InputPoint);
         Assert.Equal(clicked.ScrollTarget!.Region, request.ScrollTarget.Region);
     });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AScrollStartCannotFollowThePointerOrOutliveTheSelection(bool native) => StaTestHost.Run(() =>
+    {
+        using var selector = new Selector(native) { At = new PointD(300, 200) };
+        List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+        Assert.True(selector.Press(Key.S));
+        selector.Turn(-120);
+        Assert.True(selector.ScrollStart.IsPending);
+        selector.At = new PointD(1200, 700);
+        WaitForScrollStart(selector);
+        Assert.Empty(requests);
+
+        selector.At = new PointD(300, 200);
+        selector.Turn(-120);
+        Assert.True(selector.ScrollStart.IsPending);
+        Assert.True(selector.Press(Key.S));
+        Assert.False(selector.ScrollStart.IsPending);
+        Assert.True(selector.Press(Key.S));
+        selector.Turn(-120);
+        Assert.True(selector.ScrollStart.IsPending);
+        Assert.True(selector.Press(Key.Escape));
+        Assert.False(selector.ScrollStart.IsPending);
+        Assert.Empty(requests);
+    });
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public void StartingKeyIsReleasedBeforeHandingOffToTheCapture(bool native, bool placed) => StaTestHost.Run(() =>
+    {
+        using var selector = new Selector(native) { At = new PointD(300, 200), Recent = () => [Entry(new RectD(-100, 220, 360, 200))] };
+        List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+        if (placed) Assert.True(selector.Press(Key.OemComma));
+        else Assert.True(selector.Press(Key.S));
+        bool held = true;
+        selector.ScrollStart.KeyDown = () => held;
+        Assert.True(selector.Press(placed ? Key.S : Key.Enter));
+        Assert.True(selector.ScrollStart.IsPending);
+        Assert.Empty(requests);
+        if (selector.Native is { } overlay)
+        {
+            _ = SendMessage(overlay.Handle, 0x0100, new IntPtr(placed ? 0x53 : 0x0D), new IntPtr(0x40000001));
+            Assert.True(selector.ScrollStart.IsPending);
+        }
+        held = false;
+        WaitForScrollStart(selector);
+        Assert.Equal(Editor.Handle, Assert.Single(requests).ScrollTarget!.Handle);
+    });
+
+    [Fact]
+    public void AStuckStartKeyTimesOutAndTheSelectorRemainsUsable() => StaTestHost.Run(() =>
+    {
+        using var selector = new Selector(true) { At = new PointD(300, 200) };
+        List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+        Assert.True(selector.Press(Key.S));
+        selector.ScrollStart.KeyDown = () => true;
+        Assert.True(selector.Press(Key.Enter));
+        Assert.True(selector.ScrollStart.IsPending);
+        WaitForScrollStart(selector, 9);
+        Assert.Empty(requests);
+        Assert.Equal(UiText.Get("ScrollCapture_StartExpired"), selector.Toast);
+        selector.ScrollStart.KeyDown = () => false;
+        Assert.True(selector.Press(Key.Enter));
+        Assert.Equal(Editor.Handle, Assert.Single(requests).ScrollTarget!.Handle);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AClickSupersedesThePendingWheelWithoutASecondStart(bool native) => StaTestHost.Run(() =>
+    {
+        using var selector = new Selector(native) { At = new PointD(300, 200) };
+        List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+        Assert.True(selector.Press(Key.S));
+        selector.Turn(-120);
+        Assert.True(selector.ScrollStart.IsPending);
+        selector.Down();
+        Assert.False(selector.ScrollStart.IsPending);
+        selector.Up();
+        Assert.Equal(Editor.Handle, Assert.Single(requests).ScrollTarget!.Handle);
+        Assert.False(selector.ScrollStart.IsPending);
+    });
+
+    [Fact]
+    public void HeldSDoesNotToggleTheNativeSelectorBackToRectangle() => StaTestHost.Run(() =>
+    {
+        using var selector = new Selector(true) { At = new PointD(300, 200) };
+        List<CaptureSelectorRequest> requests = selector.OfferScrolling();
+        Assert.True(selector.Press(Key.S));
+        _ = SendMessage(selector.Native!.Handle, 0x0100, new IntPtr(0x53), new IntPtr(0x40000001));
+        Assert.Equal(CaptureSelectorMode.Scroll, selector.Mode);
+        Assert.Empty(requests);
+    });
+
+    private static void WaitForScrollStart(Selector selector, int timeoutSeconds = 3)
+    {
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            Pump();
+            return !selector.ScrollStart.IsPending;
+        }, TimeSpan.FromSeconds(timeoutSeconds)));
+    }
 
     [Fact]
     public void TheMoveCursorShowsOnlyInsideAPlacedRegion() => StaTestHost.Run(() =>
@@ -772,10 +882,12 @@ public sealed class SelectorKeyTests
         }
 
         internal CaptureSelectorMode Mode => Native?.Mode ?? Wpf!.Mode;
+        internal ScrollStartDelay ScrollStart => Native?.ScrollStart ?? Wpf!.ScrollStart;
 
         /// <summary>Lets the selector hand over to a scrolling capture, and keeps what it asks for.</summary>
         internal List<CaptureSelectorRequest> OfferScrolling()
         {
+            ScrollStart.KeyDown = () => false;
             var requests = new List<CaptureSelectorRequest>();
             if (Native is { } native)
             {

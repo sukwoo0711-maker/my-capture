@@ -1509,6 +1509,7 @@
   </data>
   <data name="ScrollCapture_CancelHintEsc" xml:space="preserve"><value>취소하려면 Esc 키를 누르거나 트레이 메뉴에서 ‘스크롤 캡처 취소’를 선택하십시오.</value></data>
   <data name="ScrollCapture_FinishHint" xml:space="preserve"><value>Enter를 누르면 이어 붙인 부분까지 저장합니다.</value></data>
+  <data name="ScrollCapture_StartExpired" xml:space="preserve"><value>S 또는 Enter 키를 놓고 스크롤 캡처를 다시 시작하십시오.</value></data>
   <data name="ScrollCapture_Timeout" xml:space="preserve"><value>화면 응답이 늦어 스크롤 캡처를 중단했습니다. 창이 응답하면 다시 시도하십시오.</value></data>
   <data name="ScrollCapture_TimeoutPartial" xml:space="preserve"><value>화면 응답이 늦어 이어 붙인 부분까지만 열었습니다.</value></data>
   <data name="Text_8300472A5BE3" xml:space="preserve">

@@ -65,9 +65,9 @@ internal sealed partial class CaptureOverlayView
     internal bool HandleWheel(int delta)
     {
         if (!_scrollMode) return HandleElementWheel(delta);
-        if (_ended || _scrollPress.HasValue) return false;
+        if (_ended || _scrollPress.HasValue || delta == 0) return false;
         DismissStartGuide();
-        RequestScroll(ClampEdgePoint(UpdatePointer()));
+        RequestScroll(ClampEdgePoint(UpdatePointer()), wheel: true);
         return true;
     }
     /// <summary>Enter and the pin key take the region on the screen, else the highlighted window or monitor.</summary>

@@ -566,12 +566,13 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             || _selection is not { } region
             || ScrolledAt(region.Center.Offset(_screenBounds.Left, _screenBounds.Top)) is not { } scrolled
             || ScrollCaptureTarget.RequestPlaced(scrolled.Window, scrolled.View, _screenBounds, region) is not { } request) return false;
-        OnBarActionRequested(request);
+        StartScroll(request);
         return true;
     }
 
     private void ChangeMode(CaptureSelectorMode mode, bool window = false)
     {
+        _scrollStart?.Stop();
         RectD? rectangle = _drafts.SwitchRectangle(Mode, mode, _selection, window);
         // A queued rectangle release must never confirm the restored tool's selection.
         _pendingConfirmation?.Abort();
@@ -623,6 +624,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
         _released = true;
         ThemeService.CaptureGuideChanged -= OnGuidePaletteChanged;
         _ended = true;
+        _scrollStart?.Stop();
         _elements?.Dispose(); _elements = null; CreateElementSource = null;
         EndPointerInteraction();
         _feedbackScheduler.Dispose();
@@ -1141,16 +1143,31 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     }
 
     /// <summary>Scrolls the window under <paramref name="bitmapPoint"/>: the selector ends and the owner runs it.</summary>
-    private void RequestScroll(PointD bitmapPoint, PointD? dragEnd = null)
+    private void RequestScroll(PointD bitmapPoint, PointD? dragEnd = null, bool wheel = false)
     {
         if (ScrollCaptureTarget.Request(_hoverWindow, _hoverRegion, _screenBounds, bitmapPoint, dragEnd) is { } request)
-            OnBarActionRequested(request);
+            StartScroll(request, wheel);
         else
         {
+            _scrollStart?.Stop();
             _selection = null;
             QueueFeedback();
             ShowScrollHint();
         }
+    }
+
+    private ScrollStartDelay? _scrollStart;
+    internal ScrollStartDelay ScrollStart => _scrollStart ??= new(Dispatcher, () =>
+        ShowToast(UiText.Get("ScrollCapture_StartExpired"), FeedbackKind.Warning, "MyCapture.Capture.Scroll"));
+
+    private void StartScroll(CaptureSelectorRequest request, bool wheel = false)
+    {
+        RectD? selected = _selection;
+        ScrollStart.Begin(wheel, ReadCursor, point => ScrolledAt(point)?.Window.Handle == request.ScrollTarget?.Handle, () =>
+        {
+            if (_ended || _scrollPress.HasValue || _selection != selected) return;
+            OnBarActionRequested(request);
+        });
     }
 
     private void ShowScrollHint() => ShowToast(ScrollCaptureTarget.SelectionHint(_hoverRegion),
@@ -2350,6 +2367,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
             return false;
         }
 
+        _scrollStart?.Stop();
         DismissStartGuide();
         PointD rawPoint = UpdatePointer(input);
         // The mode bar's own buttons handle their presses; its padding and gaps must not start a capture.
@@ -2498,6 +2516,7 @@ internal sealed partial class CaptureOverlayView : FrameworkElement
     {
         // A Korean IME in Hangul mode reports letters as ImeProcessed; C and T must still work.
         Key key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+        if (e.IsRepeat && ScrollStartDelay.StartsCapture(key)) { e.Handled = true; return; }
         if (key == Key.F1 && modifiers == ModifierKeys.None && !_ended && !RecordingSelection)
         {
             ToggleKeyPanel();

@@ -317,6 +317,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         SelectorTimeline.Mark?.Invoke("selector-begin-selection");
         _dispatcher.VerifyAccess();
         if (_closed || Frame is null || _copyingColor) return;
+        _scrollStart?.Stop();
         DismissStartGuide();
         if (Mode == CaptureSelectorMode.Color) { _ = CopyColorAtPointerAsync(bitmapPoint); return; }
         if (Mode == CaptureSelectorMode.Freeform) { BeginFreeform(Clamp(bitmapPoint)); return; }
@@ -602,6 +603,7 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
         if (_closed) return;
         ReleaseEscapeClaim();
         _closed = true;
+        _scrollStart?.Stop();
         _elements?.Dispose(); _elements = null; CreateElementSource = null;
         _elementScaleWindow = null;
         _pendingChromeFocus = null;
@@ -761,7 +763,9 @@ internal sealed partial class NativeCaptureOverlay : IDisposable
                 return IntPtr.Zero;
             case 0x0100:
                 if (wParam.ToInt32() is 0x10 or 0xA0 or 0xA1) { _ = Pointer(); _chrome?.Update(EffectivePointer, _selection); }
-                if (HandleKey(System.Windows.Input.KeyInterop.KeyFromVirtualKey(ShortcutInput.VirtualKey(wParam, lParam)), System.Windows.Input.Keyboard.Modifiers))
+                var key = System.Windows.Input.KeyInterop.KeyFromVirtualKey(ShortcutInput.VirtualKey(wParam, lParam));
+                if ((lParam.ToInt64() & 0x40000000) != 0 && ScrollStartDelay.StartsCapture(key)) return IntPtr.Zero;
+                if (HandleKey(key, System.Windows.Input.Keyboard.Modifiers))
                     return IntPtr.Zero;
                 break;
             case 0x0101:

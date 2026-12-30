@@ -241,12 +241,13 @@ internal sealed partial class NativeCaptureOverlay
         if (_dragging || Mode is not (CaptureSelectorMode.Capture or CaptureSelectorMode.Text) || Selection is not { } region
             || ScrolledAt(region.Center.Offset(_bounds.Left, _bounds.Top)) is not { } scrolled
             || ScrollCaptureTarget.RequestPlaced(scrolled.Window, scrolled.View, _bounds, region) is not { } request) return false;
-        RequestAction(request);
+        StartScroll(request);
         return true;
     }
 
     private void ChangeMode(CaptureSelectorMode mode, bool window = false)
     {
+        _scrollStart?.Stop();
         RectD? rectangle = _drafts.SwitchRectangle(Mode, mode, Selection, window);
         // End the old gesture before releasing the mouse. WM_CAPTURECHANGED and the pending
         // button-up must neither discard the parked stroke nor finish another tool's selection.
@@ -575,24 +576,40 @@ internal sealed partial class NativeCaptureOverlay
     }
 
     /// <summary>Scrolls the window under <paramref name="bitmapPoint"/>: the selector closes and the app runs the loop.</summary>
-    private void RequestScroll(PointD bitmapPoint, PointD? dragEnd = null)
+    private void RequestScroll(PointD bitmapPoint, PointD? dragEnd = null, bool wheel = false)
     {
         if (ScrollCaptureTarget.Request(_hoverWindow, _hoverRegion, _bounds, bitmapPoint, dragEnd) is { } request)
-            RequestAction(request);
+            StartScroll(request, wheel);
         else
         {
+            _scrollStart?.Stop();
             SetSelection(Int32Rect.Empty);
             ShowScrollHint();
         }
+    }
+
+    private ScrollStartDelay? _scrollStart;
+    internal ScrollStartDelay ScrollStart => _scrollStart ??= new(_dispatcher, () =>
+        ShowToast(UiText.Get("ScrollCapture_StartExpired"), FeedbackKind.Warning, "MyCapture.Capture.Scroll"));
+
+    private void StartScroll(CaptureSelectorRequest request, bool wheel = false)
+    {
+        RectD? selected = Selection;
+        ScrollStart.Begin(wheel, ReadCursor, point => ScrolledAt(point)?.Window.Handle == request.ScrollTarget?.Handle, () =>
+        {
+            if (_closed || _dragging || Selection != selected) return;
+            RequestAction(request);
+        });
     }
 
     /// <summary>In the scroll mode the wheel says as clearly as a click which window is to scroll.</summary>
     internal bool HandleWheel(int delta)
     {
         if (Mode != CaptureSelectorMode.Scroll) return HandleElementWheel(delta);
-        if (_closed || _dragging) return false;
+        if (_closed || _dragging || delta == 0) return false;
         DismissStartGuide();
-        ConfirmCurrent();
+        RefreshHover();
+        RequestScroll(Clamp(EffectivePointer.Offset(-_bounds.Left, -_bounds.Top)), wheel: true);
         return true;
     }
 
