@@ -21,7 +21,9 @@ internal static class GalleryContactSheetRenderer
     // A single STA job owns its WPF resources; rapid preview changes cannot accumulate decoders.
     internal static async Task<T> RunAsync<T>(Func<T> render, CancellationToken token)
     {
-        await RenderGate.WaitAsync(token);
+        // The requesting dispatcher may exit while work is queued or rendering. Neither
+        // taking the shared gate nor releasing it can depend on that dispatcher staying alive.
+        await RenderGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -39,7 +41,7 @@ internal static class GalleryContactSheetRenderer
             }) { IsBackground = true, Name = "Contact sheet renderer" };
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
-            return await completion.Task;
+            return await completion.Task.ConfigureAwait(false);
         }
         finally { RenderGate.Release(); }
     }

@@ -20,6 +20,31 @@ public sealed class GalleryContactSheetPreviewTests
     private static readonly Color[] Palette = [Colors.Red, Colors.Lime, Colors.Blue, Colors.Yellow, Colors.Magenta, Colors.Cyan];
 
     [Fact]
+    public async Task RendererFinishesActiveAndQueuedWorkAfterTheRequestingDispatcherExits()
+    {
+        using var finish = new ManualResetEventSlim();
+        Task<int>? active = null, queued = null;
+        // Both requests originate on a dispatcher that exits before the renderer returns.
+        // A later dialog must still be able to acquire the shared renderer.
+        StaTestHost.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+            active = GalleryContactSheetRenderer.RunAsync(() =>
+            {
+                if (!finish.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("Renderer was not released.");
+                return 1;
+            }, CancellationToken.None);
+            queued = GalleryContactSheetRenderer.RunAsync(() => 2, CancellationToken.None);
+        });
+        finish.Set();
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Assert.Equal(1, await active!.WaitAsync(timeout.Token));
+        Assert.Equal(2, await queued!.WaitAsync(timeout.Token));
+        Assert.Equal(3, await GalleryContactSheetRenderer.RunAsync(() => 3, timeout.Token).WaitAsync(timeout.Token));
+    }
+
+    [Fact]
     public void ChosenRowTurnsThePreviewToItsPageAndRingsIt() => StaTestHost.Run(() =>
     {
         using var language = UiText.UseLanguage("ko-KR");
