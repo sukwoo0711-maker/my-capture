@@ -146,7 +146,7 @@ internal sealed partial class GalleryDragExportService
                 HandedOutFile.MarkOwn(destination);
                 return destination;
             }
-            catch (IOException) when (File.Exists(destination))
+            catch (IOException error) when (GalleryExportFiles.IsNameCollision(error))
             {
                 // Another drag already owns this timestamp/suffix. Continue with the next one.
             }
