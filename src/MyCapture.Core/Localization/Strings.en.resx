@@ -4909,6 +4909,34 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="Tray_PauseHotkeys" xml:space="preserve"><value>Pause shortcuts</value></data>
   <data name="Tray_HotkeysPaused" xml:space="preserve"><value>Shortcuts paused</value></data>
   <data name="Tray_Help" xml:space="preserve"><value>Help</value></data>
+  <data name="Cpu_Title" xml:space="preserve"><value>CPU diagnostics</value></data>
+  <data name="Cpu_Save" xml:space="preserve"><value>Save CPU report</value></data>
+  <data name="Cpu_Cancel" xml:space="preserve"><value>Cancel CPU measurement</value></data>
+  <data name="Cpu_Open" xml:space="preserve"><value>Open CPU reports folder</value></data>
+  <data name="Cpu_Tip" xml:space="preserve"><value>Measure CPU usage for {0} seconds and save a text file on this PC.</value></data>
+  <data name="Cpu_Started" xml:space="preserve"><value>Measuring CPU usage for {0} seconds. Cancel from the same menu.</value></data>
+  <data name="Cpu_Saved" xml:space="preserve"><value>CPU report saved</value></data>
+  <data name="Cpu_Cancelled" xml:space="preserve"><value>Measurement cancelled.</value></data>
+  <data name="Cpu_Failed" xml:space="preserve"><value>Could not measure CPU usage or save the report. Check local disk space and write access.</value></data>
+  <data name="Cpu_On" xml:space="preserve"><value>on</value></data>
+  <data name="Cpu_Paused" xml:space="preserve"><value>paused</value></data>
+  <data name="Cpu_Unknown" xml:space="preserve"><value>unknown</value></data>
+  <data name="Cpu_Other" xml:space="preserve"><value>Other</value></data>
+  <data name="Cpu_Line" xml:space="preserve"><value>MC {0} avg {1} peak {2} | PC {3} | top {4} | UI {5} | OCR index {6}</value></data>
+  <data name="Cpu_Kernel" xml:space="preserve"><value>kernel share of CPU time {0}</value></data>
+  <data name="Cpu_UiShare" xml:space="preserve"><value>UI thread share of app CPU time {0}</value></data>
+  <data name="Cpu_Child" xml:space="preserve"><value>Parent recorded by Windows is MyCapture.</value></data>
+  <data name="Cpu_Separate" xml:space="preserve"><value>Windows recorded a different parent process.</value></data>
+  <data name="Cpu_Window" xml:space="preserve"><value>Window {0:0.0}s · {1} intervals · {2} logical processors · {3} intervals over 1.5s</value></data>
+  <data name="Cpu_Duration" xml:space="preserve"><value>MyCapture CPU at or above 10% in {0}/{1} intervals · {2:0.0}s total · longest run {3:0.0}s</value></data>
+  <data name="Cpu_App" xml:space="preserve"><value>MyCapture kernel CPU {0} · longest observed UI response (ms) {1}</value></data>
+  <data name="Cpu_Activity" xml:space="preserve"><value>Activity samples · OCR indexing {0} · text recognition {1} · scrolling capture {2} · recording {3} · indexing with CPU at or above 10% {4}</value></data>
+  <data name="Cpu_Background" xml:space="preserve"><value>Background activity · saving a capture {0} · reading the source {1} · recovering edits {2}</value></data>
+  <data name="Cpu_Environment" xml:space="preserve"><value>Windows build {0} · app {1} · uptime at start (s) {2}</value></data>
+  <data name="Cpu_Memory" xml:space="preserve"><value>Memory (start → end) · working set {0} → {1} MiB · private {2} → {3} MiB</value></data>
+  <data name="Cpu_Resources" xml:space="preserve"><value>Threads {0} → {1} · handles {2} → {3} · .NET allocated {4:0.0} MiB · GC pause {5:0.0} ms</value></data>
+  <data name="Cpu_State" xml:space="preserve"><value>Missing activity samples {0} · shortcuts at start {1} · pins at start {2}</value></data>
+  <data name="Cpu_Legend" xml:space="preserve"><value>Average CPU is normalized to all logical processors. Peak is the highest interval (about one second). UI is the MyCapture UI thread.&#10;PROCESS counts processes at the last snapshot. Top is the single process with the largest observed CPU time increase, excluding Idle.</value></data>
 <data name="Tray_OpenPins" xml:space="preserve"><value>Open pins</value></data>
   <data name="Tray_PinHidden" xml:space="preserve"><value>Hidden</value></data>
   <data name="Tray_PinKindText" xml:space="preserve"><value>Text</value></data>

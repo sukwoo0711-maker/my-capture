@@ -4909,6 +4909,34 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Tray_PauseHotkeys" xml:space="preserve"><value>단축키 잠시 끄기</value></data>
   <data name="Tray_HotkeysPaused" xml:space="preserve"><value>단축키 꺼짐</value></data>
   <data name="Tray_Help" xml:space="preserve"><value>도움말</value></data>
+  <data name="Cpu_Title" xml:space="preserve"><value>CPU 진단</value></data>
+  <data name="Cpu_Save" xml:space="preserve"><value>CPU 진단 보고서 저장</value></data>
+  <data name="Cpu_Cancel" xml:space="preserve"><value>CPU 진단 취소</value></data>
+  <data name="Cpu_Open" xml:space="preserve"><value>CPU 보고서 폴더 열기</value></data>
+  <data name="Cpu_Tip" xml:space="preserve"><value>{0}초간 CPU 사용량을 측정한 뒤 이 PC에 텍스트 파일로 저장합니다.</value></data>
+  <data name="Cpu_Started" xml:space="preserve"><value>{0}초 동안 사용량을 측정합니다. 이 메뉴에서 취소할 수 있습니다.</value></data>
+  <data name="Cpu_Saved" xml:space="preserve"><value>CPU 보고서 저장됨</value></data>
+  <data name="Cpu_Cancelled" xml:space="preserve"><value>측정을 취소했습니다.</value></data>
+  <data name="Cpu_Failed" xml:space="preserve"><value>측정하거나 파일을 저장하지 못했습니다. 로컬 저장 공간과 쓰기 권한을 확인하십시오.</value></data>
+  <data name="Cpu_On" xml:space="preserve"><value>사용</value></data>
+  <data name="Cpu_Paused" xml:space="preserve"><value>일시 중지</value></data>
+  <data name="Cpu_Unknown" xml:space="preserve"><value>미확인</value></data>
+  <data name="Cpu_Other" xml:space="preserve"><value>기타</value></data>
+  <data name="Cpu_Line" xml:space="preserve"><value>MC {0} 평균 {1} 최고 {2} | PC {3} | 1위 {4} | UI {5} | OCR 색인 {6}</value></data>
+  <data name="Cpu_Kernel" xml:space="preserve"><value>CPU 시간 중 커널 {0}</value></data>
+  <data name="Cpu_UiShare" xml:space="preserve"><value>앱 CPU 시간 중 UI 스레드 {0}</value></data>
+  <data name="Cpu_Child" xml:space="preserve"><value>Windows에 기록된 상위 프로세스가 MyCapture입니다.</value></data>
+  <data name="Cpu_Separate" xml:space="preserve"><value>Windows에 기록된 상위 프로세스가 MyCapture와 다릅니다.</value></data>
+  <data name="Cpu_Window" xml:space="preserve"><value>측정 {0:0.0}초 · {1}구간 · 논리 프로세서 {2}개 · 1.5초 초과 구간 {3}개</value></data>
+  <data name="Cpu_Duration" xml:space="preserve"><value>MyCapture CPU 10% 이상 {0}/{1}구간 · 합계 {2:0.0}초 · 최장 연속 {3:0.0}초</value></data>
+  <data name="Cpu_App" xml:space="preserve"><value>MyCapture 커널 CPU {0} · UI 응답 최대 지연(ms) {1}</value></data>
+  <data name="Cpu_Activity" xml:space="preserve"><value>동시 관측 · OCR 색인 {0} · 글자 인식 {1} · 스크롤 캡처 {2} · 녹화 {3} · CPU 10% 이상과 색인 겹침 {4}</value></data>
+  <data name="Cpu_Background" xml:space="preserve"><value>백그라운드 작업 · 캡처 저장 {0} · 출처 확인 {1} · 편집 복구 {2}</value></data>
+  <data name="Cpu_Environment" xml:space="preserve"><value>Windows 빌드 {0} · 앱 {1} · 측정 전 앱 실행 시간(초) {2}</value></data>
+  <data name="Cpu_Memory" xml:space="preserve"><value>메모리(시작 → 종료) · 작업 집합 {0} → {1} MiB · 전용 {2} → {3} MiB</value></data>
+  <data name="Cpu_Resources" xml:space="preserve"><value>스레드 {0} → {1} · 핸들 {2} → {3} · .NET 할당 {4:0.0} MiB · GC 중단 {5:0.0} ms</value></data>
+  <data name="Cpu_State" xml:space="preserve"><value>상태 응답 누락 {0}회 · 시작 시 단축키 {1} · 핀 {2}개</value></data>
+  <data name="Cpu_Legend" xml:space="preserve"><value>CPU는 PC 전체 성능을 100%로 환산한 측정 구간 평균입니다. 최고는 약 1초 구간 중 최댓값입니다. UI는 MyCapture 화면 처리 스레드입니다.&#10;PROCESS는 마지막에 확인한 프로세스 수입니다. 1위는 유휴 프로세스를 제외하고 측정 중 CPU 시간이 가장 많이 늘어난 단일 프로세스입니다.</value></data>
 <data name="Tray_OpenPins" xml:space="preserve"><value>열린 핀</value></data>
   <data name="Tray_PinHidden" xml:space="preserve"><value>숨김</value></data>
   <data name="Tray_PinKindText" xml:space="preserve"><value>텍스트</value></data>
