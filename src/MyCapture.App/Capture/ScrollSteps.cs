@@ -474,6 +474,11 @@ internal sealed class ScrollSteps(
         // slow may be so again.
         TimeSpan waited = TimeSpan.Zero, limit = _measurementCount == 0 ? FirstAnswer * (_unanswered + 1)
             : _slowestAnswer * 2 > LongestAnswer ? _slowestAnswer * 2 : LongestAnswer;
+        // The second unanswered turn can end the capture. A scroll starting at the deadline
+        // may first become visible on the next repaint. Allow one sampling interval for that
+        // repaint, without another wheel turn or a delay on steps that move immediately.
+        if (_measurementCount > 0 && _unanswered == 1 && _turned > 0 && confirm is not null)
+            limit += LookInterval;
         long start = clock.GetTimestamp();
         long lastMovement = start;
         int looks = 0;
