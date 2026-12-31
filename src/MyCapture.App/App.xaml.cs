@@ -481,14 +481,16 @@ public partial class App : Application
             ClearClickThrough: () => _pins?.ClearClickThroughAll(), ContactSupport: SupportWindow.ShowSupport,
             ActivateOpenPin: pin => _pins?.ActivateOpenPin(pin), InstallUpdate: () => _ = InstallKnownUpdateAsync(),
             FirstUseGuide: ShowOnboardingAgain, LastCaptureCard: () => _ = ShowLastCaptureCardAsync(),
-            PauseOrResumeHotkeys: PauseOrResumeHotkeys);
+            PauseOrResumeHotkeys: PauseOrResumeHotkeys, SetCpuReportRunning: start => _ = SetCpuReportRunningAsync(start),
+            OpenCpuReports: OpenCpuReports);
         _tray.MenuPresenter = () => _shellPresenter.ShowMenu(TrayMenuLayout.Build(trayCommands, _settings!.Hotkeys,
             new TrayMenuState(_pins?.CanRestoreClosed == true, _scrollCancellation is not null,
                 ClipboardAvailability.HasPinnableContent(), _pins?.Count ?? 0, _pins?.AnyHidden == true,
                 _pins?.ClickThroughCount ?? 0, _pins?.SnapshotOpenPinWindows(),
                 UpdateAvailable: _updates?.HasAvailableUpdate == true, UpdateVersion: _updates?.AvailableVersion,
                 UpdateBusy: _updates?.IsBusy == true, HasLastCapture: FindLastCapture() is not null,
-                HotkeysPaused: _hotkeys?.IsPaused == true)));
+                HotkeysPaused: _hotkeys?.IsPaused == true, CpuReportRunning: _cpuReportCancellation is not null,
+                HasCpuReport: _cpuReportFolder is not null)));
         // A capture started from the tray menu races the menu's dismissal; the coordinator
         // uses this to decide whether the frozen frame must wait it out.
         _shellPresenter.CaptureSurfaceDismissed += excluded => _overlay?.NoteForegroundDismissal(excluded);
@@ -3012,6 +3014,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _cpuReportCancellation?.Cancel();
         MarkUnexpectedExitNoticeForFinalExit();
         _memoryReclamationStopped = true;
         CancelIdleMemoryReclamation();

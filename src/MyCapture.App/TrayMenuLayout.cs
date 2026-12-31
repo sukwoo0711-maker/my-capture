@@ -28,7 +28,9 @@ internal sealed record TrayMenuCommands(
     Action? InstallUpdate = null,
     Action? FirstUseGuide = null,
     Action? LastCaptureCard = null,
-    Action? PauseOrResumeHotkeys = null);
+    Action? PauseOrResumeHotkeys = null,
+    Action<bool>? SetCpuReportRunning = null,
+    Action? OpenCpuReports = null);
 
 /// <summary>What the tray menu reflects at the moment it opens. Read cheaply on every open.</summary>
 /// <param name="CanRestoreClosedPin">A closed pin can come back.</param>
@@ -40,6 +42,8 @@ internal sealed record TrayMenuCommands(
 /// <param name="OpenPins">Open pin windows in newest-first opening order, including hidden pins.</param>
 /// <param name="HasLastCapture">The last capture is still in the library, so its card can show again.</param>
 /// <param name="HotkeysPaused">The shortcuts are off until the user turns them on again.</param>
+/// <param name="CpuReportRunning">A requested CPU measurement can be cancelled.</param>
+/// <param name="HasCpuReport">This session has saved a CPU report.</param>
 internal sealed record TrayMenuState(
     bool CanRestoreClosedPin = false,
     bool ScrollingActive = false,
@@ -52,7 +56,9 @@ internal sealed record TrayMenuState(
     string? UpdateVersion = null,
     bool UpdateBusy = false,
     bool HasLastCapture = false,
-    bool HotkeysPaused = false);
+    bool HotkeysPaused = false,
+    bool CpuReportRunning = false,
+    bool HasCpuReport = false);
 
 /// <summary>
 /// The tray menu's order, kept apart from the shell so it can be checked without a tray icon.
@@ -176,6 +182,12 @@ internal static class TrayMenuLayout
         };
         if (commands.FirstUseGuide is { } firstUseGuide)
             help.Add(new(UiText.Get("Onboarding.Replay"), firstUseGuide));
+        if (commands.SetCpuReportRunning is { } cpuReport)
+            help.Add(new(UiText.Get(state.CpuReportRunning ? "Cpu_Cancel" : "Cpu_Save"),
+                () => cpuReport(!state.CpuReportRunning),
+                ToolTip: state.CpuReportRunning ? string.Empty : UiText.Format("Cpu_Tip", Diagnostics.CpuReportSampler.Seconds)));
+        if (state.HasCpuReport && commands.OpenCpuReports is { } openReports)
+            help.Add(new(UiText.Get("Cpu_Open"), openReports));
         if (commands.ContactSupport is { } contactSupport)
             help.Add(new(UiText.Get("Support_Title"), contactSupport));
         entries.Add(new(UiText.Get("Tray_Help"), null, help));

@@ -334,6 +334,39 @@ public sealed class TrayMenuTests
         }
     }
 
+    [Theory]
+    [InlineData("ko-KR", "CPU 진단 보고서 저장", "CPU 진단 취소", "CPU 보고서 폴더 열기")]
+    [InlineData("en-US", "Save CPU report", "Cancel CPU measurement", "Open CPU reports folder")]
+    public void CpuReportIsOnDemandAndTheFolderIsAvailableAfterSaving(
+        string culture, string save, string cancel, string open) => StaTestHost.Run(() =>
+    {
+        using var language = UiText.UseLanguage(culture);
+        var calls = new List<string>();
+        TrayMenuCommands commands = Commands(calls) with
+        {
+            SetCpuReportRunning = start => calls.Add(start ? "Start" : "Cancel"),
+            OpenCpuReports = () => calls.Add("Reports"),
+            ContactSupport = () => calls.Add("Support"),
+        };
+        using var presenter = new ThemedShellPresenter(() => false);
+        foreach (var (running, saved) in new[] { (false, false), (true, false), (false, true) })
+        {
+            ContextMenu menu = presenter.CreateMenu(TrayMenuLayout.Build(commands, new HotkeySettings(),
+                new TrayMenuState(CpuReportRunning: running, HasCpuReport: saved)), SystemHighContrastThemeTests.LoadTheme());
+            MenuItem help = menu.Items.OfType<MenuItem>().Single(item => (string)item.Header == UiText.Get("Tray_Help"));
+            MenuItem[] items = help.Items.OfType<MenuItem>().ToArray();
+            Assert.Equal(UiText.Get("Support_Title"), items[^1].Header);
+            MenuItem action = Assert.Single(items, item => (string)item.Header == (running ? cancel : save));
+            Assert.Equal((string)action.Header, AutomationProperties.GetName(action));
+            Assert.DoesNotContain(items, item => (string)item.Header == (running ? save : cancel));
+            MenuItem? folder = items.SingleOrDefault(item => (string)item.Header == open);
+            Assert.Equal(saved, folder is not null);
+            if (!running) Assert.Contains("30", AutomationProperties.GetHelpText(action), StringComparison.Ordinal);
+            (folder ?? action).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        }
+        Assert.Equal(["Start", "Cancel", "Reports"], calls);
+    });
+
     private static TrayMenuCommands Commands(List<string> calls) => new(
         () => calls.Add("Capture"), () => calls.Add("Record"), () => calls.Add("Window"), () => calls.Add("FullScreen"),
         () => calls.Add("Scroll"), () => calls.Add("Delay"), () => calls.Add("Repeat"), () => calls.Add("Text"),
