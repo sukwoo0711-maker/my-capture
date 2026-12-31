@@ -315,6 +315,131 @@ public sealed class AdvancedCaptureScrollRepaintTests
     });
 
     [Fact]
+    public void InstantSteps_ShareScreenReadsButGiveBothEndChecksTheirFullDeadline() => StaTestHost.Run(() =>
+    {
+        var page = new ScrolledWindow(PageRows, Page(), Header(60)) { Answer = 0, Glide = 0 };
+        int looksAtEnd = 0;
+        page.OnRead = () =>
+        {
+            if (looksAtEnd == 0 && page.Page.Top == page.Page.End) looksAtEnd = page.Looks;
+        };
+
+        AssertCompleted(page);
+        page.AssertPicture(PageRows);
+        Assert.True(looksAtEnd > 0);
+        Assert.Equal(page.Turns.Count + 1, page.Reads.Count);
+        Assert.InRange(looksAtEnd, 1, 4 + 2 * (page.Turns.Count - 3));
+        Assert.InRange(page.Looks - looksAtEnd, 2, 14);
+        Assert.True(page.Reads[^1].At - page.Reads[^2].At >= 600);
+        Assert.True(page.Reads[^2].At - page.Reads[^3].At >= 600);
+    });
+
+    [Theory]
+    [InlineData(2, 600)]
+    [InlineData(2, 1180)]
+    [InlineData(6, 600)]
+    [InlineData(6, 1180)]
+    public void DelayedJump_AtTheAnswerDeadline_IsStillCaptured(int afterTurn, int delay) => StaTestHost.Run(() =>
+    {
+        var page = new ScrolledWindow(PageRows, Page(), Header(60)) { Answer = 0, Glide = 0 };
+        page.OnRead = () =>
+        {
+            if (page.Turns.Count == afterTurn && page.WakesAt == 0) page.WakesAt = page.Now + delay;
+        };
+        AssertCompleted(page);
+        Assert.True(page.WakesAt > 0);
+        page.AssertPicture(PageRows);
+    });
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(7)]
+    public void FullView_ThatDisagreesWithTheBand_WaitsForTheRepaintBeforeStitching(int turn) => StaTestHost.Run(() =>
+    {
+        bool repaint = false;
+        int firstLook = 0, looks = 0, nextLooks = 0;
+        var page = new ScrolledWindow(PageRows, Page(), Header(60), (paint, _) =>
+        {
+            if (repaint) paint.Fill(0, Height / 2, Width, 1, 0xFFFF00FF);
+        }) { Answer = 0, Glide = 0 };
+        int reads = 0;
+        page.OnLook = () =>
+        {
+            if (page.Turns.Count == turn && ++looks == 1) firstLook = page.Now;
+            if (page.Turns.Count == turn + 1) nextLooks++;
+        };
+        page.OnRead = () =>
+        {
+            repaint = page.Turns.Count == turn && ++reads == 1;
+            if (page.Turns.Count == turn + 1) Assert.True(nextLooks >= 2);
+            if (!repaint) return;
+            Assert.Equal(turn == 2 ? 2 : 1, looks);
+            Assert.True(page.Now - firstLook >= (turn == 2 ? 50 : 75));
+        };
+        page.OnTick = () => repaint = false;
+        AssertCompleted(page);
+        Assert.True(reads >= 2);
+        Assert.True(nextLooks >= 2);
+        page.AssertPicture(PageRows);
+    });
+
+    [Theory]
+    [InlineData("finish")]
+    [InlineData("escape")]
+    [InlineData("cover")]
+    public void InterruptionDuringFullViewConfirmation_NeverAddsThePendingFrame(string action) => StaTestHost.Run(() =>
+    {
+        using var finish = new CancellationTokenSource();
+        using var cancel = new CancellationTokenSource();
+        bool covered = false;
+        var page = new ScrolledWindow(PageRows, Page(), Header(60))
+        {
+            Answer = 0, Glide = 0,
+            IsCovered = (_, _) => covered,
+        };
+        page.OnRead = () =>
+        {
+            if (page.Turns.Count != 7) return;
+            if (action == "finish") finish.Cancel();
+            if (action == "escape") cancel.Cancel();
+            if (action == "cover") covered = true;
+        };
+        CaptureOutcome outcome = page.Run(cancellation: cancel.Token, finish: finish.Token);
+        Assert.Equal(7, page.Turns.Count);
+        Assert.Equal(1, page.PointerReturns);
+        if (action == "escape")
+        {
+            Assert.Equal(CaptureOutcomeKind.Cancelled, outcome.Kind);
+            Assert.Null(page.Opened);
+            return;
+        }
+        Assert.True(outcome.IsCompleted);
+        Assert.Equal((action == "cover" ? 5 : 1, 6), (page.Ended["End"], page.Ended["Steps"]));
+        Assert.True(page.Reads[^1].Top > page.Reads[^2].Top);
+        page.AssertPicture(page.Reads[^2].Top + Height);
+    });
+
+    [Fact]
+    public void DesktopAlpha_IsMadeOpaqueOnlyForBgr32AndOnlyInsideTheFrame() => StaTestHost.Run(() =>
+    {
+        const int width = 37, stride = width * ScrollFrame.BytesPerPixel;
+        byte[] packed = Enumerable.Range(0, 3 * stride).Select(i => (byte)(i * 53)).ToArray();
+        byte[] spare = new byte[packed.Length + 1];
+        spare[^1] = 21;
+        var reusable = new ScrollFrame(width, 3, spare);
+        foreach (PixelFormat format in new[] { PixelFormats.Bgr32, PixelFormats.Bgra32 })
+        {
+            var source = BitmapSource.Create(width, 3, 96, 96, format, null, packed, stride);
+            byte[] expected = (byte[])packed.Clone();
+            if (format == PixelFormats.Bgr32)
+                for (int i = 3; i < expected.Length; i += 4) expected[i] = 255;
+            Assert.Same(reusable, ScrollFrameBridge.ToScrollFrame(source, reusable));
+            Assert.Equal(expected, spare[..^1]);
+            Assert.Equal(21, spare[^1]);
+        }
+    });
+
+    [Fact]
     public void ViewportBufferIsReusedAndFrozenResultOwnsItsPixels() => StaTestHost.Run(() =>
     {
         static BitmapSource View(int top) => BitmapSource.Create(Width, Height, 96, 96, PixelFormats.Bgr32, null,

@@ -183,6 +183,29 @@ public sealed class ScreenCaptureReadbackTests
         Assert.True((long)after - before <= 2, $"Capture GDI resources grew from {before} to {after}.");
     });
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(32)]
+    public void CaptureRegionInto_OnlyMakesActivePixelsOpaque(int padding) => StaTestHost.Run(() =>
+    {
+        using var fixture = new NativeCaptureFixture();
+        WaitForFixturePresentation(fixture);
+        const int packed = 320 * 4, height = 240;
+        int stride = packed + padding;
+        byte[] pixels = new byte[stride * height + 1];
+        Array.Fill(pixels, (byte)17);
+        fixture.Engine.CaptureRegionInto(fixture.Region, false, pixels, stride);
+        for (int row = 0; row < height; row++)
+        {
+            int offset = row * stride;
+            Assert.Equal(fixture.ExpectedBgr, pixels[offset..(offset + 3)]);
+            for (int x = 3; x < packed; x += 4) Assert.Equal(255, pixels[offset + x]);
+            Assert.False(pixels.AsSpan(offset + packed, padding).ContainsAnyExcept((byte)17));
+        }
+        Assert.Equal(17, pixels[^1]);
+    });
+
     [Fact]
     public void CaptureRegion_OnMtaWorker_ReturnsFrozenPixelsToStaOwner() => StaTestHost.Run(() =>
     {

@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Windows.Media;
+using MyCapture.Platform.Capture;
 
 namespace MyCapture.App.Capture;
 
@@ -54,16 +55,5 @@ internal readonly struct NativeSelectorPixels
         }
     }
 
-    internal static void MakeOpaque(Span<uint> pixels)
-    {
-        int index = 0;
-        if (Vector.IsHardwareAccelerated && pixels.Length >= Vector<uint>.Count)
-        {
-            var alpha = new Vector<uint>(0xff000000u);
-            ref uint first = ref MemoryMarshal.GetReference(pixels);
-            for (; index <= pixels.Length - Vector<uint>.Count; index += Vector<uint>.Count)
-                (Vector.LoadUnsafe(ref first, (nuint)index) | alpha).StoreUnsafe(ref first, (nuint)index);
-        }
-        for (; index < pixels.Length; index++) pixels[index] |= 0xff000000u;
-    }
+    internal static void MakeOpaque(Span<uint> pixels) => BgrxPixels.MakeOpaque(pixels);
 }
