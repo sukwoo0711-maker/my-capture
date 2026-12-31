@@ -4931,8 +4931,9 @@ Nothing has been removed. Select Delete if you no longer need what is listed her
   <data name="Cpu_Duration" xml:space="preserve"><value>MyCapture CPU at or above 10% in {0}/{1} intervals · {2:0.0}s total · longest run {3:0.0}s</value></data>
   <data name="Cpu_App" xml:space="preserve"><value>MyCapture kernel CPU {0} · longest observed UI response (ms) {1}</value></data>
   <data name="Cpu_Activity" xml:space="preserve"><value>Activity samples · OCR indexing {0} · text recognition {1} · scrolling capture {2} · recording {3} · indexing with CPU at or above 10% {4}</value></data>
-  <data name="Cpu_Environment" xml:space="preserve"><value>Windows build {0} · app {1} · uptime at start {2}s</value></data>
-  <data name="Cpu_Memory" xml:space="preserve"><value>Memory (start → end) · working set {0:0.0} → {1:0.0} MiB · private {2:0.0} → {3:0.0} MiB</value></data>
+  <data name="Cpu_Background" xml:space="preserve"><value>Background activity · saving a capture {0} · reading the source {1} · recovering edits {2}</value></data>
+  <data name="Cpu_Environment" xml:space="preserve"><value>Windows build {0} · app {1} · uptime at start (s) {2}</value></data>
+  <data name="Cpu_Memory" xml:space="preserve"><value>Memory (start → end) · working set {0} → {1} MiB · private {2} → {3} MiB</value></data>
   <data name="Cpu_Resources" xml:space="preserve"><value>Threads {0} → {1} · handles {2} → {3} · .NET allocated {4:0.0} MiB · GC pause {5:0.0} ms</value></data>
   <data name="Cpu_State" xml:space="preserve"><value>Missing activity samples {0} · shortcuts at start {1} · pins at start {2}</value></data>
   <data name="Cpu_Legend" xml:space="preserve"><value>Average CPU is normalized to all logical processors. Peak is the highest interval (about one second). UI is the MyCapture UI thread.&#10;PROCESS counts processes at the last snapshot. Top is the single process with the largest observed CPU time increase, excluding Idle.</value></data>

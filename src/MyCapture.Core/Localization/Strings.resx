@@ -4931,8 +4931,9 @@ Shift를 누르면 픽셀 단위로 정밀하게 선택합니다.
   <data name="Cpu_Duration" xml:space="preserve"><value>MyCapture CPU 10% 이상 {0}/{1}구간 · 합계 {2:0.0}초 · 최장 연속 {3:0.0}초</value></data>
   <data name="Cpu_App" xml:space="preserve"><value>MyCapture 커널 CPU {0} · UI 응답 최대 지연(ms) {1}</value></data>
   <data name="Cpu_Activity" xml:space="preserve"><value>동시 관측 · OCR 색인 {0} · 글자 인식 {1} · 스크롤 캡처 {2} · 녹화 {3} · CPU 10% 이상과 색인 겹침 {4}</value></data>
-  <data name="Cpu_Environment" xml:space="preserve"><value>Windows 빌드 {0} · 앱 {1} · 측정 시작 시 앱 실행 후 {2}초</value></data>
-  <data name="Cpu_Memory" xml:space="preserve"><value>메모리(시작 → 종료) · 작업 집합 {0:0.0} → {1:0.0} MiB · 전용 {2:0.0} → {3:0.0} MiB</value></data>
+  <data name="Cpu_Background" xml:space="preserve"><value>백그라운드 작업 · 캡처 저장 {0} · 출처 확인 {1} · 편집 복구 {2}</value></data>
+  <data name="Cpu_Environment" xml:space="preserve"><value>Windows 빌드 {0} · 앱 {1} · 측정 전 앱 실행 시간(초) {2}</value></data>
+  <data name="Cpu_Memory" xml:space="preserve"><value>메모리(시작 → 종료) · 작업 집합 {0} → {1} MiB · 전용 {2} → {3} MiB</value></data>
   <data name="Cpu_Resources" xml:space="preserve"><value>스레드 {0} → {1} · 핸들 {2} → {3} · .NET 할당 {4:0.0} MiB · GC 중단 {5:0.0} ms</value></data>
   <data name="Cpu_State" xml:space="preserve"><value>상태 응답 누락 {0}회 · 시작 시 단축키 {1} · 핀 {2}개</value></data>
   <data name="Cpu_Legend" xml:space="preserve"><value>CPU는 PC 전체 성능을 100%로 환산한 측정 구간 평균입니다. 최고는 약 1초 구간 중 최댓값입니다. UI는 MyCapture 화면 처리 스레드입니다.&#10;PROCESS는 마지막에 확인한 프로세스 수입니다. 1위는 유휴 프로세스를 제외하고 측정 중 CPU 시간이 가장 많이 늘어난 단일 프로세스입니다.</value></data>

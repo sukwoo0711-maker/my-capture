@@ -158,6 +158,33 @@ public sealed class CpuReportTests
     }
 
     [Fact]
+    public void RestrictedResourceCountersDoNotPreventCpuAndActivityReporting()
+    {
+        using var language = UiText.UseLanguage("ko-KR");
+        using var unavailable = new System.Diagnostics.Process();
+        CpuResources missing = CpuResources.Read(unavailable);
+        Assert.Null(missing.WorkingSet);
+        Assert.Null(missing.ThreadCount);
+        Assert.Null(missing.Uptime);
+        var available = new CpuResources(8L << 20, 9L << 20, 12, 210,
+            missing.Allocated + (3L << 20), missing.GcPause + TimeSpan.FromMilliseconds(4));
+        var window = new CpuWindow(4, default);
+        var background = AppActivity.SavingCapture | AppActivity.ReadingSource | AppActivity.RecoveringEdits;
+        Assert.Equal(background, CpuReportSampler.Observed & background);
+        window.Add(S(1), new(S(2), 0, null, null, null), background);
+        window.Add(S(2), new(S(4), 0, null, null, null), AppActivity.SavingCapture);
+        string report = CpuReport.Format(window, null, missing, available, false, 0);
+        Assert.Contains("평균 50.0%", report, StringComparison.Ordinal);
+        Assert.Contains("PROCESS : 미확인", report, StringComparison.Ordinal);
+        Assert.Contains("작업 집합 미확인 → 8.0 MiB", report, StringComparison.Ordinal);
+        Assert.Contains("스레드 미확인 → 12", report, StringComparison.Ordinal);
+        Assert.Contains("핸들 미확인 → 210", report, StringComparison.Ordinal);
+        Assert.Contains(".NET 할당 3.0 MiB", report, StringComparison.Ordinal);
+        Assert.Contains("캡처 저장 2/2 · 출처 확인 1/2 · 편집 복구 1/2", report, StringComparison.Ordinal);
+        Assert.Contains("앱 실행 시간(초) 미확인", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void FileCanBeReadInNotepadWithoutReplacingAnyPreviousReport()
     {
         // The two synthetic files stay with the test output, never in the app's real report folder.

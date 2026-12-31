@@ -43,6 +43,8 @@ internal static class CpuReport
     {
         string unknown = UiText.Get("Cpu_Unknown");
         string Count(int value) => window.ActivitySamples == 0 ? unknown : $"{value}/{window.ActivitySamples}";
+        string Memory(long? bytes) => (bytes / 1048576d)?.ToString("0.0", CultureInfo.InvariantCulture) ?? unknown;
+        string Number(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? unknown;
         string maximum = unknown, details = unknown;
         if (processes is not null && Math.Max(window.AppTicks, processes.TopTicks) > 0)
         {
@@ -86,16 +88,20 @@ internal static class CpuReport
             TimeSpan.FromTicks(window.HighTicks).TotalSeconds, TimeSpan.FromTicks(window.LongestHighTicks).TotalSeconds));
         text.AppendLine(UiText.Format("Cpu_App", Pct(window.Percent(window.KernelTicks)),
             window.MaxUiDelayMs?.ToString("0", CultureInfo.InvariantCulture) ?? unknown));
-        text.AppendLine(UiText.Format("Cpu_Memory", before.WorkingSet / 1048576d, after.WorkingSet / 1048576d,
-            before.PrivateBytes / 1048576d, after.PrivateBytes / 1048576d));
-        text.AppendLine(UiText.Format("Cpu_Resources", before.ThreadCount, after.ThreadCount, before.Handles, after.Handles,
+        text.AppendLine(UiText.Format("Cpu_Memory", Memory(before.WorkingSet), Memory(after.WorkingSet),
+            Memory(before.PrivateBytes), Memory(after.PrivateBytes)));
+        text.AppendLine(UiText.Format("Cpu_Resources", Number(before.ThreadCount), Number(after.ThreadCount),
+            Number(before.Handles), Number(after.Handles),
             (after.Allocated - before.Allocated) / 1048576d, (after.GcPause - before.GcPause).TotalMilliseconds));
         text.AppendLine(UiText.Format("Cpu_Activity", Count(window.Indexing), Count(window.Recognition),
             Count(window.Scrolling), Count(window.Recording), Count(window.IndexingElevated)));
+        text.AppendLine(UiText.Format("Cpu_Background", Count(window.Saving), Count(window.ReadingSource),
+            Count(window.RecoveringEdits)));
         text.AppendLine(UiText.Format("Cpu_State", window.Samples - window.ActivitySamples,
             UiText.Get(shortcutsPaused ? "Cpu_Paused" : "Cpu_On"), pinCount));
         text.AppendLine(UiText.Format("Cpu_Environment", Environment.OSVersion.Version.Build,
-            Environment.Is64BitProcess ? "x64" : "x86", Math.Max(0, Math.Floor(before.Uptime.TotalSeconds))));
+            Environment.Is64BitProcess ? "x64" : "x86", before.Uptime is { } uptime
+                ? Math.Max(0, Math.Floor(uptime.TotalSeconds)).ToString(CultureInfo.InvariantCulture) : unknown));
         text.AppendLine();
         text.AppendLine(UiText.Get("Cpu_Legend"));
         return text.ToString();
