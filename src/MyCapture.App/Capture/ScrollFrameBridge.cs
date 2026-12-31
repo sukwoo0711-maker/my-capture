@@ -1,6 +1,8 @@
+using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MyCapture.Core.Capture;
+using MyCapture.Platform.Capture;
 
 namespace MyCapture.App.Capture;
 
@@ -17,6 +19,9 @@ namespace MyCapture.App.Capture;
 internal sealed class ScrollFrameBridge(ScrollStitcher stitcher, bool background)
 {
     private ScrollFrame? _buffer;
+
+    // Compare the complete read against the band, before the next operation reuses this buffer.
+    internal bool MatchesLastView(ScrollStillness samples) => _buffer is { } frame && samples.Matches(frame);
 
     /// <inheritdoc cref="ScrollStitcher.PageLeft"/>
     internal int PageLeft => stitcher.PageLeft;
@@ -40,10 +45,13 @@ internal sealed class ScrollFrameBridge(ScrollStitcher stitcher, bool background
     internal bool MayLearnFromImage => stitcher.MayLearnFromImage;
 
     /// <inheritdoc cref="ScrollStitcher.Append(ScrollFrame, int, Func{ScrollMovement, bool}, CancellationToken)"/>
-    internal Task<ScrollAppendResult> AppendAsync(BitmapSource shot, int expectedRows, Func<ScrollMovement, bool>? accept,
-        CancellationToken cancellation, bool replaceFirst = false) =>
-        ProcessAsync(shot, frame =>
+    internal Task<ScrollAppendResult?> TryAppendAsync(BitmapSource shot, int expectedRows, Func<ScrollMovement, bool>? accept,
+        CancellationToken cancellation, bool replaceFirst, ScrollStillness? confirm) =>
+        ProcessAsync<ScrollAppendResult?>(shot, frame =>
         {
+            // A view doing double duty as the last stillness check must be rejected before
+            // touching either the stitcher or the caller's movement predicate.
+            if (confirm is not null && !confirm.Matches(frame)) return null;
             if (!replaceFirst) return stitcher.Append(frame, expectedRows, accept, cancellation);
             // Conversion and cancellation checks must finish before the previous seed is discarded.
             // Replacing it once committed is indivisible, just like extending the canvas.
@@ -75,7 +83,10 @@ internal sealed class ScrollFrameBridge(ScrollStitcher stitcher, bool background
     {
         ArgumentNullException.ThrowIfNull(source);
 
-        BitmapSource bgra = source.Format == PixelFormats.Bgra32
+        // The desktop already gives us BGRX. Copy it straight into the viewport and set
+        // the undefined byte there, instead of asking WIC for a converted bitmap per step.
+        bool opaque = source.Format == PixelFormats.Bgr32;
+        BitmapSource bgra = opaque || source.Format == PixelFormats.Bgra32
             ? source
             : Convert(source);
 
@@ -92,6 +103,7 @@ internal sealed class ScrollFrameBridge(ScrollStitcher stitcher, bool background
             ? reusable
             : new ScrollFrame(width, height, GC.AllocateUninitializedArray<byte>((int)byteCount));
         bgra.CopyPixels(frame.Pixels, stride, 0);
+        if (opaque) BgrxPixels.MakeOpaque(MemoryMarshal.Cast<byte, uint>(frame.Pixels.AsSpan(0, (int)byteCount)));
         return frame;
     }
 

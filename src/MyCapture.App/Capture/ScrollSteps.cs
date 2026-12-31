@@ -37,6 +37,7 @@ internal sealed class ScrollSteps(
     private const int LeastBeside = 8;
     private const int MostTurnsAtEnd = 5;
     private const int StepsUntilLonger = 3;
+    private const int JumpsBeforeBackoff = 4;
     private const int MostReads = 8;
     private const int MostHides = 3;
     private const int MostLooks = 12;
@@ -44,16 +45,23 @@ internal sealed class ScrollSteps(
     private static readonly TimeSpan FixedDelay = TimeSpan.FromMilliseconds(160);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(220);
     private static readonly TimeSpan LookInterval = TimeSpan.FromMilliseconds(25);
+    private static readonly TimeSpan FirstLook = TimeSpan.FromMilliseconds(12);
+    private static readonly TimeSpan QuickLook = TimeSpan.FromMilliseconds(6);
+    private static readonly TimeSpan MinimumPause = TimeSpan.FromMilliseconds(5);
     // A page that is starting something heavy, such as a running example, does not scroll for more than half a second.
     private static readonly TimeSpan FirstAnswer = TimeSpan.FromMilliseconds(1200);
     private static readonly TimeSpan LongestAnswer = TimeSpan.FromMilliseconds(600);
     private static readonly TimeSpan LongestMovement = TimeSpan.FromMilliseconds(1000);
     private static readonly TimeSpan LoadDelay = TimeSpan.FromMilliseconds(200);
 
-    private readonly List<double> _measured = [];
+    private readonly Dictionary<double, (int Count, int First)> _frequency = [];
+    private int _measurementCount;
+    private double _totalRowsPerNotch;
     private PointD _point = point;
     private PointD? _pagePoint;
     private TimeSpan _slowestAnswer;
+    private long? _lastRead;
+    private int _confirmedJumps;
     // A step shows what floats over the page only where the page comes by above it, so the first one is short.
     private int _notches = Math.Clamp((int)(region.Height * 0.25 / likelyRows), 1, FirstNotches);
     private int _mostNotches = MostNotches;
@@ -77,8 +85,7 @@ internal sealed class ScrollSteps(
 
     /// <summary>How far one notch moves this window, or 0 before anything has moved.</summary>
     // A step at the end of the page, or one read while the page still moved, is shorter than the rest.
-    internal double RowsPerNotch => _measured.Count == 0 ? 0
-        : _measured.GroupBy(rows => Math.Round(rows, 1)).MaxBy(group => group.Count())!.Key;
+    internal double RowsPerNotch { get; private set; }
 
     /// <summary>Whether the capture follows a box inside the window instead of the page.</summary>
     internal bool FollowsBox { get; private set; }
@@ -150,7 +157,7 @@ internal sealed class ScrollSteps(
             }
 
             if (isCatchingUp && result.Kind is ScrollAppendKind.NoNewContent or ScrollAppendKind.WentBack) continue;
-            if (result.Kind == ScrollAppendKind.NoNewContent && _measured.Count == 0 && _notches > 1 && stillness is { Moved: true })
+            if (result.Kind == ScrollAppendKind.NoNewContent && _measurementCount == 0 && _notches > 1 && stillness is { Moved: true })
             {
                 // Something small may have moved by more than it shows.
                 behind = _turned;
@@ -159,8 +166,8 @@ internal sealed class ScrollSteps(
             }
             else if (result.Kind == ScrollAppendKind.NoNewContent)
             {
-                if (_measured.Count == 0) ignored += _turned;
-                if (_measured.Count == 0 && _unanswered == 0 && takePointer()) continue;
+                if (_measurementCount == 0) ignored += _turned;
+                if (_measurementCount == 0 && _unanswered == 0 && takePointer()) continue;
                 // Whatever is under the pointer may take the wheel for itself, and a page may only now load
                 // more of itself. The end of the page is where a second turn moves nothing either.
                 PointD other = AnotherPoint();
@@ -192,18 +199,28 @@ internal sealed class ScrollSteps(
     // If the page stands still, but all that is around the pointer has changed, a box there has moved by more
     // than it shows.
     private bool Accept(ScrollMovement movement) => FollowsBox || (movement.Rows == 0 ? _isAtEnd || !IsOver(movement, _point, BesidePixels)
-        : (movement.IsPage && !movement.MayBeBox) || (_measured.Count == 0 && movement.Bottom - movement.Top >= region.Height * 0.6));
+        : (movement.IsPage && !movement.MayBeBox) || (_measurementCount == 0 && movement.Bottom - movement.Top >= region.Height * 0.6));
 
     private void Learn(ScrollAppendResult step)
     {
-        FollowsBox |= _measured.Count == 0 && !step.Movement.IsPage;
+        FollowsBox |= _measurementCount == 0 && !step.Movement.IsPage;
         _pagePoint = _point;
         if (_turned <= 0) return;
         double rows = (double)step.AppendedRows / _turned;
-        _wasShort = _measured.Count > 0 && rows < RowsPerNotch * 0.9;
-        _measured.Add(rows);
+        _wasShort = _measurementCount > 0 && rows < RowsPerNotch * 0.9;
+        // Preserve the original tie break (first seen), without regrouping all prior
+        // measurements for every lookup on a long page.
+        double rounded = Math.Round(rows, 1);
+        if (!_frequency.TryGetValue(rounded, out var bin)) bin = (0, _measurementCount);
+        bin.Count++;
+        _frequency[rounded] = bin;
+        if (!_frequency.TryGetValue(RowsPerNotch, out var best) || bin.Count > best.Count ||
+            (bin.Count == best.Count && bin.First < best.First))
+            RowsPerNotch = rounded;
+        _measurementCount++;
+        _totalRowsPerNotch += rows;
         // A step read before the page stood still is too short, and the next one makes up for it.
-        double most = Math.Max(RowsPerNotch, _measured.Count == 1 ? likelyRows : _measured.Average());
+        double most = Math.Max(RowsPerNotch, _measurementCount == 1 ? likelyRows : _totalRowsPerNotch / _measurementCount);
         // At most half the page at a time shows each part of it twice, and so what only floats over it.
         // A small view would crawl, so there it may be a little more.
         double half = frames.PageRows * 0.5 / most;
@@ -215,7 +232,7 @@ internal sealed class ScrollSteps(
 
     private PointD AnotherPoint()
     {
-        if (_measured.Count == 0) return At(region.Width / 2, region.Height / 2);
+        if (_measurementCount == 0) return At(region.Width / 2, region.Height / 2);
         if (_wasShort) return _point;
         // The margin beside the page belongs to nothing but the page. What has come up over the page and keeps
         // the wheel to itself is rather at the bottom.
@@ -244,7 +261,7 @@ internal sealed class ScrollSteps(
             isEverywhere |= hasMoved && !IsOver(result.Movement, other) && IsAround(result.Movement, box);
             if (hasMoved) continue;
             idle ??= other;
-            if (!isOutside || isSwallowed || _measured.Count == 0) continue;
+            if (!isOutside || isSwallowed || _measurementCount == 0) continue;
             if (await GoesUpAsync(other, cancellation)) return end;
             isSwallowed = true;
         }
@@ -252,9 +269,9 @@ internal sealed class ScrollSteps(
         if (hasMoved) await TurnBackAsync(cancellation);
         // At the end of the page only boxes still move.
         bool mayBePage = isEverywhere || (box.IsPage && (idle is not null || !_wasShort));
-        if (_measured.Count > 0 && (!mayBePage || (idle is { } place && !isSwallowed && await GoesUpAsync(place, cancellation)))) return end;
+        if (_measurementCount > 0 && (!mayBePage || (idle is { } place && !isSwallowed && await GoesUpAsync(place, cancellation)))) return end;
         // Nothing but this moves.
-        FollowsBox = _measured.Count == 0;
+        FollowsBox = _measurementCount == 0;
         return await TurnAsync(_point, _notches, movement => FollowsBox || movement.Rows != 0, cancellation);
     }
 
@@ -319,23 +336,39 @@ internal sealed class ScrollSteps(
     private async Task<ScrollAppendResult> TurnAsync(PointD at, int notches, Func<ScrollMovement, bool> accept,
         CancellationToken cancellation)
     {
-        if (stillness is not null) await stillness.StartAsync(cancellation);
+        if (stillness is not null)
+        {
+            bool recent = _measurementCount > 0 && _lastRead is long readAt && clock.GetElapsedTime(readAt) <= LookInterval;
+            _lastRead = null;
+            await stillness.StartAsync(cancellation, recent && frames.MatchesLastView(stillness));
+        }
         await turn(at, notches, cancellation);
         (_turned, _turnedAt) = (notches, at);
         _mostDetail = -1;
         int expected = (int)Math.Round(RowsPerNotch * notches);
-        bool moved = await WaitUntilStillAsync(cancellation);
+        bool moved = false;
         for (int again = 0; ; again++)
         {
             bool isUnpainted = false;
-            ScrollAppendResult result = await ReadAsync(expected, movement =>
+            bool AcceptPainted(ScrollMovement movement)
             {
                 if (!accept(movement)) return false;
                 if (movement.Rows == 0) return true;
                 isUnpainted = IsUnpainted(movement, again);
                 return !isUnpainted;
-            }, cancellation);
-            if (result.IsBlank && _measured.Count > 0) (_mostDetail, isUnpainted) = (0, again < Patience);
+            }
+
+            ScrollAppendResult? confirmed = null;
+            if (again == 0)
+            {
+                moved = await WaitUntilStillAsync(cancellation, async () =>
+                {
+                    confirmed = await TryReadAsync(expected, AcceptPainted, cancellation, false, stillness);
+                    return confirmed.HasValue;
+                });
+            }
+            ScrollAppendResult result = confirmed ?? await ReadAsync(expected, AcceptPainted, cancellation);
+            if (result.IsBlank && _measurementCount > 0) (_mostDetail, isUnpainted) = (0, again < Patience);
             // The page answered late, or it was read while something on it still moved.
             bool isUnsettled = again == 0 && (result.Kind is ScrollAppendKind.NoOverlap or ScrollAppendKind.WentBack
                 || ((moved || result.Kind == ScrollAppendKind.InnerBoxMoved) && result.Kind != ScrollAppendKind.Appended && result.Movement.Rows == 0));
@@ -390,7 +423,7 @@ internal sealed class ScrollSteps(
         && at.Y - region.Top >= movement.Top - near && at.Y - region.Top < movement.Bottom + near;
 
     // How often a view that may not be painted yet is read again.
-    private int Patience => _latePaint > 0 ? Math.Clamp(_latePaint * 2, 2, MostReads) : _measured.Count < StepsUntilLonger ? MostReads / 2 : 1;
+    private int Patience => _latePaint > 0 ? Math.Clamp(_latePaint * 2, 2, MostReads) : _measurementCount < StepsUntilLonger ? MostReads / 2 : 1;
 
     // A slow computer scrolls a page first and paints what came into view later.
     private bool IsUnpainted(ScrollMovement movement, int again)
@@ -413,7 +446,12 @@ internal sealed class ScrollSteps(
     }
 
     private async Task<ScrollAppendResult> ReadAsync(int expected, Func<ScrollMovement, bool>? accept, CancellationToken cancellation,
-        bool replaceFirst = false)
+        bool replaceFirst = false) =>
+        await TryReadAsync(expected, accept, cancellation, replaceFirst, null)
+            ?? throw new InvalidOperationException("An unconditional scroll read cannot be deferred.");
+
+    private async Task<ScrollAppendResult?> TryReadAsync(int expected, Func<ScrollMovement, bool>? accept, CancellationToken cancellation,
+        bool replaceFirst, ScrollStillness? confirm)
     {
         cancellation.ThrowIfCancellationRequested();
         // The user may be moving the pointer about. A hand that does not stop is not waited for on every view.
@@ -422,33 +460,68 @@ internal sealed class ScrollSteps(
         for (; needed > TimeSpan.Zero && waits > 0; waits--, needed = hidePointer()) await delay(needed, cancellation);
         _keepsMoving = needed > TimeSpan.Zero;
         cancellation.ThrowIfCancellationRequested();
+        _lastRead = clock.GetTimestamp();
         BitmapSource shot = await read(cancellation);
         cancellation.ThrowIfCancellationRequested();
-        return await frames.AppendAsync(shot, expected, accept, cancellation, replaceFirst);
+        return await frames.TryAppendAsync(shot, expected, accept, cancellation, replaceFirst, confirm);
     }
 
     // Returns false when nothing at all has moved.
-    private async Task<bool> WaitUntilStillAsync(CancellationToken cancellation)
+    private async Task<bool> WaitUntilStillAsync(CancellationToken cancellation, Func<Task<bool>>? confirm = null)
     {
         int still = 0;
         // A window that is slow to answer the first time gets longer the second time, and one that has been
         // slow may be so again.
-        TimeSpan waited = TimeSpan.Zero, limit = _measured.Count == 0 ? FirstAnswer * (_unanswered + 1)
+        TimeSpan waited = TimeSpan.Zero, limit = _measurementCount == 0 ? FirstAnswer * (_unanswered + 1)
             : _slowestAnswer * 2 > LongestAnswer ? _slowestAnswer * 2 : LongestAnswer;
         long start = clock.GetTimestamp();
+        long lastMovement = start;
+        int looks = 0;
+        int previousJumps = _confirmedJumps;
+        _confirmedJumps = 0;
         for (bool moved = false; stillness is { Available: true } && waited < limit;)
         {
-            // Probe quickly while moving. A quiet window can be sampled less often without
-            // shortening the grace period for a slow first response.
-            TimeSpan interval = moved || waited < LookInterval * 4 ? LookInterval
-                : waited < LookInterval * 12 ? LookInterval * 2 : LookInterval * 4;
+            // After several verified single jumps, compare the first post-wheel sample to
+            // the entire view one interval later than usual. This saves a desktop copy on
+            // every subsequent jump. Any discrepancy restores the ordinary two checks.
+            bool singleJump = moved && looks == 1 && previousJumps >= JumpsBeforeBackoff &&
+                _latePaint == 0 && stillness.CanConfirmWithFrame && confirm is not null;
+            // Count the screen read in the sampling cadence. Even a slow read must yield to input.
+            // Leave the response deadline in place and take fewer desktop copies while nothing moves.
+            TimeSpan interval;
+            if (moved)
+                interval = LookInterval * (singleJump ? 3 : still + 1) - clock.GetElapsedTime(lastMovement);
+            else if (looks > 0)
+                interval = LookInterval * (1 << Math.Min(looks - 1, 3));
+            else
+                interval = stillness.CanConfirmWithFrame && _slowestAnswer <= LookInterval * 2 ? QuickLook : FirstLook;
+            if (interval < MinimumPause) interval = MinimumPause;
             if (interval > limit - waited) interval = limit - waited;
             if (interval < TimeSpan.FromMilliseconds(1)) interval = TimeSpan.FromMilliseconds(1);
             await delay(interval, cancellation);
             cancellation.ThrowIfCancellationRequested();
+            // The full view can be the last check after an immediate jump, or at the
+            // response deadline. A mismatch resumes sampling before anything is stitched.
+            if (confirm is not null && stillness.CanConfirmWithFrame &&
+                (singleJump || still == 1 || (!moved && clock.GetElapsedTime(start) >= limit)))
+            {
+                if (await confirm())
+                {
+                    stillness.ConfirmStill();
+                    if (moved && looks <= 2) _confirmedJumps = previousJumps + 1;
+                    return moved;
+                }
+                confirm = null;
+                still = 0;
+            }
+            long reading = clock.GetTimestamp();
             still = await stillness.LookAsync(cancellation) ? still + 1 : 0;
+            // A stalled driver may not have sampled anything until it returned. Give a
+            // slow copy a full settling period rather than crediting the stall as quiet time.
+            if (still == 0) lastMovement = clock.GetElapsedTime(reading) > LookInterval ? clock.GetTimestamp() : reading;
             waited = clock.GetElapsedTime(start);
             if (still == 2) return true;
+            looks++;
             if (moved || !stillness.Moved) continue;
             (moved, limit) = (true, waited + LongestMovement);
             if (waited > _slowestAnswer) _slowestAnswer = waited;

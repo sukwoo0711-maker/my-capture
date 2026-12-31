@@ -1015,13 +1015,10 @@ public sealed class ScreenCaptureEngine
         }
 
         // BitBlt leaves alpha undefined. Opaque pixels match the still-capture Bgr32 conversion.
-        for (int y = 0; y < height; y++)
-        {
-            int row = y * destinationStride;
-            for (int x = 3; x < packedStride; x += 4)
-            {
-                destination[row + x] = 255;
-            }
-        }
+        if (destinationStride == packedStride)
+            BgrxPixels.MakeOpaque(MemoryMarshal.Cast<byte, uint>(destination.AsSpan(0, packedStride * height)));
+        else
+            for (int y = 0; y < height; y++)
+                BgrxPixels.MakeOpaque(MemoryMarshal.Cast<byte, uint>(destination.AsSpan(y * destinationStride, packedStride)));
     }
 }
