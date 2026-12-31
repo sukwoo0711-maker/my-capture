@@ -465,7 +465,20 @@ public sealed partial class RegionRecorder : IDisposable
             // Create the encoder here, on this MTA capture thread, so the MF Sink Writer's
             // COM objects live in the same apartment that will write every frame.
             bool prepared = !_started;
-            _encoder = _encoderFactory(options);
+            try
+            {
+                _encoder = _encoderFactory(options);
+            }
+            catch (Exception ex) when (prepared && !GiveUpPreparation())
+            {
+                // Start claimed this preparation while the encoder was opening. It cannot
+                // open a new thread now, so give it its one fresh attempt on this MTA.
+                // GiveUpPreparation closes the race with TryStartPrepared under _pauseGate.
+                _log.LogWarning(ex, "The encoder failed to open during preparation; retrying for the pending start");
+                prepared = false;
+                _encoder = _encoderFactory(options);
+            }
+
             ReadAudioState(options);
             if (prepared && !WaitForStart())
             {

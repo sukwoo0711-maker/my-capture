@@ -149,6 +149,56 @@ public sealed class RecordingPreparationTests
         Assert.Equal(2, encoders.Attempts);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StartingBeforeThePreparedEncoderFailsStillGetsOneNewAttempt(bool failsAgain)
+    {
+        using var opening = new ManualResetEventSlim();
+        using var finishOpening = new ManualResetEventSlim();
+        var encoders = new Encoders
+        {
+            BeforeCreate = attempt =>
+            {
+                if (attempt == 1)
+                {
+                    opening.Set();
+                    Assert.True(finishOpening.Wait(RecordingTestTimeouts.CaptureThread));
+                    throw new IOException("preparation failed");
+                }
+
+                if (failsAgain) throw new IOException("start failed");
+            },
+        };
+        using var recorder = new RegionRecorder(NewGrabber(), encoders.Create, NullLogger.Instance);
+        recorder.Prepare(Region, "prepared.mp4", Settings());
+        try
+        {
+            Assert.True(opening.Wait(RecordingTestTimeouts.CaptureThread));
+            recorder.Start(Region, "prepared.mp4", Settings());
+            Assert.True(recorder.IsRecording);
+            Assert.False(recorder.HasRecordedFrames);
+        }
+        finally
+        {
+            finishOpening.Set();
+        }
+
+        // Even an immediate stop must keep the first frame if the second open succeeds.
+        if (failsAgain)
+        {
+            var failure = Assert.Throws<InvalidOperationException>(() => recorder.Stop());
+            Assert.Equal("start failed", Assert.IsType<IOException>(failure.InnerException).Message);
+        }
+        else
+        {
+            Assert.True(recorder.Stop().EmittedFrames > 0);
+            Assert.True(Assert.Single(encoders.Created).Completed);
+        }
+
+        Assert.Equal(2, encoders.Attempts);
+    }
+
     [Fact]
     public void AnEncoderThatDiedWhileItWaitedIsReplacedAtTheFirstFrame()
     {
