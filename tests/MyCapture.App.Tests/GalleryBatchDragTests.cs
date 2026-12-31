@@ -12,6 +12,18 @@ namespace MyCapture.App.Tests;
 public sealed class GalleryBatchDragTests
 {
     [Fact]
+    public void ANameCollisionSurvivesTheEarlierCopyBeingWithdrawn()
+    {
+        Assert.True(GalleryExportFiles.IsNameCollision(Failure(80)));
+        Assert.True(GalleryExportFiles.IsNameCollision(Failure(183)));
+        Assert.False(GalleryExportFiles.IsNameCollision(Failure(5)));   // Access denied.
+        Assert.False(GalleryExportFiles.IsNameCollision(Failure(112))); // Disk full.
+        Assert.False(GalleryExportFiles.IsNameCollision(new IOException()));
+
+        static IOException Failure(int code) => new("Cannot open the export file.", new Win32Exception(code));
+    }
+
+    [Fact]
     public async Task MixedBatch_StagesUniqueNamesWithUnchangedSources_AndHoldsAllLeasesUntilDropEnds()
     {
         string root = OwnedTestDirectory.Create("MyCapture-batch-drag-");

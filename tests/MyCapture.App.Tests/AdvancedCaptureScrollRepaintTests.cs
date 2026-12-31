@@ -330,15 +330,17 @@ public sealed class AdvancedCaptureScrollRepaintTests
         Assert.Equal(page.Turns.Count + 1, page.Reads.Count);
         Assert.InRange(looksAtEnd, 1, 4 + 2 * (page.Turns.Count - 3));
         Assert.InRange(page.Looks - looksAtEnd, 2, 14);
-        Assert.True(page.Reads[^1].At - page.Reads[^2].At >= 600);
-        Assert.True(page.Reads[^2].At - page.Reads[^3].At >= 600);
+        Assert.InRange(page.Reads[^1].At - page.Reads[^2].At, 625, 630);
+        Assert.InRange(page.Reads[^2].At - page.Reads[^3].At, 600, 605);
     });
 
     [Theory]
     [InlineData(2, 600)]
     [InlineData(2, 1180)]
+    [InlineData(2, 1200)]
     [InlineData(6, 600)]
     [InlineData(6, 1180)]
+    [InlineData(6, 1200)]
     public void DelayedJump_AtTheAnswerDeadline_IsStillCaptured(int afterTurn, int delay) => StaTestHost.Run(() =>
     {
         var page = new ScrolledWindow(PageRows, Page(), Header(60)) { Answer = 0, Glide = 0 };

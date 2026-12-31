@@ -13,6 +13,14 @@ internal static partial class GalleryExportFiles
     private const uint OpenExisting = 3, CreateNew = 1;
     private const uint OpenReparsePoint = 0x00200000, BackupSemantics = 0x02000000;
 
+    // CREATE_NEW reports a collision even if a superseded copy leaves the directory
+    // before the caller can check the name. Preserve that result across the race.
+    internal static bool IsNameCollision(IOException error)
+    {
+        const int fileExists = 80, alreadyExists = 183;
+        return error.InnerException is Win32Exception { NativeErrorCode: fileExists or alreadyExists };
+    }
+
     internal static string Child(string parent, string name)
     {
         if (string.IsNullOrWhiteSpace(name) || name is "." or ".." ||
